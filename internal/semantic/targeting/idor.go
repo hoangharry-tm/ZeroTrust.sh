@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+package targeting
+
 // IDOR detection — structural call graph analysis.
 //
 // A surface is an IDOR candidate when it:
@@ -23,7 +25,6 @@
 // This is O(V+E) and requires no method-name matching.
 //
 // Reference: BolaRay (CCS 2024) zero-trust resource ID model.
-package targeting
 
 import (
 	"log/slog"
@@ -47,8 +48,9 @@ var idorSignals = []string{
 // one auth-boundary function (pre-computed via reverse BFS from auth seeds).
 //
 // A surface is promoted to SurfaceIDORCandidate only when BOTH conditions hold:
-//   (a) the surface does NOT canReachAuth, AND
-//   (b) the surface's function name or file path contains an IDOR-relevant signal.
+//
+//	(a) the surface does NOT canReachAuth, AND
+//	(b) the surface's function name or file path contains an IDOR-relevant signal.
 //
 // Auth-boundary surfaces themselves are excluded: they are by definition
 // performing an ownership check.

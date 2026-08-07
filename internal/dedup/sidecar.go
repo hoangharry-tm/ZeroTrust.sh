@@ -22,7 +22,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // SidecarFile is the well-known project-root sidecar for user-defined suppression rules.

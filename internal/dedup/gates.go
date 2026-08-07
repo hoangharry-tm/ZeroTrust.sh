@@ -22,7 +22,7 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // gate1Key returns the Gate 1 dedup key for f.

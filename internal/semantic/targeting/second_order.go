@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 // DetectSecondOrder finds surfaces where taint flows through a storage boundary.
@@ -14,6 +14,7 @@ import (
 // Reference: second-order injection pattern per OWASP Testing Guide v4.2.
 func DetectSecondOrder(
 	cg cpg.CallGraph,
+	reverseCG cpg.CallGraph,
 	methods []cpg.Node,
 	fileClass map[string]FileClass,
 	sourceReachable map[string]bool,
@@ -67,7 +68,16 @@ func DetectSecondOrder(
 	}
 	slog.Debug("storage writers identified", "count", len(storageWriters))
 
-	reverseCG := buildReverseCG(cg)
+	if len(storageWriters) == 0 {
+		// No genuine external-input source reaches any storage write, so
+		// second-order injection cannot structurally apply here — any
+		// function backward-reachable from both a sink and a storage-tagged
+		// file would otherwise be flagged even when nothing is actually
+		// attacker-reachable at all.
+		slog.Debug("no storage writers reachable from a genuine external source, skipping second-order detection")
+		return nil
+	}
+
 	storageReaders := bfsForward(reverseCG, storageSeeds)
 	slog.Debug("reverse BFS from storage completed",
 		"storage_seeds", len(storageSeeds), "readers", len(storageReaders))
@@ -80,9 +90,9 @@ func DetectSecondOrder(
 	out := make([]Surface, 0, len(storageReaders))
 	seen := make(map[string]bool)
 
-	for id := range storageReaders {
-		if seen[id] || !backwardReachable[id] {
-			continue
+	addSurface := func(id string) {
+		if seen[id] {
+			return
 		}
 		seen[id] = true
 		n := nodeByID[id]
@@ -95,6 +105,38 @@ func DetectSecondOrder(
 			Kind:          SurfaceExternalInput,
 			IsSecondOrder: true,
 		})
+	}
+
+	for id := range storageReaders {
+		if seen[id] {
+			continue
+		}
+		if backwardReachable[id] {
+			// Primary path (unchanged): the storage-reader function itself has
+			// its own confirmed forward path to a sink.
+			addSurface(id)
+			continue
+		}
+
+		// Fallback for the "thin accessor" case: R is a genuine storage-read
+		// point (e.g. GetWebhookByID — it calls into storage and returns the
+		// freshly-read struct) but has NO forward path to a sink from its own
+		// body. The dangerous use of that data happens ONE HOP UP, in R's
+		// caller, which takes the freshly-read (potentially attacker-tainted)
+		// storage data and passes it onward toward a sink. Credit that caller
+		// instead — but ONLY a direct caller that ITSELF satisfies
+		// backwardReachable (has its own real, confirmed forward path to a
+		// sink). This is a strict ONE-HOP check: reverseCG[id] gives R's direct
+		// callers. We do NOT recurse and we do NOT credit callers
+		// unconditionally — that would reopen the "attribute to a structurally
+		// adjacent function that merely shares a relationship" bug. If no
+		// direct caller qualifies, the surface is correctly dropped, matching
+		// this file's established "prefer dropping over guessing" philosophy.
+		for _, caller := range reverseCG[id] {
+			if backwardReachable[caller] {
+				addSurface(caller)
+			}
+		}
 	}
 
 	slog.Debug("second-order detection completed", "surfaces_found", len(out))

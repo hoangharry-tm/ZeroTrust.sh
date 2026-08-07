@@ -36,7 +36,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"

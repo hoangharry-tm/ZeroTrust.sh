@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
@@ -33,6 +34,72 @@ func TestHasSafeNode_NoMatch(t *testing.T) {
 	code := `stmt.executeQuery("SELECT * FROM t WHERE id='" + id + "'");`
 	if hasSafeNode(callPath, safeNodes, code) {
 		t.Error("expected no match — no safe sanitizer present")
+	}
+}
+
+// TestHasSafeNode_LineCommentMentionIsNotAMatch is a regression test for a
+// real bug found during the contracts algorithm audit: the code-body
+// fallback searched raw, unstripped source, so a safe-node name merely
+// mentioned in a comment (not actually called) counted as a real match —
+// e.g. a stale "// TODO: add filepath.Clean() here later" would make
+// Contracts declare a genuinely-unsanitized surface Safe. The call path
+// carries only unrelated variable names, forcing the code-body fallback to
+// be the only path that could produce a match, so a match here can only
+// come from the comment.
+func TestHasSafeNode_LineCommentMentionIsNotAMatch(t *testing.T) {
+	callPath := []string{"results", "results"}
+	safeNodes := []string{"filepath.Clean"}
+	code := "file, _ := os.Open(userPath) // TODO: add filepath.Clean() here later"
+	if hasSafeNode(callPath, safeNodes, code) {
+		t.Error("a safe-node name mentioned only in a // comment must not count as a real match")
+	}
+}
+
+// TestHasSafeNode_BlockCommentMentionIsNotAMatch is the block-comment
+// ("/* ... */") counterpart of the line-comment regression above — stripCode
+// previously only stripped "//" comments, leaving "/* */" comments (common
+// in Java/Go/JS docstrings) fully intact for the fallback to match on.
+func TestHasSafeNode_BlockCommentMentionIsNotAMatch(t *testing.T) {
+	callPath := []string{"results", "results"}
+	safeNodes := []string{"filepath.Clean"}
+	code := "/* NOTE: caller must sanitize with filepath.Clean before this */\nfile, _ := os.Open(userPath)"
+	if hasSafeNode(callPath, safeNodes, code) {
+		t.Error("a safe-node name mentioned only in a /* */ comment must not count as a real match")
+	}
+}
+
+// TestHasSafeNode_StringLiteralMentionIsNotAMatch confirms the pre-existing
+// double-quoted-string stripping (already present in stripCode before this
+// fix) still works once hasSafeNode's fallback is routed through stripCode.
+func TestHasSafeNode_StringLiteralMentionIsNotAMatch(t *testing.T) {
+	callPath := []string{"results", "results"}
+	safeNodes := []string{"filepath.Clean"}
+	code := `logger.Warn("caller should have used filepath.Clean")`
+	if hasSafeNode(callPath, safeNodes, code) {
+		t.Error("a safe-node name mentioned only inside a string literal must not count as a real match")
+	}
+}
+
+// TestStripCode_BlockComment is a direct unit test of the new "/* */"
+// stripping branch, independent of hasSafeNode.
+func TestStripCode_BlockComment(t *testing.T) {
+	got := stripCode("foo(/* keep tokens separate */)bar")
+	if want := "foo( )bar"; got != want {
+		t.Errorf("stripCode block comment: got %q, want %q", got, want)
+	}
+}
+
+func TestStripCode_UnterminatedBlockCommentConsumesToEOF(t *testing.T) {
+	got := stripCode("before/* never closed")
+	if want := "before "; got != want {
+		t.Errorf("stripCode unterminated block comment: got %q, want %q", got, want)
+	}
+}
+
+func TestStripCode_AdjacentTokensNotConcatenated(t *testing.T) {
+	got := stripCode("foo/*x*/bar")
+	if strings.Contains(got, "foobar") {
+		t.Errorf("stripCode must not let tokens on either side of a stripped comment concatenate, got %q", got)
 	}
 }
 

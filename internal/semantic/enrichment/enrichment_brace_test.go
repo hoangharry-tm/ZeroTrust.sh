@@ -11,10 +11,10 @@ import (
 
 func TestStripStringsAndComments(t *testing.T) {
 	cases := []struct {
-		desc        string
-		in          string
-		wantOpen    int // expected '{' count after strip
-		wantClose   int // expected '}' count after strip
+		desc      string
+		in        string
+		wantOpen  int // expected '{' count after strip
+		wantClose int // expected '}' count after strip
 	}{
 		{
 			desc:      "brace inside string literal ignored",
@@ -90,7 +90,7 @@ func TestReadFunctionBody_BraceInString(t *testing.T) {
 }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,7 +118,7 @@ func TestReadFunctionBody_CommentBrace(t *testing.T) {
 }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +136,7 @@ func TestReadFunctionBody_FallsBackToJoernCode(t *testing.T) {
 	// so readFunctionBody should fall back to returning the line text.
 	src := "public String getPath()\n"
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	body := readFunctionBody(path, 1, "")
@@ -151,7 +151,7 @@ func TestReadFunctionBody_FallsBackToJoernCode(t *testing.T) {
 func TestReadFunctionBody_StillReturnsFullBodyWhenBracesWork(t *testing.T) {
 	src := "public void doExec(String cmd) {\n  exec(cmd);\n  return;\n}\n"
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	body := readFunctionBody(path, 1, "")
@@ -225,7 +225,7 @@ func TestDetectLangFromFile_TieFirstWins(t *testing.T) {
 
 func TestReadFunctionBody_InvalidLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte("public void f() {}\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("public void f() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFunctionBody(path, 0, ""); got != "" {
@@ -255,7 +255,7 @@ func TestReadFunctionBody_BracelessLambda(t *testing.T) {
   }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -284,7 +284,7 @@ func TestReadFunctionBody_ClassB_ClassLevelInit(t *testing.T) {
 }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -311,7 +311,7 @@ public String handler(
 }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -338,7 +338,7 @@ func TestReadFunctionBody_N2OffByOneRegression(t *testing.T) {
   }
 `
 	path := filepath.Join(t.TempDir(), "T.java")
-	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,7 +366,7 @@ func TestReadFunctionBody_MultiAnomalyScenario(t *testing.T) {
 		wantAbsent []string
 	}{
 		{
-			name:       "ClassB_class_level_init",
+			name: "ClassB_class_level_init",
 			src: `public class Foo {
   private int x;
   public Foo() {
@@ -380,7 +380,7 @@ func TestReadFunctionBody_MultiAnomalyScenario(t *testing.T) {
 			wantAbsent: nil,
 		},
 		{
-			name:       "ClassC_multi_line_signature",
+			name: "ClassC_multi_line_signature",
 			src: `@GetMapping
 public String handler(
     HttpServletRequest req,
@@ -394,7 +394,7 @@ public String handler(
 			wantAbsent: nil,
 		},
 		{
-			name:       "lambda_braceless_regression",
+			name: "lambda_braceless_regression",
 			src: `  private void someMethod() {
     lessons.stream()
         .ifPresentOrElse(
@@ -411,7 +411,7 @@ public String handler(
 			wantAbsent: []string{"doOther"},
 		},
 		{
-			name:       "normal_method_regression",
+			name: "normal_method_regression",
 			src: `public void foo() {
   bar();
 }
@@ -422,7 +422,7 @@ public String handler(
 			wantAbsent: nil,
 		},
 		{
-			name:       "N2_off_by_one",
+			name: "N2_off_by_one",
 			src: `  public void prior() {
     doPrior();
   }
@@ -436,7 +436,7 @@ public String handler(
 			wantAbsent: []string{"doPrior"},
 		},
 		{
-			name:       "sort_line_beyond_eof",
+			name: "sort_line_beyond_eof",
 			src: `package db;
 public class Servers {
   private String url;
@@ -451,7 +451,7 @@ public class Servers {
 			wantAbsent: nil,
 		},
 		{
-			name:       "lombok_getter_no_body",
+			name: "lombok_getter_no_body",
 			src: `@Getter
 public class Assignment {
   private String path;
@@ -464,7 +464,7 @@ public class Assignment {
 			wantAbsent: nil,
 		},
 		{
-			name:       "name_fallback_finds_overload",
+			name: "name_fallback_finds_overload",
 			src: `public class Parser {
   public String getPath() {
     return "/default";
@@ -480,7 +480,7 @@ public class Assignment {
 			wantAbsent: []string{"private String getPath(String x)"},
 		},
 		{
-			name:       "annotation_array_brace_skipped",
+			name: "annotation_array_brace_skipped",
 			src: `package demo;
 import java.util.List;
 @GetMapping(path = {"users", "all-users"})
@@ -495,7 +495,7 @@ public List<User> listUsers() {
 			wantAbsent: nil,
 		},
 		{
-			name:       "import_block_name_fallback",
+			name: "import_block_name_fallback",
 			src: `package demo;
 import java.util.List;
 import java.util.ArrayList;
@@ -516,7 +516,7 @@ public class Svc {
 			wantAbsent: nil,
 		},
 		{
-			name:       "init_after_class_decl_javadoc",
+			name: "init_after_class_decl_javadoc",
 			src: `public class MD5 {
     /**
      * Constructor.
@@ -532,7 +532,7 @@ public class Svc {
 			wantAbsent: []string{"public class MD5"},
 		},
 		{
-			name:       "multiline_sig_regression",
+			name: "multiline_sig_regression",
 			src: `public class Baz {
     public ResponseEntity<List<String>>
         getAll(String param) {
@@ -550,7 +550,7 @@ public class Svc {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "T.java")
-			if err := os.WriteFile(path, []byte(tc.src), 0644); err != nil {
+			if err := os.WriteFile(path, []byte(tc.src), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			body := readFunctionBody(path, tc.lineNum, tc.methodName)

@@ -27,7 +27,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 //go:embed template/layout.html template/styles.css template/scripts.js

@@ -27,9 +27,9 @@ import (
 	"text/template"
 	"unicode/utf8"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
 	"golang.org/x/sync/errgroup"
 )
@@ -40,6 +40,25 @@ import (
 var escalatePromptSrc string
 
 var escalateTmpl = template.Must(template.New("escalate").Parse(escalatePromptSrc))
+
+// Prompt text lives in prompts/no_anchor_escalate.md.tmpl — edit that file, not this one.
+//
+//go:embed prompts/no_anchor_escalate.md.tmpl
+var noAnchorEscalatePromptSrc string
+
+var noAnchorEscalateTmpl = template.Must(template.New("no_anchor_escalate").Parse(noAnchorEscalatePromptSrc))
+
+// noAnchorEscalationFiredPrefix and noAnchorEscalationPromotedPrefix mark
+// Result.Evidence text produced by escalateNoAnchor, distinguishing "the
+// fallback ran but found nothing" from "the fallback promoted to
+// Violation" — CheckAll counts both via these prefixes (see its summary
+// log) so how often this fallback actually fires on a real scan is
+// observable instead of assumed, without needing any shared counter state
+// across CheckAll's concurrent Check calls.
+const (
+	noAnchorEscalationFiredPrefix    = "no sink anchor matched for any applicable CWE; scoped LLM check found no confident match either"
+	noAnchorEscalationPromotedPrefix = "scoped LLM check found an unrecognized sink operation matching"
+)
 
 // Verdict is the DCC's conclusion for one surface.
 type Verdict int
@@ -179,16 +198,11 @@ func cweNumber(cwe string) int {
 	return v
 }
 
-// cweSortKey returns a sort key for deterministic ordering by CWE number.
-type cweResult struct {
-	cwe    string
-	result Verdict
-}
-
 // Check runs all applicable rulebook invariants against surface and returns a Result.
 // It never calls any external service — purely structural CPG analysis.
 func (c *Checker) Check(ctx context.Context, surface enrichment.EnrichedSurface) Result {
-	slog.Debug("contracts: input",
+	slog.Debug(
+		"contracts: input",
 		"function", surface.FunctionName,
 		"file", surface.File,
 		"kind", surface.Kind,
@@ -245,7 +259,8 @@ func (c *Checker) Check(ctx context.Context, surface enrichment.EnrichedSurface)
 			for _, anchor := range inv.SinkAnchors {
 				for _, sinkNode := range surface.SinkNodes {
 					matched := strings.Contains(sinkNode, anchor) || anchor == sinkNode
-					slog.Debug("contracts: anchor_check",
+					slog.Debug(
+						"contracts: anchor_check",
 						"cwe", cwe,
 						"anchor", anchor,
 						"sink_node", sinkNode,
@@ -266,7 +281,8 @@ func (c *Checker) Check(ctx context.Context, surface enrichment.EnrichedSurface)
 				stripped := stripCode(surface.Code)
 				for _, anchor := range inv.SinkAnchors {
 					if strings.Contains(stripped, anchor) {
-						slog.Debug("contracts: anchor_check_code",
+						slog.Debug(
+							"contracts: anchor_check_code",
 							"cwe", cwe,
 							"anchor", anchor,
 							"matched", true,
@@ -295,7 +311,8 @@ func (c *Checker) Check(ctx context.Context, surface enrichment.EnrichedSurface)
 				if len(callPathSample) > 5 {
 					callPathSample = callPathSample[:5]
 				}
-				slog.Debug("contracts: safe_node_check",
+				slog.Debug(
+					"contracts: safe_node_check",
 					"cwe", cwe,
 					"safe_nodes", inv.SafeNodes,
 					"call_path_sample", callPathSample,
@@ -348,15 +365,48 @@ func (c *Checker) Check(ctx context.Context, surface enrichment.EnrichedSurface)
 
 	if best == nil {
 		primaryCWE := ""
-		if list := applicableCWEs(surface.Kind); len(list) > 0 {
-			primaryCWE = list[0]
+		if len(cweList) > 0 {
+			primaryCWE = cweList[0]
 		}
-		return Result{
+		result := Result{
 			Surface:  surface,
 			Verdict:  VerdictInconclusive,
 			CWE:      primaryCWE,
 			Evidence: "no sink anchor matched for any applicable CWE",
 		}
+		// No-anchor fallback: unlike the ambiguous-sanitization case above
+		// (escalate(), which fires when a SinkAnchor DID match), this fires
+		// when NOTHING in the curated anchor list matched at all — a real
+		// gap distinct from ambiguity: a project-local wrapper, an
+		// unrecognized ORM method, or any API convention just not in
+		// SinkAnchors is completely invisible to the rest of Check, with no
+		// fallback of any kind before this fix. Only worth asking when
+		// there's real CPG-confirmed sink evidence to ask about (SinkNodes
+		// non-empty) — a surface with zero sink evidence AND zero anchor
+		// match genuinely has nothing here, and burning an LLM call on it
+		// would be pure noise.
+		if c.llm != nil && len(surface.SinkNodes) > 0 && len(cweList) > 0 {
+			if v, cwe, evidence, ok := c.escalateNoAnchor(ctx, surface, cweList); ok {
+				result.Verdict = v
+				// A NONE/split-vote outcome returns cwe=="" — that means "no
+				// promotion," not "no applicable CWE." Keep primaryCWE so a
+				// still-Inconclusive surface with real SinkNodes (exactly the
+				// ambiguous case this escalation exists for) still reaches
+				// Analysis with a real ContractCWE — without this,
+				// requiresInvestigation(surface.ContractCWE) silently
+				// evaluates false for every one of these surfaces, and the
+				// mandatory-investigation/dual-tool gates never fire for
+				// precisely the surfaces that most need them. Found live: a
+				// real pkg/api scan had every no-anchor-escalated surface
+				// (New, ApplyRoute, getTokenProvider, Write, ...) reach
+				// Analysis with an empty ContractCWE and zero tool calls.
+				if cwe != "" {
+					result.CWE = cwe
+				}
+				result.Evidence = evidence
+			}
+		}
+		return result
 	}
 
 	cweOut := best.cwe
@@ -440,7 +490,7 @@ func (c *Checker) escalate(ctx context.Context, surface enrichment.EnrichedSurfa
 
 	yes, no := 0, 0
 	var lastResp string
-	for i := 0; i < escalationSamples; i++ {
+	for i := range escalationSamples {
 		resp, err := c.llm.Generate(ctx, prompt, &llm.Options{Temperature: escalationTemperature, NumPredict: 120, NumCtx: 4096, Think: new(false)})
 		if err != nil {
 			slog.Warn("contracts: escalation sample failed", "cwe", cwe, "function", surface.FunctionName, "sample", i, "err", err)
@@ -483,6 +533,115 @@ func answersYes(resp string) bool {
 	}
 	lastWord := strings.Trim(fields[len(fields)-1], ".,;:!\"'")
 	return lastWord == "YES"
+}
+
+// noAnchorCWEInfo is one candidate CWE's display info for the no-anchor
+// escalation prompt.
+type noAnchorCWEInfo struct{ CWE, Name string }
+
+// escalateNoAnchor asks c.llm whether surface's code performs an operation
+// matching one of cweList's classes despite no known SinkAnchor matching —
+// see the no-anchor fallback's call site comment in Check for why this
+// exists (a project-local wrapper/ORM method/API convention just isn't in
+// the curated anchor list, distinct from the ambiguous-sanitization case
+// escalate() already handles).
+//
+// Unlike escalate() — which defaults to Violation on any doubt, because a
+// real SinkAnchor already confirmed danger — this defaults to staying
+// Inconclusive on any doubt or split vote: there is no confirmed anchor
+// here to justify assuming violation, so an uncertain answer preserves the
+// existing (recall-preserving, not violation-fabricating) Inconclusive
+// behavior rather than manufacturing a finding from weak evidence. Only a
+// clear per-CWE majority across the self-consistency samples promotes to
+// Violation.
+//
+// ok=false means "nothing usable came back" (no code to check, or every
+// sample failed) — callers should keep whatever Result they already built
+// rather than treat this as a real answer.
+func (c *Checker) escalateNoAnchor(ctx context.Context, surface enrichment.EnrichedSurface, cweList []string) (verdict Verdict, cwe string, evidence string, ok bool) {
+	code := surface.Code
+	if code == "" {
+		// Nothing to scope the question against.
+		return VerdictInconclusive, "", "", false
+	}
+	if len(code) > 1500 {
+		code = truncateUTF8(code, 1500) + "\n...[truncated]"
+	}
+
+	infos := make([]noAnchorCWEInfo, 0, len(cweList))
+	for _, id := range cweList {
+		if inv, ok := Rulebook[id]; ok {
+			infos = append(infos, noAnchorCWEInfo{CWE: id, Name: inv.Name})
+		}
+	}
+	if len(infos) == 0 {
+		return VerdictInconclusive, "", "", false
+	}
+
+	var promptBuf strings.Builder
+	if err := noAnchorEscalateTmpl.Execute(&promptBuf, struct {
+		CWEs          []noAnchorCWEInfo
+		SinkNodes     []string
+		Code          string
+		CallerContext string
+	}{CWEs: infos, SinkNodes: surface.SinkNodes, Code: code, CallerContext: c.callerContext(surface)}); err != nil {
+		panic("contracts: no_anchor_escalate.md.tmpl execute: " + err.Error())
+	}
+	prompt := promptBuf.String()
+
+	votes := make(map[string]int) // "" bucket = NONE / unparsed
+	var lastResp string
+	sampled := 0
+	for i := 0; i < escalationSamples; i++ {
+		resp, err := c.llm.Generate(ctx, prompt, &llm.Options{Temperature: escalationTemperature, NumPredict: 150, NumCtx: 4096, Think: new(false)})
+		if err != nil {
+			slog.Warn("contracts: no-anchor escalation sample failed", "function", surface.FunctionName, "sample", i, "err", err)
+			continue
+		}
+		sampled++
+		lastResp = resp
+		votes[parseNoAnchorAnswer(resp, cweList)]++
+	}
+	slog.Debug("contracts: no-anchor escalation votes", "function", surface.FunctionName, "votes", votes, "sampled", sampled)
+
+	if sampled == 0 {
+		slog.Warn("contracts: all no-anchor escalation samples failed", "function", surface.FunctionName)
+		return VerdictInconclusive, "", "", false
+	}
+
+	topCWE, topVotes := "", 0
+	for id, n := range votes {
+		if id != "" && n > topVotes {
+			topCWE, topVotes = id, n
+		}
+	}
+	if topCWE != "" && topVotes*2 > sampled {
+		return VerdictViolation, topCWE, fmt.Sprintf(
+			"%s %s (%d/%d votes, no known anchor matched): %s",
+			noAnchorEscalationPromotedPrefix, topCWE, topVotes, sampled, strings.TrimSpace(lastResp),
+		), true
+	}
+	return VerdictInconclusive, "", noAnchorEscalationFiredPrefix, true
+}
+
+// parseNoAnchorAnswer extracts the last word of resp's last line and returns
+// it if it's a valid member of cweList (case-insensitive), or "" for NONE,
+// an unparseable response, or any word that isn't one of the candidates.
+func parseNoAnchorAnswer(resp string, cweList []string) string {
+	trimmed := strings.TrimSpace(resp)
+	lines := strings.Split(trimmed, "\n")
+	lastLine := strings.ToUpper(strings.TrimSpace(lines[len(lines)-1]))
+	fields := strings.Fields(lastLine)
+	if len(fields) == 0 {
+		return ""
+	}
+	lastWord := strings.Trim(fields[len(fields)-1], ".,;:!\"'")
+	for _, id := range cweList {
+		if strings.EqualFold(lastWord, id) {
+			return id
+		}
+	}
+	return ""
 }
 
 // callerContextLines bounds the code window read around each caller — enough
@@ -574,9 +733,15 @@ func hasSafeNode(callPath []string, safeNodes []string, code string) bool {
 			}
 		}
 	}
-	// Fallback: check function body source for safe sanitizer calls
+	// Fallback: check function body source for safe sanitizer calls. Must
+	// strip comments/string literals first, same as the SinkAnchors code
+	// fallback in Check does — found live: this previously searched raw
+	// code, so a comment like "// TODO: add filepath.Clean() here later"
+	// (safe-node name present, no such call ever made) or a docstring
+	// mentioning a sanitizer by name would falsely count as a real match.
+	stripped := stripCode(code)
 	for _, safe := range safeNodes {
-		if strings.Contains(code, safe) {
+		if strings.Contains(stripped, safe) {
 			return true
 		}
 	}
@@ -619,9 +784,30 @@ func stripCode(code string) string {
 			}
 			continue
 		}
+		if code[i] == '/' && i+1 < len(code) && code[i+1] == '*' {
+			// Block comment (Java/Go/JS "/* ... */"). A real gap found
+			// live during this session's contracts audit: a comment like
+			// "/* TODO: add filepath.Clean() here later */" left an
+			// anchor/safe-node name fully intact for the raw-code fallback
+			// to match on, since only "//" line comments were stripped
+			// before. Write a space in place of the whole comment so
+			// tokens on either side of it don't accidentally concatenate
+			// (e.g. "foo/*x*/bar" must not become "foobar").
+			i += 2
+			for i+1 < len(code) && (code[i] != '*' || code[i+1] != '/') {
+				i++
+			}
+			if i+1 < len(code) {
+				i++ // land on the closing '/'
+			} else {
+				i = len(code) // unterminated block comment — consume to EOF
+			}
+			out.WriteByte(' ')
+			continue
+		}
 		if code[i] == '"' {
 			i++
-			for i < len(code) && !(code[i] == '"' && (i == 0 || code[i-1] != '\\')) {
+			for i < len(code) && (code[i] != '"' || (i != 0 && code[i-1] == '\\')) {
 				i++
 			}
 			continue
@@ -654,6 +840,7 @@ func (c *Checker) CheckAll(ctx context.Context, surfaces []enrichment.EnrichedSu
 	_ = g.Wait() // Check never errors, but we wait for all goroutines
 
 	var violations, safe, inconclusive, noSinkNodes, noCallPath int
+	var noAnchorFired, noAnchorPromoted int
 	for _, r := range results {
 		switch r.Verdict {
 		case VerdictViolation:
@@ -662,6 +849,12 @@ func (c *Checker) CheckAll(ctx context.Context, surfaces []enrichment.EnrichedSu
 			safe++
 		case VerdictInconclusive:
 			inconclusive++
+		}
+		if strings.HasPrefix(r.Evidence, noAnchorEscalationPromotedPrefix) {
+			noAnchorFired++
+			noAnchorPromoted++
+		} else if r.Evidence == noAnchorEscalationFiredPrefix {
+			noAnchorFired++
 		}
 	}
 	for _, es := range surfaces {
@@ -680,6 +873,8 @@ func (c *Checker) CheckAll(ctx context.Context, surfaces []enrichment.EnrichedSu
 		"inconclusive", inconclusive,
 		"surfaces_no_sink_nodes", noSinkNodes,
 		"surfaces_no_call_path", noCallPath,
+		"no_anchor_escalations_fired", noAnchorFired,
+		"no_anchor_escalations_promoted", noAnchorPromoted,
 	)
 
 	return results

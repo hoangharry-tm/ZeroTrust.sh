@@ -20,7 +20,7 @@ import "log/slog"
 // All fields are required unless NoSinkModel is set; a zero value on a
 // required field means the rulebook entry is incomplete.
 type Invariant struct {
-	CWE         string   // e.g. "CWE-89"
+	CWE         string // e.g. "CWE-89"
 	Name        string
 	SinkAnchors []string // CPG node type or method signatures that anchor this CWE's sink
 	SafeNodes   []string // node types whose presence on the taint path marks it safe

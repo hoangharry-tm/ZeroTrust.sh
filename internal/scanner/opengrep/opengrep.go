@@ -28,8 +28,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/detector"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/detector"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	"github.com/hoangharry-tm/zerotrust/internal/scanner"
 )
 

@@ -22,8 +22,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // Route is the resolved HTTP entry point that reaches a finding's sink.

@@ -17,7 +17,7 @@
 package mock
 
 import (
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // MockFindings returns 4 findings — one per active severity level — for quick UI testing.

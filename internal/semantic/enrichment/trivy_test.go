@@ -30,7 +30,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
 )
 
@@ -241,6 +241,78 @@ func TestApplyCVEMatches_NoMatchLeavesUnchanged(t *testing.T) {
 	ApplyCVEMatches(surfaces, cvesByPkg)
 	assert.False(t, surfaces[0].AutoFlagged)
 	assert.Empty(t, surfaces[0].CVEMatches)
+}
+
+// ---------------------------------------------------------------------------
+// findManifestRoot
+// ---------------------------------------------------------------------------
+
+func TestFindManifestRoot_ManifestInProjectRootItself(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.sum"), []byte("x"), 0o644))
+
+	got := findManifestRoot(root)
+	assert.Equal(t, root, got)
+}
+
+func TestFindManifestRoot_ManifestTwoLevelsUp(t *testing.T) {
+	// Mirrors the real bug scenario: myrepo/go.sum with the scan target at
+	// myrepo/pkg/api.
+	repoRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, "go.sum"), []byte("x"), 0o644))
+	scanTarget := filepath.Join(repoRoot, "pkg", "api")
+	require.NoError(t, os.MkdirAll(scanTarget, 0o755))
+
+	got := findManifestRoot(scanTarget)
+	assert.Equal(t, repoRoot, got)
+}
+
+func TestFindManifestRoot_NoManifestAnywhereReturnsOriginal(t *testing.T) {
+	base := t.TempDir()
+	scanTarget := filepath.Join(base, "pkg", "api")
+	require.NoError(t, os.MkdirAll(scanTarget, 0o755))
+	// No manifest anywhere under base, and no .git — the bounded walk runs
+	// out (or hits the tmp dir tree boundary) and falls back to the original.
+
+	got := findManifestRoot(scanTarget)
+	assert.Equal(t, scanTarget, got)
+}
+
+// ---------------------------------------------------------------------------
+// ApplyCVEMatches at scale — proves the map-lookup restructuring doesn't
+// regress to a full per-surface package-table scan for the common case.
+// ---------------------------------------------------------------------------
+
+func TestApplyCVEMatches_ScalesWithManyPackages(t *testing.T) {
+	cvesByPkg := make(map[string][]CVEMatch)
+	for i := 0; i < 500; i++ {
+		pkg := "unrelated-pkg-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i%10))
+		cvesByPkg[pkg] = []CVEMatch{{CVE: "CVE-filler", CVSS: 1.0}}
+	}
+	// The package this surface should actually match, via exact short-key lookup.
+	cvesByPkg["requests"] = []CVEMatch{{CVE: "CVE-2022-real", CVSS: 9.1}}
+
+	surfaces := []EnrichedSurface{surfaceWithFile("requests/client.py")}
+	ApplyCVEMatches(surfaces, cvesByPkg)
+
+	require.Len(t, surfaces[0].CVEMatches, 1)
+	assert.Equal(t, "CVE-2022-real", surfaces[0].CVEMatches[0].CVE)
+	assert.True(t, surfaces[0].AutoFlagged)
+}
+
+func BenchmarkApplyCVEMatches_LargePackageTable(b *testing.B) {
+	cvesByPkg := make(map[string][]CVEMatch)
+	for i := 0; i < 2000; i++ {
+		pkg := "unrelated-pkg-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i%10)) + "-" + string(rune('A'+i%26))
+		cvesByPkg[pkg] = []CVEMatch{{CVE: "CVE-filler", CVSS: 1.0}}
+	}
+	cvesByPkg["requests"] = []CVEMatch{{CVE: "CVE-2022-real", CVSS: 9.1}}
+
+	b.ResetTimer()
+	for n := 0; n < b.N; n++ {
+		surfaces := []EnrichedSurface{surfaceWithFile("requests/client.py")}
+		ApplyCVEMatches(surfaces, cvesByPkg)
+	}
 }
 
 // ---------------------------------------------------------------------------

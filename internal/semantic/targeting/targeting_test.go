@@ -18,13 +18,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/pkg/util"
 )
 
@@ -89,6 +91,7 @@ func (m *mockGraph) ProjectWideTaintPaths(_ []string, _ string) ([]cpg.TaintPath
 	return nil, nil
 }
 func (m *mockGraph) PreFlaggedSinks() ([]cpg.TaintSink, error) { return nil, nil }
+func (m *mockGraph) GetParameters(_ string) ([]cpg.Node, error)      { return nil, nil }
 
 // helpers
 
@@ -167,6 +170,93 @@ func TestAnalyzeImports_SkipsVendor(t *testing.T) {
 	classes, err := AnalyzeImports(context.Background(), dir)
 	require.NoError(t, err)
 	assert.Empty(t, classes, "vendor directory must be skipped")
+}
+
+// ── T1b: classifyFile long-header gap ───────────────────────────────────────
+
+// TestClassifyFile_KnownGap_LongHeaderPushesImportPastLineCap used to
+// document a real gap: classifyFile only scanned the first maxImportLines
+// (250) lines of a file via bufio.Scanner. A file with an unusually long
+// preamble before its real import block — a large license header, a big
+// generated-code comment banner, excessive blank lines — pushed the actual
+// import statement past line 250, and the file was silently classified
+// BoundaryNone. This was invisible to the whole downstream pipeline:
+// Enrichment, Contracts, and Analysis never saw anything in that file at
+// all — no error, no log warning of a partial/incomplete scan.
+//
+// Fixed by replacing the fixed line-count cap with a heuristic that skips
+// blank/comment/header lines for free before the first import is seen, then
+// allows a small lookahead once real code starts, backstopped by a 2000-line
+// hard ceiling (import_boundary.go). Kept as a regression guard — if this
+// starts failing, the gap has reopened.
+func TestClassifyFile_KnownGap_LongHeaderPushesImportPastLineCap(t *testing.T) {
+	dir := t.TempDir()
+	var sb strings.Builder
+	for i := 1; i <= 260; i++ {
+		sb.WriteString("// license header line ")
+		sb.WriteString(strconv.Itoa(i))
+		sb.WriteString("\n")
+	}
+	sb.WriteString("package handler\n")
+	sb.WriteString(`import "net/http"` + "\n")
+	sb.WriteString("func Serve() {}\n")
+
+	path := writeTempFile(t, dir, "handler.go", sb.String())
+
+	got := classifyFile(path)
+	// net/http is now also in sinkPkgPrefixes (CWE-918 SSRF coverage, added
+	// during the Gitea CVE-2026-22874 benchmark) alongside its pre-existing
+	// sourcePkgPrefixes entry — a real net/http import correctly yields both
+	// tags now, not just BoundarySource.
+	assert.Equal(t, BoundarySource|BoundarySink, got,
+		"real net/http import on line 262 (past a naive 250-line cap) must still be found")
+}
+
+// TestClassifyFile_XormImport_TaggedSinkAndStorage is a regression test for a
+// real gap found live during the Gitea CVE-2026-22874 benchmark: Gitea's own
+// DB abstraction (models/db, models/webhook, etc.) is built on xorm.io/xorm,
+// which this codebase's sinkPkgPrefixes/storagePkgPrefixes lists had zero
+// coverage for — so files implementing Gitea's actual persistence layer never
+// classified as BoundarySink or BoundaryStorage at all, regardless of how
+// good the rest of the pipeline is. Confirms both tags now fire together,
+// matching every other ORM already duplicated across both lists (gorm,
+// ent, bun).
+func TestClassifyFile_XormImport_TaggedSinkAndStorage(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTempFile(t, dir, "models/db/webhook.go", `package db
+import "xorm.io/xorm"
+func GetWebhookByID(x *xorm.Engine, id int64) {}
+`)
+
+	got := classifyFile(path)
+	assert.Equal(t, BoundarySink|BoundaryStorage, got,
+		"a real xorm.io/xorm import must be tagged both BoundarySink and BoundaryStorage")
+}
+
+// TestClassifyFile_NetHTTPImport_TaggedSink is a regression test for a real,
+// previously-total gap found live during the Gitea CVE-2026-22874 benchmark:
+// sinkPkgPrefixes[".go"] had zero network/SSRF coverage (DB/exec/filesystem
+// only), so a function whose only dangerous behavior is an outbound HTTP
+// request (e.g. services/webhook/deliver.go's webhookHTTPClient.Do(...) call
+// into hostmatcher's allow-list, the real CWE-2026-22874 chain) could never
+// be tagged BoundarySink at all — and backwardReachable, which gates every
+// surface Targeting produces (primary and second-order alike), is built
+// entirely from BoundarySink-tagged files. Confirms a real net/http import
+// now tags BoundarySink, mirroring Contracts' own Go CWE-918 SinkAnchors.
+func TestClassifyFile_NetHTTPImport_TaggedSink(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTempFile(t, dir, "services/webhook/deliver.go", `package webhook
+import "net/http"
+func Deliver(c *http.Client, req *http.Request) { c.Do(req) }
+`)
+
+	got := classifyFile(path)
+	// net/http already tagged BoundarySource (HTTP handlers are sources) —
+	// a file importing it correctly gets BOTH tags now: it can receive
+	// external input AND make outbound calls, which is exactly the
+	// Deliver/webhookHTTPClient.Do(...) shape this test models.
+	assert.Equal(t, BoundarySource|BoundarySink, got,
+		"a real net/http import must be tagged both BoundarySource and BoundarySink")
 }
 
 // ── T2: bfsForward / buildReverseCG ─────────────────────────────────────────
@@ -353,6 +443,270 @@ func TestRun_SurfaceLinePopulated(t *testing.T) {
 	}
 }
 
+// ── T4b: indirect handler registration ──────────────────────────────────────
+//
+// This section used to be a recall canary documenting a known, unfixed gap;
+// findIndirectSourceSeeds (indirect.go) now closes it, so the test below
+// asserts the fixed behavior. Kept as a regression guard — if this starts
+// failing, the gap has reopened.
+
+// buildIndirectRegistrationFixture models a common real-world pattern this
+// codebase already has one confirmed instance of at the *enrichment* layer
+// (Grafana's logWrapper.Write, wired in via log.New(&logWrapper{...}, "", 0)
+// — a function passed by reference/interface, not statically invoked):
+// a framework-glue file imports the recognized boundary package and is
+// therefore tagged BoundarySource, but the actual application handler is
+// registered with the framework by function VALUE (e.g.
+// mux.HandleFunc(path, MyHandler)) rather than being directly, statically
+// called from the glue code Joern indexed. No call edge connects the
+// source-tagged seed to the real entrypoint, so forward BFS from that seed
+// alone would never reach it — findIndirectSourceSeeds rescues this by also
+// scanning source-boundary files for bare identifier references to method
+// names, not just direct calls.
+func buildIndirectRegistrationFixture(t *testing.T) (root string, g *mockGraph) {
+	t.Helper()
+	dir := t.TempDir()
+
+	// Only this file imports a recognized source-boundary package.
+	writeTempFile(t, dir, "web/wrapper.go", `package web
+import "net/http"
+func Serve() {
+	http.HandleFunc("/profile", GetUserProfile)
+}
+`)
+	// The real handler never imports net/http directly — it takes a custom
+	// context type instead — so its own file classifies as BoundaryNone.
+	writeTempFile(t, dir, "web/handler.go", `package web
+func GetUserProfile() {}
+`)
+	writeTempFile(t, dir, "service/lookup.go", `package service
+func LookupProfile() {}
+`)
+	// os/exec is sink-only, not storage-tagged (unlike database/sql/gorm/
+	// mongo/redis) — deliberately avoids also tripping DetectSecondOrder's
+	// independent storage-reachability path, which would rescue these
+	// surfaces for an unrelated reason and mask the gap this test targets.
+	writeTempFile(t, dir, "repo/store.go", `package repo
+import "os/exec"
+func FindByID() {}
+`)
+
+	g = &mockGraph{
+		nodes: []cpg.Node{
+			method("wrapperServe", "Serve", "web/wrapper.go"),
+			method("getUserProfile", "GetUserProfile", "web/handler.go"),
+			method("lookupProfile", "LookupProfile", "service/lookup.go"),
+			method("findByID", "FindByID", "repo/store.go"),
+		},
+		callees: map[string][]cpg.Node{
+			// wrapperServe has NO callee edge to getUserProfile — this is
+			// the crux: the framework registers the handler by value
+			// (http.HandleFunc("/profile", GetUserProfile) above), so no
+			// static call edge exists in the CPG. getUserProfile is only
+			// discoverable because its name is referenced as an identifier
+			// inside a source-boundary file, which findIndirectSourceSeeds
+			// picks up. getUserProfile's own call chain (which does reach
+			// the sink) is otherwise intact.
+			"getUserProfile": {{ID: "lookupProfile"}},
+			"lookupProfile":  {{ID: "findByID"}},
+		},
+	}
+	return dir, g
+}
+
+// TestRun_IndirectHandlerRegistrationDetected is a regression guard for a
+// real gap that used to make a genuine source→sink surface disappear
+// entirely — not down-ranked, not flagged inconclusive, just absent —
+// whenever the only path from a source-tagged seed to it was a
+// function-value registration (mux.HandleFunc(path, MyHandler)-style)
+// rather than a direct, statically-visible call edge. Fixed by
+// findIndirectSourceSeeds: a method referenced by name (not necessarily
+// called) inside a source-boundary file is now also treated as a source
+// seed. This was Targeting's single highest-leverage known gap — a miss
+// here means Enrichment, Contracts, and Analysis never see the surface at
+// all, regardless of how good those stages are.
+func TestRun_IndirectHandlerRegistrationDetected(t *testing.T) {
+	root, g := buildIndirectRegistrationFixture(t)
+	tk := New(g, root)
+	surfaces, err := tk.Run(context.Background())
+	require.NoError(t, err)
+
+	ids := make(map[string]bool)
+	for _, s := range surfaces {
+		ids[s.ID] = true
+	}
+
+	assert.True(t, ids["getUserProfile"],
+		"real entrypoint reachable only via indirect (function-value) registration must be selected as a surface")
+	assert.True(t, ids["lookupProfile"],
+		"intermediate business logic on the same source→sink path must also be selected")
+}
+
+// TestRun_IndirectHandlerRegistration_IgnoresNonCallArgumentMentions proves
+// the precision fix on top of findIndirectSourceSeeds: a source-boundary file
+// can contain BOTH a genuine call-argument-shaped handler reference (still
+// must seed) AND an incidental, non-call-argument mention of a different
+// method sharing a short, common name (must NOT seed).
+//
+// Under the old "identifier appears anywhere in the file" behavior, the bare
+// token "Get" in the dotted access "obj.Get" and inside a "// Run later"
+// comment would both satisfy idents["Get"]/idents["Run"] and pull in
+// unrelated methods named Get/Run as source seeds — pure false positives,
+// since neither occurrence is a function-value handler registration. The
+// fixed extractCallArgIdentifiers only counts an identifier that sits in a
+// bare call-argument position (preceded by ',' or '(', followed by ')' or
+// ','), so "obj.Get" (preceded by '.') and the comment mention (stripped
+// entirely) no longer match.
+func TestRun_IndirectHandlerRegistration_IgnoresNonCallArgumentMentions(t *testing.T) {
+	dir := t.TempDir()
+
+	// The genuine call-argument-shaped registration (must still seed
+	// GetUserProfile), plus:
+	//   - a dotted method/field access "obj.Get()" that incidentally
+	//     contains the bare token "Get" right after a '.', not a ',' or '('
+	//   - a comment mentioning "Run", which must be stripped before scanning
+	// Both Get and Run are otherwise real, unrelated methods declared
+	// elsewhere below, so if the old "appears anywhere" behavior were still
+	// in effect, they would incorrectly show up as seeds too.
+	writeTempFile(t, dir, "web/wrapper.go", `package web
+import "net/http"
+type obj struct{}
+func (o obj) Get() string { return "" }
+func Serve() {
+	http.HandleFunc("/profile", GetUserProfile)
+	o := obj{}
+	_ = o.Get()
+	// Run cleanup later, unrelated to routing.
+}
+`)
+	writeTempFile(t, dir, "web/handler.go", `package web
+func GetUserProfile() {}
+`)
+	// Unrelated methods that happen to share a name mentioned incidentally
+	// (but never in call-argument position) inside the boundary file above.
+	writeTempFile(t, dir, "other/get.go", `package other
+func Get() {}
+`)
+	writeTempFile(t, dir, "other/run.go", `package other
+func Run() {}
+`)
+	// Sink boundary so getUserProfile's chain has somewhere to reach — mirrors
+	// buildIndirectRegistrationFixture's repo/store.go.
+	writeTempFile(t, dir, "repo/store.go", `package repo
+import "os/exec"
+func FindByID() {}
+`)
+
+	g := &mockGraph{
+		nodes: []cpg.Node{
+			method("wrapperServe", "Serve", "web/wrapper.go"),
+			method("getUserProfile", "GetUserProfile", "web/handler.go"),
+			method("otherGet", "Get", "other/get.go"),
+			method("otherRun", "Run", "other/run.go"),
+			method("findByID", "FindByID", "repo/store.go"),
+		},
+		callees: map[string][]cpg.Node{
+			"getUserProfile": {{ID: "findByID"}},
+		},
+	}
+
+	tk := New(g, dir)
+	surfaces, err := tk.Run(context.Background())
+	require.NoError(t, err)
+
+	ids := make(map[string]bool)
+	for _, s := range surfaces {
+		ids[s.ID] = true
+	}
+
+	assert.True(t, ids["getUserProfile"],
+		"genuine call-argument-shaped handler reference must still be selected as a surface")
+	assert.False(t, ids["otherGet"],
+		"dotted access obj.Get() must NOT pull in the unrelated Get method as a seed")
+	assert.False(t, ids["otherRun"],
+		"a comment mentioning Run must NOT pull in the unrelated Run method as a seed")
+}
+
+// ── Dynamic-dispatch advisory ────────────────────────────────────────────────
+
+// TestFindDynamicDispatchAdvisories_ReflectionNearRegistration proves the
+// core positive case: a BoundarySource file whose registration code resolves
+// the handler via reflect.ValueOf(...).MethodByName(...) — a fully dynamic
+// dispatch findIndirectSourceSeeds cannot rescue because no method name is
+// spelled out anywhere in the file — produces an advisory.
+func TestFindDynamicDispatchAdvisories_ReflectionNearRegistration(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTempFile(t, dir, "web/dynamic.go", `package web
+import (
+	"net/http"
+	"reflect"
+)
+func Serve(handlerName string) {
+	http.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
+		m := reflect.ValueOf(handlers{}).MethodByName(handlerName)
+		m.Call(nil)
+	})
+}
+`)
+	fileClasses := map[string]FileClass{
+		path: {Path: path, Bound: BoundarySource},
+	}
+	advisories := findDynamicDispatchAdvisories(fileClasses)
+	require.Len(t, advisories, 1)
+	assert.Contains(t, advisories[0], "dynamic.go")
+	assert.Contains(t, advisories[0], "manual review recommended")
+}
+
+// TestFindDynamicDispatchAdvisories_NoDynamicDispatch proves the negative
+// case: an ordinary BoundarySource file with no reflection/dynamic-dispatch
+// syntax at all produces no advisory.
+func TestFindDynamicDispatchAdvisories_NoDynamicDispatch(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTempFile(t, dir, "web/plain.go", `package web
+import "net/http"
+func Serve() {
+	http.HandleFunc("/profile", GetUserProfile)
+}
+func GetUserProfile(w http.ResponseWriter, r *http.Request) {}
+`)
+	fileClasses := map[string]FileClass{
+		path: {Path: path, Bound: BoundarySource},
+	}
+	advisories := findDynamicDispatchAdvisories(fileClasses)
+	assert.Empty(t, advisories)
+}
+
+// TestFindDynamicDispatchAdvisories_UnrelatedReflectionFarFromRegistration
+// confirms the bounded-scope/proximity design actually reduces noise: a
+// BoundarySource file uses reflection somewhere clearly unrelated to routing
+// (a deep, unrelated utility function far from any registration-shaped
+// code), so no advisory should fire even though the file does import net/http
+// and does contain reflection syntax.
+func TestFindDynamicDispatchAdvisories_UnrelatedReflectionFarFromRegistration(t *testing.T) {
+	dir := t.TempDir()
+	var sb strings.Builder
+	sb.WriteString("package web\n")
+	sb.WriteString("import \"net/http\"\n")
+	sb.WriteString("import \"reflect\"\n")
+	sb.WriteString("func Serve() {\n\thttp.HandleFunc(\"/profile\", GetUserProfile)\n}\n")
+	sb.WriteString("func GetUserProfile(w http.ResponseWriter, r *http.Request) {}\n")
+	// Pad with filler lines to push the unrelated reflection usage well
+	// outside dynamicDispatchProximityLines of the registration line above.
+	for i := 0; i < 200; i++ {
+		sb.WriteString("// filler\n")
+	}
+	sb.WriteString("func DeepCopy(v interface{}) interface{} {\n")
+	sb.WriteString("\trv := reflect.ValueOf(v)\n")
+	sb.WriteString("\treturn rv.Interface()\n")
+	sb.WriteString("}\n")
+	path := writeTempFile(t, dir, "util/deepcopy.go", sb.String())
+	fileClasses := map[string]FileClass{
+		path: {Path: path, Bound: BoundarySource},
+	}
+	advisories := findDynamicDispatchAdvisories(fileClasses)
+	assert.Empty(t, advisories, "reflection far from any registration-shaped code must not be flagged")
+}
+
 // ── T5: AutoFlagCVESurfaces ──────────────────────────────────────────────────
 
 func TestAutoFlagCVESurfaces_Block(t *testing.T) {
@@ -451,7 +805,7 @@ import "github.com/golang-jwt/jwt"
 	authNames := []string{"validateToken", "loginUser", "authenticateRequest", "checkAuth"}
 	for _, name := range authNames {
 		m := method("m1", name, filepath.Join(root, "auth.go"))
-		if !isAuthMethod(m, root) {
+		if !isAuthMethod(m, root, map[string][]byte{}) {
 			t.Errorf("isAuthMethod(%q) should be true", name)
 		}
 	}
@@ -466,7 +820,7 @@ import "io.jsonwebtoken.Jwts"
 	nonAuthNames := []string{"trackProgress", "beforeBodyWrite", "follow", "toString", "getMetaData"}
 	for _, name := range nonAuthNames {
 		m := method("m1", name, filepath.Join(root, "auth.go"))
-		if isAuthMethod(m, root) {
+		if isAuthMethod(m, root, map[string][]byte{}) {
 			t.Errorf("isAuthMethod(%q) should be false", name)
 		}
 	}
@@ -483,7 +837,7 @@ public String adminOnly() { return "ok"; }
 `
 	f := writeTempFile(t, root, "AdminController.java", content)
 	m := cpg.Node{ID: "admin", Name: "adminOnly", File: f, Line: 5, Type: cpg.NodeMethod}
-	if !isAuthMethod(m, root) {
+	if !isAuthMethod(m, root, map[string][]byte{}) {
 		t.Error("adminOnly with @PreAuthorize annotation should be auth method")
 	}
 }
@@ -575,7 +929,8 @@ func TestDetectSecondOrder_StorageInjection(t *testing.T) {
 		"sink1":    true,
 	}
 
-	surfaces := DetectSecondOrder(cg, methods, fileClass, sourceReachable, backwardReachable, "")
+	reverseCG := buildReverseCG(cg)
+	surfaces := DetectSecondOrder(cg, reverseCG, methods, fileClass, sourceReachable, backwardReachable, "")
 
 	// storage1 should be detected as second-order (reads from storage → sink).
 	found := false
@@ -608,6 +963,7 @@ func TestDetectSecondOrder_NoStorageBoundary(t *testing.T) {
 	sourceReachable := map[string]bool{"a": true, "b": true}
 	backwardReachable := map[string]bool{"a": true, "b": true}
 
-	surfaces := DetectSecondOrder(cg, methods, fileClass, sourceReachable, backwardReachable, "")
+	reverseCG := buildReverseCG(cg)
+	surfaces := DetectSecondOrder(cg, reverseCG, methods, fileClass, sourceReachable, backwardReachable, "")
 	assert.Empty(t, surfaces, "no storage boundary should yield no second-order surfaces")
 }

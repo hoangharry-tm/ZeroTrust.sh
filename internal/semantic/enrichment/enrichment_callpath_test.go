@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 // callPathMockGraph implements cpg.Graph for CallPath augmentation tests.

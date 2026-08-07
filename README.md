@@ -89,7 +89,7 @@ Two independent detection paths run in parallel. Neither gates the other. A find
 
 **Deterministic — fast, rule-based.** OpenGrep + ast-grep pattern matching. Joern CPG inter-file taint analysis. LLM Verifier filters false positives. High-confidence rules bypass the verifier directly to Dedup.
 
-**Reasoning — semantic.** CPG-based heuristic targeting (import-boundary BFS, IDOR candidate detection) + Trivy CVE enrichment select surfaces worth deeper analysis. A lightweight triage pass drops low-signal surfaces; the rest get full LLM analysis with static evidence (security contract, control-flow predicate, AI-failure profile) injected into the prompt, plus a self-consistency re-check on high-confidence exploitable findings.
+**Reasoning — semantic.** CPG-based heuristic targeting (import-boundary BFS, IDOR candidate detection) + Trivy CVE enrichment select surfaces worth deeper analysis. Deterministic contract matching (DCC) drops clearly-safe surfaces and routes clear violations and inconclusive cases straight to full LLM analysis with static evidence (security contract, control-flow predicate, AI-failure profile) injected into the prompt, plus a self-consistency re-check on high-confidence exploitable findings.
 
 > [!IMPORTANT]
 > **Differential Indexer** — content-hash snapshot in Postgres. Repeat scans process only changed files + one-hop CPG neighbours.
@@ -113,7 +113,7 @@ See [`docs/architecture.md`](docs/architecture.md) for the full pipeline detail.
 |---|---|
 | CLI + orchestration | Go — cobra, goroutines, errgroup |
 | Pattern matching | OpenGrep + ast-grep |
-| Taint analysis | Joern CPG Engine (`internal/cpg_engine`) |
+| Taint analysis | Joern CPG Engine (`internal/shared/cpg_engine`) |
 | LLM layer | Provider-agnostic (`pkg/llm`) — Ollama (default) or OpenAI-compatible API |
 | CVE enrichment | Trivy `fs` subprocess |
 | Model verification | cosign / Sigstore Rekor |

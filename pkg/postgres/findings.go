@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -260,7 +261,41 @@ func (db *DB) WalkFindingSnapshots(ctx context.Context, projectID string, fn fun
 // (same finding_id), run_id/severity/confidence/justification/suppress_reason
 // and last_seen_at are updated; first_seen_at and non-empty patch fields are
 // preserved (COALESCE semantics, matching the SQLite-era behavior).
+//
+// finding_id is ComputeID(cwe, path, line) — deliberately NOT keyed on
+// surface ID or matched-code text, specifically so a re-scan of the same
+// location updates the same row instead of appending a permanently-coexisting
+// sibling (see ComputeID's doc comment for the real cross-run bug that fix
+// addressed). That was never meant to also collapse WITHIN one run: two
+// different Analysis surfaces — different starting functions, different
+// taint paths — can legitimately resolve to the same (cwe, file, sinkLine)
+// when their paths converge on the same downstream sink, and the dedup
+// package's own pass may have already counted them as distinct (its
+// input/output/merged/suppressed accounting is a completely separate
+// mechanism from this hash). Found live: a real pkg/api scan had dedup
+// report 79 distinct findings, but only 19 rows survived in the table —
+// every collision silently overwrote its predecessor via ON CONFLICT with
+// zero log trace, making it impossible to tell afterward whether a given
+// overwrite was "5 paths into 1 real bug" (fine) or two unrelated bugs that
+// happened to share a CWE+file+line (real, undetectable data loss). This
+// WARN doesn't change the persisted behavior — it just makes a same-run
+// collision visible instead of silent, which is the minimum bar before
+// deciding whether the dedup key itself needs to change.
 func (db *DB) UpsertFinding(ctx context.Context, row FindingRow) error {
+	var existing findingModel
+	err := db.gorm.WithContext(ctx).Where("finding_id = ?", row.FindingID).First(&existing).Error
+	switch {
+	case err == nil && existing.RunID == row.RunID:
+		slog.Warn("postgres: UpsertFinding collision within the same run — a distinct finding was silently overwritten",
+			"finding_id", row.FindingID, "run_id", row.RunID, "file_path", row.FilePath, "line", row.LineStart, "cwe", row.CWE,
+			"old_severity", existing.Severity, "old_confidence", existing.Confidence, "old_justification", truncateForLog(existing.Justification, 200),
+			"new_severity", row.Severity, "new_confidence", row.Confidence, "new_justification", truncateForLog(row.Justification, 200))
+	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+		// Non-fatal: the collision check is best-effort observability, not a
+		// correctness dependency — proceed with the upsert either way.
+		slog.Debug("postgres: UpsertFinding collision check failed, proceeding without it", "finding_id", row.FindingID, "err", err)
+	}
+
 	now := time.Now().Unix()
 	if row.FirstSeenAt == 0 {
 		row.FirstSeenAt = now
@@ -276,7 +311,7 @@ func (db *DB) UpsertFinding(ctx context.Context, row FindingRow) error {
 		SuppressReason: row.SuppressReason, Patch: row.Patch, PatchStatus: row.PatchStatus,
 		FirstSeenAt: row.FirstSeenAt, LastSeenAt: row.LastSeenAt,
 	}
-	err := db.gorm.WithContext(ctx).Clauses(clause.OnConflict{
+	err = db.gorm.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "finding_id"}},
 		DoUpdates: clause.Assignments(map[string]any{
 			"run_id":          gorm.Expr("excluded.run_id"),
@@ -293,6 +328,16 @@ func (db *DB) UpsertFinding(ctx context.Context, row FindingRow) error {
 		return fmt.Errorf("postgres: UpsertFinding %s: %w", row.FindingID, err)
 	}
 	return nil
+}
+
+// truncateForLog bounds a string field before it goes into a log line —
+// Justification can be several sentences long, and a collision log is meant
+// to be a quick diff signal, not a full evidence dump.
+func truncateForLog(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
 }
 
 func findingRowFromModel(m findingModel) FindingRow {

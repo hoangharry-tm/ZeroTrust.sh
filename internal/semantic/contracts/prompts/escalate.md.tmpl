@@ -27,7 +27,21 @@ Example — YES (authorization check, a different mechanism entirely — no esca
 Code: `func guard(ctx *Context) error { if !ctx.User.IsAdmin { return ErrForbidden }; return nil }`
 Reply: The function rejects the request outright unless the caller is an admin, before any
 tainted value is used. YES
-
+{{if eq .CWE "CWE-22"}}
+Example — NO (looks neutralized but isn't — a real CVE, not a hypothetical):
+Code: `func serve(base string, userPath string) (*os.File, error) {
+  clean := filepath.Clean(userPath)
+  full := filepath.Join(base, clean)
+  return os.Open(full)
+}`
+Reply: filepath.Clean only lexically collapses ".." segments within the string itself — it does
+NOT confine the result to base. filepath.Join(base, filepath.Clean("../../../../etc/passwd"))
+still resolves outside base because Clean has nothing to anchor against; there is no check here
+that the final joined path actually stays within base (e.g. verifying it has base as a prefix
+after joining). A path being "cleaned" is not the same claim as a path being "confined to a
+directory" — this function makes the first claim true and the second claim false, and CWE-22
+cares about the second one. NO
+{{end}}
 If the code is genuinely ambiguous — you can't tell whether what it does is sufficient — answer
 NO. An uncertain NO costs nothing here; a wrong YES lets a real violation through unreviewed.
 

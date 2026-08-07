@@ -17,7 +17,7 @@ package patch
 import (
 	"context"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // GenerateForFindings runs patch generation for the given findings and

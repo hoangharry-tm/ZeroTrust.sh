@@ -68,24 +68,8 @@ type Options struct {
 	// Tools lists the functions the model may call instead of (or before)
 	// producing a final text answer. Empty means no tool-calling capability
 	// is offered for this request — both providers ignore Tools entirely.
-	//
-	// json:"-" — both providers surface tools at the top level of their own
-	// request bodies (OpenAI's ChatCompletionNewParams.Tools, Ollama's
-	// chatRequest.Tools), not nested inside the "options"/inference-parameter
-	// sub-object this struct otherwise represents on Ollama's wire format.
 	Tools []ToolDef `json:"-"`
-	// JSON requests constrained JSON output from the provider (Ollama's
-	// top-level "format":"json", OpenAI's response_format
-	// {"type":"json_object"}) instead of relying on regex/brace-slicing a
-	// JSON object out of free text. Use this whenever the prompt asks for a
-	// JSON verdict/object — it removes an entire class of "model wrapped the
-	// JSON in prose/markdown fences" failures rather than mitigating it after
-	// the fact. Do NOT set this for prompts that intentionally ask for plain
-	// text (e.g. "YES"/"NO", a category word, a unified diff) — constraining
-	// those to JSON would break the format they actually need.
-	// json:"-" — same reason as Tools: this is a top-level wire field on both
-	// providers, not an inference-parameter.
-	JSON bool `json:"-"`
+	JSON  bool      `json:"-"`
 }
 
 // ToolDef describes one callable function offered to the model in a Chat

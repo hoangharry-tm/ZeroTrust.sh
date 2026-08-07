@@ -15,15 +15,21 @@
 // Package targeting implements Reasoning Tier 1 surface selection.
 //
 // Surface selection is based on import-boundary analysis + call graph
-// reachability. No method-name patterns are used; the only patterns are
-// package import prefixes (~40 entries) which are stable across framework
-// versions and custom wrapper libraries.
+// reachability. The only patterns matched against source text are package
+// import prefixes (~40 entries, stable across framework versions and custom
+// wrapper libraries) and — since findIndirectSourceSeeds — bare identifier
+// references to method names inside an already source-boundary-tagged file,
+// used only to recover function-value handler registrations the call graph
+// has no edge for (see indirect.go). Method names are never matched against
+// the whole codebase, only within files the import-prefix scan already
+// classified as a boundary.
 //
 // Algorithm:
 //  1. Walk source files, classify each by imported package category
 //     (Source / Sink / Auth boundary) — pure Go, no Joern.
 //  2. Tag METHOD nodes by their containing file's boundary class.
-//  3. Forward BFS from source-boundary seeds.
+//  3. Forward BFS from source-boundary seeds, plus any method referenced by
+//     name (not necessarily called) inside a source-boundary file.
 //     Backward BFS (reverse call graph) from sink-boundary seeds.
 //     Intersection = functions on a path from external input to a privileged sink.
 //  4. IDOR candidates: surfaces that cannot transitively reach any auth-boundary
@@ -44,8 +50,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/pkg/util"
 )
 
@@ -53,6 +59,7 @@ import (
 type SurfaceKind string
 
 const (
+	//nolint:revive
 	SurfaceExternalInput SurfaceKind = "external_input"
 	SurfaceAuthBoundary  SurfaceKind = "auth_boundary"
 	SurfaceIDORCandidate SurfaceKind = "idor_candidate"
@@ -95,6 +102,24 @@ type Targeter struct {
 
 	mu        sync.Mutex
 	fileClass map[string]FileClass // populated by PrewarmImportBoundaries or Run's Phase 1
+
+	// advisories holds non-finding, human-review hints surfaced during the
+	// most recent Run call (e.g. possible reflection-based dynamic dispatch
+	// near a route-registration-shaped boundary file — see
+	// findDynamicDispatchAdvisories in indirect.go). Mirrors how
+	// Pipeline.alerts surfaces other degradation/advisory conditions:
+	// logged and readable by the caller, never rendered as a finding.
+	advisories []string
+}
+
+// Advisories returns the advisory messages produced by the most recent Run
+// call. Not a finding and not part of the surface list — purely a hint for
+// manual review of patterns this package's heuristics cannot resolve
+// (e.g. reflection-based dynamic dispatch near boundary code).
+func (t *Targeter) Advisories() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.advisories
 }
 
 // New returns a Targeter. root is the absolute path to the project root,
@@ -177,32 +202,36 @@ func buildReverseCG(cg cpg.CallGraph) cpg.CallGraph {
 	return rev
 }
 
-// bfsDepths returns the minimum hop distance from any seed for each reachable
-// node ID. Unreachable nodes are absent from the map.
-func bfsDepths(cg cpg.CallGraph, seeds []string) map[string]int {
-	type entry struct {
-		id    string
-		depth int
-	}
-	depths := make(map[string]int, len(seeds)*4)
-	queue := make([]entry, 0, len(seeds))
+// bfsForwardWithDepths performs a single BFS from seeds following the
+// forward direction of cg, returning both the reachable-node set and the
+// minimum hop distance from any seed for each reachable node. Unreachable
+// nodes are absent from depths. This replaces what used to be two separate
+// full traversals (bfsForward + bfsDepths) over the identical graph from the
+// identical seeds.
+func bfsForwardWithDepths(cg cpg.CallGraph, seeds []string) (visited map[string]bool, depths map[string]int) {
+	visited = make(map[string]bool, len(seeds)*4)
+	depths = make(map[string]int, len(seeds)*4)
+	queue := make([]string, 0, len(seeds))
 	for _, s := range seeds {
-		if _, seen := depths[s]; !seen {
+		if !visited[s] {
+			visited[s] = true
 			depths[s] = 0
-			queue = append(queue, entry{s, 0})
+			queue = append(queue, s)
 		}
 	}
 	for len(queue) > 0 {
-		cur := queue[0]
+		id := queue[0]
 		queue = queue[1:]
-		for _, next := range cg[cur.id] {
-			if _, seen := depths[next]; !seen {
-				depths[next] = cur.depth + 1
-				queue = append(queue, entry{next, cur.depth + 1})
+		d := depths[id]
+		for _, next := range cg[id] {
+			if !visited[next] {
+				visited[next] = true
+				depths[next] = d + 1
+				queue = append(queue, next)
 			}
 		}
 	}
-	return depths
+	return visited, depths
 }
 
 // ── Core selection ────────────────────────────────────────────────────────────
@@ -246,6 +275,13 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 	var sourceSeeds, sinkSeeds, authSeeds, fallbackAuthSeeds []string
 	var anyAuthMethod bool
 
+	// fileCache caches raw file contents read by isAuthMethod across this
+	// single Run() call, so a file with several auth-relevant methods isn't
+	// re-read from disk once per method. Scoped to this call (not stored on
+	// Targeter) since files can change between scans. Phase 3's loop is
+	// single-threaded, so a plain map is sufficient — no sync.Map needed.
+	fileCache := make(map[string][]byte)
+
 	for _, m := range methods {
 		byID[m.ID] = m
 		if util.IsTestFile(m.File) {
@@ -267,7 +303,7 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 		}
 		if fc.Bound&BoundaryAuth != 0 {
 			fallbackAuthSeeds = append(fallbackAuthSeeds, m.ID)
-			if isAuthMethod(m, t.root) {
+			if isAuthMethod(m, t.root, fileCache) {
 				authSeeds = append(authSeeds, m.ID)
 				anyAuthMethod = true
 			}
@@ -277,6 +313,23 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 	// Fallback: if no method matched by name/annotation, use file-level classification.
 	if !anyAuthMethod {
 		authSeeds = fallbackAuthSeeds
+	}
+
+	// Phase 3b: indirect registration — a method referenced by name (not
+	// necessarily called) inside a source-boundary file is also a valid
+	// entry point (function-value handoff to a framework registration
+	// call). See findIndirectSourceSeeds's doc comment.
+	sourceSeeds = append(sourceSeeds, findIndirectSourceSeeds(fileClasses, methods, t.root)...)
+
+	// Phase 3c: dynamic-dispatch advisory — flag-only, no seeds/surfaces
+	// change as a result. See findDynamicDispatchAdvisories's doc comment.
+	if advisories := findDynamicDispatchAdvisories(fileClasses); len(advisories) > 0 {
+		for _, a := range advisories {
+			slog.Warn("targeting: " + a)
+		}
+		t.mu.Lock()
+		t.advisories = advisories
+		t.mu.Unlock()
 	}
 
 	slog.Info("targeting: seeds identified",
@@ -293,8 +346,10 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 	}
 
 	// Phase 4: bidirectional BFS.
-	// Forward from source seeds: all functions reachable from external input.
-	forwardReachable := bfsForward(joernCG, sourceSeeds)
+	// Forward from source seeds: all functions reachable from external input,
+	// plus hop depths from those entry points (for prioritisation) — one BFS
+	// pass instead of two separate traversals of the identical graph.
+	forwardReachable, depths := bfsForwardWithDepths(joernCG, sourceSeeds)
 
 	// Backward from sink seeds: all functions that can reach a privileged sink.
 	reverseCG := buildReverseCG(joernCG)
@@ -302,9 +357,6 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 
 	// Reverse from auth seeds: all functions that can reach an auth check.
 	canReachAuth := bfsForward(reverseCG, authSeeds)
-
-	// Hop depths from source entry points (for prioritisation).
-	depths := bfsDepths(joernCG, sourceSeeds)
 
 	// Phase 5: intersection → surfaces.
 	// A surface lies on a path: source_boundary → ... → surface → ... → sink_boundary.
@@ -344,7 +396,7 @@ func (t *Targeter) Run(ctx context.Context) ([]Surface, error) {
 	}
 
 	// Phase 7: second-order source detection.
-	secondOrderSurfaces := DetectSecondOrder(joernCG, methods, fileClasses, forwardReachable, backwardReachable, t.root)
+	secondOrderSurfaces := DetectSecondOrder(joernCG, reverseCG, methods, fileClasses, forwardReachable, backwardReachable, t.root)
 	for _, s := range secondOrderSurfaces {
 		if _, exists := merged[s.ID]; !exists {
 			merged[s.ID] = s
@@ -413,12 +465,18 @@ func AutoFlagCVESurfaces(surfaces []Surface, cal config.Config) (flagged []Surfa
 
 // isAuthMethod reports whether m's name matches a common pattern indicating
 // authentication-related behaviour. Used to filter file-level auth boundary
-// seeds to only methods that are themselves auth-relevant.
-func isAuthMethod(m cpg.Node, root string) bool {
+// seeds to only methods that are themselves auth-relevant. fileCache caches
+// raw file contents across calls within a single Run() invocation so a file
+// with several auth-relevant methods isn't re-read from disk once per
+// method; callers should pass a fresh map per Run() call (correctness over
+// cross-scan memoization — files can change between scans).
+func isAuthMethod(m cpg.Node, root string, fileCache map[string][]byte) bool {
 	name := strings.ToLower(m.Name)
-	patterns := []string{"auth", "login", "logout", "token", "verify", "validate",
+	patterns := []string{
+		"auth", "login", "logout", "token", "verify", "validate",
 		"permission", "authorize", "authenticate", "access",
-		"security", "credential", "principal", "session", "jwt", "oauth"}
+		"security", "credential", "principal", "session", "jwt", "oauth",
+	}
 	for _, p := range patterns {
 		if strings.Contains(name, p) {
 			return true
@@ -431,8 +489,15 @@ func isAuthMethod(m cpg.Node, root string) bool {
 		if !filepath.IsAbs(absPath) {
 			absPath = filepath.Join(root, absPath)
 		}
-		data, err := os.ReadFile(absPath)
-		if err == nil {
+		data, ok := fileCache[absPath]
+		if !ok {
+			var err error
+			data, err = os.ReadFile(absPath)
+			if err == nil {
+				fileCache[absPath] = data
+			}
+		}
+		if data != nil {
 			lines := strings.Split(string(data), "\n")
 			start := m.Line - 6
 			if start < 0 {

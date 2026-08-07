@@ -56,9 +56,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
 )
 

@@ -21,7 +21,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
 )
 
@@ -102,7 +102,12 @@ func summarize(nodes []cpg_engine.Node, root string) toolResultPayload {
 	for i, n := range nodes {
 		out[i] = toolNodeSummary{
 			ID: n.ID, Name: n.Name, File: n.File, Line: n.Line,
-			Code: readSinkContext(root, n.File, n.Line, toolCodeContextLines),
+			// Fence + scrub: caller/callee/neighbour code windows are just as
+			// attacker-influenceable as the primary surface (a planted
+			// verdict-directive comment in ANY function that becomes a tool
+			// result rides straight into context). Same treatment as the main
+			// FUNCTION SOURCE CODE block — see sanitize.go.
+			Code: fenceUntrusted(readSinkContext(root, n.File, n.Line, toolCodeContextLines)),
 		}
 	}
 	return toolResultPayload{Results: out, Total: total, Truncated: truncated}
@@ -113,6 +118,23 @@ func summarize(nodes []cpg_engine.Node, root string) toolResultPayload {
 type functionIDArgs struct {
 	FunctionID string `json:"function_id"`
 	Depth      int    `json:"depth,omitempty"` // only used by get_neighbours_at_depth
+}
+
+// clampDepth normalizes a get_neighbours_at_depth depth argument to the
+// documented 1-5 range: a non-positive/omitted depth becomes 2 (the
+// recommended starting depth in the tool description), and anything above 5
+// is capped at 5. Extracted so dispatchTool and the cache-key canonicalizer
+// (canonicalToolArgs) clamp identically — otherwise two argument strings that
+// dispatch to the SAME traversal (e.g. depth=6 and depth=5, or depth=0 and
+// depth=2) would miss each other in the cache.
+func clampDepth(d int) int {
+	if d <= 0 {
+		return 2
+	}
+	if d > 5 {
+		return 5
+	}
+	return d
 }
 
 type queryNodesByFileArgs struct {
@@ -166,6 +188,17 @@ func analysisToolDefs() []llm.ToolDef {
 			Description: "List all CPG nodes of a given type (e.g. METHOD, CALL) in a specific source file." + truncationNote,
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"file":{"type":"string"},"node_type":{"type":"string"}},"required":["file","node_type"]}`),
 		},
+		{
+			Name: "get_parameters",
+			Description: "List the parameters declared by the given CPG function ID, each with a short " +
+				"source-code snippet around the declaration. Useful for checking whether a specific parameter " +
+				"is externally-suppliable (attacker-controlled) or for correlating a parameter name mentioned " +
+				"in the evidence above (e.g. a taint-path variable) with the function's actual signature. " +
+				"function_id must be a real CPG node ID — either \"This surface's CPG node ID\" given in the " +
+				"evidence above, or an ID returned by a previous tool call. Never guess a file:function-name " +
+				"string as function_id; it will not match anything and will silently return an empty result." + truncationNote,
+			Parameters: json.RawMessage(`{"type":"object","properties":{"function_id":{"type":"string"}},"required":["function_id"]}`),
+		},
 	}
 }
 
@@ -197,7 +230,7 @@ func dispatchToolCached(graph cpg_engine.Graph, root, name, argumentsJSON string
 	if cache == nil {
 		return dispatchTool(graph, root, name, argumentsJSON)
 	}
-	key := name + "|" + argumentsJSON
+	key := name + "|" + canonicalToolArgs(name, argumentsJSON)
 
 	cache.mu.Lock()
 	if cached, ok := cache.m[key]; ok {
@@ -215,6 +248,40 @@ func dispatchToolCached(graph cpg_engine.Graph, root, name, argumentsJSON string
 		cache.mu.Unlock()
 	}
 	return result
+}
+
+// canonicalToolArgs normalizes a tool's raw argument JSON into a stable
+// cache-key fragment, so two DIFFERENT argument strings that dispatch to the
+// exact same graph query share one cache entry instead of missing each other.
+//
+// The only tool where this matters today is get_neighbours_at_depth: its
+// depth argument is clamped to 1-5 in dispatchTool (see clampDepth), so
+// depth=6, depth=7, ... all traverse identically (clamped to 5), and depth=0,
+// a negative depth, or an omitted depth all traverse identically (clamped to
+// 2). Without normalization those would each get a distinct cache key and
+// re-hit the graph despite producing byte-for-byte identical results. Every
+// other tool keys off exact arguments already (a file path, a node ID, a node
+// type) with no such many-to-one collapse, so they pass through unchanged.
+//
+// On any parse failure the raw string is returned untouched: dispatchTool
+// will produce the same {"error":...} for it, and errors are never cached, so
+// a malformed-args call simply isn't normalized (and isn't cached either way).
+func canonicalToolArgs(name, argumentsJSON string) string {
+	if name != "get_neighbours_at_depth" {
+		return argumentsJSON
+	}
+	var args functionIDArgs
+	if err := json.Unmarshal([]byte(argumentsJSON), &args); err != nil {
+		return argumentsJSON
+	}
+	b, err := json.Marshal(struct {
+		FunctionID string `json:"function_id"`
+		Depth      int    `json:"depth"`
+	}{args.FunctionID, clampDepth(args.Depth)})
+	if err != nil {
+		return argumentsJSON
+	}
+	return string(b)
 }
 
 // dispatchTool executes one tool call against graph and returns a
@@ -260,12 +327,7 @@ func dispatchTool(graph cpg_engine.Graph, root, name, argumentsJSON string) stri
 			slog.Warn("tool get_neighbours_at_depth: invalid args", "error", err)
 			return toolError(err)
 		}
-		if args.Depth <= 0 {
-			args.Depth = 2
-		}
-		if args.Depth > 5 {
-			args.Depth = 5
-		}
+		args.Depth = clampDepth(args.Depth)
 		nodes, err := graph.GetNeighboursAtDepth(args.FunctionID, args.Depth)
 		if err != nil {
 			return toolError(err)
@@ -273,6 +335,20 @@ func dispatchTool(graph cpg_engine.Graph, root, name, argumentsJSON string) stri
 		result := toolResult(summarize(nodes, root))
 		slog.Debug("tool get_neighbours_at_depth completed",
 			"function_id", args.FunctionID, "depth", args.Depth, "results", len(nodes), "truncated", len(nodes) > maxToolResultNodes)
+		return result
+
+	case "get_parameters":
+		var args functionIDArgs
+		if err := json.Unmarshal([]byte(argumentsJSON), &args); err != nil {
+			slog.Warn("tool get_parameters: invalid args", "error", err)
+			return toolError(err)
+		}
+		nodes, err := graph.GetParameters(args.FunctionID)
+		if err != nil {
+			return toolError(err)
+		}
+		result := toolResult(summarize(nodes, root))
+		slog.Debug("tool get_parameters completed", "function_id", args.FunctionID, "results", len(nodes), "truncated", len(nodes) > maxToolResultNodes)
 		return result
 
 	case "query_nodes_by_file":
@@ -328,6 +404,21 @@ func toolResultIsEmpty(result string) bool {
 		return false
 	}
 	return payload.Total == 0
+}
+
+// toolCallTargetsFunctionID reports whether argumentsJSON's function_id
+// equals functionID — used to detect specifically "get_callers on this
+// surface's OWN node," not just any empty get_callers result anywhere in the
+// loop (e.g. a later get_callers call on some other node found via BFS is a
+// different, less directly relevant signal). Returns false on any parse
+// failure rather than erroring — this is a best-effort correlation check on
+// top of an already-dispatched call, not a validation gate.
+func toolCallTargetsFunctionID(argumentsJSON, functionID string) bool {
+	var args functionIDArgs
+	if err := json.Unmarshal([]byte(argumentsJSON), &args); err != nil {
+		return false
+	}
+	return args.FunctionID == functionID
 }
 
 func truncateStr(s string, n int) string {

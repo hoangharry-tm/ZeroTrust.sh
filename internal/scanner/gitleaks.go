@@ -23,8 +23,8 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/hoangharry-tm/zerotrust/internal/detector"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/detector"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 var _ Scanner = (*GitleaksScanner)(nil)

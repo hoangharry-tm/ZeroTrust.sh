@@ -33,6 +33,9 @@ type CPGNode struct {
 	File string
 	Line int
 	Code string
+	// EndLine is the node's closing line (Joern's lineNumberEnd), 0 when
+	// unknown — only populated for METHOD-node ingestion today.
+	EndLine int
 }
 
 // CPGEdge is one row from cpg_edges.
@@ -50,7 +53,7 @@ type NodeCursor struct{ rows pgx.Rows }
 func (c *NodeCursor) Next() bool { return c.rows.Next() }
 func (c *NodeCursor) Scan() (CPGNode, error) {
 	var n CPGNode
-	return n, c.rows.Scan(&n.ID, &n.Name, &n.File, &n.Line, &n.Code)
+	return n, c.rows.Scan(&n.ID, &n.Name, &n.File, &n.Line, &n.Code, &n.EndLine)
 }
 func (c *NodeCursor) Close() { c.rows.Close() }
 
@@ -85,28 +88,29 @@ func (db *DB) IngestNodeBatch(ctx context.Context, projectID, cpgVersion, nodeTy
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE cpg_nodes_stage
-		(project_id text, cpg_version text, node_id text, node_type text, name text, file text, line int, code text)
+		(project_id text, cpg_version text, node_id text, node_type text, name text, file text, line int, code text, end_line int)
 		ON COMMIT DROP`); err != nil {
 		return fmt.Errorf("postgres: IngestNodeBatch create stage: %w", err)
 	}
 
 	rowsInput := make([][]any, len(nodes))
 	for i, n := range nodes {
-		rowsInput[i] = []any{projectID, cpgVersion, n.ID, nodeType, n.Name, n.File, n.Line, n.Code}
+		rowsInput[i] = []any{projectID, cpgVersion, n.ID, nodeType, n.Name, n.File, n.Line, n.Code, n.EndLine}
 	}
 	_, err = tx.CopyFrom(ctx, pgx.Identifier{"cpg_nodes_stage"},
-		[]string{"project_id", "cpg_version", "node_id", "node_type", "name", "file", "line", "code"},
+		[]string{"project_id", "cpg_version", "node_id", "node_type", "name", "file", "line", "code", "end_line"},
 		pgx.CopyFromRows(rowsInput))
 	if err != nil {
 		return fmt.Errorf("postgres: IngestNodeBatch copy: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO cpg_nodes (project_id, cpg_version, node_id, node_type, name, file, line, code)
-		SELECT project_id, cpg_version, node_id, node_type, name, file, line, code FROM cpg_nodes_stage
+		INSERT INTO cpg_nodes (project_id, cpg_version, node_id, node_type, name, file, line, code, end_line)
+		SELECT project_id, cpg_version, node_id, node_type, name, file, line, code, end_line FROM cpg_nodes_stage
 		ON CONFLICT (project_id, cpg_version, node_id) DO UPDATE SET
 			node_type = excluded.node_type, name = excluded.name,
-			file = excluded.file, line = excluded.line, code = excluded.code`); err != nil {
+			file = excluded.file, line = excluded.line, code = excluded.code,
+			end_line = excluded.end_line`); err != nil {
 		return fmt.Errorf("postgres: IngestNodeBatch merge: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -181,7 +185,7 @@ func (db *DB) GetCPGVersion(ctx context.Context, projectID string) (version stri
 // QueryNodesByType returns a cursor over all nodes of the given type for a CPG version.
 func (db *DB) QueryNodesByType(ctx context.Context, projectID, cpgVersion, nodeType string) (*NodeCursor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT node_id, name, file, line, code
+		`SELECT node_id, name, file, line, code, end_line
 		 FROM cpg_nodes
 		 WHERE project_id=$1 AND cpg_version=$2 AND node_type=$3
 		 ORDER BY node_id`,
@@ -195,7 +199,7 @@ func (db *DB) QueryNodesByType(ctx context.Context, projectID, cpgVersion, nodeT
 // QueryNodesByFile returns a cursor over nodes of the given type in a specific file.
 func (db *DB) QueryNodesByFile(ctx context.Context, projectID, cpgVersion, file, nodeType string) (*NodeCursor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT node_id, name, file, line, code
+		`SELECT node_id, name, file, line, code, end_line
 		 FROM cpg_nodes
 		 WHERE project_id=$1 AND cpg_version=$2 AND file=$3 AND node_type=$4
 		 ORDER BY node_id`,
@@ -209,7 +213,7 @@ func (db *DB) QueryNodesByFile(ctx context.Context, projectID, cpgVersion, file,
 // GetCallers returns a cursor over nodes that call functionID.
 func (db *DB) GetCallers(ctx context.Context, projectID, cpgVersion, functionID string) (*NodeCursor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT n.node_id, n.name, n.file, n.line, n.code
+		`SELECT n.node_id, n.name, n.file, n.line, n.code, n.end_line
 		 FROM cpg_edges e
 		 JOIN cpg_nodes n ON n.node_id=e.from_id
 		     AND n.project_id=e.project_id AND n.cpg_version=e.cpg_version
@@ -226,7 +230,7 @@ func (db *DB) GetCallers(ctx context.Context, projectID, cpgVersion, functionID 
 // GetCallees returns a cursor over nodes called by functionID.
 func (db *DB) GetCallees(ctx context.Context, projectID, cpgVersion, functionID string) (*NodeCursor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT n.node_id, n.name, n.file, n.line, n.code
+		`SELECT n.node_id, n.name, n.file, n.line, n.code, n.end_line
 		 FROM cpg_edges e
 		 JOIN cpg_nodes n ON n.node_id=e.to_id
 		     AND n.project_id=e.project_id AND n.cpg_version=e.cpg_version
@@ -295,7 +299,7 @@ func (db *DB) GetNeighboursAtDepth(ctx context.Context, projectID, cpgVersion, r
 			FROM cpg_edges e JOIN bfs ON e.to_id=bfs.id
 			WHERE e.edge_type='CALL' AND bfs.d<$2
 		)
-		SELECT DISTINCT n.node_id, n.name, n.file, n.line, n.code
+		SELECT DISTINCT n.node_id, n.name, n.file, n.line, n.code, n.end_line
 		FROM bfs
 		JOIN cpg_nodes n ON n.node_id=bfs.id
 			AND n.project_id=$3 AND n.cpg_version=$4

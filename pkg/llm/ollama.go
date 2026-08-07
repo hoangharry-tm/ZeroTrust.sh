@@ -199,7 +199,8 @@ func (c *ollamaClient) Generate(ctx context.Context, prompt string, opts *Option
 		numCtx = opts.NumCtx
 	}
 	start := time.Now()
-	slog.Debug("ollama: generate request",
+	slog.Debug(
+		"ollama: generate request",
 		"component", "ollama",
 		"model", c.model,
 		"prompt_len", len(prompt),
@@ -223,7 +224,8 @@ func (c *ollamaClient) Generate(ctx context.Context, prompt string, opts *Option
 		return "", fmt.Errorf("ollama decode: %w", err)
 	}
 
-	slog.Debug("ollama: generate response",
+	slog.Debug(
+		"ollama: generate response",
 		"component", "ollama",
 		"model", c.model,
 		"status", resp.StatusCode,
@@ -257,12 +259,8 @@ func (c *ollamaClient) Chat(ctx context.Context, messages []Message, opts *Optio
 		}
 		for _, t := range opts.Tools {
 			cReq.Tools = append(cReq.Tools, ollamaTool{
-				Type: "function",
-				Function: ollamaFunctionDefWire{
-					Name:        t.Name,
-					Description: t.Description,
-					Parameters:  t.Parameters,
-				},
+				Type:     "function",
+				Function: ollamaFunctionDefWire(t),
 			})
 		}
 	}
@@ -282,7 +280,8 @@ func (c *ollamaClient) Chat(ctx context.Context, messages []Message, opts *Optio
 		totalContentLen += len(m.Content)
 	}
 	start := time.Now()
-	slog.Debug("ollama: chat request",
+	slog.Debug(
+		"ollama: chat request",
 		"component", "ollama",
 		"model", c.model,
 		"msg_count", len(messages),
@@ -305,7 +304,8 @@ func (c *ollamaClient) Chat(ctx context.Context, messages []Message, opts *Optio
 		return Message{}, fmt.Errorf("ollama chat decode: %w", err)
 	}
 
-	slog.Debug("ollama: chat response",
+	slog.Debug(
+		"ollama: chat response",
 		"component", "ollama",
 		"model", c.model,
 		"status", resp.StatusCode,

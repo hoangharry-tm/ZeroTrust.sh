@@ -41,8 +41,8 @@ import (
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
 )
 

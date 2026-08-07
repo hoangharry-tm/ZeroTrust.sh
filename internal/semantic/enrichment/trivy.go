@@ -45,8 +45,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
-	"github.com/hoangharry-tm/zerotrust/internal/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // trivyFSResult is the top-level JSON structure returned by `trivy fs --format json`.
@@ -90,6 +90,92 @@ var ErrTrivyDBNotInitialized = errors.New("trivy: vulnerability DB not initialis
 // the single call site in runTrivy that converts it to ErrTrivyDBNotInitialized.
 const trivyDBNotInitMsg = "--skip-db-update cannot be specified on the first run"
 
+// manifestFilenames are the dependency-manifest filenames findManifestRoot
+// looks for. Non-exhaustive by design — covers the common ecosystems.
+var manifestFilenames = []string{
+	// Go
+	"go.mod", "go.sum",
+	// Java
+	"pom.xml", "build.gradle", "build.gradle.kts",
+	// Python
+	"requirements.txt", "Pipfile", "Pipfile.lock", "pyproject.toml",
+	// JS/Node
+	"package.json", "package-lock.json", "yarn.lock",
+	// Rust
+	"Cargo.toml",
+}
+
+// dirHasManifest reports whether dir directly contains any recognized
+// dependency-manifest file.
+func dirHasManifest(dir string) bool {
+	for _, name := range manifestFilenames {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// findManifestRoot searches upward from projectRoot for the nearest ancestor
+// directory containing a recognizable dependency manifest (go.sum, pom.xml,
+// package.json, etc.).
+//
+// Rationale: `trivy fs` only finds CVEs for manifests that live within the
+// directory tree it is pointed at. When projectRoot is a subdirectory of a
+// larger module/repo (e.g. scanning "myrepo/pkg/api" when go.sum lives at
+// "myrepo/go.sum"), trivy silently finds nothing — indistinguishable from a
+// clean scan. Walking up to the manifest lets us scan the directory that
+// actually has dependency data.
+//
+// The walk is capped at 15 parent directories and stops early at a
+// filesystem root or the first ancestor containing a ".git" directory — a
+// ".git" is a reasonable heuristic for "this is the repo boundary, stop
+// searching further up" (walking past the repo root into unrelated parent
+// directories on disk would be surprising and could pick up an unrelated
+// manifest).
+//
+// If projectRoot itself has a manifest, it is returned unchanged (no walk
+// needed). If no manifest is found anywhere in the bounded walk, projectRoot
+// is returned unchanged as the final fallback — today's behavior — but the
+// caller logs a WARN so the "0 CVEs" result is no longer silently
+// indistinguishable from "nothing vulnerable."
+func findManifestRoot(projectRoot string) string {
+	const maxLevels = 15
+
+	if dirHasManifest(projectRoot) {
+		return projectRoot
+	}
+
+	dir := projectRoot
+	for range maxLevels {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			// Reached filesystem root.
+			break
+		}
+		if dirHasManifest(parent) {
+			slog.Info(
+				"trivy: manifest root differs from scan target",
+				slog.String("scan_target", projectRoot),
+				slog.String("manifest_root", parent),
+			)
+			return parent
+		}
+		if _, err := os.Stat(filepath.Join(parent, ".git")); err == nil {
+			// parent is a repo boundary with no manifest anywhere in
+			// [projectRoot, parent] — stop climbing further.
+			break
+		}
+		dir = parent
+	}
+
+	slog.Warn(
+		"trivy: no dependency manifest found in project root or any ancestor — CVE enrichment will find nothing",
+		slog.String("project_root", projectRoot),
+	)
+	return projectRoot
+}
+
 // RunTrivy executes the Trivy binary against projectRoot and returns all CVE
 // matches keyed by lowercase package name.
 //
@@ -97,12 +183,13 @@ const trivyDBNotInitMsg = "--skip-db-update cannot be specified on the first run
 // vulnerability database has not been bootstrapped yet. The caller should
 // re-run without offline mode once to initialise the DB.
 func (e *Enricher) RunTrivy(ctx context.Context, projectRoot string) (map[string][]CVEMatch, error) {
-	slog.Debug("running trivy", slog.String("project_root", projectRoot), slog.Bool("offline", e.offlineMode))
+	scanRoot := findManifestRoot(projectRoot)
+	slog.Debug("running trivy", slog.String("project_root", projectRoot), slog.String("scan_root", scanRoot), slog.Bool("offline", e.offlineMode))
 	args := []string{"fs", "--format", "json", "--quiet"}
 	if e.offlineMode {
 		args = append(args, "--offline-scan", "--skip-db-update")
 	}
-	args = append(args, projectRoot)
+	args = append(args, scanRoot)
 
 	cmd := exec.CommandContext(ctx, e.trivyPath, args...) //nolint:gosec // binary path from config
 	var stdout, stderr bytes.Buffer
@@ -165,7 +252,8 @@ func parseTrivyOutput(data []byte) (map[string][]CVEMatch, error) {
 		}
 	}
 	for k, v := range out {
-		slog.Debug("enrichment: trivy_pkg_indexed",
+		slog.Debug(
+			"enrichment: trivy_pkg_indexed",
 			"key", k,
 			"cve_count", len(v),
 		)
@@ -205,6 +293,100 @@ func AutoFlagSeverity(cvss float64) finding.SeverityLabel {
 	}
 }
 
+// pkgTokenIndex maps a lowercase token (an alnum run extracted from a
+// package key) to the set of cvesByPkg keys containing that token. It lets
+// ApplyCVEMatches turn "is any package fuzzily related to this surface"
+// from an O(P) scan into an O(1) index probe plus a scan bounded to the
+// small candidate set sharing a token, instead of the full package universe.
+type pkgTokenIndex map[string][]string
+
+// tokenize splits s on runs of non-alphanumeric characters, returning the
+// lowercase alnum tokens. Used both to index cvesByPkg keys and to extract
+// candidate tokens from a surface's path/code.
+func tokenize(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+}
+
+// buildPkgTokenIndex builds the token index once per ApplyCVEMatches call
+// (O(P) total, not per-surface) so every surface's fuzzy fallback can probe
+// it in O(1) per token instead of scanning all of cvesByPkg.
+func buildPkgTokenIndex(cvesByPkg map[string][]CVEMatch) pkgTokenIndex {
+	idx := make(pkgTokenIndex)
+	for pkg := range cvesByPkg {
+		for _, tok := range tokenize(pkg) {
+			if len(tok) < 3 {
+				continue
+			}
+			idx[tok] = append(idx[tok], pkg)
+		}
+	}
+	return idx
+}
+
+// collectCVEMatches matches a set of candidate strings (path segments,
+// function name, code tokens — whatever the caller wants matched) against
+// cvesByPkg, appending newly-seen CVEs into matches/seen.
+//
+// Strategy (in order, cheapest first):
+//  1. Direct map lookup: cvesByPkg already indexes both the full qualified
+//     package name and the shortened "artifact" name (see
+//     parseTrivyOutput). Most surfaces resolve here in O(1) per candidate.
+//  2. Bounded fuzzy fallback: for candidates with no direct hit, look up
+//     the token index to get the small set of package keys sharing at
+//     least one exact token with the candidate, and only substring-match
+//     against that bounded set — never the full package universe.
+func collectCVEMatches(candidates []string, cvesByPkg map[string][]CVEMatch, tokenIdx pkgTokenIndex, minLen int, matches *[]CVEMatch, seen map[string]struct{}) {
+	appendCVEs := func(cves []CVEMatch) {
+		for _, cve := range cves {
+			if _, already := seen[cve.CVE]; !already {
+				*matches = append(*matches, cve)
+				seen[cve.CVE] = struct{}{}
+			}
+		}
+	}
+
+	fuzzyCandidatesSeen := make(map[string]struct{})
+	for _, cand := range candidates {
+		if len(cand) < minLen {
+			continue
+		}
+
+		// 1. Direct map lookup — O(1), covers the common exact/short-key case.
+		if cves, ok := cvesByPkg[cand]; ok {
+			appendCVEs(cves)
+			continue
+		}
+
+		// 2. Bounded fallback: only consider packages sharing an exact
+		// token with this candidate (via the precomputed index), not the
+		// full package universe.
+		for _, tok := range tokenize(cand) {
+			for _, pkg := range tokenIdx[tok] {
+				if _, already := fuzzyCandidatesSeen[pkg]; already {
+					continue
+				}
+				fuzzyCandidatesSeen[pkg] = struct{}{}
+
+				artifact := pkg
+				if i := strings.LastIndex(pkg, ":"); i >= 0 {
+					artifact = pkg[i+1:]
+				}
+				if len(pkg) >= 40 || strings.Contains(pkg, ":") {
+					// Skip long fully-qualified coordinates in the fuzzy
+					// fallback — they rarely appear verbatim in source and
+					// the artifact-name check above already covers them.
+					continue
+				}
+				if strings.Contains(cand, artifact) || strings.Contains(artifact, cand) || strings.Contains(cand, pkg) {
+					appendCVEs(cvesByPkg[pkg])
+				}
+			}
+		}
+	}
+}
+
 // ApplyCVEMatches enriches a surface slice with CVE data from a Trivy result map
 // and sets AutoFlagged on surfaces whose highest CVSS score is ≥ tuning.AutoFlagCVSS.
 //
@@ -213,14 +395,25 @@ func AutoFlagSeverity(cvss float64) finding.SeverityLabel {
 // (best-effort heuristic; exact module→CVE mapping requires Joern and is done
 // in the full Enrich implementation).
 //
+// Matching strategy: cvesByPkg (built by parseTrivyOutput) is already a hash
+// index keyed by both the full qualified package name and a shortened
+// "artifact" name. Rather than scanning every entry in cvesByPkg for every
+// surface (O(surfaces × packages)), each surface's extracted tokens are
+// looked up directly against that index — O(1) per token in the common
+// case — with a fallback limited to packages sharing an exact token with
+// the surface (see collectCVEMatches), not the full package universe.
+//
 // Parameters:
 //   - surfaces: the EnrichedSurface slice to mutate in-place.
 //   - cvesByPkg: the map returned by RunTrivy.
 func ApplyCVEMatches(surfaces []EnrichedSurface, cvesByPkg map[string][]CVEMatch) {
-	slog.Debug("enrichment: cve_apply",
+	slog.Debug(
+		"enrichment: cve_apply",
 		"pkg_count", len(cvesByPkg),
 		"surface_count", len(surfaces),
 	)
+
+	tokenIdx := buildPkgTokenIndex(cvesByPkg)
 
 	for i := range surfaces {
 		s := &surfaces[i]
@@ -229,11 +422,9 @@ func ApplyCVEMatches(surfaces []EnrichedSurface, cvesByPkg map[string][]CVEMatch
 		fnLower := strings.ToLower(s.FunctionName)
 
 		var parts []string
-		for _, seg := range strings.FieldsFunc(dir, func(r rune) bool {
+		parts = append(parts, strings.FieldsFunc(dir, func(r rune) bool {
 			return r == '/' || r == '\\' || r == '.'
-		}) {
-			parts = append(parts, seg)
-		}
+		})...)
 		parts = append(parts, base)
 		if fnLower != "" {
 			parts = append(parts, fnLower)
@@ -241,26 +432,7 @@ func ApplyCVEMatches(surfaces []EnrichedSurface, cvesByPkg map[string][]CVEMatch
 
 		var matches []CVEMatch
 		seen := make(map[string]struct{})
-		for pkg, cves := range cvesByPkg {
-			artifact := pkg
-			if i := strings.LastIndex(pkg, ":"); i >= 0 {
-				artifact = pkg[i+1:]
-			}
-			for _, part := range parts {
-				if len(part) < 4 {
-					continue
-				}
-				if strings.Contains(part, artifact) || strings.Contains(artifact, part) {
-					for _, cve := range cves {
-						if _, already := seen[cve.CVE]; !already {
-							matches = append(matches, cve)
-							seen[cve.CVE] = struct{}{}
-						}
-					}
-					break
-				}
-			}
-		}
+		collectCVEMatches(parts, cvesByPkg, tokenIdx, 4, &matches, seen)
 
 		// Fallback: attempt to read file content when Code is empty.
 		codeForScan := s.Code
@@ -270,23 +442,15 @@ func ApplyCVEMatches(surfaces []EnrichedSurface, cvesByPkg map[string][]CVEMatch
 			}
 		}
 
-		// Fallback: if surface code directly references the package short name, match it.
+		// Fallback: if surface code directly references a package (full or
+		// short) name, match it. Tokenize the code so each token is a
+		// direct O(1) map probe against cvesByPkg instead of scanning every
+		// package for every surface.
 		codeLower := strings.ToLower(codeForScan)
-		for pkg, cves := range cvesByPkg {
-			if len(pkg) >= 40 || strings.Contains(pkg, ":") {
-				continue
-			}
-			if strings.Contains(codeLower, pkg) {
-				for _, cve := range cves {
-					if _, already := seen[cve.CVE]; !already {
-						matches = append(matches, cve)
-						seen[cve.CVE] = struct{}{}
-					}
-				}
-			}
-		}
+		collectCVEMatches(tokenize(codeLower), cvesByPkg, tokenIdx, 1, &matches, seen)
 
-		slog.Debug("enrichment: cve_surface_result",
+		slog.Debug(
+			"enrichment: cve_surface_result",
 			"surface_id", s.ID,
 			"file", s.File,
 			"code_len", len(s.Code),

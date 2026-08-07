@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
 )
 
@@ -36,6 +36,7 @@ type fakeGraph struct {
 	callees    map[string][]cpg_engine.Node
 	neighbours map[string][]cpg_engine.Node
 	byFile     map[string][]cpg_engine.Node
+	parameters map[string][]cpg_engine.Node
 }
 
 func (g *fakeGraph) QueryNodes(cpg_engine.NodeType) ([]cpg_engine.Node, error) { panic("unused") }
@@ -56,6 +57,9 @@ func (g *fakeGraph) ProjectWideTaintPaths([]string, string) ([]cpg_engine.TaintP
 	panic("unused")
 }
 func (g *fakeGraph) PreFlaggedSinks() ([]cpg_engine.TaintSink, error) { panic("unused") }
+func (g *fakeGraph) GetParameters(id string) ([]cpg_engine.Node, error) {
+	return g.parameters[id], nil
+}
 
 func TestDispatchTool_GetCallers(t *testing.T) {
 	g := &fakeGraph{callers: map[string][]cpg_engine.Node{
@@ -72,6 +76,38 @@ func TestDispatchTool_GetCallers(t *testing.T) {
 	}
 	if got.Total != 1 || got.Truncated {
 		t.Errorf("expected total=1, truncated=false, got total=%d truncated=%v", got.Total, got.Truncated)
+	}
+}
+
+// TestDispatchTool_GetParameters is a regression test for get_parameters,
+// B5's 5th tool (added alongside GetParameters on cpg_engine.Graph, already
+// used by Enrichment's IDOR work) — confirms it dispatches through the same
+// summarize()/toolResultPayload path as the other node-list tools.
+func TestDispatchTool_GetParameters(t *testing.T) {
+	g := &fakeGraph{parameters: map[string][]cpg_engine.Node{
+		"m1": {{ID: "p1", Name: "userID", File: "handler.go", Line: 12}},
+	}}
+	result := dispatchTool(g, "", "get_parameters", `{"function_id":"m1"}`)
+
+	var got toolResultPayload
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatalf("result not valid JSON: %v (%q)", err, result)
+	}
+	if len(got.Results) != 1 || got.Results[0].Name != "userID" {
+		t.Errorf("unexpected result: %+v", got)
+	}
+	if got.Total != 1 || got.Truncated {
+		t.Errorf("expected total=1, truncated=false, got total=%d truncated=%v", got.Total, got.Truncated)
+	}
+}
+
+// TestDispatchTool_GetParameters_BadArguments confirms malformed args produce
+// an error object rather than panicking, matching the other tools.
+func TestDispatchTool_GetParameters_BadArguments(t *testing.T) {
+	result := dispatchTool(&fakeGraph{}, "", "get_parameters", `not json`)
+	var v map[string]string
+	if err := json.Unmarshal([]byte(result), &v); err != nil || v["error"] == "" {
+		t.Errorf("expected an error object for malformed arguments, got %q", result)
 	}
 }
 
@@ -232,6 +268,136 @@ func TestDispatchToolCached_NilCacheDisablesCaching(t *testing.T) {
 	}
 }
 
+// TestDispatchTool_QueryNodesByFile_EmptyFile confirms a file with zero
+// matching nodes returns an explicit empty payload (total=0, not truncated),
+// not an error — "I searched this file and found nothing of that type" is
+// legitimate evidence, distinct from a failed lookup.
+func TestDispatchTool_QueryNodesByFile_EmptyFile(t *testing.T) {
+	g := &fakeGraph{byFile: map[string][]cpg_engine.Node{}} // no entry for the queried file
+	result := dispatchTool(g, "", "query_nodes_by_file", `{"file":"empty.go","node_type":"METHOD"}`)
+
+	var got toolResultPayload
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatalf("result not valid JSON: %v (%q)", err, result)
+	}
+	if got.Total != 0 || len(got.Results) != 0 || got.Truncated {
+		t.Errorf("expected an explicit empty result (total=0, no results, not truncated), got %+v", got)
+	}
+	if toolResultIsEmpty(result) != true {
+		t.Errorf("an empty file query should read as empty evidence, got %q", result)
+	}
+}
+
+// TestDispatchTool_NonexistentFunctionID_EmptyNotError confirms a
+// bad/hallucinated function_id (one the graph has no edges for) comes back as
+// empty evidence, not an error object — matching how a real Joern query
+// returns an empty node list for an unknown ID rather than failing. This is
+// the shape the investigation-gate's toolResultIsEmpty logic depends on.
+func TestDispatchTool_NonexistentFunctionID_EmptyNotError(t *testing.T) {
+	g := &fakeGraph{callers: map[string][]cpg_engine.Node{"real": {{ID: "c1"}}}}
+	result := dispatchTool(g, "", "get_callers", `{"function_id":"does-not-exist"}`)
+
+	var got toolResultPayload
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatalf("result not valid JSON: %v (%q)", err, result)
+	}
+	if got.Total != 0 || len(got.Results) != 0 {
+		t.Errorf("expected empty result for an unknown function_id, got %+v", got)
+	}
+	if !toolResultIsEmpty(result) {
+		t.Errorf("an unknown function_id should read as empty evidence, got %q", result)
+	}
+}
+
+// depthRecordingGraph records the depth argument actually passed to
+// GetNeighboursAtDepth, so a test can assert dispatchTool clamps it to the
+// documented 1-5 range before the graph ever sees it.
+type depthRecordingGraph struct {
+	*fakeGraph
+	lastDepth int
+}
+
+func (g *depthRecordingGraph) GetNeighboursAtDepth(id string, depth int) ([]cpg_engine.Node, error) {
+	g.lastDepth = depth
+	return g.fakeGraph.GetNeighboursAtDepth(id, depth)
+}
+
+// TestDispatchTool_GetNeighbours_DepthClamped confirms out-of-range depth
+// arguments are clamped to 1-5 (non-positive/omitted -> 2, >5 -> 5) before the
+// graph query runs, so a hallucinated depth=99 can never trigger the kind of
+// runaway BFS that once returned 1,361 nodes.
+func TestDispatchTool_GetNeighbours_DepthClamped(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want int
+	}{
+		{"zero clamps to 2", `{"function_id":"m1","depth":0}`, 2},
+		{"omitted clamps to 2", `{"function_id":"m1"}`, 2},
+		{"negative clamps to 2", `{"function_id":"m1","depth":-4}`, 2},
+		{"in-range preserved", `{"function_id":"m1","depth":3}`, 3},
+		{"above max clamps to 5", `{"function_id":"m1","depth":99}`, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &depthRecordingGraph{fakeGraph: &fakeGraph{}}
+			dispatchTool(g, "", "get_neighbours_at_depth", tt.args)
+			if g.lastDepth != tt.want {
+				t.Errorf("depth for args %q = %d, want %d", tt.args, g.lastDepth, tt.want)
+			}
+		})
+	}
+}
+
+// countingNeighboursGraph counts GetNeighboursAtDepth invocations, to assert
+// the cache-key canonicalization actually collapses depth-equivalent calls
+// onto one graph query rather than re-traversing.
+type countingNeighboursGraph struct {
+	*fakeGraph
+	neighbourCalls int
+}
+
+func (g *countingNeighboursGraph) GetNeighboursAtDepth(id string, depth int) ([]cpg_engine.Node, error) {
+	g.neighbourCalls++
+	return g.fakeGraph.GetNeighboursAtDepth(id, depth)
+}
+
+// TestDispatchToolCached_DepthEquivalentArgsShareCacheEntry locks in the
+// section-3 cache-key normalization: get_neighbours_at_depth calls whose depth
+// clamps to the same value (e.g. depth=6 and depth=5, or depth=0 and an
+// omitted depth which both clamp to 2) dispatch to a byte-identical traversal,
+// so they must hit ONE cache entry instead of re-querying the graph. Genuinely
+// different depths (2 vs 3) must still each hit the graph.
+func TestDispatchToolCached_DepthEquivalentArgsShareCacheEntry(t *testing.T) {
+	g := &countingNeighboursGraph{fakeGraph: &fakeGraph{neighbours: map[string][]cpg_engine.Node{
+		"m1": {{ID: "n1", Name: "neighbour"}},
+	}}}
+	cache := newToolCache()
+
+	// depth=6 and depth=5 both clamp to 5 -> one graph query.
+	a := dispatchToolCached(g, "", "get_neighbours_at_depth", `{"function_id":"m1","depth":6}`, cache)
+	b := dispatchToolCached(g, "", "get_neighbours_at_depth", `{"function_id":"m1","depth":5}`, cache)
+	if a != b {
+		t.Errorf("depth 6 and 5 clamp identically, results should match: %q vs %q", a, b)
+	}
+	if g.neighbourCalls != 1 {
+		t.Errorf("depth 6 and 5 should share one cache entry, expected 1 graph query, got %d", g.neighbourCalls)
+	}
+
+	// depth=0 and omitted both clamp to 2 -> one further graph query (2 total).
+	dispatchToolCached(g, "", "get_neighbours_at_depth", `{"function_id":"m1","depth":0}`, cache)
+	dispatchToolCached(g, "", "get_neighbours_at_depth", `{"function_id":"m1"}`, cache)
+	if g.neighbourCalls != 2 {
+		t.Errorf("depth 0 and omitted should share one cache entry, expected 2 graph queries total, got %d", g.neighbourCalls)
+	}
+
+	// A genuinely different depth (3) is a different traversal -> new query.
+	dispatchToolCached(g, "", "get_neighbours_at_depth", `{"function_id":"m1","depth":3}`, cache)
+	if g.neighbourCalls != 3 {
+		t.Errorf("depth 3 is a distinct traversal, expected 3 graph queries total, got %d", g.neighbourCalls)
+	}
+}
+
 func TestToolResultIsEmpty(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -289,7 +455,7 @@ func TestRunToolLoop_NoToolCalls_ReturnsImmediately(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(&fakeGraph{})
 
-	got, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	got, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -311,7 +477,7 @@ func TestRunToolLoop_DispatchesToolCallThenAnswers(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(g)
 
-	got, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	got, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -343,7 +509,7 @@ func TestRunToolLoop_KeepsJSONFormatAcrossToolAndAnswerRounds(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(g)
 
-	_, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -369,7 +535,7 @@ func TestRunToolLoop_CapEnforced_ForcesFinalAnswer(t *testing.T) {
 	provider := &mockChatProvider{responses: responses}
 	s := New(provider).WithGraph(&fakeGraph{})
 
-	got, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	got, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -378,6 +544,176 @@ func TestRunToolLoop_CapEnforced_ForcesFinalAnswer(t *testing.T) {
 	}
 	if provider.calls != maxToolCalls+1 {
 		t.Errorf("expected exactly %d Chat calls (cap + forced final), got %d", maxToolCalls+1, provider.calls)
+	}
+}
+
+// TestRunToolLoop_BoundedContextGrowth_CollapsesSupersededToolResults is the
+// regression guard for the real incident that motivated wiring
+// llm.MessageWindow.CollapseSupersededToolResults into runToolLoop: a single
+// large tool result (a depth-2 get_neighbours_at_depth once returned 1,361
+// nodes → ~560,000 chars) that stays in full context across every remaining
+// round eventually overflows the model's window and its next call returns
+// unparseable garbage, silently losing the surface. With windowing, only the
+// most-recent toolResultsKeptFull tool results stay at full fidelity; every
+// older one collapses to a one-line summary, so the context does NOT grow
+// linearly in (rounds × result size) across a long investigation.
+//
+// This drives a full maxToolCalls-round investigation with a deliberately large
+// tool result every round (an ungated surface, so the run is a clean sequence
+// of tool round-trips with no nudges interfering), then asserts that by the
+// terminal call all but toolResultsKeptFull of the tool results have been
+// collapsed — and that the surviving full context is bounded well below what an
+// uncollapsed transcript would have been.
+func TestRunToolLoop_BoundedContextGrowth_CollapsesSupersededToolResults(t *testing.T) {
+	// A big neighbour list: 25 nodes (summarize's cap) each with a long name,
+	// so every tool result is a substantial payload — the shape that ballooned
+	// context in the real incident.
+	bigName := strings.Repeat("VeryLongFunctionNameSegment_", 12) // ~336 chars
+	nodes := make([]cpg_engine.Node, maxToolResultNodes)
+	for i := range nodes {
+		nodes[i] = cpg_engine.Node{ID: fmt.Sprintf("n%d", i), Name: bigName}
+	}
+	g := &fakeGraph{neighbours: map[string][]cpg_engine.Node{"s1": nodes}}
+
+	// The model asks for another large neighbour query every single round,
+	// never answering, so the loop runs the full maxToolCalls rounds then forces
+	// the terminal answer — the worst case for context growth.
+	responses := make([]llm.Message, maxToolCalls)
+	for i := range responses {
+		responses[i] = llm.Message{ToolCalls: []llm.ToolCall{
+			{ID: fmt.Sprintf("call_%d", i), Name: "get_neighbours_at_depth", Arguments: `{"function_id":"s1","depth":2}`},
+		}}
+	}
+	provider := &mockChatProvider{responses: responses}
+	// Ungated surface: no ContractCWE → stateUngated, so no investigation-gate
+	// nudges fire and the run is a clean tool-round-trip sequence.
+	s := New(provider).WithGraph(g)
+
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	if err != nil {
+		t.Fatalf("runToolLoop error: %v", err)
+	}
+
+	// Inspect the messages passed on the terminal (forced-final) Chat call —
+	// the last recorded call, where context is at its largest.
+	if len(provider.allMessages) != maxToolCalls+1 {
+		t.Fatalf("expected %d Chat calls (cap + forced final), got %d", maxToolCalls+1, len(provider.allMessages))
+	}
+	finalMsgs := provider.allMessages[len(provider.allMessages)-1]
+
+	var fullToolResults, collapsedToolResults, totalToolContentLen int
+	var oneFullResultLen int
+	for _, m := range finalMsgs {
+		if m.Role != llm.RoleTool {
+			continue
+		}
+		totalToolContentLen += len(m.Content)
+		if strings.HasPrefix(m.Content, "[collapsed tool result] ") {
+			collapsedToolResults++
+		} else {
+			fullToolResults++
+			oneFullResultLen = len(m.Content)
+		}
+	}
+
+	if got := fullToolResults + collapsedToolResults; got != maxToolCalls {
+		t.Fatalf("expected %d tool-result messages total in the terminal window, got %d", maxToolCalls, got)
+	}
+	if fullToolResults != toolResultsKeptFull {
+		t.Errorf("expected exactly %d full (uncollapsed) tool results in the terminal window, got %d — "+
+			"older results must collapse so context stays bounded across a long loop", toolResultsKeptFull, fullToolResults)
+	}
+	if collapsedToolResults != maxToolCalls-toolResultsKeptFull {
+		t.Errorf("expected %d collapsed tool results, got %d", maxToolCalls-toolResultsKeptFull, collapsedToolResults)
+	}
+	// Bounded-growth assertion: the total tool-result content in the terminal
+	// window must be far below an uncollapsed transcript's. An uncollapsed run
+	// would carry maxToolCalls full results; windowing caps it at ~toolResultsKeptFull
+	// full results plus tiny one-liners. Prove the actual total is under what
+	// even (toolResultsKeptFull+1) full results would cost.
+	if oneFullResultLen == 0 {
+		t.Fatal("expected at least one full tool result to measure against")
+	}
+	uncollapsedWorstCase := oneFullResultLen * maxToolCalls
+	windowedBudget := oneFullResultLen * (toolResultsKeptFull + 1)
+	if totalToolContentLen >= windowedBudget {
+		t.Errorf("terminal tool-result content = %d bytes, want < %d (≈%d full results) — context is not bounded",
+			totalToolContentLen, windowedBudget, toolResultsKeptFull+1)
+	}
+	t.Logf("bounded-context: terminal tool content = %d bytes vs uncollapsed worst case ≈ %d bytes (%.1fx reduction)",
+		totalToolContentLen, uncollapsedWorstCase, float64(uncollapsedWorstCase)/float64(totalToolContentLen))
+}
+
+// TestRunToolLoop_WideFanOutRoundSurvivesCollapse is the Problem-3 regression:
+// a round with 3+ parallel tool calls must have ALL of its just-fetched results
+// survive intact into the model's NEXT read, while an EARLIER round's result is
+// still correctly collapsed. With the old fixed keep=2, the 3rd result of a
+// 3-call round would be collapsed before the model ever read it.
+func TestRunToolLoop_WideFanOutRoundSurvivesCollapse(t *testing.T) {
+	g := &fakeGraph{
+		callers:    map[string][]cpg_engine.Node{"s1": {{ID: "n0", Name: "Caller0"}}},
+		callees:    map[string][]cpg_engine.Node{"s1": {{ID: "n1", Name: "Callee1"}}},
+		neighbours: map[string][]cpg_engine.Node{"s1": {{ID: "n2", Name: "Neighbour2"}}},
+		parameters: map[string][]cpg_engine.Node{"s1": {{ID: "n3", Name: "Param3"}}},
+	}
+	provider := &mockChatProvider{responses: []llm.Message{
+		// Round 0: a single call — the EARLIER round whose result must collapse.
+		{ToolCalls: []llm.ToolCall{{ID: "c0", Name: "get_callers", Arguments: `{"function_id":"s1"}`}}},
+		// Round 1: a wide fan-out of 3 parallel calls in ONE turn.
+		{ToolCalls: []llm.ToolCall{
+			{ID: "c1", Name: "get_callees", Arguments: `{"function_id":"s1"}`},
+			{ID: "c2", Name: "get_neighbours_at_depth", Arguments: `{"function_id":"s1","depth":2}`},
+			{ID: "c3", Name: "get_parameters", Arguments: `{"function_id":"s1"}`},
+		}},
+		// Round 2: the model reads the fan-out results and answers.
+		{Content: `{"exploitable":false,"cwe":"","severity":"LOW","confidence":0.5}`},
+	}}
+	// Ungated surface: no investigation-gate nudges, a clean round sequence.
+	s := New(provider).WithGraph(g)
+
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeSurface("s1", targeting.SurfaceExternalInput), "prompt", analysisOpts())
+	if err != nil {
+		t.Fatalf("runToolLoop error: %v", err)
+	}
+
+	// The round-2 Chat is where the model reads the round-1 fan-out results.
+	if len(provider.allMessages) < 3 {
+		t.Fatalf("expected at least 3 Chat calls, got %d", len(provider.allMessages))
+	}
+	round2Msgs := provider.allMessages[2]
+
+	var full, collapsed int
+	sawR0Collapsed := false
+	fanOutFull := map[string]bool{}
+	for _, m := range round2Msgs {
+		if m.Role != llm.RoleTool {
+			continue
+		}
+		if strings.HasPrefix(m.Content, "[collapsed tool result] ") {
+			collapsed++
+			if strings.Contains(m.Content, "Caller0") {
+				sawR0Collapsed = true
+			}
+			continue
+		}
+		full++
+		for _, name := range []string{"Callee1", "Neighbour2", "Param3"} {
+			if strings.Contains(m.Content, name) {
+				fanOutFull[name] = true
+			}
+		}
+	}
+
+	if full != 3 {
+		t.Errorf("all 3 fan-out results must survive intact into the next read, got %d full (old keep=2 would give 2)", full)
+	}
+	for _, name := range []string{"Callee1", "Neighbour2", "Param3"} {
+		if !fanOutFull[name] {
+			t.Errorf("fan-out result %q was collapsed before the model read it — evidence loss", name)
+		}
+	}
+	if collapsed != 1 || !sawR0Collapsed {
+		t.Errorf("the earlier round-0 result must still collapse, got collapsed=%d sawR0Collapsed=%v", collapsed, sawR0Collapsed)
 	}
 }
 
@@ -405,7 +741,7 @@ func TestRunToolLoop_GatedCWE_KeepsNudgingNeverAcceptsUninvestigatedAnswer(t *te
 	}}
 	s := New(provider).WithGraph(&fakeGraph{})
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -434,7 +770,7 @@ func TestRunToolLoop_GatedCWE_AcceptsAnswerAfterRealInvestigation(t *testing.T) 
 	g := &fakeGraph{callers: map[string][]cpg_engine.Node{"s1": {{ID: "c1", Name: "AdminController"}}}}
 	s := New(provider).WithGraph(g)
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -460,7 +796,7 @@ func TestRunToolLoop_GatedCWE_AcceptsAnswerAfterRealInvestigation(t *testing.T) 
 // further before accepting it.
 func TestRunToolLoop_ExploitableAfterOneHop_ChasedOnceMore(t *testing.T) {
 	g := &fakeGraph{callers: map[string][]cpg_engine.Node{
-		"s1": {{ID: "wrapper1", Name: "thinWrapper"}},
+		"s1":       {{ID: "wrapper1", Name: "thinWrapper"}},
 		"wrapper1": {{ID: "handler1", Name: "Handler"}},
 	}}
 	provider := &mockChatProvider{responses: []llm.Message{
@@ -473,7 +809,7 @@ func TestRunToolLoop_ExploitableAfterOneHop_ChasedOnceMore(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(g)
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -501,7 +837,7 @@ func TestRunToolLoop_SafeAfterOneHop_NotChased(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(g)
 
-	_, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -533,7 +869,7 @@ func TestRunToolLoop_DualToolGate_NudgesWhenOnlyOneToolTypeUsed(t *testing.T) {
 	}}
 	s := New(provider).WithGraph(g)
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -542,6 +878,48 @@ func TestRunToolLoop_DualToolGate_NudgesWhenOnlyOneToolTypeUsed(t *testing.T) {
 	}
 	if got != `{"exploitable":false,"confidence":0.85,"explanation":"found a middleware guard"}` {
 		t.Errorf("expected the post-nudge, second-tool-informed answer to win, got: %q", got)
+	}
+}
+
+// TestRunToolLoop_DualToolGate_CountsGetParametersAsDistinctToolType confirms
+// get_parameters (B5's 5th tool) participates in the dual-tool diversity gate
+// the same way the original four tools do — it should need no special-casing
+// since distinctTools is populated generically off tc.Name for every
+// dispatched tool call. Two get_callers calls (one tool type) should still
+// nudge; following up with get_parameters (a 2nd distinct type) should then
+// satisfy the gate and let the answer through.
+func TestRunToolLoop_DualToolGate_CountsGetParametersAsDistinctToolType(t *testing.T) {
+	g := &fakeGraph{
+		callers: map[string][]cpg_engine.Node{
+			"s1": {{ID: "c1", Name: "wrapper1"}},
+			"c1": {{ID: "c2", Name: "wrapper2"}},
+		},
+		parameters: map[string][]cpg_engine.Node{
+			"s1": {{ID: "p1", Name: "userID"}},
+		},
+	}
+	provider := &mockChatProvider{responses: []llm.Message{
+		{ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "get_callers", Arguments: `{"function_id":"s1"}`}}},
+		{ToolCalls: []llm.ToolCall{{ID: "call_2", Name: "get_callers", Arguments: `{"function_id":"c1"}`}}},
+		// High-confidence exploitable backed only by get_callers — should be nudged.
+		{Content: `{"exploitable":true,"cwe":"CWE-918","confidence":0.9,"explanation":"no guard in either hop"}`},
+		{ToolCalls: []llm.ToolCall{{ID: "call_3", Name: "get_parameters", Arguments: `{"function_id":"s1"}`}}},
+		{Content: `{"exploitable":false,"confidence":0.85,"explanation":"parameter is not externally suppliable"}`},
+	}}
+	s := New(provider).WithGraph(g)
+
+	got, investigated, distinctToolsUsed, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	if err != nil {
+		t.Fatalf("runToolLoop error: %v", err)
+	}
+	if !investigated {
+		t.Error("investigated should be true")
+	}
+	if distinctToolsUsed != 2 {
+		t.Errorf("expected 2 distinct tool types (get_callers, get_parameters), got %d", distinctToolsUsed)
+	}
+	if got != `{"exploitable":false,"confidence":0.85,"explanation":"parameter is not externally suppliable"}` {
+		t.Errorf("expected the post-nudge, get_parameters-informed answer to win, got: %q", got)
 	}
 }
 
@@ -562,7 +940,7 @@ func TestRunToolLoop_DualToolGate_NotTriggeredBelowConfidenceThreshold(t *testin
 	}}
 	s := New(provider).WithGraph(g)
 
-	_, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -590,7 +968,7 @@ func TestRunToolLoop_ChaseNudge_OffersWiderSearchToolNotJustGetCallers(t *testin
 	}}
 	s := New(provider).WithGraph(g)
 
-	_, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -626,7 +1004,7 @@ func TestRunToolLoop_ChaseNudge_EmptyCallerResult_PointsAtNeighboursNotGetCaller
 	}}
 	s := New(provider).WithGraph(g)
 
-	_, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
+	_, _, _, _, _, err := s.runToolLoop(context.Background(), makeGatedSurface("s1"), "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -662,7 +1040,7 @@ func TestRunToolLoop_SinkAnchorCWE_AlsoGated(t *testing.T) {
 	surface := makeSurface("s1", targeting.SurfaceExternalInput)
 	surface.ContractCWE = "CWE-89"
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), surface, "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), surface, "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}
@@ -693,7 +1071,7 @@ func TestRunToolLoop_NoRulebookEntry_AcceptsImmediateAnswerNoNudge(t *testing.T)
 	surface := makeSurface("s1", targeting.SurfaceExternalInput)
 	surface.ContractCWE = "CWE-9999" // not in contracts.Rulebook
 
-	got, investigated, _, err := s.runToolLoop(context.Background(), surface, "prompt", analysisOpts())
+	got, investigated, _, _, _, err := s.runToolLoop(context.Background(), surface, "prompt", analysisOpts())
 	if err != nil {
 		t.Fatalf("runToolLoop error: %v", err)
 	}

@@ -18,7 +18,7 @@ import (
 	"log/slog"
 	"regexp"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 // Java/Spring route resolution: mapping annotations sit directly above the

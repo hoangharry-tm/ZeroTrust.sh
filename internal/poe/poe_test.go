@@ -17,8 +17,8 @@ package poe
 import (
 	"testing"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 func TestParseSeverityLabel_KnownNames(t *testing.T) {

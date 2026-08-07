@@ -19,7 +19,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 // Python route resolution: Flask (@app.route("/path", methods=["POST"])) and

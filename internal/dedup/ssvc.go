@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	
 )
 

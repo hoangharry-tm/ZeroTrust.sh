@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 // bfsMockGraph implements cpg.Graph for BFS walk-up tests.
 type bfsMockGraph struct {
 	cpg.Graph
 	getCallersFunc  func(id string) ([]cpg.Node, error)
+	getCalleesFunc  func(id string) ([]cpg.Node, error)
 	getCallersCount int
 	mu              sync.Mutex
 	projectWideFunc func(ids []string, lang string) ([]cpg.TaintPath, error)
@@ -48,7 +49,12 @@ func (m *bfsMockGraph) QueryNodesByFile(relPath string, nodeType cpg.NodeType) (
 }
 func (m *bfsMockGraph) QueryEdges(fromID, toID string) ([]cpg.Edge, error)   { return nil, nil }
 func (m *bfsMockGraph) GetCallGraph() (cpg.CallGraph, error)                  { return nil, nil }
-func (m *bfsMockGraph) GetCallees(functionID string) ([]cpg.Node, error)      { return nil, nil }
+func (m *bfsMockGraph) GetCallees(functionID string) ([]cpg.Node, error) {
+	if m.getCalleesFunc != nil {
+		return m.getCalleesFunc(functionID)
+	}
+	return nil, nil
+}
 func (m *bfsMockGraph) GetNeighboursAtDepth(rootID string, depth int) ([]cpg.Node, error) {
 	return nil, nil
 }
@@ -257,5 +263,202 @@ func TestSinkFanInGuard_AllowsAttributionUnderThreshold(t *testing.T) {
 		if len(es.SinkNodes) == 0 {
 			t.Errorf("surface %s: expected sink attribution to survive (fan-in of 2 is under the threshold), got none", es.ID)
 		}
+	}
+}
+
+// TestWalkUp_DoesNotAttributeToSiblingHelperSharingSource is the regression
+// test for the live wikiPath / CreateRepo misattribution
+// (gitea-scoped-CVE-2026-22874, services/migrations/dump.go).
+//
+// The real structure: CreateRepo(), gitPath(), wikiPath() and setURLToken() all
+// call the SAME shared leaf helper filepath.Join. Only CreateRepo's body reaches
+// the dangerous sink os.Create (repo.yml). wikiPath() is a zero-logic helper
+// whose only callee is filepath.Join — it structurally cannot reach os.Create.
+//
+// Joern returns one taint path whose SOURCE method is the shared helper
+// (filepath.Join) and whose SINK is os.Create. The BFS walk-up finds the
+// helper's callers; among them ONLY wikiPath is a tracked surface, so the match
+// is unique (the per-path ambiguity guard stays silent — one candidate, not
+// several) yet WRONG. Before the fix, wikiPath received CreateRepo's entire
+// taint path. The sink-reachability filter must drop wikiPath because its
+// callee-closure ({filepath.Join}) does not reach the sink os.Create.
+func TestWalkUp_DoesNotAttributeToSiblingHelperSharingSource(t *testing.T) {
+	// Taint path: source method = shared helper "filepathJoin"; sink = os.Create.
+	paths := []cpg.TaintPath{{
+		Source: cpg.TaintSource{NodeID: "filepathJoin", Name: "Join"},
+		Sink:   cpg.TaintSink{NodeID: "sinkCreate", Name: "Create"},
+	}}
+
+	// Callers of the shared helper: gitPath, wikiPath, setURLToken, CreateRepo.
+	// Only wikiPath is a tracked surface (see surfaces below), so BFS matches it
+	// uniquely.
+	callerMap := map[string][]cpg.Node{
+		"filepathJoin": {
+			{ID: "gitPath", Name: "gitPath"},
+			{ID: "wikiPath", Name: "wikiPath"},
+			{ID: "setURLToken", Name: "setURLToken"},
+			{ID: "CreateRepo", Name: "CreateRepo"},
+		},
+	}
+	// Forward callee closures. wikiPath only reaches filepath.Join; CreateRepo
+	// reaches os.Create ("Create") — the sink.
+	calleeMap := map[string][]cpg.Node{
+		"wikiPath":   {{ID: "filepathJoin", Name: "Join"}},
+		"CreateRepo": {{ID: "filepathJoin", Name: "Join"}, {ID: "sinkCreate", Name: "Create"}},
+	}
+
+	mock := &bfsMockGraph{
+		projectWideFunc: func(ids []string, lang string) ([]cpg.TaintPath, error) {
+			return paths, nil
+		},
+		getCallersFunc: func(id string) ([]cpg.Node, error) {
+			return callerMap[id], nil
+		},
+		getCalleesFunc: func(id string) ([]cpg.Node, error) {
+			return calleeMap[id], nil
+		},
+	}
+
+	e := New(mock, "nonexistent", true)
+	// wikiPath is the tracked surface; CreateRepo is NOT independently targeted.
+	surfaces := []targeting.Surface{{ID: "wikiPath", FunctionName: "wikiPath"}}
+	got, err := e.Enrich(context.Background(), surfaces, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, es := range got {
+		if es.ID == "wikiPath" && len(es.SinkNodes) != 0 {
+			t.Errorf("wikiPath must NOT receive CreateRepo's taint path (sink=os.Create); got SinkNodes=%v CallPath=%v", es.SinkNodes, es.CallPath)
+		}
+	}
+}
+
+// TestWalkUp_AttributesToOwnerThatReachesSink is the positive counterpart: when
+// the tracked surface among the shared helper's callers IS the one whose body
+// reaches the sink (CreateRepo itself), the walk-up must attribute the path to
+// it. This proves the reachability filter keeps legitimate inter-procedural
+// attributions rather than dropping everything.
+func TestWalkUp_AttributesToOwnerThatReachesSink(t *testing.T) {
+	paths := []cpg.TaintPath{{
+		Source: cpg.TaintSource{NodeID: "filepathJoin", Name: "Join"},
+		Sink:   cpg.TaintSink{NodeID: "sinkCreate", Name: "Create"},
+	}}
+	callerMap := map[string][]cpg.Node{
+		"filepathJoin": {
+			{ID: "wikiPath", Name: "wikiPath"},
+			{ID: "CreateRepo", Name: "CreateRepo"},
+		},
+	}
+	calleeMap := map[string][]cpg.Node{
+		"wikiPath":   {{ID: "filepathJoin", Name: "Join"}},
+		"CreateRepo": {{ID: "filepathJoin", Name: "Join"}, {ID: "sinkCreate", Name: "Create"}},
+	}
+
+	mock := &bfsMockGraph{
+		projectWideFunc: func(ids []string, lang string) ([]cpg.TaintPath, error) {
+			return paths, nil
+		},
+		getCallersFunc: func(id string) ([]cpg.Node, error) { return callerMap[id], nil },
+		getCalleesFunc: func(id string) ([]cpg.Node, error) { return calleeMap[id], nil },
+	}
+
+	e := New(mock, "nonexistent", true)
+	// BOTH wikiPath and CreateRepo are tracked surfaces this time. The taint path
+	// must land on CreateRepo (reaches the sink), NOT wikiPath.
+	surfaces := []targeting.Surface{
+		{ID: "wikiPath", FunctionName: "wikiPath"},
+		{ID: "CreateRepo", FunctionName: "CreateRepo"},
+	}
+	got, err := e.Enrich(context.Background(), surfaces, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wiki, create []string
+	for _, es := range got {
+		switch es.ID {
+		case "wikiPath":
+			wiki = es.SinkNodes
+		case "CreateRepo":
+			create = es.SinkNodes
+		}
+	}
+	if len(wiki) != 0 {
+		t.Errorf("wikiPath must not receive the taint path, got SinkNodes=%v", wiki)
+	}
+	if len(create) == 0 {
+		t.Errorf("CreateRepo (the real owner reaching os.Create) must receive the taint path, got none")
+	}
+}
+
+// TestSinkFileLine_PrefersConfirmedOwnPathOverForeignPath is the regression test
+// for a sibling of the walk-up bug, found live on a scoped Gitea scan:
+// setURLToken (in services/migrations/dump.go) reported
+// sink_file=services/webhook/deliver.go, sink_line=70 — a sink in a completely
+// unrelated top-level package (webhook, not migrations). The root cause was the
+// SinkFile/SinkLine capture policy: it took the file/line from the FIRST path in
+// the surface's bucket that had a file pointer, with NO check that this was the
+// surface's OWN correctly-attributed (confirmed) path. When a foreign path (here
+// the deliver.go sink) sits ahead of the surface's own confirmed path in the
+// slice, it hijacks the whole SinkFile/SinkLine metadata.
+//
+// The fix prefers a CONFIRMED path (Source.NodeID == surface) — the surface's own
+// taint path — over any other. This test seeds the bucket with the foreign
+// deliver.go path FIRST and setURLToken's own confirmed sink SECOND, and asserts
+// the confirmed own sink wins.
+func TestSinkFileLine_PrefersConfirmedOwnPathOverForeignPath(t *testing.T) {
+	// The foreign path arrives via walk-up (source is a shared helper whose only
+	// surface caller is setURLToken); the own path is direct/confirmed. The
+	// foreign path is deliberately ordered FIRST to prove ordering no longer
+	// decides which sink is featured.
+	foreignPath := cpg.TaintPath{
+		Source: cpg.TaintSource{NodeID: "sharedHelper", Name: "helper"},
+		Sink:   cpg.TaintSink{NodeID: "deliverSink", Name: "deliver", File: "services/webhook/deliver.go", Line: 70},
+	}
+	ownPath := cpg.TaintPath{
+		Source: cpg.TaintSource{NodeID: "setURLToken"},
+		Sink:   cpg.TaintSink{NodeID: "ownSink", Name: "urlWrite", File: "services/migrations/dump.go", Line: 120},
+	}
+	callerMap := map[string][]cpg.Node{
+		// setURLToken is the sole surface caller of the shared helper, so walk-up
+		// uniquely attributes foreignPath to it.
+		"sharedHelper": {{ID: "setURLToken", Name: "setURLToken"}},
+	}
+	// setURLToken forward-reaches deliverSink (so the walk-up reachability filter
+	// keeps the foreign path — we are NOT relying on that filter to fix this; the
+	// point is that even a legitimately-attributed foreign path must not hijack the
+	// featured SinkFile when the surface has its own confirmed sink).
+	calleeMap := map[string][]cpg.Node{
+		"setURLToken": {{ID: "deliverSink", Name: "deliver"}},
+	}
+
+	mock2 := &bfsMockGraph{
+		projectWideFunc: func(ids []string, lang string) ([]cpg.TaintPath, error) {
+			// Order: foreign (walk-up) path first, own confirmed path second.
+			return []cpg.TaintPath{foreignPath, ownPath}, nil
+		},
+		getCallersFunc: func(id string) ([]cpg.Node, error) { return callerMap[id], nil },
+		getCalleesFunc: func(id string) ([]cpg.Node, error) { return calleeMap[id], nil },
+	}
+
+	e := New(mock2, "nonexistent", true)
+	surfaces := []targeting.Surface{{ID: "setURLToken", FunctionName: "setURLToken", File: "services/migrations/dump.go"}}
+	got, err := e.Enrich(context.Background(), surfaces, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var es EnrichedSurface
+	for _, s := range got {
+		if s.ID == "setURLToken" {
+			es = s
+		}
+	}
+	if es.SinkFile == "services/webhook/deliver.go" || es.SinkLine == 70 {
+		t.Errorf("SinkFile/SinkLine hijacked by foreign path: got SinkFile=%q SinkLine=%d, want the surface's own confirmed sink", es.SinkFile, es.SinkLine)
+	}
+	if es.SinkFile != "services/migrations/dump.go" || es.SinkLine != 120 {
+		t.Errorf("expected setURLToken's own confirmed sink (services/migrations/dump.go:120), got SinkFile=%q SinkLine=%d", es.SinkFile, es.SinkLine)
 	}
 }

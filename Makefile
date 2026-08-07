@@ -32,7 +32,7 @@ test:
 # CLAUDE.md's "Known gaps" for why (fixture dependency was dropped).
 test-integration:
 	JOERN_BIN=$(JOERN_BIN) go test -v -race -timeout 10m -tags integration \
-		./internal/cpg_engine/...
+		./internal/shared/cpg_engine/...
 
 # Verify Joern installation and print version.
 joern-check:

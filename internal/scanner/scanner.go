@@ -18,8 +18,8 @@ package scanner
 import (
 	"context"
 
-	"github.com/hoangharry-tm/zerotrust/internal/detector"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/detector"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // BinarySpec identifies a tool binary by name, pinned version, and resolved path.

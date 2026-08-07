@@ -43,15 +43,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // CVEMatch holds a single CVE finding from Trivy for a dependency used by a surface.
@@ -301,9 +302,46 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 					queue = next
 				}
 
+				// Sink-reachability filter (root-cause fix for the wikiPath /
+				// CreateRepo misattribution): caller-adjacency to the taint
+				// SOURCE method alone is NOT proof of ownership. When the taint
+				// source method is a widely-shared leaf helper (e.g. Go's
+				// filepath.Join, called by gitPath(), wikiPath(), setURLToken()
+				// AND CreateRepo()), every one of that helper's callers looks
+				// like an ancestor of the path's source — but only the caller
+				// whose own body actually reaches the taint SINK (os.Create in
+				// CreateRepo) legitimately OWNS the path. A sibling helper like
+				// wikiPath() (whose only callee is filepath.Join and which never
+				// reaches os.Create) shares the source helper yet has nothing to
+				// do with the sink. The per-path ambiguity guard below could not
+				// catch this because wikiPath was frequently the ONLY tracked
+				// surface among the helper's callers (unique match, not
+				// ambiguous — just wrong). Require every matched candidate to
+				// prove it forward-reaches the sink; drop those that provably do
+				// not. Candidates with no callee data available (known==false)
+				// are left in place so this filter can only ever REMOVE a
+				// demonstrably-wrong owner, never invent a new one.
+				if len(matched) > 0 {
+					kept := matched[:0]
+					for _, m := range matched {
+						reaches, known := e.reachesSink(m.ID, p.Sink)
+						if reaches || !known {
+							kept = append(kept, m)
+						} else {
+							slog.Debug(
+								"enrichment: dropped walk-up candidate that cannot reach sink — sibling of a shared source helper, not the taint owner",
+								"path_key", pathKey,
+								"candidate", m.Name,
+								"sink", p.Sink.Name,
+							)
+						}
+					}
+					matched = kept
+				}
+
 				switch len(matched) {
 				case 0:
-					// no ancestor found — leave unattributed, as before.
+					// no ancestor found — leave unattributed.
 				case 1:
 					caller := matched[0]
 					candidates = append(candidates, walkupCandidate{callerID: caller.ID, callerName: caller.Name, path: p})
@@ -316,7 +354,7 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 					for i, m := range matched {
 						names[i] = m.Name
 					}
-					slog.Warn(
+					slog.Debug(
 						"enrichment: ambiguous taint attribution — multiple surfaces equidistant from taint source, dropping rather than guessing",
 						"path_key", pathKey,
 						"candidates", names,
@@ -381,15 +419,13 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 	g.SetLimit(limit)
 
 	var (
-		mu          sync.Mutex
-		autoFlagged int
-		enriched    = make([]EnrichedSurface, 0, total)
-		done        int
+		autoFlagged atomic.Int64
+		done        atomic.Int64
+		enriched    = make([]EnrichedSurface, total)
 	)
 	loopStart := time.Now()
 
-	for _, s := range surfaces {
-		// s := s
+	for i, s := range surfaces {
 		g.Go(func() error {
 			slog.Debug(
 				"enrichment: input",
@@ -417,7 +453,7 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 				}
 			}
 
-			// Fetch function source code for triage prompt context.
+			// Fetch function source code for the analysis prompt.
 			if e.graph != nil && s.File != "" {
 				relPath := s.File
 				if filepath.IsAbs(s.File) {
@@ -443,7 +479,7 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 							if !filepath.IsAbs(absPath) {
 								absPath = filepath.Join(projectRoot, absPath)
 							}
-							if body := readFunctionBody(absPath, n.Line, n.Name); body != "" {
+							if body := extractFunctionBody(absPath, n); body != "" {
 								slog.Debug(
 									"enrichment: read_function_body",
 									"surface_id", s.ID,
@@ -471,29 +507,46 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 			es = local[0]
 
 			if paths, ok := pathsByMethodID[s.ID]; ok {
-				seenSinks := make(map[string]bool)
+				es.SinkNodes = append(es.SinkNodes, dedupSinks(paths)...)
 				allSanitized := true
+				// sinkFromConfirmed records whether the SinkFile/SinkLine we have
+				// so far came from a CONFIRMED path (Source.NodeID == s.ID, i.e.
+				// the surface's OWN taint path) as opposed to a walk-up-attributed
+				// one. See the sink-capture comment below for why this matters.
+				sinkFromConfirmed := false
 				for _, p := range paths {
 					sinkLabel := p.Sink.Name
 					if sinkLabel == "" {
 						sinkLabel = string(p.Sink.Kind)
-					}
-					if !seenSinks[sinkLabel] {
-						seenSinks[sinkLabel] = true
-						es.SinkNodes = append(es.SinkNodes, sinkLabel)
 					}
 					for _, n := range p.IntermediateNodes {
 						es.CallPath = append(es.CallPath, n.Name)
 					}
 					// For directly-attributed paths (source == surface), the sink is confirmed.
 					// Seed it into CallPath so filterSinksByCallPath always retains it.
-					if p.Source.NodeID == s.ID {
+					confirmed := p.Source.NodeID == s.ID
+					if confirmed {
 						es.CallPath = append(es.CallPath, sinkLabel)
 					}
-					// Capture sink file/line from first path with a file pointer.
-					if es.SinkFile == "" && p.Sink.File != "" {
+					// Capture sink file/line, preferring a CONFIRMED path (source ==
+					// surface — the surface's OWN taint path) over a walk-up-attributed
+					// one. The prior "first path with a file pointer wins" policy let a
+					// FOREIGN path hijack a surface's whole SinkFile/SinkLine metadata:
+					// found live on a scoped Gitea scan, setURLToken (in
+					// services/migrations/dump.go) reported sink_file=services/webhook/
+					// deliver.go:70 — a sink in a completely different top-level package
+					// it has no real relationship to — because a walk-up path with that
+					// foreign sink happened to sit first in its bucket, ahead of the
+					// surface's own confirmed path. `paths` for one surface can hold
+					// several TaintPath entries (its own confirmed path plus walk-up
+					// attributions); a confirmed path is by definition the surface's own
+					// correctly-attributed sink, so it must win. This mirrors the same
+					// "confirmed vs not" distinction the CallPath seeding above uses.
+					// Ordering within the confirmed/unconfirmed tiers stays first-wins.
+					if p.Sink.File != "" && (es.SinkFile == "" || (confirmed && !sinkFromConfirmed)) {
 						es.SinkFile = p.Sink.File
 						es.SinkLine = p.Sink.Line
+						sinkFromConfirmed = confirmed
 					}
 					if !p.Sanitized {
 						allSanitized = false
@@ -528,19 +581,7 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 			// would leave SinkNodes empty.
 			if len(es.SinkNodes) > 0 && len(es.CallPath) > 0 {
 				beforeFilter := len(es.SinkNodes)
-				callPathSet := make(map[string]bool, len(es.CallPath))
-				for _, node := range es.CallPath {
-					callPathSet[node] = true
-				}
-				filtered := es.SinkNodes[:0]
-				for _, sink := range es.SinkNodes {
-					if callPathSet[sink] {
-						filtered = append(filtered, sink)
-					}
-				}
-				if len(filtered) > 0 {
-					es.SinkNodes = filtered
-				}
+				es.SinkNodes = filterSinksByCallPath(es.SinkNodes, es.CallPath)
 				slog.Debug(
 					"enrichment: sink_nodes_filtered",
 					"surface_id", s.ID,
@@ -549,8 +590,27 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 				)
 			}
 
-			if flows, ferr := e.DetectIDORFlows(gctx, s); ferr == nil {
+			if flows, ferr := e.DetectIDORFlows(gctx, es, pathsByMethodID[s.ID]); ferr == nil {
 				es.ResourceIDFlows = flows
+				// Suppressing signal: a genuine ownership check found on the
+				// taint path is real evidence of safety that targeting's
+				// name-only heuristic (hasIDORSignal) cannot see. Demote the
+				// surface rather than let a name match alone promote it —
+				// this is the only correct place to apply the demotion:
+				// targeting.Run's identifyIDOR (which sets IsIDORCandidate)
+				// runs BEFORE enrichment ever computes taint paths, so the
+				// suppression can only happen here, once real evidence
+				// exists, on the EnrichedSurface that downstream stages
+				// (contracts, crypto, analysis prompts) actually consume.
+				for _, f := range flows {
+					if f.HasOwnershipCheck {
+						es.IsIDORCandidate = false
+						if es.Kind == targeting.SurfaceIDORCandidate {
+							es.Kind = targeting.SurfaceExternalInput
+						}
+						break
+					}
+				}
 			}
 
 			slog.Debug(
@@ -570,29 +630,27 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 				"sink_line", es.SinkLine,
 			)
 
-			mu.Lock()
-			done++
-			if done%10 == 0 {
+			doneN := done.Add(1)
+			if doneN%10 == 0 {
 				elapsed := time.Since(loopStart)
 				elapsedSec := elapsed.Seconds()
-				rate := float64(done) / elapsedSec
-				remaining := total - done
+				rate := float64(doneN) / elapsedSec
+				remaining := int64(total) - doneN
 				eta := time.Duration(float64(remaining)/elapsedSec*float64(time.Second)) * time.Second
 				slog.Info(
 					"enrichment: progress",
-					slog.Int("done", done),
+					slog.Int64("done", doneN),
 					slog.Int("total", total),
-					slog.Float64("pct", float64(done)/float64(total)*100),
+					slog.Float64("pct", float64(doneN)/float64(total)*100),
 					slog.Float64("elapsed_seconds", elapsedSec),
 					slog.Float64("throughput_ops_per_sec", rate),
 					slog.String("eta", eta.Round(time.Second).String()),
 				)
 			}
 			if es.AutoFlagged {
-				autoFlagged++
+				autoFlagged.Add(1)
 			}
-			enriched = append(enriched, es)
-			mu.Unlock()
+			enriched[i] = es
 			return nil
 		})
 	}
@@ -621,13 +679,75 @@ func (e *Enricher) Enrich(ctx context.Context, surfaces []targeting.Surface, pro
 		"with_call_path", withCallPath,
 	)
 
-	slog.Info("enrichment complete", slog.Int("enriched", len(enriched)), slog.Int("auto_flagged", autoFlagged))
+	slog.Info("enrichment complete", slog.Int("enriched", len(enriched)), slog.Int64("auto_flagged", autoFlagged.Load()))
 	return enriched, nil
 }
 
-// DetectIDORFlows applies the zero-trust resource ID heuristic to a single surface.
-// Returns the list of resource ID flows detected (empty slice means no IDOR signal).
-func (e *Enricher) DetectIDORFlows(_ context.Context, surface targeting.Surface) ([]ResourceIDFlow, error) {
+// reachesSink reports whether the taint sink is reachable from surfaceID by
+// walking the forward (callee) call graph, bounded to the same depth as the
+// walk-up BFS. It is the ownership test for walk-up attribution: a surface only
+// legitimately owns a taint path if its own body actually reaches that path's
+// sink.
+//
+// Returns:
+//   - reaches=true            when a callee whose ID or Name matches the sink is
+//     found in surfaceID's bounded callee-closure (the surface reaches the sink).
+//   - reaches=false, known=true  when the closure was explored and contained
+//     callee data but no matching sink — positive proof the surface does NOT
+//     reach the sink.
+//   - reaches=false, known=false when no callee data was available at all, so no
+//     conclusion can be drawn. Callers must NOT reject on this — the filter is
+//     only allowed to remove demonstrably-wrong owners, never guess.
+func (e *Enricher) reachesSink(surfaceID string, sink cpg.TaintSink) (reaches, known bool) {
+	if e.graph == nil {
+		return false, false
+	}
+	visited := map[string]bool{surfaceID: true}
+	queue := []string{surfaceID}
+	collected := 0
+	for depth := 0; depth < 6 && len(queue) > 0; depth++ {
+		var next []string
+		for _, id := range queue {
+			callees, err := e.graph.GetCallees(id)
+			if err != nil {
+				continue
+			}
+			for _, c := range callees {
+				collected++
+				if (sink.NodeID != "" && c.ID == sink.NodeID) ||
+					(sink.Name != "" && c.Name == sink.Name) {
+					return true, true
+				}
+				if !visited[c.ID] {
+					visited[c.ID] = true
+					next = append(next, c.ID)
+				}
+			}
+		}
+		queue = next
+	}
+	return false, collected > 0
+}
+
+// DetectIDORFlows applies the zero-trust resource ID heuristic to a single
+// surface. es is the surface's in-progress EnrichedSurface (Code and
+// Language must already be populated by the caller; SinkNodes/SinkFile/
+// SinkLine may or may not be populated yet — both are used best-effort).
+// paths is the set of taint paths already computed for this surface by
+// ProjectWideTaintPaths (may be nil/empty when no taint path was found).
+//
+// Returns the list of resource ID flows detected (empty slice means no IDOR
+// signal). Real detection, no placeholders:
+//   - SourceParam is populated by Part B (detectExternalParam): a real CPG
+//     parameter name when one matches a request-binding pattern, the raw
+//     extracted request-binding key otherwise, or "" when provenance could
+//     not be determined (never the function name).
+//   - StorageSink is populated from the surface's own already-detected sink
+//     data (SinkNodes / SinkFile / SinkLine), never a hardcoded string.
+//   - HasOwnershipCheck is set by Part A (hasOwnershipCheckOnPath): true only
+//     when a real ownership-check pattern was found on an actual taint path.
+func (e *Enricher) DetectIDORFlows(_ context.Context, es EnrichedSurface, paths []cpg.TaintPath) ([]ResourceIDFlow, error) {
+	surface := es.Surface
 	slog.Debug("enrichment: DetectIDORFlows", slog.String("surface_id", surface.ID))
 	if e.graph == nil {
 		return nil, nil
@@ -638,14 +758,46 @@ func (e *Enricher) DetectIDORFlows(_ context.Context, surface targeting.Surface)
 	if !surface.IsIDORCandidate {
 		return nil, nil
 	}
+
+	// Part B: parameter provenance — which parameter (if any) actually
+	// carries an externally-suppliable value.
+	var params []cpg.Node
+	if p, perr := e.graph.GetParameters(surface.ID); perr == nil {
+		params = p
+	} else {
+		slog.Debug("enrichment: GetParameters failed", slog.String("surface_id", surface.ID), "err", perr)
+	}
+	sourceParam := detectExternalParam(params, es.Code, es.Language)
+
+	// StorageSink: use the surface's own already-detected sink data instead
+	// of a hardcoded placeholder.
+	storageSink := ""
+	if len(es.SinkNodes) > 0 {
+		storageSink = es.SinkNodes[0]
+	}
+	if es.SinkFile != "" {
+		if storageSink != "" {
+			storageSink += " @ "
+		}
+		storageSink += fmt.Sprintf("%s:%d", es.SinkFile, es.SinkLine)
+	}
+
+	// Part A: ownership-check pattern detection over the surface's own
+	// taint paths.
+	hasOwnership := slices.ContainsFunc(paths, hasOwnershipCheckOnPath)
+
 	flows := []ResourceIDFlow{{
-		SourceParam: surface.FunctionName,
-		StorageSink: "unknown", // assembler/LLM confirm the specific sink
-		// ponytail: ownership check absence confirmed structurally by canReachAuth BFS;
-		// HasOwnershipCheck stays false until taint path analysis is added.
-		HasOwnershipCheck: false,
+		SourceParam:       sourceParam,
+		StorageSink:       storageSink,
+		HasOwnershipCheck: hasOwnership,
 	}}
-	slog.Debug("enrichment: IDOR flows detected", slog.String("surface_id", surface.ID), slog.Int("flows", len(flows)))
+	slog.Debug(
+		"enrichment: IDOR flows detected",
+		slog.String("surface_id", surface.ID),
+		slog.Int("flows", len(flows)),
+		slog.String("source_param", sourceParam),
+		slog.Bool("has_ownership_check", hasOwnership),
+	)
 	return flows, nil
 }
 
@@ -762,6 +914,57 @@ func stripStringsAndComments(line string) string {
 		}
 	}
 	return result.String()
+}
+
+// extractFunctionBody returns the source text of the function/method
+// described by n, read from the file at absPath.
+//
+// Preferred path: when n.EndLine > 0, Joern's own AST already knows the
+// method's true start/end lines (lineNumber/lineNumberEnd) — read exactly
+// those lines from the source file. This is correct by construction: no
+// brace counting, no comment/string stripping, so it can't be confused by
+// block comments, raw string literals, or any other braces-in-literals case
+// that could desynchronize a line-scanning heuristic.
+//
+// Fallback: when n.EndLine <= 0 (Joern did not report an end line — e.g. a
+// node type other than METHOD, or a query path that doesn't request it),
+// falls back to the legacy heuristic line-scanning implementation in
+// readFunctionBody. The DB-backed fast path carries EndLine too (see
+// pkg/postgres/cpg.go's cpg_nodes.end_line column and
+// TestEndLineRoundTripProof), so this fallback is no longer the common case
+// on repeat/incremental scans the way it was when this comment was first
+// written.
+func extractFunctionBody(absPath string, n cpg.Node) string {
+	if n.EndLine > 0 && n.Line > 0 && n.EndLine >= n.Line {
+		if body := readLinesRange(absPath, n.Line, n.EndLine); body != "" {
+			return body
+		}
+	}
+	return readFunctionBody(absPath, n.Line, n.Name)
+}
+
+// readLinesRange reads lines [startLine, endLine] (1-indexed, inclusive)
+// from the file at absPath and returns them joined with newlines, capped at
+// 6000 chars to match readFunctionBody's existing size budget. Returns ""
+// when the file can't be read or the range is out of bounds.
+func readLinesRange(absPath string, startLine, endLine int) string {
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(data), "\n")
+	if startLine <= 0 || startLine > len(lines) {
+		return ""
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	var out strings.Builder
+	for i := startLine - 1; i < endLine && out.Len() < 6000; i++ {
+		out.WriteString(lines[i])
+		out.WriteByte('\n')
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // readFunctionBody reads the source file at absPath and extracts the function

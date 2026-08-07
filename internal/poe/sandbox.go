@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
 )
 
 // containerPort is the port the sandboxed app is expected to listen on inside

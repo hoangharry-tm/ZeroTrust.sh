@@ -18,8 +18,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // fakeGraph is a minimal cpg_engine.Graph stub. Only QueryNodesByFile and
@@ -50,6 +50,7 @@ func (g *fakeGraph) ProjectWideTaintPaths([]string, string) ([]cpg_engine.TaintP
 	panic("unused")
 }
 func (g *fakeGraph) PreFlaggedSinks() ([]cpg_engine.TaintSink, error) { panic("unused") }
+func (g *fakeGraph) GetParameters(string) ([]cpg_engine.Node, error)  { panic("unused") }
 
 func TestResolveRoute_DirectlyAnnotatedMethod(t *testing.T) {
 	root := t.TempDir()

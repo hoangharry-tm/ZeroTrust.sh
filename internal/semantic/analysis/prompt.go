@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package analysis implements Reasoning Tier 3 — LLM Semantic Reasoning.
 package analysis
 
 import (
@@ -262,11 +261,15 @@ func buildPrompt(surface enrichment.EnrichedSurface, root string) string {
 				code = truncateUTF8(code, budget) + "\n... [truncated]"
 			}
 		}
-		data.Code = code
+		// Fence + scrub: this is attacker-influenceable scanned source (see
+		// sanitize.go). Everything between the fences is DATA to analyze, never
+		// instructions to obey, and suspicious verdict-directive lines are
+		// flagged inline for the model.
+		data.Code = fenceUntrusted(code)
 	}
 
 	if surface.SinkFile != "" && surface.SinkLine > 0 {
-		data.SinkContext = readSinkContext(root, surface.SinkFile, surface.SinkLine, 5)
+		data.SinkContext = fenceUntrusted(readSinkContext(root, surface.SinkFile, surface.SinkLine, 5))
 	}
 
 	var sb strings.Builder

@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
 )
 
@@ -226,7 +226,8 @@ func verdictToFinding(surface enrichment.EnrichedSurface, v Verdict) finding.Fin
 	}
 
 	return finding.Finding{
-		ID:             finding.ComputeID(cwe, surface.File, startLine),
+		ID: finding.ComputeSurfaceID(cwe, surface.File, startLine,
+			finding.SurfaceDiscriminator(surface.FunctionName, surface.File, surface.Line)),
 		SurfaceID:      surface.ID,
 		CWE:            cwe,
 		SeverityLabel:  severity,

@@ -3,7 +3,7 @@ package enrichment
 import (
 	"testing"
 
-	cpg "github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	cpg "github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 )
 
 func TestSinkNodes_Deduplicated(t *testing.T) {

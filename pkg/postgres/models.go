@@ -147,6 +147,9 @@ type cpgNodeModel struct {
 	File       string `gorm:"column:file;not null;default:'';index:idx_cpn_file"`
 	Line       int    `gorm:"column:line;not null;default:0"`
 	Code       string `gorm:"column:code;not null;default:''"`
+	// EndLine is the node's closing line (Joern's lineNumberEnd), 0 when
+	// unknown — only METHOD-node ingestion currently populates this.
+	EndLine int `gorm:"column:end_line;not null;default:0"`
 }
 
 func (cpgNodeModel) TableName() string { return "cpg_nodes" }

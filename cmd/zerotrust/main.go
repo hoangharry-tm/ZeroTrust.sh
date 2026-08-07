@@ -31,11 +31,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hoangharry-tm/zerotrust/internal/config"
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	pipeline "github.com/hoangharry-tm/zerotrust/internal"
 	"github.com/hoangharry-tm/zerotrust/internal/patch"
-	"github.com/hoangharry-tm/zerotrust/internal/pipeline"
 	"github.com/hoangharry-tm/zerotrust/internal/poe"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/config"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
@@ -121,12 +121,6 @@ func runScan(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--verify-poc requires the docker CLI on PATH: %w", err)
 		}
 	}
-	// Joern is on by default (--joern-bin defaults to "joern"), but a missing
-	// binary is a non-fatal degradation, not a hard failure — pattern-matching
-	// still runs. It must still be loud: without this, a missing joern binary
-	// silently disables CPG/taint analysis (Deterministic's Joern half, all of
-	// Reasoning, PoE route resolution) for the whole scan with nothing but a
-	// buried build/zerotrust.log line to show for it.
 	if runCfg.JoernBin != "" {
 		if _, err := exec.LookPath(runCfg.JoernBin); err != nil {
 			fmt.Fprintf(os.Stderr,
@@ -188,10 +182,6 @@ func runScan(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("verify-poc: %w", poeErr)
 		}
 		scored = verified
-		// persistFindings (inside StartScanProcess) already wrote a row per
-		// finding, including an empty poe_results row, before PoE ran — this
-		// second write is what actually lands the real PoE verdicts and any
-		// PoESuccess confidence/severity boost in Postgres.
 		p.PersistPoEResults(ctx, scored)
 	}
 

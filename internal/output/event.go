@@ -20,7 +20,7 @@ package output
 import (
 	"time"
 
-	"github.com/hoangharry-tm/zerotrust/internal/finding"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/finding"
 )
 
 // EventKind identifies what happened in the pipeline.

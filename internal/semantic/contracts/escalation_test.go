@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoangharry-tm/zerotrust/internal/cpg_engine"
+	"github.com/hoangharry-tm/zerotrust/internal/shared/cpg_engine"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/enrichment"
 	"github.com/hoangharry-tm/zerotrust/internal/semantic/targeting"
 	"github.com/hoangharry-tm/zerotrust/pkg/llm"
@@ -51,9 +51,9 @@ func (g *fakeGraph) ProjectWideTaintPaths([]string, string) ([]cpg_engine.TaintP
 	panic("unused")
 }
 func (g *fakeGraph) PreFlaggedSinks() ([]cpg_engine.TaintSink, error) { panic("unused") }
+func (g *fakeGraph) GetParameters(string) ([]cpg_engine.Node, error)  { panic("unused") }
 
-// mockProvider returns a canned response for every Generate call, mirroring
-// the pattern already used in internal/semantic/triage/triage_test.go.
+// mockProvider returns a canned response for every Generate call.
 type mockProvider struct {
 	response string
 	err      error
@@ -335,5 +335,54 @@ func TestCheck_Escalation_IncludesCallerContextWhenGraphAttached(t *testing.T) {
 	}
 	if !strings.Contains(cp.lastPrompt, "callerFn") || !strings.Contains(cp.lastPrompt, "isAdmin") {
 		t.Errorf("prompt should include the caller's actual source (name + isAdmin check), got:\n%s", cp.lastPrompt)
+	}
+}
+
+// TestEscalatePrompt_CWE22IncludesPathConfinementWarning is a regression test
+// for the actual CVE-2021-43798 root cause found live on a real pkg/api
+// benchmark scan: getPluginAssets calls filepath.Clean on the tainted value
+// (a registered CWE-22 SafeNode), escalate() correctly fired (the keyword
+// match no longer short-circuits, per the fix above), but the real LLM
+// (qwen3.5:9b) unanimously voted YES across all 3 escalation samples —
+// filepath.Clean only lexically collapses ".." segments, it does not confine
+// filepath.Join(base, cleaned) to base, and the escalate() prompt had no
+// warning about this specific, well-known gap. This asserts the CWE-22-only
+// worked example (escalate.md.tmpl) is actually present in the rendered
+// prompt for a CWE-22 surface, and absent for an unrelated CWE — proving the
+// {{if eq .CWE "CWE-22"}} gate renders correctly and doesn't leak into other
+// CWEs' prompts.
+func TestEscalatePrompt_CWE22IncludesPathConfinementWarning(t *testing.T) {
+	surface := surfaceWithSanitized(targeting.SurfaceIDORCandidate,
+		[]string{"os.Open"}, []string{"getPluginAssets"}, false,
+		`requestedFile := filepath.Clean(userInput)
+f, err := os.Open(requestedFile)`)
+
+	cp := &capturingProvider{response: "filepath.Clean fully normalizes the path before use here. YES"}
+	c := NewWithEscalation(cp)
+	c.Check(context.Background(), surface)
+
+	if !strings.Contains(cp.lastPrompt, "confine the result to base") {
+		t.Errorf("CWE-22 escalation prompt should include the path-confinement warning, got:\n%s", cp.lastPrompt)
+	}
+	if !strings.Contains(cp.lastPrompt, "filepath.Clean") || !strings.Contains(cp.lastPrompt, "etc/passwd") {
+		t.Errorf("CWE-22 escalation prompt should include the CVE-2021-43798-shaped worked example, got:\n%s", cp.lastPrompt)
+	}
+}
+
+// TestEscalatePrompt_OtherCWEExcludesPathConfinementWarning proves the
+// CWE-22-only worked example above does not leak into an unrelated CWE's
+// escalation prompt.
+func TestEscalatePrompt_OtherCWEExcludesPathConfinementWarning(t *testing.T) {
+	surface := surfaceWithSanitized(targeting.SurfaceExternalInput,
+		[]string{"FileWriter"}, []string{"execQuery"}, false,
+		`stmt := db.Prepare("SELECT * FROM t WHERE id = ?")
+stmt.Query(userInput)`)
+
+	cp := &capturingProvider{response: "The value is bound as a parameter, not concatenated. YES"}
+	c := NewWithEscalation(cp)
+	c.Check(context.Background(), surface)
+
+	if strings.Contains(cp.lastPrompt, "does NOT confine the result to base") {
+		t.Errorf("a non-CWE-22 escalation prompt should not include the CWE-22-specific path-confinement example, got:\n%s", cp.lastPrompt)
 	}
 }
