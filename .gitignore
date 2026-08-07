@@ -42,6 +42,15 @@ build/
 workspace/
 internal/pattern/joern/workspace/
 
+# Node.js (webapp/, site/) — explicit root-level rules so these aren't
+# solely dependent on the nested webapp/.gitignore and site/.gitignore
+# files, which the blanket ".*" rule below leaves untracked.
+node_modules/
+.next/
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+
 # Data pipeline corpus — downloaded/scraped, not committed
 tests/corpus/*
 !tests/corpus/.gitkeep
