@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -15,13 +14,6 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 	"google.golang.org/adk/v2/model"
 )
-
-// errOOBSinkDown marks a StopAttacker error that left the attacker stopped
-// and the victim browser reset, but found the OOB sink dead: confirmation may
-// continue, without the OOB oracle. dockerRuntime.StopAttacker wraps the
-// sandbox's own sentinel in it, so the stage logic (and its fake-runtime
-// tests) need not import the sandbox.
-var errOOBSinkDown = errors.New("OOB sink down")
 
 // dockerRuntime is the production Runtime: a real sandbox plus the real oracle
 // and agent constructors. It is deliberately thin — the stage sequencing lives
@@ -81,9 +73,9 @@ func (r *dockerRuntime) Meta() Meta {
 	}
 }
 
-// StopAttacker ends the agent's influence through the sandbox. The sandbox's
-// "OOB sink down" outcome is not yet exported on this base; once
-// sandbox.ErrOOBSinkDown lands it is wrapped here in errOOBSinkDown.
+// StopAttacker ends the agent's influence through the sandbox. An error
+// wrapping sandbox.ErrOOBSinkDown means only the OOB sink is lost; any other
+// error leaves the oracle path refusing with sandbox.ErrOracleNotReady.
 func (r *dockerRuntime) StopAttacker(ctx context.Context) error { return r.sb.StopAttacker(ctx) }
 
 func (r *dockerRuntime) Teardown(ctx context.Context) error { return r.sb.Teardown(ctx) }

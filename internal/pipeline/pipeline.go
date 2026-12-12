@@ -176,7 +176,7 @@ type Runtime interface {
 	Attack(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error)
 	// StopAttacker ends the agent's influence before confirmation: it stops
 	// the attacker container, resets the victim browser and rotates the OOB
-	// epoch. An error wrapping errOOBSinkDown means all of that happened except
+	// epoch. An error wrapping sandbox.ErrOOBSinkDown means all of that happened except
 	// that the OOB sink is down, so confirmation can continue without the OOB
 	// oracle; any other error means the agent's influence may not have ended,
 	// and nothing may be confirmed.

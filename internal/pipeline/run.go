@@ -15,6 +15,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 )
 
 // runState is one run in progress: the manifest, the report input being
@@ -205,7 +206,7 @@ func (s *runState) confirm(ctx context.Context) {
 	var degraded string
 	switch serr := s.rt.StopAttacker(ctx); {
 	case serr == nil:
-	case errors.Is(serr, errOOBSinkDown):
+	case errors.Is(serr, sandbox.ErrOOBSinkDown):
 		// The attacker is stopped and the browser reset; only the OOB sink is
 		// gone, so confirm everything else and say what was skipped.
 		oracles = withoutConfirmer(oracles, core.OracleOOB)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 )
 
 // clock returns a monotonically increasing clock so stage start/end times
@@ -683,7 +684,7 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 			candidate(core.ClassSSRF, "ssrf"),      // oob only
 			candidate(core.ClassInjection, "sqli"), // canary, then oob
 		}},
-		stopErr: fmt.Errorf("sandbox: zt-oob exited: %w", errOOBSinkDown),
+		stopErr: fmt.Errorf("sandbox: zt-oob exited: %w", sandbox.ErrOOBSinkDown),
 	}
 	res, err := runWith(context.Background(), cfg, rt)
 	if err != nil {
