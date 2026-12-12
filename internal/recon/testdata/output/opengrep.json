@@ -1,0 +1,1457 @@
+{
+ "version": "1.22.0",
+ "results": [
+  {
+   "check_id": "..zt-js-sqli",
+   "path": "/src/express/server.js",
+   "start": {
+    "line": 12,
+    "col": 12,
+    "offset": 348
+   },
+   "end": {
+    "line": 12,
+    "col": 61,
+    "offset": 397
+   },
+   "extra": {
+    "metavars": {
+     "$DB": {
+      "start": {
+       "line": 12,
+       "col": 3,
+       "offset": 339
+      },
+      "end": {
+       "line": 12,
+       "col": 5,
+       "offset": 341
+      },
+      "abstract_content": "db",
+      "propagated_value": {
+       "svalue_start": {
+        "line": 6,
+        "col": 12,
+        "offset": 224
+       },
+       "svalue_end": {
+        "line": 6,
+        "col": 27,
+        "offset": 239
+       },
+       "svalue_abstract_content": "require('./db')"
+      }
+     },
+     "$Q": {
+      "start": {
+       "line": 12,
+       "col": 12,
+       "offset": 348
+      },
+      "end": {
+       "line": 12,
+       "col": 61,
+       "offset": 397
+      },
+      "abstract_content": "``SELECT * FROM users WHERE id = req.params.id`"
+     },
+     "$REQ": {
+      "start": {
+       "line": 12,
+       "col": 46,
+       "offset": 382
+      },
+      "end": {
+       "line": 12,
+       "col": 49,
+       "offset": 385
+      },
+      "abstract_content": "req"
+     }
+    },
+    "message": "Request data reaches a SQL query string.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "fingerprint": "cd96d33a3c5ea58b2048ebbbc5c89d53ce02c4a8a4d4eb063f77e3995e29814ff4a7a0a72f0347746878c803414a328218ce6cbc37bd50c204e634ffe8026308_0",
+    "lines": "  db.query(`SELECT * FROM users WHERE id = ${req.params.id}`, (err, rows) => {",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 12,
+         "col": 46,
+         "offset": 382
+        },
+        "end": {
+         "line": 12,
+         "col": 56,
+         "offset": 392
+        }
+       },
+       "req.params"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 12,
+         "col": 12,
+         "offset": 348
+        },
+        "end": {
+         "line": 12,
+         "col": 61,
+         "offset": 397
+        }
+       },
+       "`SELECT * FROM users WHERE id = ${req.params.id}`"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-js-cmdi",
+   "path": "/src/express/server.js",
+   "start": {
+    "line": 18,
+    "col": 8,
+    "offset": 501
+   },
+   "end": {
+    "line": 18,
+    "col": 36,
+    "offset": 529
+   },
+   "extra": {
+    "metavars": {
+     "$CP": {
+      "start": {
+       "line": 18,
+       "col": 3,
+       "offset": 496
+      },
+      "end": {
+       "line": 18,
+       "col": 7,
+       "offset": 500
+      },
+      "abstract_content": "exec"
+     },
+     "$CMD": {
+      "start": {
+       "line": 18,
+       "col": 8,
+       "offset": 501
+      },
+      "end": {
+       "line": 18,
+       "col": 36,
+       "offset": 529
+      },
+      "abstract_content": "'ping -c 1 '+req.body.host"
+     },
+     "$REQ": {
+      "start": {
+       "line": 18,
+       "col": 23,
+       "offset": 516
+      },
+      "end": {
+       "line": 18,
+       "col": 26,
+       "offset": 519
+      },
+      "abstract_content": "req"
+     }
+    },
+    "message": "Request data reaches a shell command.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-78"
+    },
+    "severity": "ERROR",
+    "fingerprint": "0c12d313672699fef4ee7b8138da26fedec32e6c150f3e2fa5d60eb59c889173a0952418c58e28be94d6c05037276e22e76aaa1bd6451f18c2a5be5db7a2bb72_0",
+    "lines": "  exec('ping -c 1 ' + req.body.host, (err, out) => {",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 18,
+         "col": 23,
+         "offset": 516
+        },
+        "end": {
+         "line": 18,
+         "col": 31,
+         "offset": 524
+        }
+       },
+       "req.body"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 18,
+         "col": 8,
+         "offset": 501
+        },
+        "end": {
+         "line": 18,
+         "col": 36,
+         "offset": 529
+        }
+       },
+       "'ping -c 1 ' + req.body.host"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-js-ssrf",
+   "path": "/src/express/server.js",
+   "start": {
+    "line": 24,
+    "col": 13,
+    "offset": 630
+   },
+   "end": {
+    "line": 24,
+    "col": 26,
+    "offset": 643
+   },
+   "extra": {
+    "metavars": {
+     "$M": {
+      "start": {
+       "line": 24,
+       "col": 9,
+       "offset": 626
+      },
+      "end": {
+       "line": 24,
+       "col": 12,
+       "offset": 629
+      },
+      "abstract_content": "get"
+     },
+     "$REQ": {
+      "start": {
+       "line": 24,
+       "col": 13,
+       "offset": 630
+      },
+      "end": {
+       "line": 24,
+       "col": 16,
+       "offset": 633
+      },
+      "abstract_content": "req"
+     },
+     "$URL": {
+      "start": {
+       "line": 24,
+       "col": 13,
+       "offset": 630
+      },
+      "end": {
+       "line": 24,
+       "col": 26,
+       "offset": 643
+      },
+      "abstract_content": "req.query.url"
+     }
+    },
+    "message": "Request data controls the URL of an outbound HTTP request.",
+    "metadata": {
+     "zt_class": "ssrf",
+     "cwe": "CWE-918"
+    },
+    "severity": "WARNING",
+    "fingerprint": "baf22990f83e0180752ff9657c04981cc2b090ff0684fe94c22a568332fc1e55949e2d35c2e1a6d5027371383d8ef6a37c84671f1884c45cd2151eec7c9585ce_0",
+    "lines": "  axios.get(req.query.url).then((r) => res.json(r.data));",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 24,
+         "col": 13,
+         "offset": 630
+        },
+        "end": {
+         "line": 24,
+         "col": 22,
+         "offset": 639
+        }
+       },
+       "req.query"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 24,
+         "col": 13,
+         "offset": 630
+        },
+        "end": {
+         "line": 24,
+         "col": 26,
+         "offset": 643
+        }
+       },
+       "req.query.url"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-js-xss",
+   "path": "/src/express/server.js",
+   "start": {
+    "line": 28,
+    "col": 12,
+    "offset": 726
+   },
+   "end": {
+    "line": 28,
+    "col": 51,
+    "offset": 765
+   },
+   "extra": {
+    "metavars": {
+     "$RES": {
+      "start": {
+       "line": 28,
+       "col": 3,
+       "offset": 717
+      },
+      "end": {
+       "line": 28,
+       "col": 6,
+       "offset": 720
+      },
+      "abstract_content": "res"
+     },
+     "$BODY": {
+      "start": {
+       "line": 28,
+       "col": 12,
+       "offset": 726
+      },
+      "end": {
+       "line": 28,
+       "col": 51,
+       "offset": 765
+      },
+      "abstract_content": "'<h1>Hello '+req.query.name+'</h1>'"
+     },
+     "$REQ": {
+      "start": {
+       "line": 28,
+       "col": 27,
+       "offset": 741
+      },
+      "end": {
+       "line": 28,
+       "col": 30,
+       "offset": 744
+      },
+      "abstract_content": "req"
+     }
+    },
+    "message": "Request data is written into an HTML response without escaping.",
+    "metadata": {
+     "zt_class": "xss",
+     "cwe": "CWE-79"
+    },
+    "severity": "WARNING",
+    "fingerprint": "8225d165fd6a31153edde28bdaf0269d726097a3551481757e82cd7f5d1f3d5ea79763c7166a136be22f5ac2444c8c144555e1c7a1562e5f31723661dffc684f_0",
+    "lines": "  res.send('<h1>Hello ' + req.query.name + '</h1>');",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 28,
+         "col": 27,
+         "offset": 741
+        },
+        "end": {
+         "line": 28,
+         "col": 36,
+         "offset": 750
+        }
+       },
+       "req.query"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 28,
+         "col": 12,
+         "offset": 726
+        },
+        "end": {
+         "line": 28,
+         "col": 51,
+         "offset": 765
+        }
+       },
+       "'<h1>Hello ' + req.query.name + '</h1>'"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-js-ssti",
+   "path": "/src/express/server.js",
+   "start": {
+    "line": 34,
+    "col": 31,
+    "offset": 877
+   },
+   "end": {
+    "line": 34,
+    "col": 48,
+    "offset": 894
+   },
+   "extra": {
+    "metavars": {
+     "$REQ": {
+      "start": {
+       "line": 34,
+       "col": 31,
+       "offset": 877
+      },
+      "end": {
+       "line": 34,
+       "col": 34,
+       "offset": 880
+      },
+      "abstract_content": "req"
+     },
+     "$TPL": {
+      "start": {
+       "line": 34,
+       "col": 31,
+       "offset": 877
+      },
+      "end": {
+       "line": 34,
+       "col": 48,
+       "offset": 894
+      },
+      "abstract_content": "req.body.template"
+     }
+    },
+    "message": "Request data is compiled or rendered as a template.",
+    "metadata": {
+     "zt_class": "ssti",
+     "cwe": "CWE-1336"
+    },
+    "severity": "ERROR",
+    "fingerprint": "63cbe98fb7e5bfdc869e6001c3c56bff7964889750b60e73fa21f98ee16a4ee55d423cdca861bcbfcbb01d760fd718e3480f4077f1997593a555bee658feee40_0",
+    "lines": "  res.json({ html: ejs.render(req.body.template) });",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 34,
+         "col": 31,
+         "offset": 877
+        },
+        "end": {
+         "line": 34,
+         "col": 39,
+         "offset": 885
+        }
+       },
+       "req.body"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/express/server.js",
+        "start": {
+         "line": 34,
+         "col": 31,
+         "offset": 877
+        },
+        "end": {
+         "line": 34,
+         "col": 48,
+         "offset": 894
+        }
+       },
+       "req.body.template"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-py-sqli",
+   "path": "/src/flask/app.py",
+   "start": {
+    "line": 16,
+    "col": 17,
+    "offset": 397
+   },
+   "end": {
+    "line": 16,
+    "col": 63,
+    "offset": 443
+   },
+   "extra": {
+    "metavars": {
+     "$ATTR": {
+      "start": {
+       "line": 14,
+       "col": 20,
+       "offset": 319
+      },
+      "end": {
+       "line": 14,
+       "col": 24,
+       "offset": 323
+      },
+      "abstract_content": "args"
+     },
+     "$CUR": {
+      "start": {
+       "line": 16,
+       "col": 5,
+       "offset": 385
+      },
+      "end": {
+       "line": 16,
+       "col": 8,
+       "offset": 388
+      },
+      "abstract_content": "cur",
+      "propagated_value": {
+       "svalue_start": {
+        "line": 15,
+        "col": 11,
+        "offset": 346
+       },
+       "svalue_end": {
+        "line": 15,
+        "col": 45,
+        "offset": 380
+       },
+       "svalue_abstract_content": "sqlite3.connect(\"app.db\").cursor()"
+      }
+     },
+     "$Q": {
+      "start": {
+       "line": 16,
+       "col": 17,
+       "offset": 397
+      },
+      "end": {
+       "line": 16,
+       "col": 63,
+       "offset": 443
+      },
+      "abstract_content": "\"SELECT * FROM items WHERE name = '%s'\"%name"
+     }
+    },
+    "message": "Request data reaches a SQL query string.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "fingerprint": "429ea5f0e447c2f779e4910983718396b0eb2c3f7b88a2383312617f9f0a2426703eea3891bef57699a25349ac5dd541c3301e9a82ed1855393830c659fc3ac4_0",
+    "lines": "    cur.execute(\"SELECT * FROM items WHERE name = '%s'\" % name)",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 14,
+         "col": 12,
+         "offset": 311
+        },
+        "end": {
+         "line": 14,
+         "col": 24,
+         "offset": 323
+        }
+       },
+       "request.args"
+      ]
+     ],
+     "intermediate_vars": [
+      {
+       "location": {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 14,
+         "col": 5,
+         "offset": 304
+        },
+        "end": {
+         "line": 14,
+         "col": 9,
+         "offset": 308
+        }
+       },
+       "content": "name"
+      }
+     ],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 16,
+         "col": 17,
+         "offset": 397
+        },
+        "end": {
+         "line": 16,
+         "col": 63,
+         "offset": 443
+        }
+       },
+       "\"SELECT * FROM items WHERE name = '%s'\" % name"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-py-cmdi",
+   "path": "/src/flask/app.py",
+   "start": {
+    "line": 23,
+    "col": 21,
+    "offset": 568
+   },
+   "end": {
+    "line": 23,
+    "col": 40,
+    "offset": 587
+   },
+   "extra": {
+    "metavars": {
+     "$FN": {
+      "start": {
+       "line": 23,
+       "col": 16,
+       "offset": 563
+      },
+      "end": {
+       "line": 23,
+       "col": 20,
+       "offset": 567
+      },
+      "abstract_content": "call"
+     },
+     "$CMD": {
+      "start": {
+       "line": 23,
+       "col": 21,
+       "offset": 568
+      },
+      "end": {
+       "line": 23,
+       "col": 40,
+       "offset": 587
+      },
+      "abstract_content": "request.form[\"cmd\"]"
+     },
+     "$ATTR": {
+      "start": {
+       "line": 23,
+       "col": 29,
+       "offset": 576
+      },
+      "end": {
+       "line": 23,
+       "col": 33,
+       "offset": 580
+      },
+      "abstract_content": "form"
+     }
+    },
+    "message": "Request data reaches a shell command.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-78"
+    },
+    "severity": "ERROR",
+    "fingerprint": "023cca40cd8e0f6b9d50cb2b81c97c14bf5182ecfb2d74da1082e1f82cab8f0cc4aeb608bdcb48ea3ff5ff9998ff246ab7d718434e42f5ca91a85c2bcbf3718d_0",
+    "lines": "    subprocess.call(request.form[\"cmd\"], shell=True)",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 23,
+         "col": 21,
+         "offset": 568
+        },
+        "end": {
+         "line": 23,
+         "col": 33,
+         "offset": 580
+        }
+       },
+       "request.form"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 23,
+         "col": 21,
+         "offset": 568
+        },
+        "end": {
+         "line": 23,
+         "col": 40,
+         "offset": 587
+        }
+       },
+       "request.form[\"cmd\"]"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-py-ssrf",
+   "path": "/src/flask/app.py",
+   "start": {
+    "line": 29,
+    "col": 34,
+    "offset": 692
+   },
+   "end": {
+    "line": 29,
+    "col": 53,
+    "offset": 711
+   },
+   "extra": {
+    "metavars": {
+     "$FN": {
+      "start": {
+       "line": 29,
+       "col": 30,
+       "offset": 688
+      },
+      "end": {
+       "line": 29,
+       "col": 33,
+       "offset": 691
+      },
+      "abstract_content": "get"
+     },
+     "$URL": {
+      "start": {
+       "line": 29,
+       "col": 34,
+       "offset": 692
+      },
+      "end": {
+       "line": 29,
+       "col": 53,
+       "offset": 711
+      },
+      "abstract_content": "request.args[\"url\"]"
+     },
+     "$ATTR": {
+      "start": {
+       "line": 29,
+       "col": 42,
+       "offset": 700
+      },
+      "end": {
+       "line": 29,
+       "col": 46,
+       "offset": 704
+      },
+      "abstract_content": "args"
+     }
+    },
+    "message": "Request data controls the URL of an outbound HTTP request.",
+    "metadata": {
+     "zt_class": "ssrf",
+     "cwe": "CWE-918"
+    },
+    "severity": "WARNING",
+    "fingerprint": "846200f138e113cc9814d40eb7fd4358749adcb006ccc9ff9da6145cff56a62255b495df81b6f746a34c2c9fcfc4333e15426735ad0197c5ad4a50cde46679c2_0",
+    "lines": "    return {\"body\": requests.get(request.args[\"url\"]).text}",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 29,
+         "col": 34,
+         "offset": 692
+        },
+        "end": {
+         "line": 29,
+         "col": 46,
+         "offset": 704
+        }
+       },
+       "request.args"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 29,
+         "col": 34,
+         "offset": 692
+        },
+        "end": {
+         "line": 29,
+         "col": 53,
+         "offset": 711
+        }
+       },
+       "request.args[\"url\"]"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-py-ssti",
+   "path": "/src/flask/app.py",
+   "start": {
+    "line": 35,
+    "col": 35,
+    "offset": 881
+   },
+   "end": {
+    "line": 35,
+    "col": 43,
+    "offset": 889
+   },
+   "extra": {
+    "metavars": {
+     "$ATTR": {
+      "start": {
+       "line": 34,
+       "col": 38,
+       "offset": 817
+      },
+      "end": {
+       "line": 34,
+       "col": 42,
+       "offset": 821
+      },
+      "abstract_content": "args"
+     },
+     "$TPL": {
+      "start": {
+       "line": 35,
+       "col": 35,
+       "offset": 881
+      },
+      "end": {
+       "line": 35,
+       "col": 43,
+       "offset": 889
+      },
+      "abstract_content": "template",
+      "propagated_value": {
+       "svalue_start": {
+        "line": 34,
+        "col": 16,
+        "offset": 795
+       },
+       "svalue_end": {
+        "line": 34,
+        "col": 67,
+        "offset": 846
+       },
+       "svalue_abstract_content": "\"<p>Hello \"+request.args.get(\"name\"\"\")+\"</p>\""
+      }
+     }
+    },
+    "message": "Request data is rendered as a template.",
+    "metadata": {
+     "zt_class": "ssti",
+     "cwe": "CWE-1336"
+    },
+    "severity": "ERROR",
+    "fingerprint": "ea1f7fe186168e7a09e50c5acb32072c378abf776c2ff95644f71faeff08d38ab9051152a2198072b3b498db4f337e6afc9395acda7fce17311bd5a4fcb8e878_0",
+    "lines": "    return render_template_string(template)",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 34,
+         "col": 30,
+         "offset": 809
+        },
+        "end": {
+         "line": 34,
+         "col": 42,
+         "offset": 821
+        }
+       },
+       "request.args"
+      ]
+     ],
+     "intermediate_vars": [
+      {
+       "location": {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 34,
+         "col": 5,
+         "offset": 784
+        },
+        "end": {
+         "line": 34,
+         "col": 13,
+         "offset": 792
+        }
+       },
+       "content": "template"
+      }
+     ],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/flask/app.py",
+        "start": {
+         "line": 35,
+         "col": 35,
+         "offset": 881
+        },
+        "end": {
+         "line": 35,
+         "col": 43,
+         "offset": 889
+        }
+       },
+       "template"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-go-cmdi",
+   "path": "/src/gohttp/main.go",
+   "start": {
+    "line": 18,
+    "col": 13,
+    "offset": 348
+   },
+   "end": {
+    "line": 18,
+    "col": 57,
+    "offset": 392
+   },
+   "extra": {
+    "metavars": {
+     "$R": {
+      "start": {
+       "line": 18,
+       "col": 38,
+       "offset": 373
+      },
+      "end": {
+       "line": 18,
+       "col": 39,
+       "offset": 374
+      },
+      "abstract_content": "r"
+     }
+    },
+    "message": "Request data reaches a started process.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-78"
+    },
+    "severity": "ERROR",
+    "fingerprint": "d62273de88c391a52068fafea2b6f9888aeb987cb82532811044f74d00163f9d5c7d885ffff8dbddb6ceaf0301b7cd7217fd06aa01ee2315affb972a465cbd92_0",
+    "lines": "\t\tout, _ := exec.Command(\"sh\", \"-c\", r.FormValue(\"cmd\")).Output()",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 18,
+         "col": 38,
+         "offset": 373
+        },
+        "end": {
+         "line": 18,
+         "col": 56,
+         "offset": 391
+        }
+       },
+       "r.FormValue(\"cmd\")"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 18,
+         "col": 13,
+         "offset": 348
+        },
+        "end": {
+         "line": 18,
+         "col": 57,
+         "offset": 392
+        }
+       },
+       "exec.Command(\"sh\", \"-c\", r.FormValue(\"cmd\"))"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-go-sqli",
+   "path": "/src/gohttp/main.go",
+   "start": {
+    "line": 28,
+    "col": 24,
+    "offset": 661
+   },
+   "end": {
+    "line": 28,
+    "col": 84,
+    "offset": 721
+   },
+   "extra": {
+    "metavars": {
+     "$R": {
+      "start": {
+       "line": 27,
+       "col": 8,
+       "offset": 620
+      },
+      "end": {
+       "line": 27,
+       "col": 9,
+       "offset": 621
+      },
+      "abstract_content": "r"
+     },
+     "$DB": {
+      "start": {
+       "line": 28,
+       "col": 15,
+       "offset": 652
+      },
+      "end": {
+       "line": 28,
+       "col": 17,
+       "offset": 654
+      },
+      "abstract_content": "db"
+     },
+     "$Q": {
+      "start": {
+       "line": 28,
+       "col": 24,
+       "offset": 661
+      },
+      "end": {
+       "line": 28,
+       "col": 84,
+       "offset": 721
+      },
+      "abstract_content": "fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\"id)"
+     }
+    },
+    "message": "Request data reaches a SQL query string.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "fingerprint": "cab0ce460f19398d999324d3fbb983e932edd830da6dace8abb135a9068f440577383075e8794df77f7f3a67e78854e65e8b9c512e634bd7d3a5018cd77d1b3b_0",
+    "lines": "\trows, err := db.Query(fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\", id))",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 27,
+         "col": 8,
+         "offset": 620
+        },
+        "end": {
+         "line": 27,
+         "col": 25,
+         "offset": 637
+        }
+       },
+       "r.PathValue(\"id\")"
+      ]
+     ],
+     "intermediate_vars": [
+      {
+       "location": {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 27,
+         "col": 2,
+         "offset": 614
+        },
+        "end": {
+         "line": 27,
+         "col": 4,
+         "offset": 616
+        }
+       },
+       "content": "id"
+      }
+     ],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 28,
+         "col": 24,
+         "offset": 661
+        },
+        "end": {
+         "line": 28,
+         "col": 84,
+         "offset": 721
+        }
+       },
+       "fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\", id)"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-go-xss",
+   "path": "/src/gohttp/main.go",
+   "start": {
+    "line": 33,
+    "col": 2,
+    "offset": 773
+   },
+   "end": {
+    "line": 33,
+    "col": 53,
+    "offset": 824
+   },
+   "extra": {
+    "metavars": {
+     "$1": {
+      "start": {
+       "line": 1,
+       "col": 1,
+       "offset": 0
+      },
+      "end": {
+       "line": 1,
+       "col": 2,
+       "offset": 1
+      },
+      "abstract_content": "w"
+     },
+     "$W": {
+      "start": {
+       "line": 33,
+       "col": 14,
+       "offset": 785
+      },
+      "end": {
+       "line": 33,
+       "col": 15,
+       "offset": 786
+      },
+      "abstract_content": "w"
+     },
+     "$R": {
+      "start": {
+       "line": 33,
+       "col": 30,
+       "offset": 801
+      },
+      "end": {
+       "line": 33,
+       "col": 31,
+       "offset": 802
+      },
+      "abstract_content": "r"
+     }
+    },
+    "message": "Request data is written to the response without HTML escaping.",
+    "metadata": {
+     "zt_class": "xss",
+     "cwe": "CWE-79"
+    },
+    "severity": "WARNING",
+    "fingerprint": "282d675c00d54aee745dea7488cc01179d357e544746ec6a619b582c10af76b7dede81d84ab757a417cbbd6886fc3d94ee4ad5e15761e4d46be9c6d5f4629de4_0",
+    "lines": "\tfmt.Fprintf(w, \"<p>%s</p>\", r.URL.Query().Get(\"q\"))",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 33,
+         "col": 30,
+         "offset": 801
+        },
+        "end": {
+         "line": 33,
+         "col": 43,
+         "offset": 814
+        }
+       },
+       "r.URL.Query()"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 33,
+         "col": 2,
+         "offset": 773
+        },
+        "end": {
+         "line": 33,
+         "col": 53,
+         "offset": 824
+        }
+       },
+       "fmt.Fprintf(w, \"<p>%s</p>\", r.URL.Query().Get(\"q\"))"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "..zt-go-ssrf",
+   "path": "/src/gohttp/main.go",
+   "start": {
+    "line": 37,
+    "col": 24,
+    "offset": 911
+   },
+   "end": {
+    "line": 37,
+    "col": 42,
+    "offset": 929
+   },
+   "extra": {
+    "metavars": {
+     "$R": {
+      "start": {
+       "line": 37,
+       "col": 24,
+       "offset": 911
+      },
+      "end": {
+       "line": 37,
+       "col": 25,
+       "offset": 912
+      },
+      "abstract_content": "r"
+     },
+     "$URL": {
+      "start": {
+       "line": 37,
+       "col": 24,
+       "offset": 911
+      },
+      "end": {
+       "line": 37,
+       "col": 42,
+       "offset": 929
+      },
+      "abstract_content": "r.FormValue(\"url\")"
+     }
+    },
+    "message": "Request data controls the URL of an outbound HTTP request.",
+    "metadata": {
+     "zt_class": "ssrf",
+     "cwe": "CWE-918"
+    },
+    "severity": "WARNING",
+    "fingerprint": "f0958fc5636471217361c28a26a31a06600b71f2fb9485cc597759d7c9171414c089f671499bdabba10300b602d5741818ae029b81445cc5f746998712ab0cf4_0",
+    "lines": "\tresp, err := http.Get(r.FormValue(\"url\"))",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": {
+     "taint_source": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 37,
+         "col": 24,
+         "offset": 911
+        },
+        "end": {
+         "line": 37,
+         "col": 42,
+         "offset": 929
+        }
+       },
+       "r.FormValue(\"url\")"
+      ]
+     ],
+     "intermediate_vars": [],
+     "taint_sink": [
+      "CliLoc",
+      [
+       {
+        "path": "/src/gohttp/main.go",
+        "start": {
+         "line": 37,
+         "col": 24,
+         "offset": 911
+        },
+        "end": {
+         "line": 37,
+         "col": 42,
+         "offset": 929
+        }
+       },
+       "r.FormValue(\"url\")"
+      ]
+     ]
+    },
+    "engine_kind": "OSS"
+   }
+  }
+ ],
+ "errors": [],
+ "paths": {
+  "scanned": [
+   "/src/express/server.js",
+   "/src/flask/app.py",
+   "/src/gohttp/main.go"
+  ]
+ },
+ "interfile_languages_used": [],
+ "skipped_rules": []
+}
