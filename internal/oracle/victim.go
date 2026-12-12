@@ -19,7 +19,8 @@ import (
 // addition to the victim's session. Its value is a fresh random token per
 // visit and it is not HttpOnly, so it reaches a probe payload only when
 // injected script read the victim's cookie jar (document.cookie, as [ProbeJS]
-// does); that is what [core.BrowserResult.CanaryObserved] reports.
+// does); that is what [core.BrowserResult.CanaryObserved] reports, and
+// [BrowserOracle] confirms only when it is observed.
 const CanaryCookie = "zt_canary"
 
 // Placeholders a victim login template may use. They are replaced literally
