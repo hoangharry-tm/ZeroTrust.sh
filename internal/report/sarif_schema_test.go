@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,5 +120,76 @@ func TestSARIFLevelsAndInvocation(t *testing.T) {
 			t.Fatalf("Write: %v", err)
 		}
 		validateSARIFFile(t, sch, dir)
+	}
+}
+
+func TestSourceRelativeURI(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"app/db.py", "app/db.py", true},
+		{"./app//db.py", "app/db.py", true},
+		{"app\\win\\db.py", "app/win/db.py", true},
+		{"app/my file%.py", "app/my%20file%25.py", true},
+		{"a/../b.py", "b.py", true},
+		{"/etc/passwd", "", false},
+		{"../outside.py", "", false},
+		{"a/../../outside.py", "", false},
+		{"..", "", false},
+		{".", "", false},
+		{"", "", false},
+		{"C:/src/app.py", "", false},
+		{"file:///etc/passwd", "", false},
+		{"https://example.com/x.py", "", false},
+		{"app/x.py?q=1", "", false},
+		{"app/x.py#L3", "", false},
+	}
+	for _, c := range cases {
+		got, ok := sourceRelativeURI(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("sourceRelativeURI(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestSARIFLocationsAreSourceRelative(t *testing.T) {
+	sch := compileSARIFSchema(t)
+	in := sampleInput(t)
+	good := in.Confirmed[0]
+	abs := good
+	abs.ID = good.ID + "-abs"
+	abs.Location = core.Location{File: "/home/user/app/db.py", Line: 3, Route: "GET /x"}
+	in.Confirmed = []core.Finding{good, abs}
+
+	dir := t.TempDir()
+	if err := Write(dir, in); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	validateSARIFFile(t, sch, dir)
+
+	b, err := os.ReadFile(filepath.Join(dir, "findings.sarif"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log sarifLog
+	if err := json.Unmarshal(b, &log); err != nil {
+		t.Fatal(err)
+	}
+	run := log.Runs[0]
+	if _, ok := run.OriginalURIBaseIDs[srcRoot]; !ok {
+		t.Errorf("originalUriBaseIds lacks %s: %+v", srcRoot, run.OriginalURIBaseIDs)
+	}
+	al := run.Results[0].Locations[0].PhysicalLocation.ArtifactLocation
+	if al.URI != "app/db.py" || al.URIBaseID != srcRoot {
+		t.Errorf("relative file location = %+v", al)
+	}
+	r := run.Results[1]
+	if len(r.Locations) != 1 || r.Locations[0].PhysicalLocation != nil {
+		t.Errorf("absolute path must not become a physical location: %+v", r.Locations)
+	}
+	if r.Properties.ReportedFile != "/home/user/app/db.py" {
+		t.Errorf("reportedFile = %q", r.Properties.ReportedFile)
 	}
 }

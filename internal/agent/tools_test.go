@@ -220,3 +220,13 @@ func mustMkdir(t *testing.T, dir string) {
 		t.Fatalf("mkdir %s: %v", dir, err)
 	}
 }
+
+// TestDefaultRunToolsMatchToolbox pins run_tool's default allow-list to what
+// the attacker image (internal/sandbox/toolbox/Dockerfile) installs. If this
+// fails, change the Dockerfile and the list together.
+func TestDefaultRunToolsMatchToolbox(t *testing.T) {
+	want := []string{"curl", "sqlmap", "ffuf", "nuclei"}
+	if !slices.Equal(defaultRunTools, want) {
+		t.Errorf("defaultRunTools = %v, want %v (the toolbox image's tools)", defaultRunTools, want)
+	}
+}

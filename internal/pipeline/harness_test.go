@@ -1,12 +1,16 @@
 package pipeline
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/oracle"
 )
 
 func writeSpec(t *testing.T, body string) string {
@@ -109,10 +113,7 @@ func TestLoadHarnessSpecCanaryValidation(t *testing.T) {
 	}
 }
 
-func TestLoadHarnessSpecVictimCheckNoteUnwired(t *testing.T) {
-	// victim.check is accepted by the parser (so the YAML is valid) but cannot be
-	// wired against this base's NewVictim; the parser surfaces a note.
-	body := `
+const victimWithCheck = `
 victim:
   username: victim
   login:
@@ -124,13 +125,104 @@ victim:
     method: GET
     path: /me
 `
-	dir := writeSpec(t, body)
+
+// loginHarness answers the victim login with a session cookie and every
+// other request (the check) with a redirect back to the login page, the way a
+// target answers a session it does not recognise. It records what it was
+// sent.
+type loginHarness struct {
+	*fakeHarness
+	mu   sync.Mutex
+	sent []core.HTTPRequest
+}
+
+func (h *loginHarness) Send(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent = append(h.sent, req)
+	if strings.HasSuffix(req.URL, "/login") {
+		return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": {"sid=victim-session; Path=/"}}}, nil
+	}
+	return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Location": {"/login"}}}, nil
+}
+
+func TestLoadHarnessSpecVictimCheckWired(t *testing.T) {
+	dir := writeSpec(t, victimWithCheck)
 	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
 	if err != nil {
 		t.Fatalf("loadHarnessSpec: %v", err)
 	}
-	if len(ph.notes) == 0 || !strings.Contains(strings.Join(ph.notes, " "), "victim.check") {
-		t.Errorf("expected a victim.check not-wired note, got %v", ph.notes)
+	if ph.victim == nil {
+		t.Fatal("victim not built")
+	}
+	if len(ph.notes) != 0 {
+		t.Errorf("a victim with a check should leave no degradation note, got %v", ph.notes)
+	}
+	if ph.path != filepath.Join(dir, "zerotrust.yaml") {
+		t.Errorf("spec path = %q, want the loaded file", ph.path)
+	}
+
+	// The check must actually run: log the victim in through a browser whose
+	// target redirects the check. With the check wired the visit fails on it
+	// (before any browser is dialled) after sending GET /me with the session
+	// cookie; without it the login would be accepted unverified.
+	h := &loginHarness{fakeHarness: newFakeHarness()}
+	b, err := oracle.NewBrowser(h.BaseURL(), oracle.WithBrowserHost(h), oracle.WithVictim(ph.victim), oracle.WithLoginHarness(h))
+	if err != nil {
+		t.Fatalf("NewBrowser: %v", err)
+	}
+	_, err = b.Visit(context.Background(), core.HTTPRequest{Method: "GET", URL: "/"})
+	if err == nil || !strings.Contains(err.Error(), "victim check") {
+		t.Errorf("Visit err = %v, want the victim check to fail the login", err)
+	}
+	checked := false
+	var sent []string // method and URL only: the login body holds the password
+	for _, r := range h.sent {
+		sent = append(sent, r.Method+" "+r.URL)
+		if r.Method == "GET" && strings.HasSuffix(r.URL, "/me") && slices.Contains(r.Headers["Cookie"], "sid=victim-session") {
+			checked = true
+		}
+	}
+	if !checked {
+		t.Errorf("requests sent = %q, want GET /me with the login's session cookie", sent)
+	}
+}
+
+func TestLoadHarnessSpecVictimWithoutCheckNoted(t *testing.T) {
+	// fullSpec's victim has no check: the login is accepted unverified, which
+	// must surface as a note (and so a partial oracle stage).
+	dir := writeSpec(t, fullSpec)
+	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
+	if err != nil {
+		t.Fatalf("loadHarnessSpec: %v", err)
+	}
+	if len(ph.notes) != 1 || !strings.Contains(ph.notes[0], "victim login unverified") {
+		t.Errorf("notes = %v, want one victim-login-unverified note", ph.notes)
+	}
+}
+
+func TestLoadHarnessSpecVictimCheckRejectsPassword(t *testing.T) {
+	// The oracle refuses a check that carries the password; that must fail
+	// the spec, not be dropped.
+	body := strings.Replace(victimWithCheck, "path: /me", "path: /me\n    body: \"{{password}}\"", 1)
+	dir := writeSpec(t, body)
+	if _, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}}); err == nil {
+		t.Error("a victim check carrying {{password}} must be refused")
+	}
+}
+
+func TestLoadHarnessSpecEmptyFileIsClearError(t *testing.T) {
+	for name, body := range map[string]string{"empty": "", "comments only": "# nothing yet\n"} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeSpec(t, body)
+			_, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
+			if err == nil {
+				t.Fatal("an empty harness spec must be an error")
+			}
+			if strings.Contains(err.Error(), "EOF") || !strings.Contains(err.Error(), "no YAML document") {
+				t.Errorf("error should explain the empty file, got %v", err)
+			}
+		})
 	}
 }
 
@@ -141,7 +233,7 @@ func TestLoadHarnessSpecNoFileIsFine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadHarnessSpec with no spec file: %v", err)
 	}
-	if len(ph.canaries) != 0 || ph.victim != nil {
+	if len(ph.canaries) != 0 || ph.victim != nil || ph.path != "" {
 		t.Errorf("expected an empty harness, got %+v", ph)
 	}
 }

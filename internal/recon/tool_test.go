@@ -177,10 +177,10 @@ func TestRunToolKillsHungTool(t *testing.T) {
 	}
 }
 
-// TestLocateMakesRelativeOverrideAbsolute: scanners run with their working
-// directory set to a temp dir, so a relative ZT_* path must be resolved
-// before use.
-func TestLocateMakesRelativeOverrideAbsolute(t *testing.T) {
+// TestLocateRefusesRelativeOverride: a relative ZT_* value would name a
+// different file depending on the working directory, so it is refused rather
+// than resolved against it (doctor applies the same rule).
+func TestLocateRefusesRelativeOverride(t *testing.T) {
 	self, err := filepath.Abs(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
@@ -196,14 +196,13 @@ func TestLocateMakesRelativeOverrideAbsolute(t *testing.T) {
 	t.Setenv("ZT_TEST_TOOL", rel)
 	tl := tool{name: "zt-fake", envVar: "ZT_TEST_TOOL", min: semver{1, 0, 0}, versionArgs: helperArgs("print", "1.0.0")}
 	bin, err := tl.locate(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "must be an absolute path") {
+		t.Fatalf("locate = %q, %v; want a must-be-absolute refusal", bin, err)
 	}
-	if !filepath.IsAbs(bin) {
-		t.Fatalf("locate returned relative path %q", bin)
-	}
-	if _, err := runTool(context.Background(), t.TempDir(), bin, []int{0}, helperArgs("print", "ok")...); err != nil {
-		t.Errorf("running the located tool from another directory: %v", err)
+
+	t.Setenv("ZT_TEST_TOOL", self)
+	if bin, err = tl.locate(context.Background()); err != nil || bin != self {
+		t.Fatalf("locate with an absolute override = %q, %v", bin, err)
 	}
 }
 

@@ -34,6 +34,8 @@
 //     cloud metadata or the host; the attacker and the oracle container must
 //     reach the proxy, the proxy must reach the OOB sink, and no two of the
 //     attacker, the OOB sink and the oracle container may reach each other.
+//     The oracle container must not reach the proxy's attack- or
+//     target-network address either (the proxy listens on every network).
 //     Every cross-network probe goes by address (no answer means no route);
 //     the attacker also probes zt-oob and zt-oracle by name, and the oracle
 //     container zt-oob, while the OOB sink probes by address only. Then wait
@@ -76,13 +78,14 @@
 // full, the sandbox starts one new epoch over its life (StopAttacker), and it
 // serves at most 64 connections at once, without keep-alive. Records carry a
 // seq that counts on across epochs, and a restarted sink resumes it from its
-// file. OOBRecords reads the file with the archive API and fails if the sink
-// is not running; records survive Reset. DNS callbacks are not supported.
+// file. OOBRecords reads the file with the archive API and fails with
+// ErrOOBSinkDown if the sink is not running; records survive Reset. DNS
+// callbacks are not supported.
 //
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that
 // starts it again on a fresh, empty profile (also its HOME) whenever it
-// exits or is killed. DevTools listens on 127.0.0.1:9222 inside that
+// exits or crashes. DevTools listens on 127.0.0.1:9222 inside that
 // container only, so no network peer can reach it. DialBrowser runs
 // `ztproxy pipe 127.0.0.1:9222` there through docker exec and hands the host
 // the stream as a net.Conn. Chrome runs with --no-sandbox: cap_drop: ALL,
@@ -92,19 +95,40 @@
 // The browser is shared by the attack and confirm stages: during the attack
 // the agent's xss_check runs pages the agent wrote in it. The rule is one
 // fresh browser per confirmation phase, and one fresh browser context per
-// visit. The sandbox owns the first half: StopAttacker and every Reset kill
-// Chrome's whole process group and wait until DevTools answers with a
-// browser of a different identity, so no process, profile or page state of
-// an earlier phase survives. The second half is the oracle's: each visit
-// opens its own browser context and disposes of it afterwards.
+// visit. The sandbox owns the first half: StopAttacker and every Reset
+// replace the zt-oracle container. Removing it ends every process inside at
+// once (the kernel tears down its PID namespace as a whole, whatever those
+// processes did to hide, such as a thread-group leader that exited while
+// its other threads run) and drops its writable layer. The new container
+// goes through the boot-time steps again: create, runtime policy check,
+// start, the egress checks that involve zt-oracle (its own row, whose probes
+// of the proxy's attack- and target-network addresses show there is no
+// route to either network even with the attacker and the OOB sink down; and
+// the OOB sink's and the attacker's probes of its address while each of
+// them runs: a stopped container cannot probe), the wait for DevTools and
+// the loopback check, and the browser must answer DevTools' /json/version
+// (with at most 64 KiB read). Nothing is read from the old container on the
+// way: it may be compromised, and a new container cannot hold its browser.
+// Any failure fails the call and removes the new container (even once the
+// caller's context has ended), and the oracle path stays closed until a
+// StopAttacker or Reset that replaces zt-oracle succeeds: from the start of
+// such a call, the oracle harness's Send and DialBrowser return
+// ErrOracleNotReady, so nothing is confirmed in a container that was not
+// replaced or that failed a check. The call also closes, as it starts,
+// every connection DialBrowser returned, so none keeps driving the old
+// browser even if the call fails before the replacement. zt-oracle's
+// address may change at each reset. The second half is the oracle's: each
+// visit opens its own browser context and disposes of it afterwards.
 //
 // After the attack stage the pipeline calls StopAttacker, the one step that
 // ends the agent's influence: the attacker container stops, so nothing the
 // agent left running there survives into confirmation, and Exec/Send return
-// ErrAttackerStopped from then on; the victim browser is replaced; and the
+// ErrAttackerStopped from then on; zt-oracle is replaced; and the
 // OOB sink starts its second epoch, so callbacks during the attack cannot use
-// up the record cap confirmation needs. The oracle path does not depend on
-// the attacker.
+// up the record cap confirmation needs. If the sink has died, StopAttacker
+// does the rest and returns an error wrapping ErrOOBSinkDown: only
+// out-of-band confirmation is lost. The oracle path does not depend on the
+// attacker.
 //
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
 // CLI and exec/inspection through the moby client, both from the host, and
@@ -117,6 +141,12 @@
 // and runs a freshly created one. The hook container that actually runs is
 // therefore guarded by the rewrite alone (it is built from the same
 // rewritten configuration), not by the runtime check.
+//
+// Isolation between phases comes from replacing zt-oracle; within a phase,
+// a page that compromised Chrome (which runs with --no-sandbox) controls
+// zt-oracle until the next reset. Confirmation visits render target pages,
+// which may carry content the agent planted, so a Chrome exploit there could
+// tamper with that phase's browser confirmation.
 //
 // The OOB sink records the request line and Host only: request bodies are
 // not recorded, and for an absolute-form request target the Host header is

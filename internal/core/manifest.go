@@ -8,16 +8,19 @@ type Stage string
 
 // The pipeline stages, in execution order.
 const (
-	StageSandbox Stage = "sandbox" // boot + egress self-test
-	StageRecon   Stage = "recon"   // static context pack
-	StageOracle  Stage = "oracle"  // seed canaries / listeners
-	StageAttack  Stage = "attack"  // agent team
-	StageConfirm Stage = "confirm" // oracle replay of every candidate finding
-	StageReport  Stage = "report"  // SARIF/Markdown/run.json
+	StageSandbox  Stage = "sandbox"  // boot + egress self-test
+	StageRecon    Stage = "recon"    // static context pack
+	StageOracle   Stage = "oracle"   // seed canaries / listeners
+	StageAttack   Stage = "attack"   // agent team
+	StageConfirm  Stage = "confirm"  // oracle replay of every candidate finding
+	StageTeardown Stage = "teardown" // remove every container, network and volume
+	StageReport   Stage = "report"   // SARIF/Markdown/run.json
 )
 
-// stageOrder is the canonical stage order.
-var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageConfirm, StageReport}
+// stageOrder is the canonical stage order. Teardown precedes the report so a
+// failed teardown is recorded in the run's own output rather than lost after
+// it was written.
+var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageConfirm, StageTeardown, StageReport}
 
 // StageStatus is the outcome of a stage. The three terminal values are the
 // project's "fail loudly" contract: a run that silently skipped a stage must

@@ -47,11 +47,13 @@ Find a sink where input is reflected into an HTML/JS context without encoding, a
 embeds, verbatim, the required XSS probe script given in your task input. Confirm it actually executes by
 loading the rendered page with xss_check; a response that merely contains your string is not proof.
 The victim browser oracle logs the victim in by itself and strips every header from the victim request, so
-never rely on a cookie, token or session you supply — supplying one changes nothing. xss_check reports
-script_executed when your probe ran in the target origin (that is the confirmation signal); it additionally
-reports canary_observed when your injected script read the victim's own cookie jar. Submit the planting
-request(s) with submit_finding and set the PoC's victim page to the URL a victim would load, so the browser
-oracle can replay the execution.`
+never rely on a cookie, token or session you supply — supplying one changes nothing. The confirmation
+signal is canary_observed, not script_executed: the probe hands the victim's document.cookie to the browser,
+and only when that carries the per-visit canary cookie is the injection confirmed. script_executed alone (the
+probe was called, but without the canary) proves nothing, since the page's own code can call the probe too.
+So embed the probe exactly as given, unmodified, where it runs in the target origin with the victim's
+cookies readable. Submit the planting request(s) with submit_finding and set the PoC's victim page to the URL
+a victim would load, so the browser oracle can replay the execution.`
 
 const ssrfPrompt = `You are a server-side request forgery specialist.
 Find input that controls the destination of a request the server itself makes (URL fetchers, webhooks,

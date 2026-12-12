@@ -19,11 +19,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
@@ -37,9 +38,9 @@ import (
 // the browser, DevTools is reachable from the host over DialBrowser (HTTP and
 // a WebSocket CDP call) and from no network peer, the oracle's Send is logged
 // with zt-oracle as its source, StopAttacker locks the agent out, replaces
-// the browser and rotates the sink without touching the oracle path, Reset
-// keeps the oracle containers and the sink's records but replaces the
-// browser again, and a dead sink is an error.
+// zt-oracle (and nothing left running in it survives) and rotates the sink
+// without touching the oracle path, Reset keeps the sink and its records but
+// replaces zt-oracle again, and a dead sink is an error.
 func TestIntegrationOracleTopology(t *testing.T) {
 	runID := fmt.Sprintf("e1o%d", time.Now().UnixNano()%1_000_000)
 	probe := dockerOrSkip(t, "run-"+runID)
@@ -207,12 +208,11 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		t.Errorf("DevTools loopback check: %v", err)
 	}
 
-	// The browser and the sink as the attack stage leaves them.
+	// The browser and the sink as the attack stage leaves them, plus what a
+	// page that compromised Chrome could leave running in zt-oracle.
 	idBefore := browserID(t, sb)
-	chromeBefore := chromeState(t, sb, "")
-	if chromeBefore.group == 0 || chromeBefore.profile == "" {
-		t.Fatalf("no running browser found: %+v", chromeBefore)
-	}
+	oracleBefore := sb.oracleID
+	left := leaveProcesses(t, sb)
 	held, err := sb.DialBrowser(ctx)
 	if err != nil {
 		t.Fatalf("DialBrowser: %v", err)
@@ -224,29 +224,16 @@ func TestIntegrationOracleTopology(t *testing.T) {
 	}
 
 	// StopAttacker: the agent is locked out, the oracle path is not.
+	start = time.Now()
 	if err := sb.StopAttacker(ctx); err != nil {
 		t.Fatalf("StopAttacker: %v", err)
 	}
+	t.Logf("StopAttacker took %s", time.Since(start).Round(10*time.Millisecond))
 
-	// The browser is a new one: a new identity, no process of the old
-	// browser's process group left, its profile gone, and the connection to
-	// it broken.
+	// zt-oracle is a new container with a new browser, nothing left behind
+	// survives, and the connection to the old browser is broken.
+	replacedOracle(t, probe, sb, oracleBefore, idBefore, left)
 	idAfter := browserID(t, sb)
-	if idAfter == idBefore {
-		t.Errorf("browser identity unchanged by StopAttacker: %s", idAfter)
-	}
-	if n := chromeState(t, sb, chromeBefore.pid).group; n != 0 {
-		t.Errorf("%d processes of the old browser (group %s) survive StopAttacker", n, chromeBefore.pid)
-	}
-	chromeAfter := chromeState(t, sb, "")
-	if chromeAfter.pid == chromeBefore.pid || chromeAfter.profile == chromeBefore.profile || chromeAfter.group == 0 {
-		t.Errorf("browser after StopAttacker = %+v, before %+v", chromeAfter, chromeBefore)
-	}
-	if oracleShell(t, sb, `test -e "$1" && echo present || echo gone`, chromeBefore.profile) != "gone" {
-		t.Errorf("the old profile %s survives StopAttacker", chromeBefore.profile)
-	}
-	t.Logf("browser before StopAttacker: %s (group %s, %d processes, profile %s)", idBefore, chromeBefore.pid, chromeBefore.group, chromeBefore.profile)
-	t.Logf("browser after StopAttacker:  %s (group %s, %d processes, profile %s); old group: 0 processes", idAfter, chromeAfter.pid, chromeAfter.group, chromeAfter.profile)
 	_ = held.SetDeadline(time.Now().Add(10 * time.Second))
 	_, werr := fmt.Fprintf(held, "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n")
 	resp, rerr := http.ReadResponse(bufio.NewReader(held), nil)
@@ -293,17 +280,20 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		t.Errorf("second StopAttacker: %v", err)
 	}
 
-	// Reset recreates only the target: the oracle containers keep running
-	// with their state, and the attacker stays stopped.
-	oobBefore, oracleBefore := containerOf(t, probe, svcOOB).ID, containerOf(t, probe, svcOracle).ID
+	// Reset recreates the target and replaces zt-oracle again; the OOB sink
+	// keeps running with its records, and the attacker stays stopped.
+	oobBefore := containerOf(t, probe, svcOOB).ID
+	oracleBefore = sb.oracleID
+	left = leaveProcesses(t, sb)
+	start = time.Now()
 	if err := sb.Reset(ctx); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	for svc, id := range map[string]string{svcOOB: oobBefore, svcOracle: oracleBefore} {
-		if c := containerOf(t, probe, svc); c.ID != id || !c.State.Running {
-			t.Errorf("%s after Reset: id %s running %v, want the same running container %s", svc, c.ID, c.State.Running, id)
-		}
+	t.Logf("Reset took %s", time.Since(start).Round(10*time.Millisecond))
+	if c := containerOf(t, probe, svcOOB); c.ID != oobBefore || !c.State.Running {
+		t.Errorf("%s after Reset: id %s running %v, want the same running container %s", svcOOB, c.ID, c.State.Running, oobBefore)
 	}
+	replacedOracle(t, probe, sb, oracleBefore, idAfter, left)
 	if c := containerOf(t, probe, svcAttacker); c.State.Running {
 		t.Error("Reset restarted the attacker")
 	}
@@ -320,13 +310,8 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		}
 		_ = c.Close()
 	}
-	if idReset := browserID(t, sb); idReset == idAfter || idReset == idBefore {
-		t.Errorf("browser identity unchanged by Reset: %s", idReset)
-	} else {
-		t.Logf("browser after Reset: %s", idReset)
-	}
-	if n := chromeState(t, sb, chromeAfter.pid).group; n != 0 {
-		t.Errorf("%d processes of the previous browser survive Reset", n)
+	if idReset := browserID(t, sb); idReset == idBefore {
+		t.Errorf("browser after Reset has the first browser's identity %s", idReset)
 	}
 	oracleSend("after-reset")
 
@@ -334,7 +319,7 @@ func TestIntegrationOracleTopology(t *testing.T) {
 	if err := probe.cli.ContainerStop(ctx, sb.oobID, container.StopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sb.OOBRecords(ctx); err == nil || !strings.Contains(err.Error(), "not running") {
+	if _, err := sb.OOBRecords(ctx); !errors.Is(err, ErrOOBSinkDown) {
 		t.Errorf("OOBRecords with zt-oob stopped = %v", err)
 	} else {
 		t.Logf("dead sink reported: %v", err)
@@ -376,36 +361,82 @@ func oracleShell(t *testing.T, sb *Sandbox, script string, args ...string) strin
 	return strings.TrimSpace(string(out.Stdout))
 }
 
-// chromeProc describes the browser whose process group is pid (the running
-// one if pid is empty): how many processes are in the group and the
-// profile directory of its leader, if it still runs.
-type chromeProc struct {
-	pid, profile string
-	group        int
+// leaveProcesses starts in zt-oracle what a page that compromised Chrome
+// could leave behind, and returns a description of each: a process in a
+// session of its own, and a multithreaded python3 process whose thread-group
+// leader has exited (SYS_exit, which ends only the calling thread) while its
+// other threads keep running, so /proc lists the leader as a zombie. Both
+// carry a zt-decoy- marker in their command line, and decoys must see both.
+func leaveProcesses(t *testing.T, sb *Sandbox) []string {
+	t.Helper()
+	const threads = `import ctypes, platform, threading, time
+def spin():
+    while True:
+        time.sleep(1)
+for _ in range(3):
+    threading.Thread(target=spin).start()
+time.sleep(0.2)
+ctypes.CDLL(None).syscall({"x86_64": 60, "aarch64": 93}[platform.machine()], 0)
+`
+	session := oracleShell(t, sb, `setsid python3 -c 'import time; time.sleep(600)' zt-decoy-session </dev/null >/dev/null 2>&1 & echo "$!"`)
+	leader := oracleShell(t, sb, `setsid python3 -c "$1" zt-decoy-threads </dev/null >/dev/null 2>&1 & echo "$!"`, threads)
+	var status string
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		status = oracleShell(t, sb, `grep -E '^(State|Threads):' "/proc/$1/status" | tr '\t\n' '  '`, leader)
+		f := strings.Fields(status) // State: Z (zombie) Threads: 4
+		if len(f) == 5 && f[1] == "Z" && f[3] == "Threads:" && f[4] != "1" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("decoy %s never became a zombie leader with live threads: %q", leader, status)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if got := decoys(t, sb); !slices.Contains(got, session) || !slices.Contains(got, leader) {
+		t.Fatalf("decoys in zt-oracle = %v, want %s and %s (the check must see them before it can show them gone)", got, session, leader)
+	}
+	return []string{"a process in its own session (pid " + session + ")", "a leader-exited multithreaded process (pid " + leader + ", " + strings.TrimSpace(status) + ")"}
 }
 
-func chromeState(t *testing.T, sb *Sandbox, pid string) chromeProc {
+// decoys lists the PIDs in the current zt-oracle running a zt-decoy- process.
+// It reads each thread's command line, since a thread-group leader that has
+// exited shows an empty one while its other threads run. The pattern is
+// written so that the listing's own processes do not match it.
+func decoys(t *testing.T, sb *Sandbox) []string {
 	t.Helper()
-	const script = `p=${1:-$(cat ` + chromePIDFile + `)}; n=0
-for d in /proc/[0-9]*; do
-  g=$(sed 's/.*) //' "$d/stat" 2>/dev/null | cut -d" " -f3)
-  if [ "$g" = "$p" ]; then n=$((n+1)); fi
-done
-dir=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 's/^--user-data-dir=//p')
-echo "$p $n $dir"`
-	f := strings.Fields(oracleShell(t, sb, script, pid))
-	if len(f) < 2 {
-		t.Fatalf("chrome state: %q", f)
+	const script = `for f in /proc/[0-9]*/task/[0-9]*/cmdline; do
+  p=${f#/proc/}; p=${p%%/*}
+  if tr '\0' ' ' < "$f" 2>/dev/null | grep -q 'zt-deco[y]-'; then echo "$p"; fi
+done | sort -u
+exit 0`
+	return strings.Fields(oracleShell(t, sb, script))
+}
+
+// replacedOracle checks that zt-oracle was replaced: the container old is
+// gone, the sandbox uses a new running one in which none of the processes
+// left behind runs, its DevTools is loopback-only, and its browser has an
+// identity other than oldBrowser.
+func replacedOracle(t *testing.T, probe *dockerEngine, sb *Sandbox, old, oldBrowser string, left []string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := probe.cli.ContainerInspect(ctx, old); !cerrdefs.IsNotFound(err) {
+		t.Errorf("the old zt-oracle %s is still there (inspect: %v)", old, err)
 	}
-	n, err := strconv.Atoi(f[1])
-	if err != nil {
-		t.Fatal(err)
+	cur := containerOf(t, probe, svcOracle)
+	if cur.ID == old || cur.ID != sb.oracleID || !cur.State.Running {
+		t.Errorf("zt-oracle is %s (running %v), sandbox uses %s; want a new running container replacing %s", cur.ID, cur.State.Running, sb.oracleID, old)
 	}
-	c := chromeProc{pid: f[0], group: n}
-	if len(f) > 2 {
-		c.profile = f[2]
+	if got := decoys(t, sb); len(got) != 0 {
+		t.Errorf("processes left behind run in the new zt-oracle: %v", got)
 	}
-	return c
+	if err := sb.checkDevtoolsLoopback(ctx); err != nil {
+		t.Errorf("DevTools loopback check on the new zt-oracle: %v", err)
+	}
+	id := browserID(t, sb)
+	if id == oldBrowser {
+		t.Errorf("browser identity unchanged: %s", id)
+	}
+	t.Logf("zt-oracle %.12s replaced by %.12s (address %s, browser %s); gone with the old one: %s", old, cur.ID, sb.harnessIPs[svcOracle], id, strings.Join(left, "; "))
 }
 
 func randomHex(t *testing.T) string {
