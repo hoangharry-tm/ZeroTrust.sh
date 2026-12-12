@@ -11,12 +11,26 @@
 // is [core.VerdictUnconfirmed], which the pipeline drops rather than downgrades.
 //
 // A returned Go error always means an infrastructure failure (the harness could
-// not send, reset, or exec), never "the exploit did not work" — that distinction
-// is the contract in [core.Oracle.Confirm] and this package upholds it strictly.
+// not send, reset, or exec; the sink could not be read; the victim login or the
+// browser failed), never "the exploit did not work" — that distinction is the
+// contract in [core.Oracle.Confirm] and this package upholds it strictly.
 //
-// Target responses, tool output and anything the agent authored are untrusted
-// data here: the oracles only ever byte-compare them against values the oracle
-// itself generated, never interpret them.
+// The live primitives run inside the sandbox, because the host cannot route
+// into its internal networks; the oracles drive them over narrow interfaces
+// and keep every judgement on the host. The out-of-band [Listener] reads the
+// records of the zt-oob sink ([core.OOBSink]), which only target services can
+// reach, and decides itself which records carry a token it issued. The victim
+// [Browser] drives the headless Chrome in the zt-oracle container over
+// [core.BrowserHost]; topology confines that browser to the target entrypoint,
+// and each visit runs in a fresh browser context. The victim's session belongs
+// to the oracle: a [Victim] account with a per-run password the agent never
+// sees, logged in by the oracle through a harness before every visit; the
+// agent's victim headers are dropped.
+//
+// Target responses, sink records, tool output and anything the agent authored
+// are untrusted data here: the oracles only ever byte-compare them against
+// values the oracle itself generated, never interpret them, and never echo the
+// victim's cookies back to the agent.
 package oracle
 
 import (
