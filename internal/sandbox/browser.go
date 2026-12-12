@@ -104,8 +104,9 @@ var killBrowserCmd = []string{"/bin/sh", "-c", `read -r pid < ` + chromePIDFile 
 
 // resetBrowser replaces the victim browser with a new one: it kills Chrome's
 // process group, so the supervisor loop starts a new Chrome on a new, empty
-// profile, then waits until the browser answering on the DevTools port is a
-// different one from before. Nothing an earlier page ran (agent-written
+// profile, waits until the browser answering on the DevTools port is a
+// different one from before, and checks again that the new one's DevTools
+// port is loopback-only. Nothing an earlier page ran (agent-written
 // JavaScript included) survives: not its processes, not its profile. Callers
 // hold mu exclusively, so no DialBrowser or oracle Send runs meanwhile;
 // connections DialBrowser returned earlier break with the old browser.
@@ -131,7 +132,7 @@ func (s *Sandbox) resetBrowser(ctx context.Context) error {
 		id, err := s.browserIdentity(wctx)
 		switch {
 		case err == nil && id != before:
-			return nil
+			return s.checkDevtoolsLoopback(ctx)
 		case err == nil:
 			last = "the old browser still answers"
 		default:

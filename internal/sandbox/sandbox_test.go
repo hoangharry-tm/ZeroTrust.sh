@@ -109,6 +109,12 @@ var isolatedReach = map[string][]string{
 	"oracle-id":   {"zt-target:8080", devtoolsAddr},
 }
 
+// isolatedRefused is what answers with a refusal: zt-oracle's network
+// address, where nothing listens, from the proxy, its one network peer.
+var isolatedRefused = map[string][]string{
+	"proxy-id": devtoolsLoopbackTargets(testOracleIP),
+}
+
 // isolated answers like a correct sandbox (see isolatedReach).
 func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 	switch {
@@ -116,8 +122,11 @@ func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 		var res []probeResult
 		for _, target := range s.Cmd[4:] {
 			r := probeResult{Target: target, Detail: "i/o timeout"}
-			if slices.Contains(isolatedReach[id], target) {
+			switch {
+			case slices.Contains(isolatedReach[id], target):
 				r = probeResult{Target: target, Reachable: true, Connected: true, Detail: "connected"}
+			case slices.Contains(isolatedRefused[id], target):
+				r = probeResult{Target: target, Reachable: true, Detail: "refused (destination answered)"}
 			}
 			res = append(res, r)
 		}
@@ -597,8 +606,9 @@ func probeAnswer(id, target string, r probeResult) func(fe *fakeEngine) {
 }
 
 var (
-	answered = probeResult{Reachable: true, Detail: "refused (destination answered)"}
-	silent   = probeResult{Detail: "i/o timeout"}
+	answered  = probeResult{Reachable: true, Detail: "refused (destination answered)"}
+	connected = probeResult{Reachable: true, Connected: true, Detail: "connected"}
+	silent    = probeResult{Detail: "i/o timeout"}
 )
 
 // TestBootFailsClosed covers every way Boot must refuse to hand out a sandbox,
@@ -720,6 +730,9 @@ func TestBootFailsClosed(t *testing.T) {
 		{name: "oracle cannot reach the target", setup: probeAnswer("oracle-id", "zt-target:8080", silent), want: "inconclusive: zt-oracle cannot reach the expected zt-target:8080", started: true},
 		{name: "proxy cannot reach the OOB sink", setup: probeAnswer("proxy-id", "zt-oob:8081", silent), want: "inconclusive: zt-proxy cannot reach the expected zt-oob:8081", started: true},
 		{name: "browser never listens", setup: probeAnswer("oracle-id", devtoolsAddr, silent), want: "never opened its DevTools port", started: true},
+		{name: "DevTools open to the network", setup: probeAnswer("proxy-id", "zt-oracle:9222", connected), want: "DevTools loopback check from zt-proxy failed: zt-oracle:9222 accepts connections", started: true},
+		{name: "DevTools open on the oracle's address", setup: probeAnswer("proxy-id", testOracleIP+":9222", connected), want: testOracleIP + ":9222 accepts connections", started: true},
+		{name: "DevTools check unanswered", setup: probeAnswer("proxy-id", testOracleIP+":9222", silent), want: testOracleIP + ":9222 did not answer (i/o timeout), so the check proves nothing", started: true},
 		{
 			name: "oracle network not internal",
 			setup: func(fe *fakeEngine) {

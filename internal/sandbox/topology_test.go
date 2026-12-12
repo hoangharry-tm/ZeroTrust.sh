@@ -755,6 +755,14 @@ func TestBrowserReset(t *testing.T) {
 		}
 	})
 
+	t.Run("the new browser's DevTools is open to the network", func(t *testing.T) {
+		sb, fe := boot(t)
+		probeAnswer("proxy-id", testOracleIP+":9222", connected)(fe)
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "accepts connections") {
+			t.Errorf("Reset = %v, want the loopback check to fail", err)
+		}
+	})
+
 	t.Run("the browser answers garbage", func(t *testing.T) {
 		sb, fe := boot(t)
 		fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }

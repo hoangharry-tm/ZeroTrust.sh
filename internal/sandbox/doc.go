@@ -30,10 +30,14 @@
 //     container: none may reach the internet (IPv4 or IPv6), public DNS,
 //     cloud metadata or the host; the attacker and the oracle container must
 //     reach the proxy, the proxy must reach the OOB sink, and no two of the
-//     attacker, the OOB sink and the oracle container may reach each other
-//     (probed by name and by address). Any failure tears everything down.
-//     Then wait for the victim browser's DevTools port. Only then start the
-//     target's own services.
+//     attacker, the OOB sink and the oracle container may reach each other.
+//     Every cross-network probe goes by address (no answer means no route);
+//     the attacker also probes zt-oob and zt-oracle by name, and the oracle
+//     container zt-oob, while the OOB sink probes by address only. Then wait
+//     for the victim browser's DevTools port and probe it from the proxy, the
+//     only other container on the oracle network, by name and by address:
+//     both must be refused, so DevTools listens on loopback only. Any failure
+//     tears everything down. Only then start the target's own services.
 //
 // # Network topology
 //

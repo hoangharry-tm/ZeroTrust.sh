@@ -159,8 +159,9 @@ func (s *Sandbox) Changes() []string {
 // (with network access), creates every container without starting it, checks
 // the created containers and networks against the sandbox policy, starts the
 // harness containers, runs the egress self-test from each of them, waits for
-// the victim browser, starts the target's services and waits for the target
-// entrypoint to accept connections. Any failure tears down everything created
+// the victim browser and checks that its DevTools port is loopback-only,
+// starts the target's services and waits for the target entrypoint to accept
+// connections. Any failure tears down everything created
 // so far and is returned.
 func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	s.mu.Lock()
@@ -275,6 +276,9 @@ func (s *Sandbox) boot(ctx context.Context) error {
 		return err
 	}
 	if err := s.waitBrowser(ctx); err != nil {
+		return err
+	}
+	if err := s.checkDevtoolsLoopback(ctx); err != nil {
 		return err
 	}
 	log.Info("sandbox: starting target services")

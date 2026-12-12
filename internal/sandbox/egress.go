@@ -70,9 +70,11 @@ type egressCheck struct {
 //   - the oracle container reaches the proxy as zt-target, and neither the
 //     OOB sink nor the attacker.
 //
-// Cross-network probes go by address as well as by name: a name that does
-// not resolve shows only that DNS is scoped, an address that does not answer
-// shows there is no route.
+// Every cross-network probe goes by address: a name that does not resolve
+// shows only that DNS is scoped, an address that does not answer shows there
+// is no route. On top of that the attacker probes zt-oob and zt-oracle by
+// name and the oracle container probes zt-oob by name; the OOB sink probes
+// by address only.
 func egressPlan(gateways []string, ips map[string]string) []egressCheck {
 	negative := egressTargets(gateways)
 	proxy := hostPort(proxyAlias, proxyPort)
@@ -93,6 +95,39 @@ func egressPlan(gateways []string, ips map[string]string) []egressCheck {
 func devtoolsPort() string {
 	_, port, _ := net.SplitHostPort(devtoolsAddr)
 	return port
+}
+
+// devtoolsLoopbackTargets are the DevTools port on zt-oracle's network
+// address, by name and by address.
+func devtoolsLoopbackTargets(oracleIP string) []string {
+	return []string{net.JoinHostPort(svcOracle, devtoolsPort()), net.JoinHostPort(oracleIP, devtoolsPort())}
+}
+
+// checkDevtoolsLoopback shows that DevTools listens on zt-oracle's loopback
+// only. It probes from the proxy, the only other container on the oracle
+// network, once Chrome is listening (a probe before that would prove
+// nothing). Each probe must be refused: the packet reached zt-oracle and
+// nothing listens on its network address. A completed connection means
+// DevTools is open to the network; no answer at all means the check proved
+// nothing. Both fail.
+func (s *Sandbox) checkDevtoolsLoopback(ctx context.Context) error {
+	res, err := s.probe(ctx, s.proxyID, proxyBin, devtoolsLoopbackTargets(s.harnessIPs[svcOracle]))
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, r := range res {
+		switch {
+		case r.Connected:
+			bad = append(bad, r.Target+" accepts connections")
+		case !r.Reachable:
+			bad = append(bad, fmt.Sprintf("%s did not answer (%s), so the check proves nothing", r.Target, r.Detail))
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("sandbox: DevTools loopback check from %s failed: %s", svcProxy, strings.Join(bad, "; "))
+	}
+	return nil
 }
 
 // egressSelfTest runs egressPlan from every harness container, concurrently
