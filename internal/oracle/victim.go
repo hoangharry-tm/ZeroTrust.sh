@@ -317,9 +317,13 @@ func sameCookies(a, b []*network.CookieParam) bool {
 	return true
 }
 
-// cookiesFor returns the cookies a browser would send to target: those whose
-// path (explicit, or the default path of the URL that set them) path-matches
-// target's path.
+// cookiesFor returns the cookies a browser would send to target, in the order
+// it would send them: those whose path (explicit, or the default path of the
+// URL that set them) path-matches target's path, longest path first, and in
+// jar order among equal lengths (RFC 6265, section 5.4). The jar's order is
+// the order the cookies are installed in the browser, which is the creation
+// order it breaks ties by. An app that reads the first of two same-named
+// cookies then sees in the check what it will see in the visit.
 func cookiesFor(cookies []*network.CookieParam, target string) []*network.CookieParam {
 	u, err := url.Parse(target)
 	if err != nil {
@@ -335,6 +339,9 @@ func cookiesFor(cookies []*network.CookieParam, target string) []*network.Cookie
 			out = append(out, c)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b *network.CookieParam) int {
+		return len(cookiePath(b)) - len(cookiePath(a))
+	})
 	return out
 }
 

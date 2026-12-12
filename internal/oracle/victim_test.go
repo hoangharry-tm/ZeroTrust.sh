@@ -628,21 +628,55 @@ func TestCookieHeaderPathMatching(t *testing.T) {
 		{Name: "dflt", Value: "2", URL: "http://t/auth/login"}, // default path /auth
 		{Name: "api", Value: "3", URL: "http://t/login", Path: "/api"},
 		{Name: "slash", Value: "4", URL: "http://t/login", Path: "/app/"},
+		{Name: "sid", Value: "A", URL: "http://t/login", Path: "/"},
+		{Name: "sid", Value: "B", URL: "http://t/app/inbox", Path: "/app"},
 	}
+	// Longest path first, as a browser sends them; jar order among equals.
 	cases := map[string]string{
-		"http://t/":            "root=1",
-		"http://t/auth":        "root=1; dflt=2",
-		"http://t/auth/me":     "root=1; dflt=2",
-		"http://t/authx":       "root=1",
-		"http://t/api/v1?x=1":  "root=1; api=3",
-		"http://t/apix":        "root=1",
-		"http://t/app/inbox":   "root=1; slash=4",
-		"http://t/application": "root=1",
+		"http://t/":            "root=1; sid=A",
+		"http://t/auth":        "dflt=2; root=1; sid=A",
+		"http://t/auth/me":     "dflt=2; root=1; sid=A",
+		"http://t/authx":       "root=1; sid=A",
+		"http://t/api/v1?x=1":  "api=3; root=1; sid=A",
+		"http://t/apix":        "root=1; sid=A",
+		"http://t/app/inbox":   "slash=4; sid=B; root=1; sid=A",
+		"http://t/app":         "sid=B; root=1; sid=A",
+		"http://t/application": "root=1; sid=A",
 	}
 	for target, want := range cases {
 		if got := cookieHeader(cookies, target); got != want {
 			t.Errorf("cookieHeader(%s) = %q, want %q", target, got, want)
 		}
+	}
+}
+
+// TestNewVictimSessionSendsCookiesInBrowserOrder covers an app that reads the
+// first of two same-named cookies. The check to /app/inbox sets sid=B on /app
+// beside the login's sid=A on /, and only A is a session. A browser sends
+// "sid=B; sid=A" to /app/*, so the visit would be anonymous: the re-sent check
+// must send that order too, and fail.
+func TestNewVictimSessionSendsCookiesInBrowserOrder(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/app/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	var jars []string
+	h := &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		if req.URL == "/login" {
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Set-Cookie": {"sid=A; Path=/"}}}, nil
+		}
+		jar := strings.Join(req.Headers["Cookie"], "; ")
+		jars = append(jars, jar)
+		if !strings.HasPrefix(jar, "sid=A") { // the first sid wins
+			return core.HTTPResponse{Status: 302}, nil
+		}
+		return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": {"sid=B; Path=/app"}}}, nil
+	}}
+	if _, err := newVictimSession(t.Context(), v, h, h.baseURL); err == nil {
+		t.Errorf("want an error: the visit would send sid=B first; checks sent %q", jars)
+	}
+	if len(jars) != 2 || jars[1] != "sid=B; sid=A" {
+		t.Errorf("checks sent %q, want the re-sent one as a browser orders it, %q", jars, "sid=B; sid=A")
 	}
 }
 
