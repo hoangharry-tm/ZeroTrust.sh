@@ -356,6 +356,8 @@ Stages, each recorded in the `RunManifest` with start/end times:
    never ran (disabled, e.g. OOB after `ErrOOBSinkDown`; not wired; or no
    module for its class) gets verdict `not_evaluated`, with a note saying
    why. `unconfirmed` means every applicable oracle ran and none confirmed.
+   The candidate list is recorded (all `error`) before confirmation starts,
+   so a panic during it does not lose them.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
    cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed

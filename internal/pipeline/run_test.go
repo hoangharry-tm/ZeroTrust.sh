@@ -813,6 +813,47 @@ func TestConfirmVerdictsDistinguishSkippedFromRefuted(t *testing.T) {
 	}
 }
 
+// panicOracle panics on Confirm.
+type panicOracle struct{ kind core.OracleKind }
+
+func (o panicOracle) Kind() core.OracleKind                                     { return o.kind }
+func (o panicOracle) Seed(context.Context, core.Harness) ([]core.Canary, error) { return nil, nil }
+func (o panicOracle) Confirm(context.Context, core.Harness, core.PoC) (core.Confirmation, error) {
+	panic("oracle blew up")
+}
+
+// TestConfirmPanicKeepsCandidateList: a panic inside confirmation must not
+// lose the candidates; each is listed with verdict error.
+func TestConfirmPanicKeepsCandidateList(t *testing.T) {
+	cfg := baseCfg(t)
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleOOB: panicOracle{kind: core.OracleOOB}}},
+		attackRes: agent.Result{Findings: []core.Finding{
+			candidate(core.ClassSSRF, "a"), candidate(core.ClassSSRF, "b"),
+		}},
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("runWith err = %v, want a recovered panic", err)
+	}
+	var rec struct {
+		Unconfirmed []struct {
+			ID      string `json:"id"`
+			Verdict string `json:"verdict"`
+		} `json:"unconfirmed_candidates"`
+	}
+	readRunJSON(t, res, &rec)
+	if len(rec.Unconfirmed) != 2 {
+		t.Fatalf("unconfirmed = %+v, want both candidates kept after the panic", rec.Unconfirmed)
+	}
+	for _, u := range rec.Unconfirmed {
+		if u.Verdict != "error" {
+			t.Errorf("%s verdict = %q, want error", u.ID, u.Verdict)
+		}
+	}
+}
+
 // TestRunWritesUnderTheCheckedOutputRoot: an output root with ".." that the
 // kernel and filepath.Join resolve differently is refused when its cleaned
 // form is in the tree, and otherwise written under exactly that cleaned form.

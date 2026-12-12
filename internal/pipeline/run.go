@@ -223,6 +223,9 @@ func (s *runState) confirm(ctx context.Context) {
 		return
 	}
 
+	// Pre-fill the list so a panic inside confirmation still records every
+	// candidate (with verdict error) instead of losing them.
+	s.in.Unconfirmed = allUnconfirmed(candidates, "not confirmed: confirmation did not finish")
 	confirmed, unconfirmed, status, detail := confirmCandidates(ctx, s.rt.Harness(), oracles, disabled, candidates)
 	s.in.Confirmed, s.in.Unconfirmed = confirmed, unconfirmed
 	if degraded != "" {
