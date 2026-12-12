@@ -514,8 +514,14 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if args := rw.Project.Services["web"].Build.Args; len(args) != 1 || args["PINNED"] == nil {
-		t.Errorf("build args = %v, want only PINNED", args)
+	args := rw.Project.Services["web"].Build.Args
+	if _, ok := args["FROM_HOST"]; ok || args["PINNED"] == nil || *args["PINNED"] != "1" {
+		t.Errorf("build args = %v, want PINNED kept and FROM_HOST dropped", args)
+	}
+	for _, k := range proxyEnvKeys {
+		if v := args[k]; v == nil || *v != "" {
+			t.Errorf("build arg %s = %v, want pinned empty (the docker CLI would pass the operator's)", k, v)
+		}
 	}
 	hook := rw.Project.Services["web"].PreStart[0].ContainerSpec
 	assertContainerHardened(t, "pre_start hook", hook, nil, defaultTargetLimits, []string{netTarget})
@@ -535,8 +541,9 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 
 func TestRewriteKeepsDeclaredProxyEnv(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "Dockerfile"), "FROM scratch\n")
 	writeFile(t, filepath.Join(dir, "compose.yaml"),
-		"services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n    environment:\n      HTTP_PROXY: http://squid:3128\n  squid:\n    image: squid\n")
+		"services:\n  web:\n    build:\n      context: .\n      args:\n        https_proxy: http://squid:3128\n    ports: [\"80:80\"]\n    environment:\n      HTTP_PROXY: http://squid:3128\n  squid:\n    image: squid\n")
 	rw := mustRewrite(t, dir, nil)
 	web, squid := rw.Project.Services["web"].Environment, rw.Project.Services["squid"].Environment
 	if v := web["HTTP_PROXY"]; v == nil || *v != "http://squid:3128" {
@@ -547,6 +554,13 @@ func TestRewriteKeepsDeclaredProxyEnv(t *testing.T) {
 	}
 	if v := squid["HTTP_PROXY"]; v == nil || *v != "" {
 		t.Errorf("other service HTTP_PROXY = %v, want pinned empty", v)
+	}
+	args := rw.Project.Services["web"].Build.Args
+	if v := args["https_proxy"]; v == nil || *v != "http://squid:3128" {
+		t.Errorf("declared build arg https_proxy = %v, want it kept", v)
+	}
+	if v := args["HTTPS_PROXY"]; v == nil || *v != "" {
+		t.Errorf("undeclared build arg HTTPS_PROXY = %v, want pinned empty", v)
 	}
 	p, _ := reload(t, rw)
 	if v := p.Services["zt-attacker"].Environment["https_proxy"]; v == nil || *v != "" {

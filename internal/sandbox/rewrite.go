@@ -603,6 +603,19 @@ func (r *rewriter) build(where string, b *types.BuildConfig) error {
 			delete(b.Args, k)
 		}
 	}
+	// The docker CLI also passes the operator's config.json `proxies` as
+	// build args, where the target's RUN steps could read them (with any
+	// credentials) while the build has network access. An explicit arg
+	// wins, so pin the ones the compose file does not set.
+	if b.Args == nil {
+		b.Args = types.MappingWithEquals{}
+	}
+	for _, k := range proxyEnvKeys {
+		if _, ok := b.Args[k]; !ok {
+			empty := ""
+			b.Args[k] = &empty
+		}
+	}
 	return nil
 }
 

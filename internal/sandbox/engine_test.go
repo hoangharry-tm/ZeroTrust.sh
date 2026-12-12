@@ -35,3 +35,19 @@ func TestFirstRegularFileRefusesToTruncate(t *testing.T) {
 		t.Fatalf("over the limit = %v, want an error", err)
 	}
 }
+
+func TestRedact(t *testing.T) {
+	in := "#5 [2/3] RUN env\n#5 0.1 HTTP_PROXY=http://alice:s3cret@corp.example:3128\n" +
+		"#5 0.1 no_proxy=internal.example\ngit clone https://bob:tok3n@git.example/x.git\nhttps_proxy: socks5://corp:1080 done\nplain https://example.com/path ok\n"
+	out := redact(in)
+	for _, leaked := range []string{"alice", "s3cret", "bob", "tok3n", "internal.example", "corp:1080", "corp.example"} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("redacted output still contains %q:\n%s", leaked, out)
+		}
+	}
+	for _, kept := range []string{"RUN env", "HTTP_PROXY=<redacted>", "https://<redacted>@git.example/x.git", "https://example.com/path ok"} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("redacted output lost %q:\n%s", kept, out)
+		}
+	}
+}

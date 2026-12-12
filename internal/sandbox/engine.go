@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -150,9 +151,24 @@ func (e *dockerEngine) compose(ctx context.Context, args ...string) error {
 	err := cmd.Run()
 	e.log.Debug("sandbox: docker compose", "args", args, "took", time.Since(start).Round(time.Millisecond), "err", err)
 	if err != nil {
-		return fmt.Errorf("sandbox: docker compose %s: %w\n%s", strings.Join(args, " "), err, out.String())
+		return fmt.Errorf("sandbox: docker compose %s: %w\n%s", strings.Join(args, " "), err, redact(out.String()))
 	}
 	return nil
+}
+
+var (
+	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@]+@`)
+	proxyAssign = regexp.MustCompile(`(?i)\b((?:http|https|ftp|no|all)_proxy)(\s*[=:]\s*)\S+`)
+)
+
+// redact masks credentials in URLs and the values of proxy variables in
+// docker compose output before it goes into an error. Build output is
+// written by the target's Dockerfile, and the docker CLI hands builds the
+// operator's proxy settings (pinned empty for target builds, but this is the
+// last line of defence for what gets logged).
+func redact(s string) string {
+	s = urlUserinfo.ReplaceAllString(s, "${1}<redacted>@")
+	return proxyAssign.ReplaceAllString(s, "${1}${2}<redacted>")
 }
 
 func (e *dockerEngine) projectFilter() filters.Args {
