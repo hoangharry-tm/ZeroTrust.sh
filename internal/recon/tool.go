@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,6 +58,14 @@ func (t tool) locate(ctx context.Context) (string, error) {
 		}
 		bin = p
 	}
+	// Scanners run with their working directory set to a private temp dir,
+	// so a relative path (e.g. ZT_OPENGREP=./bin/opengrep) must be pinned
+	// to an absolute one first.
+	abs, err := filepath.Abs(bin)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve %s path %q: %v", errUnavailable, t.name, bin, err)
+	}
+	bin = abs
 
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
@@ -92,6 +101,7 @@ func runTool(ctx context.Context, dir, bin string, okCodes []int, args ...string
 	cmd.Dir = dir
 	cmd.Env = toolEnv()
 	cmd.WaitDelay = 5 * time.Second
+	setProcessGroup(cmd)
 	stdout := &capped{max: maxToolOutput}
 	stderr := &capped{max: maxStderr, truncate: true}
 	cmd.Stdout = stdout

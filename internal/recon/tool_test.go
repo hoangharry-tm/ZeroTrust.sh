@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestHelperProcess is not a real test: it lets the test binary stand in for
@@ -29,6 +32,21 @@ func TestHelperProcess(*testing.T) {
 		os.Exit(code)
 	case "env":
 		fmt.Println(os.Getenv(arg))
+		os.Exit(0)
+	case "hang":
+		time.Sleep(time.Minute) // bounded, so a leaked helper still exits
+		os.Exit(0)
+	case "hang-tree":
+		// Start a grandchild that also hangs, record its PID in the file
+		// named by arg, then hang: a timeout must kill both.
+		child := exec.CommandContext(context.Background(), os.Args[0], helperArgs("hang", "")...)
+		if err := child.Start(); err != nil {
+			os.Exit(4)
+		}
+		if err := os.WriteFile(arg, []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+			os.Exit(5)
+		}
+		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
 	os.Exit(3)
@@ -140,6 +158,52 @@ func TestRunToolExitCodes(t *testing.T) {
 	out, err := runTool(ctx, "", os.Args[0], []int{0}, helperArgs("print", "hello")...)
 	if err != nil || strings.TrimSpace(string(out)) != "hello" {
 		t.Errorf("print: out = %q, err = %v", out, err)
+	}
+}
+
+// TestRunToolKillsHungTool checks a scanner that never exits is killed when
+// the context ends, and runTool returns promptly with the context's error.
+func TestRunToolKillsHungTool(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := runTool(ctx, "", os.Args[0], []int{0}, helperArgs("hang", "")...)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want context.DeadlineExceeded", err)
+	}
+	// Well under cmd.WaitDelay (5s): nothing should hold the pipes open.
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("runTool took %s to return after the deadline", elapsed)
+	}
+}
+
+// TestLocateMakesRelativeOverrideAbsolute: scanners run with their working
+// directory set to a temp dir, so a relative ZT_* path must be resolved
+// before use.
+func TestLocateMakesRelativeOverrideAbsolute(t *testing.T) {
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, self)
+	if err != nil || filepath.IsAbs(rel) {
+		t.Skipf("cannot express the test binary relative to %s", wd)
+	}
+	t.Setenv("ZT_TEST_TOOL", rel)
+	tl := tool{name: "zt-fake", envVar: "ZT_TEST_TOOL", min: semver{1, 0, 0}, versionArgs: helperArgs("print", "1.0.0")}
+	bin, err := tl.locate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(bin) {
+		t.Fatalf("locate returned relative path %q", bin)
+	}
+	if _, err := runTool(context.Background(), t.TempDir(), bin, []int{0}, helperArgs("print", "ok")...); err != nil {
+		t.Errorf("running the located tool from another directory: %v", err)
 	}
 }
 
