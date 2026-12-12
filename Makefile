@@ -19,10 +19,12 @@ test race:
 
 # Tests that drive real dependencies: Docker (sandbox), the pinned scanners
 # (recon; `make tools` first) and a system Chrome (oracle). Each test skips
-# when its dependency is absent. .tools/bin goes first on PATH so recon uses
-# the pinned scanners rather than older system installs.
+# when its dependency is absent; tests that bail out through internal/itest
+# fail instead when ZT_REQUIRE_INTEGRATION is set, as CI does. .tools/bin goes
+# first on PATH so recon uses the pinned scanners rather than older system
+# installs.
 test-integration:
-	PATH="$(CURDIR)/.tools/bin:$$PATH" $(GO) test -race -tags integration $(PKGS)
+	PATH="$(CURDIR)/.tools/bin:$$PATH" $(GO) test -race -count=1 -tags integration -timeout 45m $(PKGS)
 
 vet:
 	$(GO) vet $(PKGS)

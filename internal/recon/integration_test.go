@@ -20,13 +20,15 @@ import (
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/itest"
 )
 
 func requireTool(t *testing.T, tl tool) {
 	t.Helper()
 	if _, err := tl.locate(context.Background()); err != nil {
 		if errors.Is(err, errUnavailable) {
-			t.Skipf("skipping: %v", err)
+			itest.SkipOrFail(t, "skipping: %v", err)
+			return
 		}
 		t.Fatal(err)
 	}
@@ -191,6 +193,6 @@ func TestIntegrationBuild(t *testing.T) {
 	}
 	t.Logf("routes=%d sinks=%d signals=%d plan=%d", len(pack.Routes), len(pack.Sinks), len(pack.ScannerFindings), len(pack.Plan))
 	if len(pack.Gaps) == 4 {
-		t.Skip("no scanner available; nothing to check")
+		itest.SkipOrFail(t, "no scanner available; nothing to check")
 	}
 }

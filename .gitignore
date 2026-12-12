@@ -13,6 +13,10 @@
 *.out
 *.prof
 
+# Python bytecode (the test fixtures are Python apps)
+__pycache__/
+*.pyc
+
 # Coverage
 coverage.*
 *.coverprofile
