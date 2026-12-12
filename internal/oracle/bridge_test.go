@@ -1,11 +1,13 @@
 package oracle
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,55 +59,101 @@ func (h *echoHost) DialBrowser(ctx context.Context) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", h.addr)
 }
 
-func TestDevtoolsBridgeSplicesAndCloses(t *testing.T) {
+const testWSPath = "/devtools/browser/0f1e-ab23"
+
+func upgradeHead(path string) string {
+	return "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+}
+
+// expectClosed fails the test unless the peer closes c without sending a byte.
+func expectClosed(t *testing.T, c net.Conn, what string) {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, err := c.Read(make([]byte, 1)); err == nil || n > 0 {
+		t.Errorf("%s: connection still open (read %d byte(s), err %v)", what, n, err)
+	}
+}
+
+func TestDevtoolsBridgeSplicesOnlyTheUpgrade(t *testing.T) {
 	host := newEchoHost(t)
-	b, err := startDevtoolsBridge(t.Context(), host, visitConns)
+	b, err := startDevtoolsBridge(t.Context(), host, testWSPath)
 	if err != nil {
 		t.Fatalf("startDevtoolsBridge: %v", err)
 	}
-	var d net.Dialer
 	addr := b.ln.Addr().String()
-	conns := make([]net.Conn, 2)
-	for i := range conns {
+	if b.url() != "ws://"+addr+testWSPath {
+		t.Errorf("url() = %q", b.url())
+	}
+	var d net.Dialer
+	dial := func() net.Conn {
+		t.Helper()
 		c, err := d.DialContext(t.Context(), "tcp", addr)
 		if err != nil {
 			t.Fatalf("dial bridge: %v", err)
 		}
-		conns[i] = c
-		if _, err := c.Write([]byte("ping\n")); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		line, err := bufio.NewReader(c).ReadString('\n')
-		if err != nil || line != "ping\n" {
-			t.Fatalf("echo through the bridge = %q, %v", line, err)
-		}
+		return c
 	}
-	if b.url() != "http://"+addr {
-		t.Errorf("url() = %q", b.url())
+
+	// Anything but the upgrade for the browser's own path is dropped without
+	// reaching the browser, and does not use up the visit's one splice.
+	for name, head := range map[string]string{
+		"discovery":      "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		"target list":    "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		"other browser":  upgradeHead("/devtools/browser/guessed"),
+		"page socket":    upgradeHead("/devtools/page/0f1e-ab23"),
+		"with a query":   upgradeHead(testWSPath + "?x=1"),
+		"not an upgrade": "GET " + testWSPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		"wrong method":   strings.Replace(upgradeHead(testWSPath), "GET", "POST", 1),
+		"not HTTP":       "hello\r\n\r\n",
+		"oversized head": "GET " + testWSPath + " HTTP/1.1\r\nX: " + strings.Repeat("a", maxBridgeHead) + "\r\n\r\n",
+	} {
+		c := dial()
+		_, _ = c.Write([]byte(head))
+		expectClosed(t, c, name)
+		_ = c.Close()
 	}
-	// Both of the visit's connections are in, so the listener is closed: a
-	// third local client is refused (or reset) and never reaches the browser.
+	if n := host.dials.Load(); n != 0 {
+		t.Fatalf("the browser was dialled %d time(s) for rejected requests", n)
+	}
+
+	// A client that connects and says nothing does not hold the bridge up.
+	silent := dial()
+	defer func() { _ = silent.Close() }()
+
+	c := dial()
+	defer func() { _ = c.Close() }()
+	head := upgradeHead(testWSPath)
+	if _, err := c.Write([]byte(head + "hello\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := make([]byte, len(head)+len("hello\n"))
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != head+"hello\n" {
+		t.Fatalf("echo through the bridge = %q, %v; want the head and body verbatim", got, err)
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	if n := host.dials.Load(); n != 1 {
+		t.Errorf("the browser was dialled %d time(s), want 1", n)
+	}
+
+	// The visit's connection is in, so the listener is closed: even a correct
+	// upgrade from a second client is refused (or reset) and never reaches
+	// the browser.
 	if extra, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
-		_ = extra.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, err := extra.Read(make([]byte, 1)); err == nil {
-			t.Error("a connection beyond the visit's own was accepted")
-		}
+		_, _ = extra.Write([]byte(head))
+		expectClosed(t, extra, "second upgrade")
 		_ = extra.Close()
 	}
-	if n := host.dials.Load(); n != visitConns {
-		t.Errorf("the browser was dialled %d time(s), want %d", n, visitConns)
+	if n := host.dials.Load(); n != 1 {
+		t.Errorf("the browser was dialled %d time(s) after the splice, want 1", n)
 	}
 
 	b.close()
 	b.close() // idempotent
 
-	for i, c := range conns {
-		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, err := c.Read(make([]byte, 1)); err == nil {
-			t.Errorf("client connection %d still open after close", i)
-		}
-		_ = c.Close()
-	}
+	expectClosed(t, c, "spliced connection after close")
+	expectClosed(t, silent, "silent connection after close")
 	deadline := time.Now().Add(2 * time.Second)
 	for host.open.Load() != 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -121,7 +169,7 @@ func TestDevtoolsBridgeSplicesAndCloses(t *testing.T) {
 
 func TestDevtoolsBridgeRecordsDialError(t *testing.T) {
 	host := &echoHost{dialErr: errors.New("container gone")}
-	b, err := startDevtoolsBridge(t.Context(), host, visitConns)
+	b, err := startDevtoolsBridge(t.Context(), host, testWSPath)
 	if err != nil {
 		t.Fatalf("startDevtoolsBridge: %v", err)
 	}
@@ -132,11 +180,51 @@ func TestDevtoolsBridgeRecordsDialError(t *testing.T) {
 		t.Fatalf("dial bridge: %v", err)
 	}
 	defer func() { _ = c.Close() }()
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.Read(make([]byte, 1)); err == nil {
-		t.Error("a connection whose browser dial failed should be closed")
-	}
+	_, _ = c.Write([]byte(upgradeHead(testWSPath)))
+	expectClosed(t, c, "connection whose browser dial failed")
 	if !errors.Is(b.err(), host.dialErr) {
 		t.Errorf("err() = %v, want the dial error", b.err())
+	}
+}
+
+func TestBrowserWSPath(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   string // "" means an error is expected
+	}{
+		{"browser socket", 200, `{"Browser":"HeadlessChrome","webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/0f1e-ab23"}`, "/devtools/browser/0f1e-ab23"},
+		{"not 200", 500, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/0f1e-ab23"}`, ""},
+		{"not JSON", 200, `<html>`, ""},
+		{"no URL", 200, `{}`, ""},
+		{"page socket", 200, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/page/0f1e-ab23"}`, ""},
+		{"query", 200, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/0f1e-ab23?x=1"}`, ""},
+		{"nested path", 200, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/a/../../json"}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotPath, gotHost string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotHost = r.URL.Path, r.Host
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			host := &echoHost{addr: srv.Listener.Addr().String()}
+			got, err := browserWSPath(t.Context(), host)
+			if gotPath != "/json/version" || gotHost != "127.0.0.1" {
+				t.Errorf("asked %q with Host %q, want /json/version with Host 127.0.0.1", gotPath, gotHost)
+			}
+			if tc.want == "" {
+				if err == nil {
+					t.Errorf("browserWSPath = %q, want an error", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Errorf("browserWSPath = %q, %v; want %q", got, err, tc.want)
+			}
+		})
 	}
 }

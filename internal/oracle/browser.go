@@ -190,18 +190,28 @@ func (b *Browser) checkVictim(req core.HTTPRequest) (target, note string) {
 	return target, ""
 }
 
-// visit drives one page load: it opens a DevTools bridge, attaches through
-// chromedp's remote allocator, creates a fresh browser context, installs the
-// session cookies, the probe binding, Fetch interception and the dialog
-// handler, navigates, waits the settle delay, then disposes of the context and
-// closes the bridge and every goroutine the visit started.
+// visit drives one page load: it learns the browser's DevTools WebSocket path
+// over BrowserHost, opens a bridge that splices only that WebSocket, attaches
+// through chromedp's remote allocator, creates a fresh browser context,
+// installs the session cookies, the probe binding, Fetch interception and the
+// dialog handler, navigates, waits the settle delay, then disposes of the
+// context and closes the bridge and every goroutine the visit started.
 func (b *Browser) visit(ctx context.Context, target string, sess victimSession, req core.HTTPRequest) (core.BrowserResult, error) {
 	rec := newProbeRecorder(b.origin, sess.canary)
 	rec.visitedAs(sess.who)
 	rec.droppedHeaders(droppedHeaderNames(req.Headers))
 	rec.ignoredParts(ignoredParts(req))
 
-	bridge, err := startDevtoolsBridge(ctx, b.host, visitConns)
+	dctx, cancelDiscover := context.WithTimeout(ctx, b.navTimeout)
+	wsPath, err := browserWSPath(dctx, b.host)
+	cancelDiscover()
+	if err != nil {
+		if ctx.Err() != nil {
+			return core.BrowserResult{}, ctx.Err()
+		}
+		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser: discover DevTools endpoint: %w", err)
+	}
+	bridge, err := startDevtoolsBridge(ctx, b.host, wsPath)
 	if err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser bridge: %w", err)
 	}
