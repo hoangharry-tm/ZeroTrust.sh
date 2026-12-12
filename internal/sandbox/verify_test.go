@@ -140,6 +140,11 @@ func TestVerifyRejects(t *testing.T) {
 		{"proxy missing a net", svcProxy, func(c *container.InspectResponse) {
 			delete(c.NetworkSettings.Networks, netName(netTarget))
 		}, "want [run-test_attack run-test_target]"},
+		{"target joins proxy pid namespace", "web", func(c *container.InspectResponse) { c.HostConfig.PidMode = "container:proxy-id" }, "pid mode joins harness container proxy-id"},
+		{"target joins proxy network", "db", func(c *container.InspectResponse) { c.HostConfig.NetworkMode = "container:proxy-id" }, "network mode joins harness container proxy-id"},
+		{"target joins attacker ipc", "web", func(c *container.InspectResponse) { c.HostConfig.IpcMode = "container:attacker-id" }, "ipc mode joins harness container attacker-id"},
+		{"target mounts proxy volumes", "web", func(c *container.InspectResponse) { c.HostConfig.VolumesFrom = []string{"proxy-id:ro"} }, "volumes_from joins harness container proxy-id"},
+		{"volumes_from outside project", "web", func(c *container.InspectResponse) { c.HostConfig.VolumesFrom = []string{"someone-else"} }, "volumes_from joins container someone-else outside the project"},
 		{"foreign project", "web", func(c *container.InspectResponse) { c.Config.Labels[labelProject] = "other" }, "not in project"},
 	}
 	for _, c := range cases {
@@ -189,5 +194,13 @@ func TestVerifyAcceptsDaemonDefaults(t *testing.T) {
 func TestVerifyRejectsEmptyProject(t *testing.T) {
 	if err := verifyContainers(nil, testPolicy()); err == nil {
 		t.Fatal("no containers must be an error")
+	}
+}
+
+func TestVerifyAllowsTargetToTargetSharing(t *testing.T) {
+	cs := compliantSet()
+	cs[1].HostConfig.PidMode = "container:web-id"
+	if err := verifyContainers(cs, testPolicy()); err != nil {
+		t.Fatalf("a target sharing another target's namespace rejected: %v", err)
 	}
 }

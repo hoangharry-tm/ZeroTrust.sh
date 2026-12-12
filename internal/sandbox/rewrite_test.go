@@ -520,6 +520,71 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	}
 }
 
+// TestRewriteRejectsHarnessReferences: no container may share the namespace
+// or volumes of anything but the target's own services, wherever it is
+// declared. compose-go checks service references at service level only, so
+// the hook and job cases reach the rewrite as written.
+func TestRewriteRejectsHarnessReferences(t *testing.T) {
+	type field struct {
+		name string
+		set  func(c *types.ContainerSpec, ref string)
+	}
+	fields := []field{
+		{"network_mode", func(c *types.ContainerSpec, ref string) { c.NetworkMode = types.ServicePrefix + ref }},
+		{"pid", func(c *types.ContainerSpec, ref string) { c.Pid = types.ServicePrefix + ref }},
+		{"ipc", func(c *types.ContainerSpec, ref string) { c.Ipc = types.ServicePrefix + ref }},
+		{"volumes_from", func(c *types.ContainerSpec, ref string) { c.VolumesFrom = []string{ref + ":ro"} }},
+	}
+	project := func(position string, f field, ref string) *types.Project {
+		web := types.ServiceConfig{Name: "web"}
+		web.Image = "nginx"
+		web.Ports = []types.ServicePortConfig{{Target: 80, Published: "8080"}}
+		db := types.ServiceConfig{Name: "db"}
+		db.Image = "postgres"
+		p := &types.Project{Name: testProject, Services: types.Services{"web": web, "db": db}}
+		switch position {
+		case "service":
+			f.set(&db.ContainerSpec, ref)
+			p.Services["db"] = db
+		case "pre_start":
+			hook := types.PreStartHook{ContainerSpec: types.ContainerSpec{Image: "busybox"}}
+			f.set(&hook.ContainerSpec, ref)
+			web.PreStart = []types.PreStartHook{hook}
+			p.Services["web"] = web
+		case "job":
+			job := types.JobConfig{Name: "migrate", ContainerSpec: types.ContainerSpec{Image: "busybox"}}
+			f.set(&job.ContainerSpec, ref)
+			p.Jobs = types.Jobs{"migrate": job}
+		}
+		return p
+	}
+	opts := rewriteOptions{ProjectName: testProject, Limits: defaultTargetLimits, Harness: testHarness()}
+	for _, position := range []string{"service", "pre_start", "job"} {
+		for _, f := range fields {
+			for _, ref := range []string{svcProxy, svcAttacker, "nope"} {
+				_, err := rewrite(project(position, f, ref), opts)
+				if err == nil || !strings.Contains(err.Error(), "does not name one of the target's services") {
+					t.Errorf("%s %s -> %s: error %v, want a refusal", position, f.name, ref, err)
+				}
+			}
+			if _, err := rewrite(project(position, f, "web"), opts); err != nil {
+				t.Errorf("%s %s -> web (a target service) refused: %v", position, f.name, err)
+			}
+		}
+	}
+
+	// The same through the loader: compose-go accepts these in a pre_start
+	// hook, so only the rewrite stands in the way.
+	for _, f := range []string{`pid: "service:zt-proxy"`, `network_mode: "service:zt-proxy"`, `ipc: "service:zt-attacker"`, `volumes_from: ["zt-proxy"]`} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "compose.yaml"),
+			"services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n    pre_start:\n      - image: busybox\n        "+f+"\n")
+		if _, err := loadAndRewrite(t, dir, nil); err == nil || !strings.Contains(err.Error(), "does not name one of the target's services") {
+			t.Errorf("pre_start %s: error %v, want a refusal", f, err)
+		}
+	}
+}
+
 func TestRewriteRejects(t *testing.T) {
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, "Dockerfile"), "FROM scratch\n")

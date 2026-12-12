@@ -36,10 +36,17 @@ func verifyContainers(cs []container.InspectResponse, p runtimePolicy) error {
 	if len(cs) == 0 {
 		return errors.New("sandbox: no containers were created")
 	}
+	// Every project container by ID and name, and whether it is part of the
+	// harness.
 	ids := map[string]bool{}
 	for _, c := range cs {
-		ids[c.ID] = true
-		ids[strings.TrimPrefix(c.Name, "/")] = true
+		harness := false
+		if c.Config != nil {
+			svc := c.Config.Labels[labelService]
+			harness = svc == svcProxy || svc == svcAttacker
+		}
+		ids[c.ID] = harness
+		ids[strings.TrimPrefix(c.Name, "/")] = harness
 	}
 	var errs []error
 	for _, c := range cs {
@@ -50,6 +57,8 @@ func verifyContainers(cs []container.InspectResponse, p runtimePolicy) error {
 	return errors.Join(errs...)
 }
 
+// verifyContainer checks one container. projectIDs maps every project
+// container's ID and name to whether it belongs to the harness.
 func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p runtimePolicy) error {
 	if c.ContainerJSONBase == nil || c.HostConfig == nil || c.Config == nil {
 		return fmt.Errorf("sandbox: container %s: incomplete inspect data", c.ID)
@@ -69,15 +78,33 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 	if len(h.PortBindings) > 0 || h.PublishAllPorts {
 		fail("publishes ports")
 	}
+	isHarness := svc == svcProxy || svc == svcAttacker
+	// joins checks a reference to another container's namespace or volumes:
+	// it must be a project container, and target containers may not reach
+	// into the harness (the proxy's pid namespace holds the evidence log; its
+	// network namespace is on the attack network).
+	joins := func(what, ref string) {
+		harness, ok := projectIDs[ref]
+		switch {
+		case !ok:
+			fail("%s joins container %s outside the project", what, ref)
+		case harness && !isHarness:
+			fail("%s joins harness container %s", what, ref)
+		}
+	}
 	for field, mode := range map[string]string{
 		"network mode": string(h.NetworkMode), "pid mode": string(h.PidMode), "ipc mode": string(h.IpcMode),
 	} {
 		if mode == "host" {
 			fail("%s host", field)
 		}
-		if ref, ok := strings.CutPrefix(mode, "container:"); ok && !projectIDs[ref] {
-			fail("%s joins container %s outside the project", field, ref)
+		if ref, ok := strings.CutPrefix(mode, "container:"); ok {
+			joins(field, ref)
 		}
+	}
+	for _, f := range h.VolumesFrom {
+		ref, _, _ := strings.Cut(f, ":")
+		joins("volumes_from", ref)
 	}
 	if h.UTSMode == "host" || h.UsernsMode == "host" || h.CgroupnsMode == "host" {
 		fail("host uts/userns/cgroup namespace")
@@ -92,7 +119,7 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 		fail("does not drop all capabilities")
 	}
 	allowedCaps := p.addCaps
-	if svc == svcProxy || svc == svcAttacker {
+	if isHarness {
 		allowedCaps = nil
 	}
 	for _, cp := range h.CapAdd {

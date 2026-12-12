@@ -208,7 +208,10 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 		return nil, err
 	}
 
-	r := &rewriter{o: o, paths: newPathPolicy(o.Roots), workDir: p.WorkingDir, images: builtImageRenames(p, o.ProjectName)}
+	r := &rewriter{o: o, paths: newPathPolicy(o.Roots), workDir: p.WorkingDir, images: builtImageRenames(p, o.ProjectName), services: map[string]bool{}}
+	for name := range p.Services {
+		r.services[name] = true
+	}
 
 	targets := sortedKeys(p.Services)
 	for _, name := range targets {
@@ -242,11 +245,12 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 }
 
 type rewriter struct {
-	o       rewriteOptions
-	paths   pathPolicy
-	workDir string
-	images  map[string]string // built image name -> project-scoped name
-	changes []string
+	o        rewriteOptions
+	paths    pathPolicy
+	services map[string]bool // the target's own services (the harness is added later)
+	workDir  string
+	images   map[string]string // built image name -> project-scoped name
+	changes  []string
 }
 
 func (r *rewriter) changef(where, format string, args ...any) {
@@ -354,6 +358,20 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 	}
 	c.SecurityOpt = []string{"no-new-privileges:true"}
 
+	// A service-scoped mode or volumes_from shares another container's
+	// namespace or volumes. It may only name one of the target's own
+	// services: a pre_start hook joining the proxy's pid namespace could
+	// forge evidence, and one joining its network would sit on the attack
+	// network. (compose-go checks service references at service level
+	// only, not inside hooks.) container:<name> modes are stripped below.
+	for _, m := range [][2]string{
+		{"network_mode", c.NetworkMode}, {"pid", c.Pid}, {"ipc", c.Ipc},
+		{"uts", c.Uts}, {"userns_mode", c.UserNSMode}, {"cgroup", c.Cgroup},
+	} {
+		if ref, ok := strings.CutPrefix(m[1], types.ServicePrefix); ok && !r.services[ref] {
+			return fmt.Errorf("sandbox: %s: %s %q does not name one of the target's services", where, m[0], m[1])
+		}
+	}
 	c.NetworkMode = r.keepMode(where, "network_mode", c.NetworkMode, "none")
 	c.Pid = r.keepMode(where, "pid", c.Pid)
 	c.Ipc = r.keepMode(where, "ipc", c.Ipc, "private", "shareable", "none")
@@ -389,6 +407,9 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 		if strings.HasPrefix(f, "container:") {
 			r.changef(where, "removed volumes_from %q", f)
 			continue
+		}
+		if svc, _, _ := strings.Cut(f, ":"); !r.services[svc] {
+			return fmt.Errorf("sandbox: %s: volumes_from %q does not name one of the target's services", where, f)
 		}
 		from = append(from, f)
 	}
@@ -440,8 +461,9 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 	return nil
 }
 
-// keepMode returns mode if it is empty, service-scoped ("service:x") or in
-// allowed; anything else (host, container:x, ...) is stripped to the default.
+// keepMode returns mode if it is empty, service-scoped ("service:x", already
+// checked to name a target service) or in allowed; anything else (host,
+// container:x, ...) is stripped to the default.
 func (r *rewriter) keepMode(where, field, mode string, allowed ...string) string {
 	if mode == "" || strings.HasPrefix(mode, "service:") || slices.Contains(allowed, mode) {
 		return mode
