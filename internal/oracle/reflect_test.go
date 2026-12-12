@@ -17,6 +17,39 @@ func percentEncodeAll(s string) string {
 	return b.String()
 }
 
+// backslash is built from its code point so no tooling can unescape it.
+var backslash = string(rune(92))
+
+// escapeAll encodes every byte of s as a JSON/JS escape: \uXXXX when unicode
+// is true, \xXX otherwise.
+func escapeAll(s string, unicode bool) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if unicode {
+			fmt.Fprintf(&b, "%su%04x", backslash, s[i])
+		} else {
+			fmt.Fprintf(&b, "%sx%02x", backslash, s[i])
+		}
+	}
+	return b.String()
+}
+
+func TestEscapeDecode(t *testing.T) {
+	in := escapeAll("0123456789ab", true)
+	if !strings.HasPrefix(in, backslash+"u0030") || strings.Contains(in, "0123") {
+		t.Fatalf("test input is not a real escape sequence: %q", in)
+	}
+	if got := escapeDecode(in); got != "0123456789ab" {
+		t.Errorf("escapeDecode(\\u...) = %q", got)
+	}
+	if got := escapeDecode(escapeAll("ab", false)); got != "ab" {
+		t.Errorf("escapeDecode(\\x...) = %q", got)
+	}
+	if got := escapeDecode(backslash + "u00zz" + backslash); got != backslash+"u00zz"+backslash {
+		t.Errorf("malformed escapes should pass through, got %q", got)
+	}
+}
+
 func TestReflectedInAnyCatchesEncodedTokens(t *testing.T) {
 	const token = "0123456789abcdef0123456789abcdef"
 	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"` + token + `"}`))
@@ -36,7 +69,8 @@ func TestReflectedInAnyCatchesEncodedTokens(t *testing.T) {
 		"base64 misaligned":      {Body: []byte("abc" + base64.StdEncoding.EncodeToString([]byte("zz"+token)))},
 		"JWT payload":            {Headers: map[string][]string{"Authorization": {"Bearer " + jwt}}},
 		"HTML entities":          {Body: []byte("&#x30;&#x31;&#x32;&#x33;&#x34;&#x35;&#x36;&#x37;&#x38;&#x39;&#x61;&#x62;")},
-		"JSON unicode escape":    {Body: []byte(`{"q":"0123456789ab"}`)},
+		"JSON unicode escape":    {Body: []byte(`{"q":"` + escapeAll("0123456789ab", true) + `"}`)},
+		"JS hex escape":          {Body: []byte(`var q="` + escapeAll("0123456789ab", false) + `"`)},
 		"12-char substring":      {URL: "/x?q=89abcdef0123"},
 	}
 	for name, req := range cases {
