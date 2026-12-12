@@ -72,7 +72,9 @@ func TestVerifyAcceptsCompliantProject(t *testing.T) {
 }
 
 func TestVerifyRejects(t *testing.T) {
-	secrets := t.TempDir()
+	secrets := shortTempDir(t)
+	writeFile(t, filepath.Join(secrets, "s"), "x")
+	listenUnix(t, filepath.Join(secrets, "app.sock"))
 	cases := []struct {
 		name string
 		svc  string // which container to mutate
@@ -120,6 +122,9 @@ func TestVerifyRejects(t *testing.T) {
 		{"writable bind in roots", "web", func(c *container.InspectResponse) {
 			c.Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: filepath.Join(secrets, "s"), RW: true}}
 		}, "mounts bind"},
+		{"read-only socket bind in roots", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Binds = []string{filepath.Join(secrets, "app.sock") + ":/run/app.sock:ro"}
+		}, "binds host path"},
 		{"api mount", "web", func(c *container.InspectResponse) {
 			c.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: "/var/run", ReadOnly: true}}
 		}, "mounts bind /var/run"},
@@ -155,6 +160,7 @@ func TestVerifyRejects(t *testing.T) {
 
 func TestVerifyAllowsReadOnlySecretBinds(t *testing.T) {
 	secrets := t.TempDir()
+	writeFile(t, filepath.Join(secrets, "api_token"), "x")
 	cs := compliantSet()
 	cs[0].Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: filepath.Join(secrets, "api_token"), RW: false}}
 	if err := verifyContainers(cs, testPolicy(secrets)); err != nil {
@@ -167,6 +173,7 @@ func TestVerifyAllowsReadOnlySecretBinds(t *testing.T) {
 // named volumes passed through Binds.
 func TestVerifyAcceptsDaemonDefaults(t *testing.T) {
 	secrets := t.TempDir()
+	writeFile(t, filepath.Join(secrets, "s"), "x")
 	for _, driver := range []string{"local", "json-file", "journald", "none"} {
 		cs := compliantSet()
 		for i := range cs {

@@ -56,16 +56,35 @@ var safeAddCaps = map[string]bool{
 // sees only the project's own .env file, never the host process environment:
 // a compose file must not be able to pull the operator's LLM keys or cloud
 // credentials into a container through ${VAR} or a bare `environment: [VAR]`.
-func loadProject(ctx context.Context, t core.Target, projectName string) (*types.Project, error) {
+//
+// Every file the load reads is confined to roots before it is read: the
+// compose file and .env up front, env_file and label_file entries before they
+// are resolved into environment and labels (the loader is told to leave them
+// for us), and include/extends.file are refused outright (see
+// singleFileLoader).
+func loadProject(ctx context.Context, t core.Target, projectName string, roots []string) (*types.Project, error) {
+	pp := newPathPolicy(roots)
+	if err := pp.check(t.ComposeFile); err != nil {
+		return nil, fmt.Errorf("sandbox: compose file %q %w", t.ComposeFile, err)
+	}
+	workDir := filepath.Dir(t.ComposeFile)
+	if dotEnv := filepath.Join(workDir, ".env"); !missing(dotEnv) {
+		if err := pp.check(dotEnv); err != nil {
+			return nil, fmt.Errorf("sandbox: project .env %q %w", dotEnv, err)
+		}
+	}
 	opts, err := cli.NewProjectOptions([]string{t.ComposeFile},
 		cli.WithName(projectName),
-		cli.WithWorkingDirectory(filepath.Dir(t.ComposeFile)),
+		cli.WithWorkingDirectory(workDir),
 		cli.WithEnvFiles(), // the project's .env next to the compose file, if any
 		cli.WithDotEnv,
 		cli.WithInterpolation(true),
 		cli.WithNormalization(true),
 		cli.WithResolvedPaths(true),
 		cli.WithConsistency(true),
+		cli.WithResourceLoader(singleFileLoader{main: t.ComposeFile}),
+		cli.WithoutEnvironmentResolution,
+		cli.WithoutLabelsResolution,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: compose options: %w", err)
@@ -73,6 +92,28 @@ func loadProject(ctx context.Context, t core.Target, projectName string) (*types
 	p, err := opts.LoadProject(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: load compose file %s: %w", t.ComposeFile, err)
+	}
+
+	for _, name := range sortedKeys(p.Services) {
+		svc := p.Services[name]
+		specs := []*types.ContainerSpec{&svc.ContainerSpec}
+		for i := range svc.PreStart {
+			specs = append(specs, &svc.PreStart[i].ContainerSpec)
+		}
+		for _, c := range specs {
+			if err := pp.envFiles("service "+name, c.EnvFiles); err != nil {
+				return nil, err
+			}
+			if err := pp.labelFiles("service "+name, c.LabelFiles); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if p, err = p.WithServicesEnvironmentResolved(true); err != nil {
+		return nil, fmt.Errorf("sandbox: resolve env_file: %w", err)
+	}
+	if p, err = p.WithServicesLabelsResolved(true); err != nil {
+		return nil, fmt.Errorf("sandbox: resolve label_file: %w", err)
 	}
 	return p, nil
 }
@@ -154,10 +195,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 		return nil, err
 	}
 
-	r := &rewriter{o: o, workDir: p.WorkingDir, images: builtImageRenames(p, o.ProjectName)}
-	for _, root := range o.Roots {
-		r.roots = append(r.roots, realPath(root))
-	}
+	r := &rewriter{o: o, paths: newPathPolicy(o.Roots), workDir: p.WorkingDir, images: builtImageRenames(p, o.ProjectName)}
 
 	targets := sortedKeys(p.Services)
 	for _, name := range targets {
@@ -192,7 +230,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 
 type rewriter struct {
 	o       rewriteOptions
-	roots   []string
+	paths   pathPolicy
 	workDir string
 	images  map[string]string // built image name -> project-scoped name
 	changes []string
@@ -376,18 +414,14 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 		}
 	}
 
-	// env_file and label_file were already resolved into environment/labels
-	// by the loader; check where they came from, then drop the references so
-	// compose does not read them again.
-	for _, ef := range c.EnvFiles {
-		if err := r.checkPath(where, "env_file", ef.Path); err != nil {
-			return err
-		}
+	// loadProject already checked and resolved services' env_file and
+	// label_file into environment/labels. Anything left (jobs) is checked
+	// again here, then dropped so compose does not read it at `up` time.
+	if err := r.paths.envFiles(where, c.EnvFiles); err != nil {
+		return err
 	}
-	for _, lf := range c.LabelFiles {
-		if err := r.checkPath(where, "label_file", lf); err != nil {
-			return err
-		}
+	if err := r.paths.labelFiles(where, c.LabelFiles); err != nil {
+		return err
 	}
 	c.EnvFiles, c.LabelFiles = nil, nil
 	return nil
@@ -519,14 +553,22 @@ func (r *rewriter) localContext(v string) (string, bool) {
 		return "", false
 	}
 	if p, ok := strings.CutPrefix(v, "oci-layout://"); ok {
-		return p, true
-	}
-	if strings.Contains(v, "://") || strings.HasPrefix(v, types.ServicePrefix) {
-		return "", false
-	}
-	for _, remote := range []string{"github.com/", "git@"} {
-		if strings.HasPrefix(v, remote) {
+		// oci-layout://<path>[:<tag>][@<digest>]
+		if i := strings.LastIndexByte(p, '@'); i >= 0 {
+			p = p[:i]
+		}
+		if i := strings.LastIndexByte(p, ':'); i > strings.LastIndexByte(p, '/') {
+			p = p[:i]
+		}
+		v = p
+	} else {
+		if strings.Contains(v, "://") || strings.HasPrefix(v, types.ServicePrefix) {
 			return "", false
+		}
+		for _, remote := range []string{"github.com/", "git@"} {
+			if strings.HasPrefix(v, remote) {
+				return "", false
+			}
 		}
 	}
 	if !filepath.IsAbs(v) {
@@ -599,33 +641,13 @@ func (r *rewriter) fileObjects(p *types.Project) (map[string][]byte, error) {
 	return files, nil
 }
 
-// checkPath fails unless path (after resolving symlinks) is inside one of the
-// allowed roots.
+// checkPath fails unless path is a regular file or directory inside the
+// source tree (see pathPolicy.check).
 func (r *rewriter) checkPath(where, what, path string) error {
-	real := realPath(path)
-	for _, root := range r.roots {
-		if rel, err := filepath.Rel(root, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil
-		}
+	if err := r.paths.check(path); err != nil {
+		return fmt.Errorf("sandbox: %s: %s %q %w", where, what, path, err)
 	}
-	return fmt.Errorf("sandbox: %s: %s %q is outside the target source tree", where, what, path)
-}
-
-// realPath resolves symlinks in the longest existing prefix of p, so a path
-// that does not exist yet still compares correctly against resolved roots
-// (macOS temp dirs live behind the /var -> /private/var symlink).
-func realPath(p string) string {
-	p = filepath.Clean(p)
-	var rest []string
-	for cur := p; ; cur = filepath.Dir(cur) {
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(append([]string{real}, rest...)...)
-		}
-		if parent := filepath.Dir(cur); parent == cur {
-			return p
-		}
-		rest = append([]string{filepath.Base(cur)}, rest...)
-	}
+	return nil
 }
 
 // attachTarget puts a container on the internal target network only, keeping

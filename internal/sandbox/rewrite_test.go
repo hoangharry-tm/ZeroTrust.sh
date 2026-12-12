@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,35 @@ func copyFixture(t *testing.T, name string) string {
 	return dst
 }
 
+// shortTempDir is a temp dir whose path is short enough to hold a unix
+// socket: macOS caps socket paths at 104 bytes, which t.TempDir() can exceed.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "zt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// listenUnix creates a unix socket at path (local IPC, no network).
+func listenUnix(t *testing.T, path string) {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -69,13 +99,14 @@ func loadAndRewrite(t *testing.T, dir string, mut func(*rewriteOptions)) (*rewri
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := loadProject(context.Background(), target, testProject)
+	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
+	p, err := loadProject(context.Background(), target, testProject, roots)
 	if err != nil {
 		return nil, err
 	}
 	opts := rewriteOptions{
 		ProjectName: testProject,
-		Roots:       []string{target.SourceDir},
+		Roots:       roots,
 		Limits:      defaultTargetLimits,
 		SecretsDir:  filepath.Join(t.TempDir(), "secrets"),
 		Harness:     testHarness(),
@@ -110,7 +141,7 @@ func reload(t *testing.T, rw *rewriteResult) (*types.Project, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := loadProject(context.Background(), core.Target{SourceDir: dir, ComposeFile: path}, testProject)
+	p, err := loadProject(context.Background(), core.Target{SourceDir: dir, ComposeFile: path}, testProject, []string{dir})
 	if err != nil {
 		t.Fatalf("rewritten compose file does not load: %v\n%s", err, raw)
 	}
@@ -491,6 +522,9 @@ func TestRewriteRejects(t *testing.T) {
 	writeFile(t, filepath.Join(outside, "Dockerfile"), "FROM scratch\n")
 	writeFile(t, filepath.Join(outside, "secret.txt"), "s3cret\n")
 	writeFile(t, filepath.Join(outside, "outside.env"), "A=1\n")
+	writeFile(t, filepath.Join(outside, "llm.env"), "OPENAI_API_KEY=sk-test-not-a-real-key\n")
+	writeFile(t, filepath.Join(outside, "compose.yaml"), "services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n")
+	writeFile(t, filepath.Join(outside, "base.yaml"), "services:\n  base:\n    image: nginx\n    env_file: llm.env\n")
 
 	web := func(extra string) string {
 		return "services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n" + extra
@@ -520,6 +554,62 @@ func TestRewriteRejects(t *testing.T) {
 		{name: "secret file outside", compose: web("    secrets: [s]\nsecrets:\n  s:\n    file: " + filepath.Join(outside, "secret.txt") + "\n"), wantErr: "secret s"},
 		{name: "config file outside", compose: web("    configs: [c]\nconfigs:\n  c:\n    file: " + filepath.Join(outside, "secret.txt") + "\n"), wantErr: "config c"},
 		{name: "env_file outside", compose: web("    env_file: " + filepath.Join(outside, "outside.env") + "\n"), wantErr: "env_file"},
+		{name: "label_file outside", compose: web("    label_file: " + filepath.Join(outside, "outside.env") + "\n"), wantErr: "label_file"},
+		{
+			name:    "project .env symlinked outside",
+			compose: web("    environment:\n      KEY: ${OPENAI_API_KEY}\n"),
+			setup: func(t *testing.T, dir string) {
+				symlink(t, filepath.Join(outside, "llm.env"), filepath.Join(dir, ".env"))
+			},
+			wantErr: "project .env",
+		},
+		{
+			name:    "compose file symlinked outside",
+			compose: web(""),
+			setup: func(t *testing.T, dir string) {
+				if err := os.Remove(filepath.Join(dir, "compose.yaml")); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, filepath.Join(outside, "compose.yaml"), filepath.Join(dir, "compose.yaml"))
+			},
+			wantErr: "compose file",
+		},
+		{name: "include outside", compose: "include:\n  - " + filepath.Join(outside, "compose.yaml") + "\n", wantErr: "include and extends.file are not supported"},
+		{
+			name:    "include with outside env_file",
+			compose: "include:\n  - path: ./inc.yaml\n    env_file: " + filepath.Join(outside, "llm.env") + "\n",
+			setup: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "inc.yaml"), web("    environment:\n      KEY: ${OPENAI_API_KEY}\n"))
+			},
+			wantErr: "include and extends.file are not supported",
+		},
+		{name: "include project_directory outside", compose: "include:\n  - path: ./inc.yaml\n    project_directory: " + outside + "\n", wantErr: "include and extends.file are not supported"},
+		{
+			name:    "extends.file outside",
+			compose: "services:\n  web:\n    extends:\n      file: " + filepath.Join(outside, "base.yaml") + "\n      service: base\n    ports: [\"80:80\"]\n",
+			wantErr: "include and extends.file are not supported",
+		},
+		{
+			name:    "extends.file inside the tree",
+			compose: "services:\n  web:\n    extends:\n      file: ./base.yaml\n      service: base\n    ports: [\"80:80\"]\n",
+			setup: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "base.yaml"), "services:\n  base:\n    image: nginx\n")
+			},
+			wantErr: "include and extends.file are not supported",
+		},
+		{
+			name:    "env_file is a socket",
+			compose: web("    env_file: ./app.sock\n"),
+			setup:   func(t *testing.T, dir string) { listenUnix(t, filepath.Join(dir, "app.sock")) },
+			wantErr: "is a socket",
+		},
+		{
+			name:    "secret file is a socket",
+			compose: web("    secrets: [s]\nsecrets:\n  s:\n    file: ./app.sock\n"),
+			setup:   func(t *testing.T, dir string) { listenUnix(t, filepath.Join(dir, "app.sock")) },
+			wantErr: "is a socket",
+		},
+		{name: "missing build context", compose: "services:\n  web:\n    build: ./nope\n    ports: [\"80:80\"]\n", wantErr: "does not exist"},
 		{name: "provider service", compose: web("  model:\n    provider:\n      type: model\n      options:\n        model: ai/smollm2\n"), wantErr: "provider services run a host-side plugin"},
 		{name: "top-level models", compose: web("models:\n  llm:\n    model: ai/smollm2\n"), wantErr: "top-level models run on the host's model runner"},
 		{name: "reserved service name", compose: web("  zt-proxy:\n    image: busybox\n"), wantErr: `"zt-proxy" uses the reserved`},
@@ -531,8 +621,9 @@ func TestRewriteRejects(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := shortTempDir(t)
 			writeFile(t, filepath.Join(dir, "compose.yaml"), c.compose)
+			writeFile(t, filepath.Join(dir, "Dockerfile"), "FROM scratch\n")
 			if c.setup != nil {
 				c.setup(t, dir)
 			}
@@ -595,23 +686,54 @@ func TestCheckPathResolvesSymlinks(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "root")
 	writeFile(t, filepath.Join(root, "inside", "f"), "x")
-	if err := os.Symlink(root, filepath.Join(base, "alias")); err != nil {
-		t.Fatal(err)
-	}
-	r := &rewriter{roots: []string{realPath(filepath.Join(base, "alias"))}}
+	writeFile(t, filepath.Join(base, "secret"), "x")
+	symlink(t, root, filepath.Join(base, "alias"))
+	symlink(t, filepath.Join(base, "secret"), filepath.Join(root, "escape"))
+	symlink(t, filepath.Join(root, "gone"), filepath.Join(root, "dangling"))
+	r := &rewriter{paths: newPathPolicy([]string{filepath.Join(base, "alias")})}
 	for _, ok := range []string{
 		filepath.Join(root, "inside", "f"),
 		filepath.Join(base, "alias", "inside", "f"),
-		filepath.Join(root, "not", "created", "yet"),
 		root,
 	} {
 		if err := r.checkPath("t", "p", ok); err != nil {
-			t.Errorf("%s should be inside: %v", ok, err)
+			t.Errorf("%s should be allowed: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{base, filepath.Join(root, "..", "elsewhere"), "/etc/passwd", filepath.Join(base, "rootless")} {
-		if err := r.checkPath("t", "p", bad); err == nil {
-			t.Errorf("%s should be outside", bad)
+	for bad, want := range map[string]string{
+		base:                                   "outside",
+		filepath.Join(root, "..", "elsewhere"): "outside",
+		"/etc/passwd":                          "outside",
+		filepath.Join(base, "rootless"):        "outside",
+		filepath.Join(root, "escape"):          "outside",
+		filepath.Join(root, "not", "created"):  "does not exist",
+		filepath.Join(root, "dangling"):        "does not exist",
+	} {
+		if err := r.checkPath("t", "p", bad); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want it to mention %q", bad, err, want)
 		}
+	}
+}
+
+func TestPathPolicyRejectsSockets(t *testing.T) {
+	root := shortTempDir(t)
+	listenUnix(t, filepath.Join(root, "s"))
+	if err := newPathPolicy([]string{root}).check(filepath.Join(root, "s")); err == nil || !strings.Contains(err.Error(), "is a socket") {
+		t.Fatalf("error %v, want a socket to be refused", err)
+	}
+}
+
+func TestLoadSkipsMissingOptionalEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "compose.yaml"),
+		"services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n    env_file:\n      - path: ./absent.env\n        required: false\n      - path: ./web.env\n")
+	writeFile(t, filepath.Join(dir, "web.env"), "FROM_FILE=1\n")
+	rw := mustRewrite(t, dir, nil)
+	web := rw.Project.Services["web"]
+	if v := web.Environment["FROM_FILE"]; v == nil || *v != "1" {
+		t.Fatalf("env_file not resolved into environment: %v", web.Environment)
+	}
+	if len(web.EnvFiles) != 0 {
+		t.Fatalf("env_file references kept: %v", web.EnvFiles)
 	}
 }

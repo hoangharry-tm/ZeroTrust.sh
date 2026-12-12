@@ -161,11 +161,11 @@ func (s *Sandbox) boot(ctx context.Context) error {
 		return err
 	}
 
-	proj, err := loadProject(ctx, target, s.project)
+	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
+	proj, err := loadProject(ctx, target, s.project, roots)
 	if err != nil {
 		return err
 	}
-	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
 	secretsDir := filepath.Join(s.stateDir, "secrets")
 	rw, err := rewrite(proj, rewriteOptions{
 		ProjectName:  s.project,

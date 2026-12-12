@@ -3,7 +3,6 @@ package sandbox
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -146,19 +145,13 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 }
 
 // allowedBind permits only the read-only bind mounts compose uses for
-// file-backed secrets and configs, and only from inside the source tree (the
-// rewrite already rejected anything else).
+// file-backed secrets and configs, and only of a regular file or directory
+// inside the source tree (the rewrite already rejected anything else).
 func (p runtimePolicy) allowedBind(t mount.Type, source string, readOnly bool) bool {
 	if t != mount.TypeBind || !readOnly || source == "" {
 		return false
 	}
-	real := realPath(source)
-	for _, root := range p.roots {
-		if rel, err := filepath.Rel(realPath(root), real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return newPathPolicy(p.roots).check(source) == nil
 }
 
 // checkNetworks enforces the topology: the attacker only on attack, the proxy
