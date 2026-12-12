@@ -126,8 +126,9 @@ func WithLoginHarness(h core.Harness) BrowserOption {
 	return func(b *Browser) { b.login = h }
 }
 
-// WithNavTimeout bounds how long a single visit may take, from opening the
-// DevTools connection to the end of the settle delay.
+// WithNavTimeout bounds a single visit with one deadline, from asking the
+// browser for its DevTools endpoint to the end of the settle delay. The
+// victim login before the visit and the teardown after it are not counted.
 func WithNavTimeout(d time.Duration) BrowserOption {
 	return func(b *Browser) { b.navTimeout = d }
 }
@@ -202,7 +203,10 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 	rec.droppedHeaders(droppedHeaderNames(req.Headers))
 	rec.ignoredParts(ignoredParts(req))
 
-	dctx, cancelDiscover := context.WithTimeout(ctx, b.navTimeout)
+	// One deadline covers discovery and the page load. Teardown runs on ctx, so
+	// the tab and its browser context are disposed of even after it passes.
+	deadline := time.Now().Add(b.navTimeout)
+	dctx, cancelDiscover := context.WithDeadline(ctx, deadline)
 	wsPath, err := browserWSPath(dctx, b.host)
 	cancelDiscover()
 	if err != nil {
@@ -217,7 +221,7 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 	}
 	allocCtx, cancelAlloc := remote.NewAllocator(ctx, bridge.url())
 	tabCtx, cancelTab := chromedp.NewContext(allocCtx, chromedp.WithNewBrowserContext(), chromedp.WithListener(rec.handle))
-	runCtx, cancelRun := context.WithTimeout(tabCtx, b.navTimeout)
+	runCtx, cancelRun := context.WithDeadline(tabCtx, deadline)
 	var handlers sync.WaitGroup
 	defer func() {
 		cancelRun()
