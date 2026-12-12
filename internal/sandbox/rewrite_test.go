@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -789,6 +790,16 @@ func TestRewriteRejects(t *testing.T) {
 		{name: "unknown entry service", compose: web(""), opts: func(o *rewriteOptions) { o.EntryService = "api" }, wantErr: `entry service "api"`},
 		{name: "entry without network", compose: "services:\n  web:\n    image: nginx\n    network_mode: none\n    ports: [\"80:80\"]\n", wantErr: "network_mode: none"},
 		{name: "unsafe capability", compose: web(""), opts: func(o *rewriteOptions) { o.AddCaps = []string{"SYS_ADMIN"} }, wantErr: "may not be re-added"},
+		// An environment-backed secret's name is joined onto the secrets
+		// directory; every secret and config name must be one safe path
+		// element.
+		{name: "secret named ..", compose: web(namedSecret("secrets", "..", "environment: TOKEN")), wantErr: `secret or config name ".."`},
+		{name: "secret named .", compose: web(namedSecret("secrets", ".", "environment: TOKEN")), wantErr: `secret or config name "."`},
+		// compose-go's schema refuses this one already; TestRewriteRejectsUnsafeSecretNames
+		// checks the rewrite refuses it on its own.
+		{name: "secret name with a slash", compose: web(namedSecret("secrets", "x/../../y", "environment: TOKEN")), wantErr: "'x/../../y' not allowed"},
+		{name: "hidden file secret name", compose: web(namedSecret("secrets", ".env", "file: ./Dockerfile")), wantErr: `secret or config name ".env"`},
+		{name: "config named ..", compose: web(namedSecret("configs", "..", "environment: TOKEN")), wantErr: `secret or config name ".."`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -807,6 +818,48 @@ func TestRewriteRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// namedSecret renders the web service's reference to a top-level secret or
+// config called name (kind "secrets" or "configs"), followed by its
+// definition.
+func namedSecret(kind, name, def string) string {
+	q := strconv.Quote(name)
+	return "    " + kind + ": [" + q + "]\n" + kind + ":\n  " + q + ":\n    " + def + "\n"
+}
+
+// TestRewriteRejectsUnsafeSecretNames builds the project in code, past the
+// loader's schema, so the rewrite's own check is what is tested.
+func TestRewriteRejectsUnsafeSecretNames(t *testing.T) {
+	for _, name := range []string{".", "..", "x/../../y", "/abs", `a\b`, "", ".hidden", "-opt"} {
+		for _, kind := range []string{"secret", "config"} {
+			web := types.ServiceConfig{Name: "web"}
+			web.Image = "nginx"
+			web.Ports = []types.ServicePortConfig{{Target: 80, Published: "8080"}}
+			p := &types.Project{Name: testProject, Services: types.Services{"web": web}, Environment: types.Mapping{"TOKEN": "x"}}
+			if kind == "secret" {
+				p.Secrets = types.Secrets{name: {Environment: "TOKEN"}}
+			} else {
+				p.Configs = types.Configs{name: {Environment: "TOKEN"}}
+			}
+			secrets := t.TempDir()
+			rw, err := rewrite(p, rewriteOptions{ProjectName: testProject, Limits: defaultTargetLimits, SecretsDir: secrets, Harness: testHarness()})
+			if err == nil || !strings.Contains(err.Error(), "secret or config name") {
+				t.Errorf("%s %q: error %v, want a refusal", kind, name, err)
+			}
+			if rw != nil {
+				t.Errorf("%s %q: secret files %v planned outside a refusal", kind, name, rw.SecretFiles)
+			}
+		}
+	}
+}
+
+func TestRewriteAcceptsOrdinarySecretNames(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n"+
+		namedSecret("secrets", "db.password_v-2", "environment: TOKEN"))
+	writeFile(t, filepath.Join(dir, ".env"), "TOKEN=x\n")
+	mustRewrite(t, dir, nil)
 }
 
 func TestDetectEntryExplicit(t *testing.T) {

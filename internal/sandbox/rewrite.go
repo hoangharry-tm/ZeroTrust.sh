@@ -694,7 +694,16 @@ func (r *rewriter) volumes(p *types.Project) {
 // own process environment, i.e. the host. Configs take the value inline; the
 // compose schema does not allow inline secret content, so a secret's value is
 // returned for the caller to write under SecretsDir and referenced by file.
+//
+// Every secret and config name must be a single safe path element: an
+// environment-backed secret's name is joined onto SecretsDir, and compose
+// uses the names as default mount targets inside containers.
 func (r *rewriter) fileObjects(p *types.Project) (map[string][]byte, error) {
+	for _, name := range slices.Concat(sortedKeys(p.Secrets), sortedKeys(p.Configs)) {
+		if !serviceNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("sandbox: secret or config name %q must be a single path element of letters, digits, '.', '_' or '-', starting with a letter or digit", name)
+		}
+	}
 	files := map[string][]byte{}
 	for _, name := range sortedKeys(p.Secrets) {
 		s := p.Secrets[name]
