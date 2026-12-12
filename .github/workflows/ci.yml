@@ -40,6 +40,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # Integration tests need Docker, the pinned scanners and Chrome, so CI
+      # does not run them; vetting with the tag keeps them compiling.
+      - name: Vet (integration tag)
+        run: go vet -tags integration ./...
+
       - name: Test (race)
         run: go test -race ./...
 
