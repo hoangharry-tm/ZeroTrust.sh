@@ -1,12 +1,10 @@
 package oracle
 
 import (
-	"encoding/base64"
-	"encoding/json"
-	"net/url"
-	"os"
-	"path/filepath"
+	"context"
+	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/chromedp/cdproto/runtime"
@@ -14,6 +12,19 @@ import (
 )
 
 const testOrigin = "http://t:8080"
+
+// unusedBrowserHost fails the test if anything dials the browser: the cases
+// that use it must be decided before a visit starts.
+type unusedBrowserHost struct {
+	t     *testing.T
+	dials atomic.Int64
+}
+
+func (h *unusedBrowserHost) DialBrowser(context.Context) (net.Conn, error) {
+	h.dials.Add(1)
+	h.t.Errorf("the victim browser was dialled")
+	return nil, net.ErrClosed
+}
 
 func TestResolveVictimURLAcceptsTargetOrigin(t *testing.T) {
 	cases := []struct{ ref, want string }{
@@ -72,24 +83,28 @@ func TestProbeRecorderOriginRules(t *testing.T) {
 	}
 
 	t.Run("target origin counts", func(t *testing.T) {
-		r := newProbeRecorder(target, []string{"canary-1"})
+		r := newProbeRecorder(target, "canary-1")
 		r.handle(created(1, target))
-		r.handle(called(ProbeBinding, 1, "session=canary-1"))
+		r.handle(called(ProbeBinding, 1, "session=x; zt_canary=canary-1"))
 		res := r.result()
 		if !res.ScriptExecuted || !res.CanaryObserved {
 			t.Fatalf("want executed+observed, got %+v", res)
 		}
 	})
 	t.Run("cross-origin context is rejected", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
+		r := newProbeRecorder(target, "c")
 		r.handle(created(2, "http://evil.example"))
 		r.handle(called(ProbeBinding, 2, "x"))
-		if res := r.result(); res.ScriptExecuted {
+		res := r.result()
+		if res.ScriptExecuted || !strings.Contains(res.Detail, "rejected") {
 			t.Fatalf("cross-origin probe call counted: %+v", res)
+		}
+		if strings.Contains(res.Detail, "evil.example") {
+			t.Errorf("Detail should not echo the rejected origin: %q", res.Detail)
 		}
 	})
 	t.Run("opaque and blank origins are rejected", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
+		r := newProbeRecorder(target, "c")
 		r.handle(created(3, "null"))
 		r.handle(created(4, "://"))
 		r.handle(called(ProbeBinding, 3, "x"))
@@ -99,92 +114,122 @@ func TestProbeRecorderOriginRules(t *testing.T) {
 		}
 	})
 	t.Run("unknown context is rejected", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
+		r := newProbeRecorder(target, "c")
 		r.handle(called(ProbeBinding, 99, "x"))
 		if r.result().ScriptExecuted {
 			t.Fatal("probe call from an untracked context counted")
 		}
 	})
 	t.Run("other bindings are ignored", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
+		r := newProbeRecorder(target, "c")
 		r.handle(created(5, target))
-		r.handle(called("somethingElse", 5, "x"))
-		if r.result().ScriptExecuted {
-			t.Fatal("a call to a different binding counted")
+		r.handle(called("somethingElse", 5, "c"))
+		if res := r.result(); res.ScriptExecuted || !strings.Contains(res.Detail, "did not fire") {
+			t.Fatalf("a call to a different binding counted: %+v", res)
 		}
 	})
 	t.Run("canary not observed without it in the payload", func(t *testing.T) {
-		r := newProbeRecorder(target, []string{"canary-1", ""})
+		r := newProbeRecorder(target, "canary-1")
 		r.handle(created(6, target))
 		r.handle(called(ProbeBinding, 6, "nothing here"))
 		if res := r.result(); !res.ScriptExecuted || res.CanaryObserved {
 			t.Fatalf("want executed, not observed: %+v", res)
 		}
 	})
-	t.Run("blocked requests are reported", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
-		r.blockedRequest("http://169.254.169.254/latest")
-		if !strings.Contains(r.result().Detail, "169.254.169.254") {
-			t.Fatalf("blocked request missing from detail: %q", r.result().Detail)
+	t.Run("an empty canary is never observed", func(t *testing.T) {
+		r := newProbeRecorder(target, "")
+		r.handle(created(7, target))
+		r.handle(called(ProbeBinding, 7, "anything"))
+		if r.result().CanaryObserved {
+			t.Fatal("an empty canary matched")
 		}
 	})
-	t.Run("proxy refusals are labelled as possibly Chrome-internal", func(t *testing.T) {
-		r := newProbeRecorder(target, nil)
-		r.egressRefused("http://update.example/check")
+	t.Run("blocked requests are counted, not echoed", func(t *testing.T) {
+		r := newProbeRecorder(target, "c")
+		r.blockedRequest()
+		r.blockedRequest()
 		d := r.result().Detail
-		if !strings.Contains(d, "update.example") || !strings.Contains(d, "possibly Chrome-internal") {
-			t.Fatalf("proxy refusal not reported with its label: %q", d)
-		}
-		if strings.Contains(d, "page request") {
-			t.Fatalf("a proxy refusal must not be reported as a page request: %q", d)
+		if !strings.Contains(d, "blocked 2 off-origin request(s)") {
+			t.Fatalf("blocked requests missing from detail: %q", d)
 		}
 	})
 }
 
+// TestProbeRecorderNeverEchoesPayload is the regression for leaking the
+// victim's cookie jar to the agent: the probe payload is document.cookie.
+func TestProbeRecorderNeverEchoesPayload(t *testing.T) {
+	const target = "http://t:8080"
+	const secret = "session=victim-session-3f9a1c0b; zt_canary=canary-xyz"
+	r := newProbeRecorder(target, "canary-xyz")
+	r.visitedAs(`victim "alice" (logged in by the oracle)`)
+	r.droppedHeaders([]string{"Cookie", "X-Forwarded-Host"})
+	r.handle(&runtime.EventExecutionContextCreated{Context: &runtime.ExecutionContextDescription{ID: 1, Origin: target}})
+	r.handle(&runtime.EventBindingCalled{Name: ProbeBinding, Payload: secret, ExecutionContextID: 1})
+	res := r.result()
+	if !res.ScriptExecuted || !res.CanaryObserved {
+		t.Fatalf("want executed+observed: %+v", res)
+	}
+	for _, leak := range []string{"victim-session-3f9a1c0b", "canary-xyz", "session="} {
+		if strings.Contains(res.Detail, leak) {
+			t.Errorf("Detail leaks %q: %q", leak, res.Detail)
+		}
+	}
+	for _, want := range []string{"target origin " + target, "zt_canary cookie observed in its payload: true", `victim "alice"`, "Cookie, X-Forwarded-Host"} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("Detail %q should mention %q", res.Detail, want)
+		}
+	}
+}
+
 func TestProbeJS(t *testing.T) {
 	js := ProbeJS()
-	if !strings.Contains(js, ProbeBinding) {
-		t.Fatalf("ProbeJS() = %q, must call %s", js, ProbeBinding)
+	if !strings.Contains(js, ProbeBinding) || !strings.Contains(js, "document.cookie") {
+		t.Fatalf("ProbeJS() = %q, must call %s with document.cookie", js, ProbeBinding)
 	}
 	if strings.ContainsAny(js, `<>"'`) {
 		t.Fatalf("ProbeJS() = %q, should need no quotes or angle brackets", js)
 	}
 }
 
-func TestNewBrowserRejectsRelativeBase(t *testing.T) {
-	if _, err := NewBrowser("/not/absolute"); err == nil {
-		t.Fatal("want error for a non-absolute base URL")
+func TestNewBrowserRequirements(t *testing.T) {
+	host := &unusedBrowserHost{t: t}
+	if _, err := NewBrowser("/not/absolute", WithBrowserHost(host)); err == nil {
+		t.Error("want an error for a non-absolute base URL")
+	}
+	if _, err := NewBrowser("http://t:8080"); err == nil {
+		t.Error("want an error without WithBrowserHost")
+	}
+	v := mustVictim(t, nil)
+	if _, err := NewBrowser("http://t:8080", WithBrowserHost(host), WithVictim(v)); err == nil {
+		t.Error("want an error for a victim without WithLoginHarness")
+	}
+	if _, err := NewBrowser("http://t:8080", WithBrowserHost(host), WithVictim(v), WithLoginHarness(&fakeHarness{})); err != nil {
+		t.Errorf("NewBrowser: %v", err)
+	}
+	if _, err := NewBrowserOracle(); err == nil {
+		t.Error("want an error for a browser oracle without WithBrowserHost")
 	}
 }
 
-func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
-	b, err := NewBrowser("http://127.0.0.1:1")
+func TestVisitRefusesWithoutDriving(t *testing.T) {
+	host := &unusedBrowserHost{t: t}
+	login := &fakeHarness{}
+	b, err := NewBrowser("http://127.0.0.1:1", WithBrowserHost(host), WithVictim(mustVictim(t, nil)), WithLoginHarness(login))
 	if err != nil {
 		t.Fatalf("NewBrowser: %v", err)
 	}
-	// Every case returns before a browser is launched, so this is hermetic.
-	for _, u := range []string{
-		"javascript:window.__zt_xss_probe('pwned')",
-		"data:text/html,<script>1</script>",
-		"http://169.254.169.254/latest/meta-data/",
-		"http://127.0.0.1:5432/",
-		"https://example.com/",
-	} {
-		res, err := b.Visit(t.Context(), core.HTTPRequest{URL: u})
-		if err != nil {
-			t.Fatalf("Visit(%q): unexpected error %v", u, err)
-		}
-		if res.ScriptExecuted || !strings.Contains(res.Detail, "refused") {
-			t.Errorf("Visit(%q) = %+v, want a refusal", u, res)
-		}
-	}
-	// A header value CDP would reject is refused, not turned into an error.
-	for name, req := range map[string]core.HTTPRequest{
-		"CRLF in Cookie":      {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX-Injected: 1"}}},
-		"NUL in Cookie":       {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\x00"}}},
+	refused := map[string]core.HTTPRequest{
+		"javascript URL":      {URL: "javascript:window.__zt_xss_probe('pwned')"},
+		"data URL":            {URL: "data:text/html,<script>1</script>"},
+		"cloud metadata":      {URL: "http://169.254.169.254/latest/meta-data/"},
+		"host service":        {URL: "http://127.0.0.1:5432/"},
+		"other origin":        {URL: "https://example.com/"},
+		"CRLF in a header":    {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX-Injected: 1"}}},
+		"NUL in a header":     {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\x00"}}},
 		"invalid header name": {URL: "/", Headers: map[string][]string{"Bad Header": {"v"}}},
 		"invalid method":      {Method: "GET /", URL: "/"},
-	} {
+	}
+	for name, req := range refused {
 		res, err := b.Visit(t.Context(), req)
 		if err != nil {
 			t.Fatalf("Visit(%s): unexpected error %v", name, err)
@@ -193,102 +238,22 @@ func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
 			t.Errorf("Visit(%s) = %+v, want a refusal", name, res)
 		}
 	}
-}
-
-func TestVictimProfileDisablesNonProxiedWebRTC(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	dir, remove, err := newVictimProfile()
-	if err != nil {
-		t.Fatalf("newVictimProfile: %v", err)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "Default", "Preferences"))
-	if err != nil {
-		t.Fatalf("read Preferences: %v", err)
-	}
-	var prefs struct {
-		WebRTC struct {
-			IPHandlingPolicy string `json:"ip_handling_policy"`
-		} `json:"webrtc"`
-	}
-	if err := json.Unmarshal(raw, &prefs); err != nil {
-		t.Fatalf("Preferences is not JSON: %v", err)
-	}
-	if prefs.WebRTC.IPHandlingPolicy != "disable_non_proxied_udp" {
-		t.Errorf("webrtc.ip_handling_policy = %q", prefs.WebRTC.IPHandlingPolicy)
-	}
-	remove()
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("profile %s still exists after removal (stat err %v)", dir, err)
+	if n := proxyLen(t.Context(), login); n != 0 {
+		t.Errorf("a refused visit logged the victim in (%d request(s))", n)
 	}
 }
 
-// TestVisitRemovesProfileWhenChromeFails covers an exit path after the profile
-// exists: Chrome cannot start. It is hermetic, since the executable is missing.
-func TestVisitRemovesProfileWhenChromeFails(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	b, err := NewBrowser("http://127.0.0.1:1", WithChromePath(filepath.Join(tmp, "no-such-chrome")))
+func TestVisitLoginFailureIsAnError(t *testing.T) {
+	host := &unusedBrowserHost{t: t}
+	login := &fakeHarness{send: func(context.Context, core.HTTPRequest) (core.HTTPResponse, error) {
+		return core.HTTPResponse{Status: 401}, nil
+	}}
+	b, err := NewBrowser("http://t:8080", WithBrowserHost(host), WithVictim(mustVictim(t, nil)), WithLoginHarness(login))
 	if err != nil {
 		t.Fatalf("NewBrowser: %v", err)
 	}
 	if _, err := b.Visit(t.Context(), core.HTTPRequest{URL: "/"}); err == nil {
-		t.Fatal("Visit with no Chrome executable should fail")
-	}
-	if left, _ := filepath.Glob(filepath.Join(tmp, "zt-victim-*")); len(left) != 0 {
-		t.Fatalf("victim profile left behind: %v", left)
-	}
-}
-
-func TestCookieCarriesProbe(t *testing.T) {
-	probe := "<script>" + ProbeJS() + "</script>"
-	carries := map[string]string{
-		"literal":         "pref=" + probe,
-		"percent-encoded": "pref=" + url.QueryEscape(probe),
-		"base64":          "pref=" + base64.StdEncoding.EncodeToString([]byte(probe)),
-		"split name":      "pref=window['__zt_'+'xss_probe'](1)",
-		"name only":       "x=__ZT_XSS_PROBE",
-		"rest of probe":   "x=String(document.cookie)",
-	}
-	for name, cookie := range carries {
-		if !cookieCarriesProbe(map[string][]string{"cookie": {cookie}}) {
-			t.Errorf("%s: %q not recognised as carrying the probe", name, cookie)
-		}
-	}
-	clean := []string{
-		"session=3f9a1c0b7e2d4a6f8c1e5b9d0a2f4c6e",
-		"session=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2aWN0aW0ifQ.c2lnbmF0dXJl; theme=dark",
-	}
-	for _, cookie := range clean {
-		if cookieCarriesProbe(map[string][]string{"Cookie": {cookie}}) {
-			t.Errorf("session cookie %q flagged as carrying the probe", cookie)
-		}
-	}
-	// Only the Cookie header counts: the victim URL legitimately carries a
-	// reflected payload.
-	if cookieCarriesProbe(map[string][]string{"X-Other": {probe}}) {
-		t.Error("a non-Cookie header must not be inspected")
-	}
-}
-
-func TestVictimHeadersKeepOnlyCookie(t *testing.T) {
-	if h, dropped := victimHeaders(nil); h != nil || dropped != nil {
-		t.Errorf("no headers should yield nothing, got %v %v", h, dropped)
-	}
-	h, dropped := victimHeaders(map[string][]string{
-		"cookie":           {"a=1", "b=2"},
-		"X-Forwarded-Host": {"<script>x</script>"},
-		"Referer":          {"http://evil/"},
-	})
-	if len(h) != 1 || h["Cookie"] != "a=1; b=2" {
-		t.Errorf("headers = %v, want only the joined Cookie", h)
-	}
-	if strings.Join(dropped, ",") != "Referer,X-Forwarded-Host" {
-		t.Errorf("dropped = %v, want the non-Cookie headers, sorted", dropped)
-	}
-	r := newProbeRecorder(testOrigin, nil)
-	r.droppedHeaders(dropped)
-	if !strings.Contains(r.result().Detail, "X-Forwarded-Host") {
-		t.Errorf("dropped headers missing from detail: %q", r.result().Detail)
+		t.Fatal("a failed victim login must be an error, not a verdict")
 	}
 }
 
@@ -323,9 +288,11 @@ func TestOriginOfNormalisesDefaultPorts(t *testing.T) {
 }
 
 func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
-	// A missing executable: any case that wrongly reached the browser would
-	// fail with an error instead of passing.
-	o := NewBrowserOracle(WithChromePath(filepath.Join(t.TempDir(), "no-such-chrome")))
+	host := &unusedBrowserHost{t: t}
+	o, err := NewBrowserOracle(WithBrowserHost(host))
+	if err != nil {
+		t.Fatalf("NewBrowserOracle: %v", err)
+	}
 	h := &fakeHarness{baseURL: "http://127.0.0.1:8080"}
 	plant := []core.HTTPRequest{{Method: "POST", URL: "/comment"}}
 	victim := func(r core.HTTPRequest) core.PoC { return core.PoC{Requests: plant, Victim: &r} }
@@ -335,11 +302,10 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 		"off-origin victim":      victim(core.HTTPRequest{URL: "http://169.254.169.254/"}),
 		"scheme-relative victim": victim(core.HTTPRequest{URL: "//evil.example/x"}),
 		"javascript victim":      victim(core.HTTPRequest{URL: "javascript:alert(1)"}),
-		"CRLF in victim Cookie":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX: 1"}}}),
-		"NUL in victim Cookie":   victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=\x00"}}}),
+		"CRLF in victim header":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX: 1"}}}),
+		"NUL in victim header":   victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=\x00"}}}),
 		"invalid victim header":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Bad Header": {"v"}}}),
 		"invalid victim method":  victim(core.HTTPRequest{Method: "GET /", URL: "/"}),
-		"probe in victim Cookie": victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"pref=<script>" + ProbeJS() + "</script>"}}}),
 		"bad planting request":   {Requests: []core.HTTPRequest{{URL: "//evil.example/x"}}, Victim: &core.HTTPRequest{URL: "/"}},
 	} {
 		conf, err := o.Confirm(t.Context(), h, poc)
@@ -352,13 +318,30 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 		}
 	}
 	if n := proxyLen(t.Context(), h); n != 0 {
-		t.Errorf("a malformed PoC fired %d planting request(s)", n)
-	}
-	conf, _ := o.Confirm(t.Context(), h, victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"x=" + ProbeJS()}}}))
-	if !strings.Contains(conf.Evidence[0].Description, "self-XSS") {
-		t.Errorf("a probe-carrying Cookie should be explained as self-XSS: %+v", conf.Evidence)
+		t.Errorf("a malformed PoC fired %d request(s)", n)
 	}
 	if o.Kind() != core.OracleBrowser {
 		t.Errorf("Kind() = %q, want browser", o.Kind())
+	}
+}
+
+func TestBrowserOracleLoginFailureIsAnError(t *testing.T) {
+	o, err := NewBrowserOracle(WithBrowserHost(&unusedBrowserHost{t: t}), WithVictim(mustVictim(t, nil)))
+	if err != nil {
+		t.Fatalf("NewBrowserOracle: %v", err)
+	}
+	h := &fakeHarness{baseURL: "http://t:8080", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		if req.URL == "/login" {
+			return core.HTTPResponse{Status: 200}, nil // no Set-Cookie
+		}
+		return core.HTTPResponse{Status: 200}, nil
+	}}
+	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "POST", URL: "/comment"}}, Victim: &core.HTTPRequest{URL: "/comments"}}
+	if _, err := o.Confirm(t.Context(), h, poc); err == nil {
+		t.Fatal("a login that sets no cookie must be an error")
+	}
+	entries, _ := h.ProxyLog(t.Context())
+	if len(entries) != 1 || entries[0].Request.URL != "/login" {
+		t.Errorf("the login must run before any planting request; sent %+v", entries)
 	}
 }

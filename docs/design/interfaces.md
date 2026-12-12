@@ -92,17 +92,16 @@ Contracts the slices left for wiring to honour:
 
 - **Placement.** On Docker Desktop the host cannot route into the sandbox's
   internal networks; `Sandbox.Send` reaches the target by exec'ing a helper in
-  the attacker container. The OOB listener (target → listener callbacks) and the
-  victim browser (browser → target) are host processes today, so both must move
-  inside the sandbox before the OOB and XSS oracles can confirm anything on a
-  real target.
+  the attacker container. The OOB listener and the victim browser therefore
+  run inside the sandbox (superseded by Wave 2, see "Topology" below).
 - **Oracle construction.** `oracle.NewReplayOracle` wraps an inner oracle and
   never reads `PoC.Expect`. `oracle.Listener.Start` refuses to run without
-  `WithTargetOrigin` or an explicit `WithTrustedTopology()`. The browser oracle
-  takes the canaries the pipeline minted via `WithCanaries`.
+  `WithSink` and `WithTargetOrigin` or an explicit `WithTrustedTopology()`.
+  (Wave 2 removed the browser's `WithCanaries`; see "Oracle construction"
+  below.)
 - **Agent prompts.** XSS payloads must call `oracle.ProbeJS()`; the victim
-  request carries only `Cookie`, and a cookie that itself carries the probe is
-  treated as self-XSS. `PoC.Expect` is the agent's note, not evidence: no
+  browser drops every header of the victim request (Wave 2).
+  `PoC.Expect` is the agent's note, not evidence: no
   oracle confirms on it. The OOB oracle uses it only to find which
   listener-issued tokens to swap for a fresh one, so the agent should list the
   tokens it embedded there.
@@ -156,6 +155,51 @@ on stdin to the seed command) and logs it in itself through the oracle
 harness before each visit; the session cookies go into a fresh browser
 context. Without a victim account the victim is anonymous. The probe payload
 (`document.cookie`) is never echoed back to the agent.
+
+Every visit also carries a fresh, script-readable `zt_canary` cookie
+(`oracle.CanaryCookie`); `BrowserResult.CanaryObserved` is true only when the
+probe payload contained it, i.e. injected script read the victim's cookie
+jar. Confirmation itself rests on `ScriptExecuted` (the probe fired from the
+target origin), as before.
+
+### Oracle construction (Wave 2)
+
+The `internal/oracle` API the pipeline wires against. It depends only on
+`internal/core`; the sandbox provides `core.OOBSink`, `core.BrowserHost` and
+the oracle harness.
+
+```go
+// Out-of-band: sink-backed, binds nothing locally.
+l := oracle.NewListener(oracle.WithSink(sink), oracle.WithTrustedTopology())
+err := l.Start(ctx)                // after Boot; checks the sink answers
+oob := oracle.NewOOBOracle(l, oracle.WithOOBReseed(reseed))
+
+// Victim account (optional): password minted here, never shown to the agent.
+v, err := oracle.NewVictim(username, &oracle.VictimSeed{Service: s, Argv: argv}, loginTemplate)
+
+// Agent-facing browser (xss_check): logs in through the oracle harness.
+b, err := oracle.NewBrowser(oh.BaseURL(),
+    oracle.WithBrowserHost(host), oracle.WithVictim(v), oracle.WithLoginHarness(oh))
+
+// Browser oracle: Seed plants the victim; Confirm logs in through its harness.
+bo, err := oracle.NewBrowserOracle(oracle.WithBrowserHost(host), oracle.WithVictim(v))
+```
+
+- `NewBrowser`/`NewBrowserOracle` fail without `WithBrowserHost`; `NewBrowser`
+  with a victim fails without `WithLoginHarness`. Share one `*Victim` between
+  the two so both use the seeded password. `baseURL` is the target as the
+  in-sandbox browser reaches it (the oracle harness's `BaseURL`).
+- A victim login that cannot be sent, answers outside 2xx/3xx, or sets no
+  cookie is a Go error from `Visit`/`Confirm` (harness misconfiguration), not
+  an unconfirmed verdict. `Confirm` logs in before firing the PoC's planting
+  requests.
+- The seed command gets the password on stdin as its exact bytes (no trailing
+  newline); `{{username}}` in its argv is replaced; `{{password}}` there is
+  rejected. Login template placeholders are substituted literally, so the
+  username is restricted to letters, digits and `._@-`.
+- The login request, and its response with the session cookie, cross the
+  logging proxy, so the proxy log holds the victim's credentials: it must not
+  be shown to the agent.
 
 ### Harness spec (`zerotrust.yaml`)
 
