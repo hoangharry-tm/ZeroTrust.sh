@@ -44,6 +44,14 @@
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
 // CLI and exec/inspection through the moby client, both from the host.
 //
+// # Known gaps
+//
+// pre_start hooks: docker compose (5.8) creates a hook container at
+// `up --no-start`, which the runtime check sees, but `up` then destroys it
+// and runs a freshly created one. The hook container that actually runs is
+// therefore guarded by the rewrite alone (it is built from the same
+// rewritten configuration), not by the runtime check.
+//
 // # Testing
 //
 // Unit tests are hermetic (no Docker, no network beyond loopback). Tests that
