@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,9 +35,11 @@ import (
 // in-sandbox oracle containers end to end: a target callback lands in the OOB
 // sink with the target's address, the attacker reaches neither the sink nor
 // the browser, DevTools is reachable from the host over DialBrowser (HTTP and
-// a WebSocket CDP call), the oracle's Send is logged with zt-oracle as its
-// source, StopAttacker locks the agent out without touching the oracle path,
-// and Reset leaves the oracle containers and their state alone.
+// a WebSocket CDP call) and from no network peer, the oracle's Send is logged
+// with zt-oracle as its source, StopAttacker locks the agent out, replaces
+// the browser and rotates the sink without touching the oracle path, Reset
+// keeps the oracle containers and the sink's records but replaces the
+// browser again, and a dead sink is an error.
 func TestIntegrationOracleTopology(t *testing.T) {
 	runID := fmt.Sprintf("e1o%d", time.Now().UnixNano()%1_000_000)
 	probe := dockerOrSkip(t, "run-"+runID)
@@ -199,9 +202,82 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		t.Fatalf("egress self-test after undoing the leaks: %v", err)
 	}
 
+	// DevTools is loopback-only (Boot checked it too).
+	if err := sb.checkDevtoolsLoopback(ctx); err != nil {
+		t.Errorf("DevTools loopback check: %v", err)
+	}
+
+	// The browser and the sink as the attack stage leaves them.
+	idBefore := browserID(t, sb)
+	chromeBefore := chromeState(t, sb, "")
+	if chromeBefore.group == 0 || chromeBefore.profile == "" {
+		t.Fatalf("no running browser found: %+v", chromeBefore)
+	}
+	held, err := sb.DialBrowser(ctx)
+	if err != nil {
+		t.Fatalf("DialBrowser: %v", err)
+	}
+	defer func() { _ = held.Close() }()
+	recsBefore, err := sb.OOBRecords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// StopAttacker: the agent is locked out, the oracle path is not.
 	if err := sb.StopAttacker(ctx); err != nil {
 		t.Fatalf("StopAttacker: %v", err)
+	}
+
+	// The browser is a new one: a new identity, no process of the old
+	// browser's process group left, its profile gone, and the connection to
+	// it broken.
+	idAfter := browserID(t, sb)
+	if idAfter == idBefore {
+		t.Errorf("browser identity unchanged by StopAttacker: %s", idAfter)
+	}
+	if n := chromeState(t, sb, chromeBefore.pid).group; n != 0 {
+		t.Errorf("%d processes of the old browser (group %s) survive StopAttacker", n, chromeBefore.pid)
+	}
+	chromeAfter := chromeState(t, sb, "")
+	if chromeAfter.pid == chromeBefore.pid || chromeAfter.profile == chromeBefore.profile || chromeAfter.group == 0 {
+		t.Errorf("browser after StopAttacker = %+v, before %+v", chromeAfter, chromeBefore)
+	}
+	if oracleShell(t, sb, `test -e "$1" && echo present || echo gone`, chromeBefore.profile) != "gone" {
+		t.Errorf("the old profile %s survives StopAttacker", chromeBefore.profile)
+	}
+	t.Logf("browser before StopAttacker: %s (group %s, %d processes, profile %s)", idBefore, chromeBefore.pid, chromeBefore.group, chromeBefore.profile)
+	t.Logf("browser after StopAttacker:  %s (group %s, %d processes, profile %s); old group: 0 processes", idAfter, chromeAfter.pid, chromeAfter.group, chromeAfter.profile)
+	_ = held.SetDeadline(time.Now().Add(10 * time.Second))
+	_, werr := fmt.Fprintf(held, "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n")
+	resp, rerr := http.ReadResponse(bufio.NewReader(held), nil)
+	if rerr == nil {
+		_ = resp.Body.Close()
+	}
+	if werr == nil && rerr == nil {
+		t.Error("a DevTools connection to the old browser still answers")
+	}
+
+	// The sink is in its second epoch: a rotation line in the file, seq
+	// counting on.
+	raw, err := sb.eng.readFile(ctx, sb.oobID, oobLogPath)
+	if err != nil || !bytes.Contains(raw, []byte(`{"rotation":1,`)) {
+		t.Errorf("no rotation line in the OOB log after StopAttacker (%v):\n%s", err, raw)
+	}
+	token2 := "e1-" + randomHex(t)
+	if r, err := sb.ExecService(ctx, "web", core.ExecRequest{Timeout: 30 * time.Second, Argv: []string{
+		"python3", "-c", "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=10).read()",
+		base + "/cb/" + token2,
+	}}); err != nil || r.ExitCode != 0 {
+		t.Fatalf("second callback from web = %+v, %v", r, err)
+	}
+	recs, err = sb.OOBRecords(ctx)
+	if err != nil {
+		t.Fatalf("OOBRecords after StopAttacker: %v", err)
+	}
+	if rec2, ok := findRecord(recs, token2); !ok || rec2.Seq != uint64(len(recsBefore))+1 || len(recs) != len(recsBefore)+1 {
+		t.Errorf("record after the rotation = %+v (found %v), %d records; want seq %d after %d", rec2, ok, len(recs), len(recsBefore)+1, len(recsBefore))
+	} else {
+		t.Logf("OOB record after the rotation: seq %d (%d records before it)", rec2.Seq, len(recsBefore))
 	}
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
 		t.Errorf("Exec after StopAttacker = %v", err)
@@ -244,7 +320,25 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		}
 		_ = c.Close()
 	}
+	if idReset := browserID(t, sb); idReset == idAfter || idReset == idBefore {
+		t.Errorf("browser identity unchanged by Reset: %s", idReset)
+	} else {
+		t.Logf("browser after Reset: %s", idReset)
+	}
+	if n := chromeState(t, sb, chromeAfter.pid).group; n != 0 {
+		t.Errorf("%d processes of the previous browser survive Reset", n)
+	}
 	oracleSend("after-reset")
+
+	// A sink that died is an error, not a shorter list.
+	if err := probe.cli.ContainerStop(ctx, sb.oobID, container.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.OOBRecords(ctx); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("OOBRecords with zt-oob stopped = %v", err)
+	} else {
+		t.Logf("dead sink reported: %v", err)
+	}
 
 	// Teardown removes everything, the stopped attacker included.
 	if err := sb.Teardown(ctx); err != nil {
@@ -257,6 +351,61 @@ func TestIntegrationOracleTopology(t *testing.T) {
 	if len(cs)+len(ns)+len(vs.Volumes) != 0 {
 		t.Errorf("leftovers after Teardown: %d containers, %d networks, %d volumes", len(cs), len(ns), len(vs.Volumes))
 	}
+}
+
+// browserID is the current browser's identity (see browserIdentity).
+func browserID(t *testing.T, sb *Sandbox) string {
+	t.Helper()
+	sb.mu.RLock()
+	defer sb.mu.RUnlock()
+	id, err := sb.browserIdentity(context.Background())
+	if err != nil {
+		t.Fatalf("browser identity: %v", err)
+	}
+	return id
+}
+
+// oracleShell runs a shell script in zt-oracle and returns its trimmed
+// stdout.
+func oracleShell(t *testing.T, sb *Sandbox, script string, args ...string) string {
+	t.Helper()
+	out, err := sb.eng.exec(context.Background(), sb.oracleID, execSpec{Cmd: append([]string{"/bin/sh", "-c", script, "sh"}, args...), Limit: 1 << 16})
+	if err != nil || out.ExitCode != 0 {
+		t.Fatalf("exec in zt-oracle: %v, exit %d: %s", err, out.ExitCode, out.Stderr)
+	}
+	return strings.TrimSpace(string(out.Stdout))
+}
+
+// chromeProc describes the browser whose process group is pid (the running
+// one if pid is empty): how many processes are in the group and the
+// profile directory of its leader, if it still runs.
+type chromeProc struct {
+	pid, profile string
+	group        int
+}
+
+func chromeState(t *testing.T, sb *Sandbox, pid string) chromeProc {
+	t.Helper()
+	const script = `p=${1:-$(cat ` + chromePIDFile + `)}; n=0
+for d in /proc/[0-9]*; do
+  g=$(sed 's/.*) //' "$d/stat" 2>/dev/null | cut -d" " -f3)
+  if [ "$g" = "$p" ]; then n=$((n+1)); fi
+done
+dir=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 's/^--user-data-dir=//p')
+echo "$p $n $dir"`
+	f := strings.Fields(oracleShell(t, sb, script, pid))
+	if len(f) < 2 {
+		t.Fatalf("chrome state: %q", f)
+	}
+	n, err := strconv.Atoi(f[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := chromeProc{pid: f[0], group: n}
+	if len(f) > 2 {
+		c.profile = f[2]
+	}
+	return c
 }
 
 func randomHex(t *testing.T) string {
