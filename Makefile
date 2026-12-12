@@ -24,7 +24,7 @@ test race:
 # first on PATH so recon uses the pinned scanners rather than older system
 # installs.
 test-integration:
-	PATH="$(CURDIR)/.tools/bin:$$PATH" $(GO) test -race -tags integration -timeout 45m $(PKGS)
+	PATH="$(CURDIR)/.tools/bin:$$PATH" $(GO) test -race -count=1 -tags integration -timeout 45m $(PKGS)
 
 vet:
 	$(GO) vet $(PKGS)

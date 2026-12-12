@@ -57,8 +57,9 @@ jobs:
 
   # The integration suite drives real dependencies: Docker (the sandbox), the
   # pinned scanners (`make tools`) and a system Chrome. ubuntu-latest ships
-  # Docker and google-chrome-stable, and the tests skip any dependency they
-  # cannot find, so this job exercises the end-to-end pipeline and the oracle.
+  # Docker and google-chrome-stable. Locally a test skips a dependency it cannot
+  # find; this job sets ZT_REQUIRE_INTEGRATION=1, so tests that bail out through
+  # internal/itest fail here instead of skipping.
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 60
