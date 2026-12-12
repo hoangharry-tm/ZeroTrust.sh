@@ -1,0 +1,143 @@
+package agent
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/plugin"
+	"google.golang.org/genai"
+)
+
+// ErrBudgetExceeded is returned (wrapped) when a run's accumulated LLM spend
+// reaches the configured USD cap. It is the hard stop for cost: once it fires,
+// the engine makes no further model calls. It is distinct from
+// agent.ErrLLMCallsLimitExceeded, which bounds the number of calls per agent
+// invocation (see BudgetConfig.MaxLLMCalls).
+var ErrBudgetExceeded = errors.New("agent: USD budget exceeded")
+
+// ModelPrice is the USD price of a model, per one million tokens, split by
+// direction. Prices are a caller input (there is no built-in table): a benchmark
+// run commits the exact prices it used alongside its results.
+type ModelPrice struct {
+	InputPerMTok  float64 `json:"input_per_mtok"`
+	OutputPerMTok float64 `json:"output_per_mtok"`
+}
+
+// PriceTable maps a model name (as model.LLM.Name reports it) to its price.
+type PriceTable map[string]ModelPrice
+
+// BudgetConfig bounds a run's cost in two independent ways. MaxUSD is a hard,
+// run-global spend ceiling enforced from accumulated usage. MaxLLMCalls bounds
+// the number of model calls a single agent invocation (the planner, or one
+// exploit agent) may make; it is wired straight into ADK's
+// agent.RunConfig.MaxLLMCalls. The division is deliberate: USD is the global
+// stop, while MaxLLMCalls stops one agent's tool loop from running away.
+type BudgetConfig struct {
+	// MaxUSD is the run-global spend ceiling. Zero (or negative) disables the
+	// USD cap.
+	MaxUSD float64
+	// MaxLLMCalls bounds model calls per agent invocation. Zero leaves ADK's
+	// own default in place; a negative value disables the per-invocation limit.
+	MaxLLMCalls int
+	// Prices resolves a model's price by name.
+	Prices PriceTable
+	// DefaultPrice is used when a model name is absent from Prices. Leaving it
+	// zero makes unknown models cost nothing, so the USD cap never fires on an
+	// unpriced model — price every model you want capped.
+	DefaultPrice ModelPrice
+}
+
+// priceFor resolves the price for a model name, falling back to DefaultPrice.
+func (c BudgetConfig) priceFor(name string) ModelPrice {
+	if p, ok := c.Prices[name]; ok {
+		return p
+	}
+	return c.DefaultPrice
+}
+
+// Usage is a point-in-time account of what a run has spent. Tokens are summed
+// across every model call the run made (planner plus all exploit agents).
+type Usage struct {
+	USD          float64 `json:"usd"`
+	LLMCalls     int     `json:"llm_calls"`
+	PromptTokens int64   `json:"prompt_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+}
+
+// budget accumulates usage across every model call of an engine run and enforces
+// the USD cap. One budget is shared by the planner and all exploit agents (via a
+// single plugin registered on every runner), so cost is a single running total.
+type budget struct {
+	mu     sync.Mutex
+	price  ModelPrice
+	maxUSD float64
+	usage  Usage
+}
+
+// newBudget builds a budget for a resolved per-model price and a USD cap.
+func newBudget(price ModelPrice, maxUSD float64) *budget {
+	return &budget{price: price, maxUSD: maxUSD}
+}
+
+// record folds one model response's usage into the running total. md may be nil
+// (some backends omit usage), in which case only the call count advances.
+func (b *budget) record(md *genai.GenerateContentResponseUsageMetadata) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.usage.LLMCalls++
+	if md == nil {
+		return
+	}
+	in := int64(md.PromptTokenCount)
+	// Billed output is the visible candidate tokens plus any hidden reasoning
+	// ("thoughts") tokens the provider charges for.
+	out := int64(md.CandidatesTokenCount) + int64(md.ThoughtsTokenCount)
+	b.usage.PromptTokens += in
+	b.usage.OutputTokens += out
+	b.usage.USD += float64(in)/1e6*b.price.InputPerMTok +
+		float64(out)/1e6*b.price.OutputPerMTok
+}
+
+// overCap reports whether the USD ceiling has been reached. A disabled cap
+// (maxUSD <= 0) is never over.
+func (b *budget) overCap() bool {
+	if b.maxUSD <= 0 {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.usage.USD >= b.maxUSD
+}
+
+// snapshot returns a copy of the running usage total.
+func (b *budget) snapshot() Usage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.usage
+}
+
+// plugin builds the ADK plugin that enforces the USD cap and accounts usage. The
+// before-model hook refuses the next call once the cap is reached (so, like
+// ADK's own MaxLLMCalls, the budget is spent and then the following call is
+// denied); the after-model hook folds each response's usage into the total.
+func (b *budget) plugin() (*plugin.Plugin, error) {
+	return plugin.New(plugin.Config{
+		Name: "zerotrust-budget",
+		BeforeModelCallback: func(_ agent.Context, _ *model.LLMRequest) (*model.LLMResponse, error) {
+			if b.overCap() {
+				u := b.snapshot()
+				return nil, fmt.Errorf("%w: spent $%.4f, cap $%.4f", ErrBudgetExceeded, u.USD, b.maxUSD)
+			}
+			return nil, nil
+		},
+		AfterModelCallback: func(_ agent.Context, resp *model.LLMResponse, respErr error) (*model.LLMResponse, error) {
+			if respErr == nil && resp != nil {
+				b.record(resp.UsageMetadata)
+			}
+			return nil, nil
+		},
+	})
+}
