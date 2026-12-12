@@ -164,13 +164,25 @@ func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
 	}
 }
 
-func TestExtraHeaders(t *testing.T) {
-	if extraHeaders(nil) != nil {
-		t.Error("no headers should yield nil")
+func TestVictimHeadersKeepOnlyCookie(t *testing.T) {
+	if h, dropped := victimHeaders(nil); h != nil || dropped != nil {
+		t.Errorf("no headers should yield nothing, got %v %v", h, dropped)
 	}
-	h := extraHeaders(map[string][]string{"Cookie": {"a=1", "b=2"}})
-	if h["Cookie"] != "a=1, b=2" {
-		t.Errorf("Cookie = %v, want joined values", h["Cookie"])
+	h, dropped := victimHeaders(map[string][]string{
+		"cookie":           {"a=1", "b=2"},
+		"X-Forwarded-Host": {"<script>x</script>"},
+		"Referer":          {"http://evil/"},
+	})
+	if len(h) != 1 || h["Cookie"] != "a=1; b=2" {
+		t.Errorf("headers = %v, want only the joined Cookie", h)
+	}
+	if strings.Join(dropped, ",") != "Referer,X-Forwarded-Host" {
+		t.Errorf("dropped = %v, want the non-Cookie headers, sorted", dropped)
+	}
+	r := newProbeRecorder(testOrigin, nil)
+	r.droppedHeaders(dropped)
+	if !strings.Contains(r.result().Detail, "X-Forwarded-Host") {
+		t.Errorf("dropped headers missing from detail: %q", r.result().Detail)
 	}
 }
 

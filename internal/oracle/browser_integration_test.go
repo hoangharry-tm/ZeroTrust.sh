@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,6 +61,14 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 	// /redirect bounces the victim off the target origin.
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, outside.URL+"/landing", http.StatusFound)
+	})
+	// /hdr reflects X-Forwarded-Host unescaped, a sink only a forged header
+	// reaches, and records the Cookie it was sent.
+	var gotCookie atomic.Value
+	mux.HandleFunc("/hdr", func(w http.ResponseWriter, r *http.Request) {
+		gotCookie.Store(r.Header.Get("Cookie"))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><html><body>%s</body></html>", r.Header.Get("X-Forwarded-Host"))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -120,6 +129,26 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 		}
 		if n := outsideHits.Load(); n != 0 {
 			t.Fatalf("victim browser reached an off-origin server %d time(s)", n)
+		}
+	})
+
+	t.Run("only the Cookie victim header is sent", func(t *testing.T) {
+		victim := core.HTTPRequest{URL: "/hdr", Headers: map[string][]string{
+			"X-Forwarded-Host": {"<script>" + ProbeJS() + "</script>"},
+			"Cookie":           {"session=victim"},
+		}}
+		res, err := newBrowser(t).Visit(ctx, victim)
+		if err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		if res.ScriptExecuted {
+			t.Fatalf("a forged victim header produced execution: %+v", res)
+		}
+		if !strings.Contains(res.Detail, "X-Forwarded-Host") {
+			t.Errorf("Detail should record the dropped header: %q", res.Detail)
+		}
+		if c, _ := gotCookie.Load().(string); c != "session=victim" {
+			t.Errorf("target received Cookie %q, want the victim session cookie", c)
 		}
 	})
 

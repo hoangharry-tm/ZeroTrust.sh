@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +61,11 @@ func ProbeJS() string {
 // through the Fetch domain, failing any that is not to the target origin, so a
 // payload cannot use the browser for SSRF or host access. Script dialogs are
 // accepted so an alert() cannot stall the page load.
+//
+// The victim carries only the agent-supplied Cookie header; every other header
+// is dropped (and reported), because a header no real victim's browser would
+// send — say a reflected X-Forwarded-Host — is not a victim-side XSS. Wave 2
+// moves the victim session under the oracle's control.
 //
 // Wave-1 limitation: the browser is a local headless Chrome on the host, so its
 // traffic to the target does not pass through the sandbox's logging proxy and
@@ -150,7 +157,8 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 		return core.BrowserResult{}, fmt.Errorf("oracle: attach victim browser listener: %w", err)
 	}
 
-	headers := extraHeaders(req.Headers)
+	headers, dropped := victimHeaders(req.Headers)
+	rec.droppedHeaders(dropped)
 	setup := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		// Subscribe to paused requests and dialogs before enabling interception,
 		// and answer them off the event loop (commands may not run inside it).
@@ -234,6 +242,7 @@ type probeRecorder struct {
 	observed bool
 	detail   string
 	blocked  []string
+	dropped  []string
 }
 
 func newProbeRecorder(origin string, canaries []string) *probeRecorder {
@@ -288,17 +297,27 @@ func (r *probeRecorder) blockedRequest(u string) {
 	r.blocked = append(r.blocked, truncateStr(u, 128))
 }
 
+// droppedHeaders records the victim-request headers that were not sent.
+func (r *probeRecorder) droppedHeaders(names []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dropped = append(r.dropped, names...)
+}
+
 func (r *probeRecorder) result() core.BrowserResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	detail := r.detail
-	if len(r.blocked) > 0 {
-		if detail != "" {
-			detail += "; "
-		}
-		detail += fmt.Sprintf("blocked %d off-origin request(s), first %q", len(r.blocked), r.blocked[0])
+	var notes []string
+	if r.detail != "" {
+		notes = append(notes, r.detail)
 	}
-	return core.BrowserResult{ScriptExecuted: r.executed, CanaryObserved: r.observed, Detail: detail}
+	if len(r.blocked) > 0 {
+		notes = append(notes, fmt.Sprintf("blocked %d off-origin request(s), first %q", len(r.blocked), r.blocked[0]))
+	}
+	if len(r.dropped) > 0 {
+		notes = append(notes, "dropped agent-supplied victim headers (only Cookie is sent): "+strings.Join(r.dropped, ", "))
+	}
+	return core.BrowserResult{ScriptExecuted: r.executed, CanaryObserved: r.observed, Detail: strings.Join(notes, "; ")}
 }
 
 // resolveVictimURL resolves a PoC victim URL (absolute, root-relative or
@@ -377,17 +396,27 @@ func sameOrigin(got, want string) bool {
 	return g == want
 }
 
-// extraHeaders converts request headers into CDP's extra-header shape, joining
-// multi-valued headers. Used to carry a victim session cookie into the visit.
-func extraHeaders(h map[string][]string) network.Headers {
-	if len(h) == 0 {
-		return nil
+// victimHeaders keeps only the Cookie header of an agent-supplied victim request
+// (a stand-in for the victim's session) in CDP's extra-header shape, and returns
+// the sorted names of every other header, which are dropped: a header no real
+// victim's browser would send must not be able to carry the payload.
+func victimHeaders(h map[string][]string) (network.Headers, []string) {
+	var (
+		out     network.Headers
+		dropped []string
+	)
+	for name, values := range h {
+		if http.CanonicalHeaderKey(name) != "Cookie" {
+			dropped = append(dropped, name)
+			continue
+		}
+		if out == nil {
+			out = network.Headers{}
+		}
+		out["Cookie"] = strings.Join(values, "; ")
 	}
-	out := network.Headers{}
-	for k, vs := range h {
-		out[k] = strings.Join(vs, ", ")
-	}
-	return out
+	sort.Strings(dropped)
+	return out, dropped
 }
 
 // truncateStr caps a string at n bytes for logging.
