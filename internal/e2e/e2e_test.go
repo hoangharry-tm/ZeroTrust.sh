@@ -469,10 +469,10 @@ func knownRoute(method, path string) bool {
 // path on the fixture's known surface (knownRoute): the scripted team and the
 // oracles touched only the app's own routes, with no requests to other paths.
 //
-// It also checks for exactly one destination and at most two sources. Those
-// hold by construction on this topology (the proxy forwards only to the
-// entrypoint, and only the attack and oracle networks reach it), so they catch
-// a broken topology rather than prove anything about the requests themselves.
+// It also checks for exactly one destination, which holds by construction (the
+// proxy forwards only to the entrypoint), so it catches a broken topology
+// rather than proving anything about the requests. Sources are logged, not
+// counted: a container's address can change when the sandbox resets it.
 func assertProxyLog(t *testing.T, path string) {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -518,9 +518,6 @@ func assertProxyLog(t *testing.T, path string) {
 	}
 	if len(dsts) != 1 {
 		t.Errorf("proxy entries went to %d distinct destinations %v, want exactly the target entrypoint", len(dsts), keys(dsts))
-	}
-	if len(srcs) > 2 {
-		t.Errorf("proxy entries came from %d distinct sources %v, want at most 2 (attacker + oracle)", len(srcs), keys(srcs))
 	}
 	seen := keys(routes)
 	slices.Sort(seen)
