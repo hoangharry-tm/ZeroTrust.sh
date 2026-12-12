@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +43,8 @@ const inhibitIPv4 = "com.docker.network.bridge.inhibit_ipv4"
 func sandboxNetwork() types.NetworkConfig {
 	return types.NetworkConfig{Internal: true, DriverOpts: types.Options{inhibitIPv4: "true"}}
 }
+
+var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // safeAddCaps is the closed set of capabilities a caller may re-grant to
 // target services after cap_drop: ALL. These are the ones common images need
@@ -187,6 +190,11 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	for _, name := range append(sortedKeys(p.Services), sortedKeys(p.Jobs)...) {
 		if strings.HasPrefix(name, reservedPrefix) {
 			return nil, fmt.Errorf("sandbox: %q uses the reserved %q prefix", name, reservedPrefix)
+		}
+		// Service names reach the docker compose command line (Reset);
+		// compose-go accepts names such as "--remove-orphans".
+		if !serviceNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("sandbox: service name %q must start with a letter or digit", name)
 		}
 	}
 

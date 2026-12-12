@@ -211,7 +211,12 @@ func (s *Sandbox) boot(ctx context.Context) error {
 	if err := eng.compose(ctx, "-f", s.composeFile, "build"); err != nil {
 		return err
 	}
-	if err := s.createVerifyStart(ctx); err != nil {
+	if err := s.createAndVerify(ctx); err != nil {
+		return err
+	}
+	// Only the harness runs until the egress self-test passes: target code
+	// never executes before the networks are shown to be closed.
+	if err := s.start(ctx, svcProxy, svcAttacker); err != nil {
 		return err
 	}
 	if err := s.findHarness(ctx); err != nil {
@@ -221,6 +226,10 @@ func (s *Sandbox) boot(ctx context.Context) error {
 
 	log.Info("sandbox: running egress self-test")
 	if err := s.egressSelfTest(ctx); err != nil {
+		return err
+	}
+	log.Info("sandbox: starting target services")
+	if err := s.start(ctx); err != nil {
 		return err
 	}
 	if err := s.waitReady(ctx); err != nil {
@@ -268,19 +277,32 @@ func (s *Sandbox) prepareStateDir() error {
 	return nil
 }
 
-// createVerifyStart creates containers (and networks) for services without
-// starting them, checks the result against the runtime policy, then starts
-// exactly the containers that were checked. No services means all of them.
-func (s *Sandbox) createVerifyStart(ctx context.Context, services ...string) error {
-	create := append([]string{"-f", s.composeFile, "up", "--no-start", "--no-build"}, services...)
-	if err := s.eng.compose(ctx, create...); err != nil {
+// createAndVerify creates containers (and networks) for services without
+// starting them, then checks everything in the project against the runtime
+// policy. No services means all of them.
+func (s *Sandbox) createAndVerify(ctx context.Context, services ...string) error {
+	if err := s.eng.compose(ctx, s.composeArgs([]string{"up", "--no-start", "--no-build"}, services)...); err != nil {
 		return err
 	}
-	if err := s.verify(ctx); err != nil {
-		return err
+	return s.verify(ctx)
+}
+
+// start starts already created and checked containers; --no-recreate keeps
+// compose from replacing them with unchecked ones. No services means all.
+func (s *Sandbox) start(ctx context.Context, services ...string) error {
+	return s.eng.compose(ctx, s.composeArgs([]string{"up", "--detach", "--no-build", "--no-recreate"}, services)...)
+}
+
+// composeArgs builds a compose command line against the rewritten file.
+// Service names come from the untrusted compose file; the rewrite only lets
+// through names starting with a letter or digit, and "--" ends option parsing
+// regardless.
+func (s *Sandbox) composeArgs(cmd, services []string) []string {
+	args := append([]string{"-f", s.composeFile}, cmd...)
+	if len(services) > 0 {
+		args = append(append(args, "--"), services...)
 	}
-	start := append([]string{"-f", s.composeFile, "up", "--detach", "--no-build", "--no-recreate"}, services...)
-	return s.eng.compose(ctx, start...)
+	return args
 }
 
 func (s *Sandbox) verify(ctx context.Context) error {
@@ -658,8 +680,7 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 		return ErrNotRunning
 	}
 	svcs := s.rw.TargetServices
-	rm := append([]string{"-f", s.composeFile, "rm", "--stop", "--force", "--volumes"}, svcs...)
-	if err := s.eng.compose(ctx, rm...); err != nil {
+	if err := s.eng.compose(ctx, s.composeArgs([]string{"rm", "--stop", "--force", "--volumes"}, svcs)...); err != nil {
 		return err
 	}
 	// Named volumes outlive `rm --volumes`; the harness containers have none,
@@ -667,7 +688,10 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.eng.removeVolumes(ctx); err != nil {
 		return err
 	}
-	if err := s.createVerifyStart(ctx, svcs...); err != nil {
+	if err := s.createAndVerify(ctx, svcs...); err != nil {
+		return err
+	}
+	if err := s.start(ctx, svcs...); err != nil {
 		return err
 	}
 	return s.waitReady(ctx)

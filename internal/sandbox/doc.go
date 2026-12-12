@@ -20,9 +20,10 @@
 //  4. `docker compose build` (builds keep network access), then
 //     `up --no-start`, then check the created containers and networks against
 //     an independent runtime policy (verify.go) before anything starts.
-//  5. Start, then run the egress self-test from the attacker and the proxy:
-//     neither may reach the internet, public DNS, or the host; the attacker
-//     must reach the proxy. Any failure tears everything down.
+//  5. Start only the proxy and attacker and run the egress self-test from
+//     both: neither may reach the internet, public DNS or the host; the
+//     attacker must reach the proxy. Any failure tears everything down. Only
+//     then start the target's own services.
 //
 // # Network topology and the proxy
 //

@@ -613,6 +613,7 @@ func TestRewriteRejects(t *testing.T) {
 		{name: "provider service", compose: web("  model:\n    provider:\n      type: model\n      options:\n        model: ai/smollm2\n"), wantErr: "provider services run a host-side plugin"},
 		{name: "top-level models", compose: web("models:\n  llm:\n    model: ai/smollm2\n"), wantErr: "top-level models run on the host's model runner"},
 		{name: "reserved service name", compose: web("  zt-proxy:\n    image: busybox\n"), wantErr: `"zt-proxy" uses the reserved`},
+		{name: "option-like service name", compose: web("  --remove-orphans:\n    image: busybox\n"), wantErr: `service name "--remove-orphans" must start with a letter or digit`},
 		{name: "ambiguous entrypoint", compose: web("  db:\n    image: postgres\n    ports: [\"5432:5432\"]\n"), wantErr: "services db, web all publish ports"},
 		{name: "no entrypoint", compose: "services:\n  web:\n    image: nginx\n", wantErr: "no service publishes a port"},
 		{name: "unknown entry service", compose: web(""), opts: func(o *rewriteOptions) { o.EntryService = "api" }, wantErr: `entry service "api"`},

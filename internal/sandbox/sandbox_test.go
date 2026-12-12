@@ -190,23 +190,29 @@ func TestBootRunAndTeardown(t *testing.T) {
 		t.Errorf("BaseURL = %q", got)
 	}
 
-	// Build, create without starting, then start only what was checked.
+	// Build, create without starting, start the harness, and start the
+	// target only after the egress self-test.
 	file := filepath.Join(sb.StateDir(), "compose.yaml")
 	want := []string{
 		"compose -f " + file + " build",
 		"compose -f " + file + " up --no-start --no-build",
+		"compose -f " + file + " up --detach --no-build --no-recreate -- zt-proxy zt-attacker",
 		"compose -f " + file + " up --detach --no-build --no-recreate",
 	}
 	if got := fe.callsMatching("compose"); !slices.Equal(got, want) {
 		t.Errorf("compose calls =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	for _, f := range []string{file, filepath.Join(sb.StateDir(), "secrets", "api_token")} {
+	for f, mode := range map[string]os.FileMode{
+		file:                                    0o600,
+		filepath.Join(sb.StateDir(), "secrets"): 0o700,
+		filepath.Join(sb.StateDir(), "secrets", "api_token"): 0o600,
+	} {
 		info, err := os.Stat(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0o600 {
-			t.Errorf("%s mode %v, want 0600", f, info.Mode().Perm())
+		if info.Mode().Perm() != mode {
+			t.Errorf("%s mode %v, want %v", f, info.Mode().Perm(), mode)
 		}
 	}
 	if !slices.Contains(sb.Changes(), "service web: removed 1 published port(s)") {
@@ -274,10 +280,10 @@ func TestBootRunAndTeardown(t *testing.T) {
 		t.Fatalf("Reset: %v", err)
 	}
 	for _, want := range []string{
-		"compose -f " + file + " rm --stop --force --volumes db web",
+		"compose -f " + file + " rm --stop --force --volumes -- db web",
 		"removeVolumes",
-		"compose -f " + file + " up --no-start --no-build db web",
-		"compose -f " + file + " up --detach --no-build --no-recreate db web",
+		"compose -f " + file + " up --no-start --no-build -- db web",
+		"compose -f " + file + " up --detach --no-build --no-recreate -- db web",
 	} {
 		if len(fe.callsMatching(want)) != 1 {
 			t.Errorf("Reset did not call %q", want)
@@ -316,7 +322,7 @@ func TestBootFailsClosed(t *testing.T) {
 		name    string
 		setup   func(fe *fakeEngine)
 		want    string
-		started bool // whether containers were started before the failure
+		started bool // whether the harness containers were started before the failure
 	}{
 		{
 			name: "attacker reaches the internet",
@@ -419,6 +425,13 @@ func TestBootFailsClosed(t *testing.T) {
 			}
 			if started := len(fe.callsMatching("up --detach")) > 0; started != c.started {
 				t.Errorf("containers started = %v, want %v", started, c.started)
+			}
+			// Every case fails at or before the egress self-test, so the
+			// target's own containers must never have started.
+			for _, call := range fe.callsMatching("up --detach") {
+				if !strings.HasSuffix(call, " -- "+svcProxy+" "+svcAttacker) {
+					t.Errorf("target services started on a failed Boot: %s", call)
+				}
 			}
 			if len(fe.callsMatching(" down ")) != 1 || len(fe.callsMatching("removeLeftovers")) != 1 || !fe.closed {
 				t.Errorf("failed Boot did not tear down: %v", fe.calls)
