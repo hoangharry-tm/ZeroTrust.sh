@@ -60,10 +60,15 @@ func TestOOBLineBoundMatchesHelper(t *testing.T) {
 	}
 }
 
-// proxyVarNames are the variables the docker CLI fills from the operator's
-// proxy configuration. A Dockerfile that declares one as ARG makes the build
-// accept the operator's value (credentials included); an ENV bakes a value
-// into the image.
+// proxyVarNames are BuildKit's predefined proxy build args (the test below
+// compares names case-insensitively, so the lowercase forms count too). The
+// docker CLI passes the operator's proxy configuration in through them, and
+// every RUN step sees those values without any declaration; that is
+// accepted, since builds keep network access. Undeclared, BuildKit leaves
+// them out of the image history. What the test guards is that no harness
+// Dockerfile declares one: an ARG would record the operator's value
+// (credentials included) in the image history, and an ENV would bake a value
+// into the image config and so into every container started from it.
 var proxyVarNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "FTP_PROXY"}
 
 // dockerfileVars returns the names each ARG and ENV instruction declares,
@@ -111,8 +116,8 @@ func TestDockerfileVars(t *testing.T) {
 	}
 }
 
-// TestEmbeddedDockerfilesDeclareNoProxyVars: neither harness image may take
-// the operator's proxy settings into its build or bake any into the image.
+// TestEmbeddedDockerfilesDeclareNoProxyVars: no harness Dockerfile declares
+// a proxy variable as ARG or ENV (see proxyVarNames).
 func TestEmbeddedDockerfilesDeclareNoProxyVars(t *testing.T) {
 	seen := 0
 	err := fs.WalkDir(buildFiles, ".", func(p string, d fs.DirEntry, err error) error {

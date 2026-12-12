@@ -711,7 +711,7 @@ func TestRewriteRejectsHarnessReferences(t *testing.T) {
 	opts := rewriteOptions{ProjectName: testProject, Limits: defaultTargetLimits, Harness: testHarness()}
 	for _, position := range []string{"service", "pre_start", "job"} {
 		for _, f := range fields {
-			for _, ref := range []string{svcProxy, svcAttacker, "nope"} {
+			for _, ref := range append(slices.Clone(harnessServices), "nope") {
 				_, err := rewrite(project(position, f, ref), opts)
 				if err == nil || !strings.Contains(err.Error(), "does not name one of the target's services") {
 					t.Errorf("%s %s -> %s: error %v, want a refusal", position, f.name, ref, err)
