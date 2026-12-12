@@ -267,3 +267,15 @@ partial, 1 when any stage failed (or the run could not start).
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
 - `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
+
+Implementation refinements (Wave 2, E3):
+
+- A failed or aborted run still writes `runs/<id>/`, so there is always a
+  record of what happened; the stages that never ran stay `pending` and the
+  overall verdict in `run.json` reflects that (worst-of). The report stage
+  itself is marked `complete` once the files are written.
+- `run.json` additionally carries the overall verdict, the resolved scanner
+  paths (not just versions), the LLM call count, and a one-line summary of
+  each confirmed finding (its full PoC and evidence live in `pocs/`).
+- `findings.sarif` is validated in a unit test against the committed SARIF
+  2.1.0 JSON schema (`internal/report/testdata/`).
