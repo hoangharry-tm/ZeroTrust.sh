@@ -38,8 +38,19 @@ type Unconfirmed struct {
 	ID    string         `json:"id"`
 	Class core.VulnClass `json:"class"`
 	Title string         `json:"title,omitempty"`
-	Notes []string       `json:"notes,omitempty"`
+	// Verdict is VerdictUnconfirmed when every applicable oracle ran and none
+	// confirmed, or VerdictError when confirmation could not be completed (an
+	// oracle or the sandbox failed, e.g. a Reset, or confirmation never ran):
+	// an error is not evidence that the candidate is a false positive.
+	Verdict string   `json:"verdict"`
+	Notes   []string `json:"notes,omitempty"`
 }
+
+// Per-candidate verdicts of an Unconfirmed entry.
+const (
+	VerdictUnconfirmed = "unconfirmed"
+	VerdictError       = "error"
+)
 
 // Settings records how the run was configured, so a run.json can be read (and
 // re-run) without the command line that produced it. Prices are the caller's

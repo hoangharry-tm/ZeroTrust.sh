@@ -409,7 +409,7 @@ func assignIDs(runID string, candidates []core.Finding) []core.Finding {
 func allUnconfirmed(candidates []core.Finding, note string) []report.Unconfirmed {
 	out := make([]report.Unconfirmed, 0, len(candidates))
 	for _, c := range candidates {
-		out = append(out, report.Unconfirmed{ID: c.ID, Class: c.Class, Title: c.Title, Notes: []string{note}})
+		out = append(out, report.Unconfirmed{ID: c.ID, Class: c.Class, Title: c.Title, Verdict: report.VerdictError, Notes: []string{note}})
 	}
 	return out
 }
@@ -452,11 +452,18 @@ func confirmCandidates(ctx context.Context, harness core.Harness, oracles Oracle
 			confirmed = append(confirmed, cand)
 			continue
 		}
+		verdict := report.VerdictUnconfirmed
+		if sawErr {
+			// An oracle or the sandbox failed (a Reset, or the oracle path
+			// refusing with ErrOracleNotReady after one): no verdict was reached.
+			verdict = report.VerdictError
+		}
 		unconfirmed = append(unconfirmed, report.Unconfirmed{
-			ID:    cand.ID,
-			Class: cand.Class,
-			Title: cand.Title,
-			Notes: notes,
+			ID:      cand.ID,
+			Class:   cand.Class,
+			Title:   cand.Title,
+			Verdict: verdict,
+			Notes:   notes,
 		})
 	}
 

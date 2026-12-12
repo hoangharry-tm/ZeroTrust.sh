@@ -344,10 +344,15 @@ Stages, each recorded in the `RunManifest` with start/end times:
    stop reason `usage_unreported`. An unpriced model (ollama) is not metered.
 6. `confirm`: stop the attacker, then for every candidate finding try the
    replay-wrapped oracles of its class's module in order until one confirms.
-   If `StopAttacker` reports only that the OOB sink is down, confirmation
+   If `StopAttacker` fails with `sandbox.ErrOOBSinkDown`, confirmation
    continues without the OOB oracle and the stage is partial; any other
-   `StopAttacker` error fails the stage and every candidate is listed
-   unconfirmed with that reason.
+   `StopAttacker` error confirms nothing (the oracle path would refuse with
+   `sandbox.ErrOracleNotReady` anyway), fails the stage and lists every
+   candidate with verdict `error` and that reason. A candidate whose oracle
+   or Reset failed during confirmation (including `ErrOracleNotReady` after a
+   failed Reset) gets verdict `error`, not `unconfirmed`, and makes the stage
+   partial (failed if every candidate errored); the next candidate's replay
+   Reset retries the sandbox.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
    cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
@@ -367,7 +372,9 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `run.json` — manifest (stage statuses and timings), zerotrust/tool/docker
   versions, provider and model, context mode, token usage and USD, stop
   reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
-  and each unconfirmed candidate with the oracle's note.
+  and each unconfirmed candidate with its verdict (`unconfirmed`: every
+  applicable oracle ran and none confirmed; `error`: confirmation could not
+  be completed) and the oracles' notes.
 - `findings.sarif` — SARIF 2.1.0, confirmed findings only.
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.

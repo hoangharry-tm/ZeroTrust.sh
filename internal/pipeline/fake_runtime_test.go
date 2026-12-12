@@ -177,6 +177,7 @@ type fakeHarness struct {
 	sendErr   error
 	execErr   error
 	execExits int
+	resetErrs []error // consumed one per Reset call; nil entries succeed
 }
 
 var (
@@ -220,6 +221,11 @@ func (h *fakeHarness) Reset(context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.resets++
+	if len(h.resetErrs) > 0 {
+		err := h.resetErrs[0]
+		h.resetErrs = h.resetErrs[1:]
+		return err
+	}
 	return nil
 }
 

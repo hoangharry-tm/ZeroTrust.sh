@@ -15,6 +15,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/oracle"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 )
 
@@ -657,16 +658,67 @@ func TestStopAttackerFailureFailsConfirmAndListsCandidates(t *testing.T) {
 	var rec struct {
 		CandidateCount int `json:"candidate_count"`
 		Unconfirmed    []struct {
-			ID    string   `json:"id"`
-			Notes []string `json:"notes"`
+			ID      string   `json:"id"`
+			Verdict string   `json:"verdict"`
+			Notes   []string `json:"notes"`
 		} `json:"unconfirmed_candidates"`
 	}
 	readRunJSON(t, res, &rec)
 	if rec.CandidateCount != 1 || len(rec.Unconfirmed) != 1 || rec.Unconfirmed[0].ID != "testrun-001-001" {
 		t.Fatalf("candidates not listed: %+v", rec)
 	}
+	if rec.Unconfirmed[0].Verdict != "error" {
+		t.Errorf("verdict = %q, want error: confirmation never ran", rec.Unconfirmed[0].Verdict)
+	}
 	if !strings.Contains(strings.Join(rec.Unconfirmed[0].Notes, " "), "stop attacker failed") {
 		t.Errorf("unconfirmed note should give the reason: %v", rec.Unconfirmed[0].Notes)
+	}
+}
+
+// TestConfirmResetFailureIsAnErrorVerdict: the replay oracle resets the
+// sandbox before each confirmation. When that Reset fails, the candidate's
+// verdict is error (no verdict reached), not unconfirmed; the next candidate
+// gets a fresh Reset and is judged normally.
+func TestConfirmResetFailureIsAnErrorVerdict(t *testing.T) {
+	cfg := baseCfg(t)
+	h := newFakeHarness()
+	h.resetErrs = []error{fmt.Errorf("recreate zt-oracle: %w", sandbox.ErrOracleNotReady)}
+	inner := &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictUnconfirmed}}}
+	replay, err := oracle.NewReplayOracle(inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		harness: h,
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: replay}},
+		attackRes: agent.Result{Findings: []core.Finding{
+			candidate(core.ClassInjection, "first"), candidate(core.ClassInjection, "second"),
+		}},
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if got := stageStatus(t, res, core.StageConfirm); got != core.StatusPartial {
+		t.Errorf("confirm stage = %s, want partial (one candidate hit an infrastructure error)", got)
+	}
+	var rec struct {
+		Unconfirmed []struct {
+			ID      string   `json:"id"`
+			Verdict string   `json:"verdict"`
+			Notes   []string `json:"notes"`
+		} `json:"unconfirmed_candidates"`
+	}
+	readRunJSON(t, res, &rec)
+	if len(rec.Unconfirmed) != 2 {
+		t.Fatalf("unconfirmed = %+v, want both candidates", rec.Unconfirmed)
+	}
+	if u := rec.Unconfirmed[0]; u.Verdict != "error" || !strings.Contains(strings.Join(u.Notes, " "), "not ready") {
+		t.Errorf("first candidate = %+v, want verdict error with the reset failure", u)
+	}
+	if u := rec.Unconfirmed[1]; u.Verdict != "unconfirmed" {
+		t.Errorf("second candidate = %+v, want unconfirmed after a successful reset", u)
 	}
 }
 
