@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -24,10 +25,13 @@ import (
 
 // ProbeBinding is the name of the function the victim browser installs in the
 // page through the DevTools protocol. Injected script proves it ran by calling
-// window.__zt_xss_probe(data). The name is fixed and public on purpose: an
-// exploit is written before any confirmation runs, so the agent has to know it,
-// and secrecy would add nothing — the function only exists because the browser
-// installed it, and only script executing in the page can call it.
+// window.__zt_xss_probe(document.cookie) (see [ProbeJS]). The name is fixed and
+// public on purpose: an exploit is written before any confirmation runs, so the
+// agent has to know it, and secrecy would add nothing — the function only
+// exists because the browser installed it, and only script executing in the
+// page can call it. Because the page's own code can call it too (a same-origin
+// JSONP endpoint with a caller-chosen callback name, say), a call alone does
+// not confirm: its payload must also carry the visit's [CanaryCookie].
 const ProbeBinding = "__zt_xss_probe"
 
 // ProbeJS returns a JavaScript statement to place in an XSS payload. When it
@@ -61,12 +65,18 @@ func ProbeJS() string {
 //     appears in the page text.
 //   - Every binding call is tied to the V8 execution context that made it, and
 //     it counts only if that context's origin equals the target origin.
+//   - [BrowserOracle] confirms only when the call's payload also carries the
+//     visit's fresh [CanaryCookie] value, which only script running in the
+//     target origin can read (from document.cookie) and nothing outside the
+//     visit knows. That rules out the app's own gadgets, such as a JSONP
+//     callback named after the probe, calling it with page data.
 //   - javascript:, data: and any URL off the target origin are refused before
 //     navigation, and the page's own requests off the target origin are failed
 //     through the Fetch domain (defence in depth behind the topology).
 //
-// The victim's session belongs to the oracle, never to the agent: every header
-// of the agent's victim request is dropped (and named in Detail); when a
+// The victim's session belongs to the oracle, never to the agent: the page is
+// loaded with a plain GET, every header of the agent's victim request is
+// dropped and its method and body are ignored (all named in Detail); when a
 // [Victim] is configured the browser logs it in through a harness before every
 // visit and installs the session cookies in the fresh context; without one the
 // victim is anonymous. Every visit also carries a fresh, script-readable
@@ -164,7 +174,7 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	if err != nil {
 		return core.BrowserResult{}, err
 	}
-	return b.visit(ctx, target, sess, droppedHeaderNames(req.Headers))
+	return b.visit(ctx, target, sess, req)
 }
 
 // checkVictim resolves a victim request onto the target origin, or explains
@@ -185,10 +195,11 @@ func (b *Browser) checkVictim(req core.HTTPRequest) (target, note string) {
 // session cookies, the probe binding, Fetch interception and the dialog
 // handler, navigates, waits the settle delay, then disposes of the context and
 // closes the bridge and every goroutine the visit started.
-func (b *Browser) visit(ctx context.Context, target string, sess victimSession, dropped []string) (core.BrowserResult, error) {
+func (b *Browser) visit(ctx context.Context, target string, sess victimSession, req core.HTTPRequest) (core.BrowserResult, error) {
 	rec := newProbeRecorder(b.origin, sess.canary)
 	rec.visitedAs(sess.who)
-	rec.droppedHeaders(dropped)
+	rec.droppedHeaders(droppedHeaderNames(req.Headers))
+	rec.ignoredParts(ignoredParts(req))
 
 	bridge, err := startDevtoolsBridge(ctx, b.host)
 	if err != nil {
@@ -303,6 +314,7 @@ type probeRecorder struct {
 	blocked  int
 	who      string
 	dropped  []string
+	ignored  []string
 }
 
 func newProbeRecorder(origin, canary string) *probeRecorder {
@@ -370,6 +382,14 @@ func (r *probeRecorder) droppedHeaders(names []string) {
 	r.dropped = append(r.dropped, names...)
 }
 
+// ignoredParts records the victim-request parts, other than headers, that
+// the browser did not send.
+func (r *probeRecorder) ignoredParts(parts []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ignored = append(r.ignored, parts...)
+}
+
 // result is the verdict. Its Detail states only facts the oracle established
 // (whether and where the probe fired, whether the canary was observed, what
 // was blocked or dropped); it never contains the probe payload or a URL the
@@ -380,7 +400,11 @@ func (r *probeRecorder) result() core.BrowserResult {
 	var notes []string
 	switch {
 	case r.executed:
-		notes = append(notes, fmt.Sprintf("the probe fired from the target origin %s; %s cookie observed in its payload: %t", r.origin, CanaryCookie, r.observed))
+		if r.observed {
+			notes = append(notes, fmt.Sprintf("the probe fired from the target origin %s with the %s cookie in its payload", r.origin, CanaryCookie))
+		} else {
+			notes = append(notes, fmt.Sprintf("the probe fired from the target origin %s, but its payload did not carry the %s cookie (confirmation requires a payload that passes document.cookie, as ProbeJS does)", r.origin, CanaryCookie))
+		}
 	case r.rejected:
 		notes = append(notes, "the probe was called only from a non-target or unknown origin: rejected")
 	default:
@@ -392,10 +416,27 @@ func (r *probeRecorder) result() core.BrowserResult {
 	if r.blocked > 0 {
 		notes = append(notes, fmt.Sprintf("blocked %d off-origin request(s) of the page", r.blocked))
 	}
+	if len(r.ignored) > 0 {
+		notes = append(notes, "loaded the page with a plain GET, ignoring the victim request's "+strings.Join(r.ignored, " and "))
+	}
 	if len(r.dropped) > 0 {
 		notes = append(notes, "dropped agent-supplied victim headers (the oracle owns the victim session): "+strings.Join(r.dropped, ", "))
 	}
 	return core.BrowserResult{ScriptExecuted: r.executed, CanaryObserved: r.observed, Detail: strings.Join(notes, "; ")}
+}
+
+// ignoredParts names the parts of an agent-supplied victim request, other
+// than its headers, that the browser does not send: it always loads the page
+// with a plain GET. The method is a validated token by the time this runs.
+func ignoredParts(req core.HTTPRequest) []string {
+	var out []string
+	if req.Method != "" && !strings.EqualFold(req.Method, http.MethodGet) {
+		out = append(out, "method "+req.Method)
+	}
+	if len(req.Body) > 0 {
+		out = append(out, "body")
+	}
+	return out
 }
 
 // resolveVictimURL resolves a PoC victim URL (absolute, root-relative or
@@ -485,8 +526,9 @@ func truncateStr(s string, n int) string {
 // BrowserOracle confirms XSS using a victim [Browser]. For stored XSS it first
 // replays the PoC's planting requests through the harness, then loads the
 // victim page; for reflected XSS the payload is already in the victim request.
-// It confirms only when the browser observes injected script (calling
-// [ProbeBinding], e.g. via [ProbeJS]) execute in the target origin.
+// It confirms only when the browser observes injected script execute in the
+// target origin and pass the visit's [CanaryCookie] to [ProbeBinding], as
+// [ProbeJS] does.
 //
 // When a [Victim] is configured, Seed plants the account and Confirm logs it
 // in through the harness Confirm is given, before the planting requests are
@@ -529,7 +571,8 @@ func (o *BrowserOracle) Seed(ctx context.Context, h core.Harness) ([]core.Canary
 
 // Confirm logs the victim in, fires any planting requests, then loads the
 // PoC's victim page in a fresh browser context and confirms if injected script
-// executed in the target origin. A PoC with no victim page, or a malformed or
+// executed in the target origin and its probe payload carried the visit's
+// canary cookie. A PoC with no victim page, or a malformed or
 // off-origin victim or planting request, is unconfirmed with a note, not an
 // error; a failed victim login is an error (a harness misconfiguration).
 func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
@@ -557,22 +600,34 @@ func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.Po
 		return core.Confirmation{}, err
 	}
 
-	res, err := browser.visit(ctx, target, sess, droppedHeaderNames(poc.Victim.Headers))
+	res, err := browser.visit(ctx, target, sess, *poc.Victim)
 	if err != nil {
 		return core.Confirmation{}, err
 	}
-	if !res.ScriptExecuted {
-		return unconfirmed(core.OracleBrowser, "no injected script executed in the target origin ("+res.Detail+")"), nil
+	return browserVerdict(res, target), nil
+}
+
+// browserVerdict turns a visit's result into the oracle's verdict. It confirms
+// only when the probe fired from the target origin and carried the visit's
+// canary cookie. The evidence records the victim request as the plain GET of
+// target the browser actually sent.
+func browserVerdict(res core.BrowserResult, target string) core.Confirmation {
+	switch {
+	case !res.ScriptExecuted:
+		return unconfirmed(core.OracleBrowser, "no injected script executed in the target origin ("+res.Detail+")")
+	case !res.CanaryObserved:
+		return unconfirmed(core.OracleBrowser, "the probe fired without the visit's "+CanaryCookie+
+			" cookie, so it is not proven to be injected script (the page's own code, such as a JSONP callback, can call it): "+
+			"use a payload that passes document.cookie, as ProbeJS does ("+res.Detail+")")
 	}
-	// The evidence records the page as the browser loaded it: no
-	// agent-supplied headers.
-	visited := core.HTTPRequest{Method: poc.Victim.Method, URL: poc.Victim.URL}
+	visited := core.HTTPRequest{Method: http.MethodGet, URL: target}
 	return core.Confirmation{
 		Verdict: core.VerdictConfirmed,
 		Evidence: []core.Evidence{{
-			Kind:        core.OracleBrowser,
-			Description: res.Detail,
-			Request:     &visited,
+			Kind: core.OracleBrowser,
+			Description: res.Detail + "; the request below is the GET the browser sent " +
+				"(the agent's method, body and headers are never sent)",
+			Request: &visited,
 		}},
-	}, nil
+	}
 }

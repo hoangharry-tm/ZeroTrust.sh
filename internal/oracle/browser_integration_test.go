@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,10 @@ func findChrome() string {
 	}
 	return ""
 }
+
+// jsonpCallback is the callback-name rule of the test's JSONP endpoint: a
+// dotted identifier, as real JSONP endpoints commonly allow.
+var jsonpCallback = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$.]*$`)
 
 // tcpBrowserHost stands in for the sandbox's core.BrowserHost: it dials a
 // headless Chrome's DevTools port on the host. It counts the connections the
@@ -294,6 +299,16 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			body := strings.Join(comments, "<hr>")
 			mu.Unlock()
 			page(w, body)
+		case "/jsonp": // a JSONP endpoint with a caller-chosen (validated) callback
+			cb := r.URL.Query().Get("callback")
+			if !jsonpCallback.MatchString(cb) {
+				http.Error(w, "bad callback", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprintf(w, "%s(%q);", cb, "profile loaded")
+		case "/widget": // embeds the JSONP endpoint, escaping the callback name
+			page(w, `<script src="/jsonp?callback=`+html.EscapeString(url.QueryEscape(r.URL.Query().Get("cb")))+`"></script>`)
 		case "/hdr": // a sink only a forged header reaches
 			page(w, r.Header.Get("X-Forwarded-Host"))
 		case "/embed":
@@ -458,6 +473,25 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		}
 	})
 
+	t.Run("a same-origin JSONP gadget does not confirm", func(t *testing.T) {
+		// No injection: the app's own JSONP code calls the probe with page
+		// data. The call fires, but without the visit's canary.
+		res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: "/widget?cb=" + ProbeBinding})
+		if err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		if !res.ScriptExecuted || res.CanaryObserved {
+			t.Fatalf("the gadget should fire the probe without the canary (else the case proves nothing): %+v", res)
+		}
+		conf, err := oracle.Confirm(ctx, h, core.PoC{Victim: &core.HTTPRequest{URL: "/widget?cb=" + ProbeBinding}})
+		if err != nil {
+			t.Fatalf("Confirm: %v", err)
+		}
+		if conf.Verdict != core.VerdictUnconfirmed {
+			t.Fatalf("a JSONP gadget confirmed XSS: %+v", conf.Evidence)
+		}
+	})
+
 	t.Run("off-origin subresources and redirects are blocked", func(t *testing.T) {
 		for _, path := range []string{"/embed", "/redirect"} {
 			res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: path})
@@ -486,8 +520,9 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			t.Fatalf("verdict = %q, evidence %+v", conf.Verdict, conf.Evidence)
 		}
 		ev := conf.Evidence[0]
-		if strings.Contains(ev.Description, "sess-") || ev.Request == nil || ev.Request.Headers != nil {
-			t.Errorf("evidence should record the page as loaded and no session: %+v", ev)
+		if strings.Contains(ev.Description, "sess-") || ev.Request == nil || ev.Request.Headers != nil ||
+			ev.Request.Method != http.MethodGet || ev.Request.URL != srv.URL+"/comments" {
+			t.Errorf("evidence should record the GET the browser sent and no session: %+v", ev)
 		}
 	})
 

@@ -99,8 +99,11 @@ Contracts the slices left for wiring to honour:
   `WithSink` and `WithTargetOrigin` or an explicit `WithTrustedTopology()`.
   (Wave 2 removed the browser's `WithCanaries`; see "Oracle construction"
   below.)
-- **Agent prompts.** XSS payloads must call `oracle.ProbeJS()`; the victim
-  browser drops every header of the victim request (Wave 2).
+- **Agent prompts.** XSS payloads must call `oracle.ProbeJS()` (or otherwise
+  pass `document.cookie` to the probe): the browser oracle confirms only when
+  the probe's payload carries the visit's `zt_canary` cookie. The victim page
+  is loaded with a plain GET; every header of the victim request is dropped
+  and its method and body are ignored (Wave 2).
   `PoC.Expect` is the agent's note, not evidence: no
   oracle confirms on it. The OOB oracle uses it only to find which
   listener-issued tokens to swap for a fresh one, so the agent should list the
@@ -159,8 +162,12 @@ context. Without a victim account the victim is anonymous. The probe payload
 Every visit also carries a fresh, script-readable `zt_canary` cookie
 (`oracle.CanaryCookie`); `BrowserResult.CanaryObserved` is true only when the
 probe payload contained it, i.e. injected script read the victim's cookie
-jar. Confirmation itself rests on `ScriptExecuted` (the probe fired from the
-target origin), as before.
+jar. The browser oracle confirms only when both `ScriptExecuted` (the probe
+fired from the target origin) and `CanaryObserved` hold: the app's own code
+can call the probe (a same-origin JSONP endpoint with a caller-chosen
+callback name), but it cannot know the per-visit cookie value. The agent's
+`xss_check` reports both flags, so the agent can tell a gadget call from a
+confirmable payload.
 
 ### Oracle construction (Wave 2)
 
