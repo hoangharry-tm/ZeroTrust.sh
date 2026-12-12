@@ -38,16 +38,27 @@ import (
 // a process that can already read this process's memory or capture loopback
 // traffic, which needs the same user or root.
 //
-// At most maxPendingConns connections wait for their request head at a time,
-// so a local flood costs the bridge a bounded number of goroutines and file
-// descriptors. A connection past the cap evicts the oldest waiting one
-// rather than being turned away itself: turning the newest away would let
-// that many idle connections lock chromedp out until bridgeHeadTimeout,
-// whereas chromedp sends its head the moment it connects, and once the head
-// is read the connection is off the list and cannot be evicted. A local
-// process that opens connections fast enough to cycle every slot before that
-// read can still make the visit fail; that is an infrastructure error, never
-// a hijack or a wrong verdict.
+// At most maxPendingConns connections are reading their request head at a
+// time, so a local flood costs the bridge a bounded number of goroutines and
+// file descriptors. A connection past the cap evicts the oldest one still
+// reading, rather than being turned away itself: turning the newest away
+// would let that many idle connections lock chromedp out until
+// bridgeHeadTimeout. Eviction moves the evicted connection's read deadline to
+// the past instead of closing it, and the accept loop waits for its reader to
+// finish before it accepts again. What the code guarantees:
+//
+//   - A connection whose request head http.ReadRequest has returned in full is
+//     never evicted. It is spliced if it is the upgrade for wsPath and nothing
+//     was spliced first, and closed otherwise, whether or not it was evicted
+//     meanwhile. The deadline it may have been given is cleared under the
+//     same lock eviction takes, once it is off the list.
+//   - Eviction fails a head that is still incomplete, including one whose
+//     bytes have reached the socket but have not been read yet.
+//
+// So chromedp's connection can still be evicted between its connect and the
+// read of its head, if a local process opens maxPendingConns connections in
+// that moment. The visit then fails as an infrastructure error, never a
+// hijack or a wrong verdict.
 //
 // It lives for one visit; close tears down the listener, every connection and
 // every goroutine it started.
@@ -59,9 +70,14 @@ type devtoolsBridge struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// afterHead, if set, runs when a connection's reader is done with its
+	// request head, before the bridge acts on it. Tests use it to hold a
+	// connection there; it must be set before start.
+	afterHead func()
+
 	mu      sync.Mutex
 	conns   map[net.Conn]struct{}
-	pending []net.Conn // accepted, request head not yet read; oldest first
+	pending []*pendingConn // reading their request head; oldest first
 	closed  bool
 	spliced bool
 	dialErr error
@@ -121,19 +137,39 @@ func browserWSPath(ctx context.Context, host core.BrowserHost) (string, error) {
 	return u.EscapedPath(), nil
 }
 
-// startDevtoolsBridge binds the bridge on 127.0.0.1:0. It will splice one
-// WebSocket upgrade request for wsPath.
+// pendingConn is an accepted connection whose request head is being read.
+type pendingConn struct {
+	c net.Conn
+	// headDone is closed once the reader has the complete head or has given up.
+	headDone chan struct{}
+}
+
+// startDevtoolsBridge binds the bridge on 127.0.0.1:0 and starts accepting. It
+// will splice one WebSocket upgrade request for wsPath.
 func startDevtoolsBridge(ctx context.Context, host core.BrowserHost, wsPath string) (*devtoolsBridge, error) {
+	b, err := listenDevtoolsBridge(ctx, host, wsPath)
+	if err != nil {
+		return nil, err
+	}
+	b.start()
+	return b, nil
+}
+
+// listenDevtoolsBridge binds the bridge without accepting yet.
+func listenDevtoolsBridge(ctx context.Context, host core.BrowserHost, wsPath string) (*devtoolsBridge, error) {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	bctx, cancel := context.WithCancel(ctx)
-	b := &devtoolsBridge{ln: ln, host: host, wsPath: wsPath, ctx: bctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
+	return &devtoolsBridge{ln: ln, host: host, wsPath: wsPath, ctx: bctx, cancel: cancel, conns: map[net.Conn]struct{}{}}, nil
+}
+
+// start runs the accept loop.
+func (b *devtoolsBridge) start() {
 	b.wg.Add(1)
 	go b.accept()
-	return b, nil
 }
 
 // url is the WebSocket address chromedp's remote allocator dials.
@@ -153,47 +189,58 @@ func (b *devtoolsBridge) accept() {
 		if err != nil {
 			return // listener closed
 		}
-		evicted, ok := b.admit(c)
-		if evicted != nil {
-			// Close returns once the evicted connection's reader has let go of
-			// its descriptor; serve then sees the error and returns.
-			_ = evicted.Close()
-		}
+		p, evicted, ok := b.admit(c)
 		if !ok {
 			_ = c.Close()
 			return
 		}
+		if evicted != nil {
+			// Its read fails at once unless the head is already in hand, so
+			// this is short; waiting keeps the readers at maxPendingConns
+			// however fast connections arrive.
+			<-evicted.headDone
+		}
 		b.wg.Add(1)
-		go b.serve(c)
+		go b.serve(p)
 	}
 }
 
-// admit registers a newly accepted connection as pending. With
-// maxPendingConns already pending it takes the oldest off the list and
-// returns it for the caller to close. It reports false once the bridge is
-// closed.
-func (b *devtoolsBridge) admit(c net.Conn) (evicted net.Conn, ok bool) {
+// admit gives a newly accepted connection its head deadline and adds it to
+// the pending list. With maxPendingConns already pending it evicts the
+// oldest: it takes it off the list and moves its read deadline to the past,
+// which fails a read still waiting for bytes and cannot touch a head already
+// returned. It reports false once the bridge is closed.
+func (b *devtoolsBridge) admit(c net.Conn) (p, evicted *pendingConn, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return nil, false
+		return nil, nil, false
 	}
 	if len(b.pending) == maxPendingConns {
 		evicted = b.pending[0]
 		b.pending = slices.Delete(b.pending, 0, 1)
+		_ = evicted.c.SetReadDeadline(time.Unix(1, 0))
 	}
-	b.pending = append(b.pending, c)
+	// Set here, not by the reader, so it cannot overwrite an eviction.
+	_ = c.SetReadDeadline(time.Now().Add(bridgeHeadTimeout))
+	p = &pendingConn{c: c, headDone: make(chan struct{})}
+	b.pending = append(b.pending, p)
 	b.conns[c] = struct{}{}
-	return evicted, true
+	return p, evicted, true
 }
 
 // serve reads a connection's request head and splices it onto a fresh
 // browser stream only if it is the one WebSocket upgrade for wsPath.
-func (b *devtoolsBridge) serve(client net.Conn) {
+func (b *devtoolsBridge) serve(p *pendingConn) {
 	defer b.wg.Done()
+	client := p.c
 	defer b.untrack(client)
 	head, ok := b.readUpgrade(client)
-	if !b.settle(client, ok) {
+	close(p.headDone)
+	if b.afterHead != nil {
+		b.afterHead()
+	}
+	if !b.settle(p, ok) {
 		return
 	}
 	_ = b.ln.Close() // the visit's connection is in; refuse the rest
@@ -226,40 +273,37 @@ func (b *devtoolsBridge) serve(client net.Conn) {
 	<-done
 }
 
-// readUpgrade reads a request head (within bridgeHeadTimeout and
+// readUpgrade reads a request head (within the deadline admit set, and
 // maxBridgeHead) and reports whether it is a GET of exactly wsPath asking for
 // a WebSocket upgrade. It returns every byte it read, to forward verbatim.
 func (b *devtoolsBridge) readUpgrade(c net.Conn) ([]byte, bool) {
-	_ = c.SetReadDeadline(time.Now().Add(bridgeHeadTimeout))
 	var head bytes.Buffer
 	req, err := http.ReadRequest(bufio.NewReader(io.TeeReader(io.LimitReader(c, maxBridgeHead), &head)))
 	if err != nil {
 		return nil, false
 	}
-	_ = c.SetReadDeadline(time.Time{})
 	if req.Method != http.MethodGet || req.RequestURI != b.wsPath || !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		return nil, false
 	}
 	return head.Bytes(), true
 }
 
-// settle takes client off the pending list once its head is read, and
-// reports whether it is the bridge's one splice: its head was the upgrade for
-// wsPath, it was not evicted meanwhile, and nothing else was spliced first.
-// Taking it off the list under the lock means a connection that has sent the
-// upgrade can no longer be evicted.
-func (b *devtoolsBridge) settle(client net.Conn, upgrade bool) bool {
+// settle takes p off the pending list, unless eviction already did, and
+// reports whether it is the bridge's one splice: its head, read in full, was
+// the upgrade for wsPath and nothing was spliced first. Whether p was evicted
+// does not matter once its head is in hand. The splice's read deadline is
+// cleared here, under the lock, after which no eviction can reach p.
+func (b *devtoolsBridge) settle(p *pendingConn, upgrade bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	i := slices.Index(b.pending, client)
-	if i < 0 {
-		return false // evicted, and closed, while its head was read
+	if i := slices.Index(b.pending, p); i >= 0 {
+		b.pending = slices.Delete(b.pending, i, i+1)
 	}
-	b.pending = slices.Delete(b.pending, i, i+1)
 	if !upgrade || b.spliced || b.closed {
 		return false
 	}
 	b.spliced = true
+	_ = p.c.SetReadDeadline(time.Time{})
 	return true
 }
 

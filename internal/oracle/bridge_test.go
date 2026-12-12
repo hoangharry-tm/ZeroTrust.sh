@@ -242,58 +242,82 @@ func TestDevtoolsBridgeBoundsPendingConnections(t *testing.T) {
 	}
 }
 
+// TestDevtoolsBridgeSplicesDuringAFlood holds chromedp's connection right
+// after its head has been read, floods the bridge past the cap, and requires
+// the upgrade to be spliced anyway. The flood evicts the held connection along
+// with the idle ones, but a head already read survives eviction.
 func TestDevtoolsBridgeSplicesDuringAFlood(t *testing.T) {
 	host := newEchoHost(t)
-	b, err := startDevtoolsBridge(t.Context(), host, testWSPath)
+	b, err := listenDevtoolsBridge(t.Context(), host, testWSPath)
 	if err != nil {
-		t.Fatalf("startDevtoolsBridge: %v", err)
+		t.Fatalf("listenDevtoolsBridge: %v", err)
 	}
 	defer b.close()
-	addr := b.ln.Addr().String()
-
-	// A local process keeps opening idle connections. It keeps its newest
-	// ones open (the bridge evicted the older ones long ago) and stops when
-	// the listener closes after the splice.
-	stop := make(chan struct{})
-	var opened atomic.Int64
-	var flooder sync.WaitGroup
-	flooder.Go(func() {
-		var d net.Dialer
-		ring := make([]net.Conn, 4*maxPendingConns)
-		defer func() {
-			for _, c := range ring {
-				if c != nil {
-					_ = c.Close()
-				}
-			}
-		}()
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			c, err := d.DialContext(t.Context(), "tcp", addr)
-			if err != nil {
-				return
-			}
-			if old := ring[i%len(ring)]; old != nil {
-				_ = old.Close()
-			}
-			ring[i%len(ring)] = c
-			opened.Add(1)
+	headRead, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	b.afterHead = func() {
+		// The upgrade connects before anything else, so its reader is first.
+		if held.CompareAndSwap(false, true) {
+			close(headRead)
+			<-release
 		}
-	})
-	defer func() { close(stop); flooder.Wait() }()
+	}
+	b.start()
+	releaseHeld := sync.OnceFunc(func() { close(release) })
+	defer releaseHeld()
+	addr := b.ln.Addr().String()
+	var d net.Dialer
 
-	deadline := time.Now().Add(5 * time.Second)
-	for opened.Load() < 2*maxPendingConns && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+	up, err := d.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("dial bridge: %v", err)
 	}
-	if opened.Load() < 2*maxPendingConns {
-		t.Fatalf("the flood opened only %d connection(s)", opened.Load())
+	defer func() { _ = up.Close() }()
+	want := upgradeHead(testWSPath) + "hello\n"
+	if _, err := up.Write([]byte(want)); err != nil {
+		t.Fatalf("write: %v", err)
 	}
-	spliceEcho(t, addr)
+	select {
+	case <-headRead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bridge never read the upgrade's head")
+	}
+
+	// The held upgrade is still on the pending list, oldest. Three times the
+	// cap of idle connections follow: the one that fills the list past the cap
+	// evicts the upgrade, the rest evict idle connections in order, and the
+	// newest maxPendingConns stay.
+	flood := make([]net.Conn, 3*maxPendingConns)
+	for i := range flood {
+		c, err := d.DialContext(t.Context(), "tcp", addr)
+		if err != nil {
+			t.Fatalf("dial bridge: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		flood[i] = c
+	}
+	evicted := len(flood) - maxPendingConns
+	for i, c := range flood[:evicted] {
+		expectClosed(t, c, fmt.Sprintf("idle connection %d, past the cap", i))
+	}
+	for _, c := range flood[evicted:] {
+		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	}
+	for i, c := range flood[evicted:] {
+		var ne net.Error
+		if _, err := c.Read(make([]byte, 1)); !errors.As(err, &ne) || !ne.Timeout() {
+			t.Errorf("idle connection %d: read err %v, want a timeout (still waiting)", evicted+i, err)
+		}
+	}
+
+	// Every eviction has happened (the last needed the last connection), so
+	// the upgrade has been evicted too. Let it go on: it is still spliced.
+	releaseHeld()
+	_ = up.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := make([]byte, len(want))
+	if n, err := io.ReadFull(up, got); err != nil || string(got) != want {
+		t.Fatalf("echo through the bridge = %q, %v; want the head and body verbatim", got[:n], err)
+	}
 	if n := host.dials.Load(); n != 1 {
 		t.Errorf("the browser was dialled %d time(s), want 1", n)
 	}
