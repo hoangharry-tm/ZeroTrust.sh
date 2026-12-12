@@ -95,7 +95,7 @@ type signal struct {
 // Build assembles the pack for mode. Blackbox mode returns an empty pack
 // without touching the source tree. Source mode only checks that the tree is
 // readable. Static modes run every scanner; each one that cannot run adds a
-// Gap.
+// Gap. Plan mode also derives the attack queue.
 //
 // Build returns an error only when it cannot produce a pack that means what
 // the mode says: an unknown mode, an unreadable source tree, or a cancelled
@@ -172,6 +172,10 @@ func (b *Builder) Build(ctx context.Context, t core.Target, mode core.ContextMod
 	for i, s := range all.signals {
 		pack.ScannerFindings[i] = s.ScannerSignal
 	}
+	if mode.IncludesPlan() {
+		pack.Plan = derivePlan(all.routes, pack.Sinks, all.signals)
+	}
+
 	if err := pack.Validate(); err != nil {
 		return core.ContextPack{}, fmt.Errorf("recon: %w", err)
 	}

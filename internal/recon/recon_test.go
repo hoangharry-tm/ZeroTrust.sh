@@ -129,6 +129,30 @@ func TestBuildStatic(t *testing.T) {
 	}
 }
 
+func TestBuildPlan(t *testing.T) {
+	a, b := staticFakes()
+	bld := &Builder{analyzers: []analyzer{a, b}}
+	pack, err := bld.Build(context.Background(), target(t), core.ContextSourceStaticPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range pack.Plan {
+		got = append(got, fmt.Sprintf("%s %s %s", it.Class, it.Target.Method, it.Target.Path))
+	}
+	want := []string{
+		"injection GET /b/{id}", // two leads: ast-grep sink + opengrep hit
+		"ssrf POST /a",
+		"authz GET /b/{id}",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("plan = %q, want %q", got, want)
+	}
+	if err := pack.Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestBuildRecordsGaps(t *testing.T) {
 	a, _ := staticFakes()
 	missing := &fakeAnalyzer{id: "opengrep", err: fmt.Errorf("%w: opengrep not found on PATH", errUnavailable)}
