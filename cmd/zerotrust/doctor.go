@@ -102,6 +102,7 @@ func newDoctorCmd() *cobra.Command {
 type checkResult struct {
 	name     string
 	required bool
+	path     string // resolved binary path, when applicable
 	version  string
 	err      error
 }
@@ -161,12 +162,12 @@ func probeTool(ctx context.Context, t externalTool) checkResult {
 	}
 	v, ok := parseSemver(string(out))
 	if !ok {
-		return checkResult{name: t.name, required: true, err: fmt.Errorf("could not parse version from %q", firstLine(out))}
+		return checkResult{name: t.name, required: true, path: bin, err: fmt.Errorf("could not parse version from %q", firstLine(out))}
 	}
 	if !v.atLeast(t.min) {
-		return checkResult{name: t.name, required: true, err: fmt.Errorf("version %s is older than the required %s", v, t.min)}
+		return checkResult{name: t.name, required: true, path: bin, err: fmt.Errorf("version %s is older than the required %s", v, t.min)}
 	}
-	return checkResult{name: t.name, required: true, version: v.String()}
+	return checkResult{name: t.name, required: true, path: bin, version: v.String()}
 }
 
 // probeDockerDaemon checks both that the docker CLI exists and that the daemon
@@ -198,6 +199,50 @@ func probeDockerCompose(ctx context.Context) checkResult {
 		return checkResult{name: name, required: true, err: fmt.Errorf("%v: %s", err, firstLine(out))}
 	}
 	return checkResult{name: name, required: true, version: firstLine(out)}
+}
+
+// toolchain is the preflight-resolved external tooling a run depends on: the
+// docker/compose versions and, in the static modes, each scanner's resolved
+// path and version. The pipeline hands the paths to recon so a run cannot
+// silently use a different install than preflight vetted.
+type toolchain struct {
+	dockerVersion   string
+	composeVersion  string
+	scannerPaths    map[string]string
+	scannerVersions map[string]string
+}
+
+// resolvePreflight runs the dependency probes a run depends on and returns the
+// resolved toolchain. Docker and the compose plugin are always required; the
+// four scanners are required only when needScanners is set (the static context
+// modes). It returns the probe results (so the caller can display them) and an
+// error naming any missing required dependency, so `run` refuses to start when
+// a dependency it needs is absent. It shares probeTool/probeDockerDaemon/
+// probeDockerCompose with `doctor`, so a green run path and a green doctor mean
+// the same thing.
+func resolvePreflight(ctx context.Context, needScanners bool) (toolchain, []checkResult, error) {
+	results := []checkResult{probeDockerDaemon(ctx), probeDockerCompose(ctx)}
+	tc := toolchain{scannerPaths: map[string]string{}, scannerVersions: map[string]string{}}
+	if results[0].ok() {
+		tc.dockerVersion = results[0].version
+	}
+	if results[1].ok() {
+		tc.composeVersion = results[1].version
+	}
+	if needScanners {
+		for _, t := range externalTools {
+			r := probeTool(ctx, t)
+			results = append(results, r)
+			if r.ok() {
+				tc.scannerPaths[t.name] = r.path
+				tc.scannerVersions[t.name] = r.version
+			}
+		}
+	}
+	if err := summarizeChecks(results); err != nil {
+		return toolchain{}, results, err
+	}
+	return tc, results, nil
 }
 
 // summarizeChecks returns an error naming the failed required dependencies, or
