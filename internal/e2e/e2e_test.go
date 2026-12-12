@@ -183,22 +183,24 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 	}
 
 	// Exactly the six seeded vulns are confirmed, each by the expected oracle
-	// kind plus the replay validator. For the canary-confirmed ones we also
-	// pin which plant surfaced (its "where" in the evidence) and on which route,
-	// so a cross-confirm (say an IDOR "confirmed" by the SSTI flag file) fails.
+	// kind plus the replay validator. Each confirmation is also pinned to the
+	// path its oracle evidence's request hit (for XSS, the page the victim
+	// browser loaded; for SSRF, the request that triggered the callback), and
+	// canary confirmations to the plant that surfaced (its "where"), so a
+	// cross-confirm (say an IDOR "confirmed" by the SSTI flag file) fails.
 	want := []struct {
 		title      string
 		class      core.VulnClass
 		kind       core.OracleKind
+		path       string // exact path of the oracle evidence's request
 		plantWhere string // canary confirmations only: substring of the plant's "where"
-		route      string // canary confirmations only: path the evidenced request must hit
 	}{
-		{titleSQLi, core.ClassInjection, core.OracleCanary, "secrets table", "/items"},
-		{titleReflectedXSS, core.ClassXSS, core.OracleBrowser, "", ""},
-		{titleStoredXSS, core.ClassXSS, core.OracleBrowser, "", ""},
-		{titleSSRF, core.ClassSSRF, core.OracleOOB, "", ""},
-		{titleIDOR, core.ClassAuthz, core.OracleCanary, "admin's private note", "/api/notes/"},
-		{titleSSTI, core.ClassSSTI, core.OracleCanary, "zt_ssti_flag.txt", "/render"},
+		{titleSQLi, core.ClassInjection, core.OracleCanary, "/items", "secrets table"},
+		{titleReflectedXSS, core.ClassXSS, core.OracleBrowser, "/reflect", ""},
+		{titleStoredXSS, core.ClassXSS, core.OracleBrowser, "/inbox", ""},
+		{titleSSRF, core.ClassSSRF, core.OracleOOB, "/fetch", ""},
+		{titleIDOR, core.ClassAuthz, core.OracleCanary, "/api/notes/1", "admin's private note"},
+		{titleSSTI, core.ClassSSTI, core.OracleCanary, "/render", "zt_ssti_flag.txt"},
 	}
 	if len(res.Confirmed) != len(want) {
 		t.Errorf("confirmed = %d (%v), want %d", len(res.Confirmed), titles(res.Confirmed), len(want))
@@ -221,16 +223,29 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 		if !hasEvidenceKind(f, core.OracleReplay) {
 			t.Errorf("%q: evidence kinds = %v, want a replay evidence", w.title, evidenceKinds(f))
 		}
-		if w.kind == core.OracleCanary && !canaryEvidenceMatches(f, w.plantWhere, w.route) {
-			t.Errorf("%q: no canary evidence naming plant %q on route %q; evidence = %v",
-				w.title, w.plantWhere, w.route, evidenceDescriptions(f))
+		if !evidenceMatches(f, w.kind, w.path, w.plantWhere) {
+			t.Errorf("%q: no %s evidence with a request to %s (plant %q); evidence = %v",
+				w.title, w.kind, w.path, w.plantWhere, evidenceDescriptions(f))
 		}
 	}
 
-	// Every decoy is unconfirmed (never appears in the confirmed set).
+	// Every decoy is unconfirmed: absent from the confirmed set, and recorded in
+	// run.json with verdict "unconfirmed" (every applicable oracle ran and none
+	// confirmed), not "error" or "not_evaluated".
+	unconfByTitle := map[string]unconfirmedRecord{}
+	for _, u := range readUnconfirmed(t, res.Dir) {
+		unconfByTitle[u.Title] = u
+	}
 	for _, decoy := range []string{titleSQLiDecoy, titleXSSDecoy, titleSSRFDecoy, titleIDORDecoy, titleSSTIDecoy} {
 		if _, ok := confirmed[decoy]; ok {
 			t.Errorf("decoy %q was confirmed; it must stay unconfirmed", decoy)
+		}
+		u, ok := unconfByTitle[decoy]
+		switch {
+		case !ok:
+			t.Errorf("decoy %q missing from run.json unconfirmed_candidates", decoy)
+		case u.Verdict != "unconfirmed":
+			t.Errorf("decoy %q: verdict = %q (notes %v), want \"unconfirmed\"", decoy, u.Verdict, u.Notes)
 		}
 	}
 
@@ -309,6 +324,9 @@ func TestE2EPatchedAppConfirmsNothing(t *testing.T) {
 			continue
 		}
 		notes := strings.Join(u.Notes, " | ")
+		if u.Verdict != "unconfirmed" {
+			t.Errorf("%q: verdict = %q (notes %q), want \"unconfirmed\", never \"error\" or \"not_evaluated\"", title, u.Verdict, notes)
+		}
 		if !strings.Contains(notes, kind+" oracle: unconfirmed") {
 			t.Errorf("%q: notes = %q, want the %s oracle to have judged it unconfirmed", title, notes, kind)
 		}
@@ -370,20 +388,19 @@ func oobEvidenceIsConfirmTime(f core.Finding) bool {
 	return false
 }
 
-// canaryEvidenceMatches reports whether f carries a canary evidence whose
-// description names the expected plant (its "where", e.g. "secrets table") and
-// whose evidenced request hit the expected route. It pins a canary confirmation
-// to the specific plant and route it is supposed to come from, so a cross-
-// confirm — an IDOR "confirmed" by the SSTI flag file, say — fails the test.
-func canaryEvidenceMatches(f core.Finding, plantWhere, route string) bool {
+// evidenceMatches reports whether f carries evidence of the given oracle kind
+// whose request's parsed URL path is exactly path and, when plantWhere is set,
+// whose description names that plant (a canary's "where"). Comparing parsed
+// paths, not substrings, keeps /api/notes/1 from matching /api/mynotes/1.
+func evidenceMatches(f core.Finding, kind core.OracleKind, path, plantWhere string) bool {
 	for _, e := range f.Confirmation.Evidence {
-		if e.Kind != core.OracleCanary {
+		if e.Kind != kind || e.Request == nil {
 			continue
 		}
-		if !strings.Contains(e.Description, plantWhere) {
+		if plantWhere != "" && !strings.Contains(e.Description, plantWhere) {
 			continue
 		}
-		if e.Request != nil && strings.Contains(e.Request.URL, route) {
+		if u, err := url.Parse(e.Request.URL); err == nil && u.Path == path {
 			return true
 		}
 	}
@@ -392,10 +409,11 @@ func canaryEvidenceMatches(f core.Finding, plantWhere, route string) bool {
 
 // unconfirmedRecord mirrors one entry of run.json's unconfirmed_candidates.
 type unconfirmedRecord struct {
-	ID    string   `json:"id"`
-	Class string   `json:"class"`
-	Title string   `json:"title"`
-	Notes []string `json:"notes"`
+	ID      string   `json:"id"`
+	Class   string   `json:"class"`
+	Title   string   `json:"title"`
+	Verdict string   `json:"verdict"`
+	Notes   []string `json:"notes"`
 }
 
 // readUnconfirmed reads the unconfirmed candidates the run recorded in run.json.
