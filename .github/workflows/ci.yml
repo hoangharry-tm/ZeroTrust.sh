@@ -40,8 +40,10 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Integration tests need Docker, the pinned scanners and Chrome, so CI
-      # does not run them; vetting with the tag keeps them compiling.
+      # The integration tests run in the separate `integration` job below
+      # (Docker, the pinned scanners and Chrome). This quick job only vets them
+      # with the tag so a tagged-only compile break is caught without waiting
+      # on the full integration run.
       - name: Vet (integration tag)
         run: go vet -tags integration ./...
 
@@ -52,3 +54,33 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.12.2
+
+  # The integration suite drives real dependencies: Docker (the sandbox), the
+  # pinned scanners (`make tools`) and a system Chrome. ubuntu-latest ships
+  # Docker and google-chrome-stable, and the tests skip any dependency they
+  # cannot find, so this job exercises the end-to-end pipeline and the oracle.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      # Actions pinned to commit SHAs (the tag in the comment is informational).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Download the pinned, checksum-verified scanners into ./.tools/bin.
+      - name: Install pinned scanners
+        run: make tools
+
+      # make test-integration puts ./.tools/bin first on PATH and runs the
+      # -tags integration suite against the Docker daemon and system Chrome.
+      - name: Integration tests
+        run: make test-integration
