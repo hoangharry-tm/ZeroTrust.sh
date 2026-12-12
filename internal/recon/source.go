@@ -18,11 +18,13 @@ import (
 // tree is. They exist to protect the agent's context window and recon's
 // memory, not as tuned values.
 const (
-	maxReadBytes       = 1 << 20 // largest file ReadCode will open
-	maxReadLines       = 400     // most lines one ReadCode call returns
-	maxSearchFileBytes = 1 << 20 // larger files are skipped by SearchCode
-	maxSearchPattern   = 1024    // longest accepted search regexp
-	maxMatchLineBytes  = 300     // a matched line is cut to this length
+	maxReadBytes       = 1 << 20  // largest file ReadCode will open
+	maxReadLines       = 400      // most lines one ReadCode call returns
+	maxReadTextBytes   = 64 << 10 // most text one ReadCode call returns
+	maxReadLineBytes   = 1000     // a longer line (e.g. minified JS) is cut
+	maxSearchFileBytes = 1 << 20  // larger files are skipped by SearchCode
+	maxSearchPattern   = 1024     // longest accepted search regexp
+	maxMatchLineBytes  = 300      // a matched line is cut to this length
 	defaultMaxResults  = 100
 	maxMaxResults      = 1000
 )
@@ -62,14 +64,19 @@ type Snippet struct {
 	StartLine  int    `json:"start_line"`  // 1-based, inclusive
 	EndLine    int    `json:"end_line"`    // 1-based, inclusive
 	TotalLines int    `json:"total_lines"` // lines in the whole file
-	Text       string `json:"text"`        // the lines, newline-joined, verbatim
+	Text       string `json:"text"`        // the lines, newline-joined
+	// Truncated reports that Text is not the full requested range verbatim:
+	// a line was cut at maxReadLineBytes, or the line or byte cap ended the
+	// snippet before the requested end line (EndLine says where).
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // ReadCode returns lines startLine..endLine (1-based, inclusive) of the file
 // at path. startLine <= 0 means 1; endLine <= 0 means to the end of the file.
-// At most maxReadLines are returned; Snippet.EndLine says where it stopped.
-// Directories, non-regular files, binary files and files over maxReadBytes are
-// refused.
+// The answer is bounded — at most maxReadLines lines and maxReadTextBytes of
+// text, each line cut at maxReadLineBytes — and Snippet.Truncated says when a
+// bound applied. Directories, non-regular files, binary files and files over
+// maxReadBytes are refused.
 func (s *SourceTree) ReadCode(path string, startLine, endLine int) (Snippet, error) {
 	name, err := localPath(path)
 	if err != nil {
@@ -100,14 +107,28 @@ func (s *SourceTree) ReadCode(path string, startLine, endLine int) (Snippet, err
 	if endLine < startLine {
 		return Snippet{}, fmt.Errorf("recon: end line %d is before start line %d", endLine, startLine)
 	}
-	endLine = min(endLine, startLine+maxReadLines-1)
-	return Snippet{
-		Path:       name,
-		StartLine:  startLine,
-		EndLine:    endLine,
-		TotalLines: total,
-		Text:       strings.Join(lines[startLine-1:endLine], "\n"),
-	}, nil
+	snip := Snippet{Path: name, StartLine: startLine, TotalLines: total}
+	if limit := startLine + maxReadLines - 1; endLine > limit {
+		endLine, snip.Truncated = limit, true
+	}
+	var b strings.Builder
+	for n := startLine; n <= endLine; n++ {
+		line := lines[n-1]
+		if len(line) > maxReadLineBytes {
+			line, snip.Truncated = truncate(line, maxReadLineBytes), true
+		}
+		if n > startLine && b.Len()+1+len(line) > maxReadTextBytes {
+			snip.Truncated = true
+			break
+		}
+		if n > startLine {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+		snip.EndLine = n
+	}
+	snip.Text = b.String()
+	return snip, nil
 }
 
 // SearchOptions narrows a SearchCode call.

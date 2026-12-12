@@ -148,21 +148,45 @@ func TestReadCode(t *testing.T) {
 
 func TestReadCodeLimits(t *testing.T) {
 	src := t.TempDir()
-	big := strings.Repeat("x", maxReadBytes+1)
-	if err := os.WriteFile(filepath.Join(src, "big.txt"), []byte(big), 0o644); err != nil {
-		t.Fatal(err)
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	long := strings.Repeat("l\n", maxReadLines+50)
-	if err := os.WriteFile(filepath.Join(src, "long.txt"), []byte(long), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write("big.txt", strings.Repeat("x", maxReadBytes+1))
+	write("long.txt", strings.Repeat("l\n", maxReadLines+50))
+	// Lines just under the per-line cut, so only the byte cap can bind.
+	write("wide.txt", strings.Repeat(strings.Repeat("w", maxReadLineBytes-1)+"\n", 200))
+	write("minified.js", strings.Repeat("m", 5*maxReadLineBytes)+"\nnext\n")
+	write("short.txt", "a\nb\n")
 	tree := openTree(t, src)
+
 	if _, err := tree.ReadCode("big.txt", 0, 0); err == nil {
 		t.Error("ReadCode of an oversized file succeeded")
 	}
+
 	snip, err := tree.ReadCode("long.txt", 0, 0)
-	if err != nil || snip.EndLine != maxReadLines || snip.TotalLines != maxReadLines+50 {
-		t.Errorf("ReadCode line cap = start %d end %d total %d, %v", snip.StartLine, snip.EndLine, snip.TotalLines, err)
+	if err != nil || snip.EndLine != maxReadLines || snip.TotalLines != maxReadLines+50 || !snip.Truncated {
+		t.Errorf("line cap: end %d total %d truncated %v, %v", snip.EndLine, snip.TotalLines, snip.Truncated, err)
+	}
+
+	snip, err = tree.ReadCode("wide.txt", 0, 0)
+	if err != nil || len(snip.Text) > maxReadTextBytes || !snip.Truncated || snip.EndLine >= 200 || snip.EndLine == 0 {
+		t.Errorf("byte cap: %d bytes, end %d, truncated %v, %v", len(snip.Text), snip.EndLine, snip.Truncated, err)
+	}
+	if got := strings.Count(snip.Text, "\n") + 1; got != snip.EndLine {
+		t.Errorf("byte cap: text holds %d lines but EndLine is %d", got, snip.EndLine)
+	}
+
+	snip, err = tree.ReadCode("minified.js", 0, 0)
+	first, _, _ := strings.Cut(snip.Text, "\n")
+	if err != nil || len(first) > maxReadLineBytes+len("...") || !strings.HasSuffix(first, "...") || !snip.Truncated || snip.EndLine != 2 {
+		t.Errorf("long line: first line %d bytes, end %d, truncated %v, %v", len(first), snip.EndLine, snip.Truncated, err)
+	}
+
+	snip, err = tree.ReadCode("short.txt", 0, 0)
+	if err != nil || snip.Truncated || snip.Text != "a\nb" {
+		t.Errorf("unbounded read marked truncated: %+v, %v", snip, err)
 	}
 }
 
