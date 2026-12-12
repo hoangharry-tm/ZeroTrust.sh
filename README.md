@@ -169,13 +169,13 @@ confirmed.
 
 `runs/<id>/` (the output root may not be inside the target's source tree):
 
-| file | contents |
-| --- | --- |
-| `findings.sarif` | SARIF 2.1.0, confirmed findings only |
-| `report.md` | summary, each confirmed finding with its oracle evidence and PoC, stage statuses, gaps |
-| `run.json` | stage statuses and timings, run settings, Docker and scanner versions, context mode, token usage and cost, the safety-rewrite changes, and every unconfirmed candidate with a verdict and the oracle's note |
-| `proxy.jsonl` | every request that crossed the logging proxy. It includes the victim's per-run password and session, which are useless once the run is torn down |
-| `pocs/<id>.json` | each confirmed finding's PoC and evidence |
+| file             | contents                                                                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findings.sarif` | SARIF 2.1.0, confirmed findings only                                                                                                                                                                        |
+| `report.md`      | summary, each confirmed finding with its oracle evidence and PoC, stage statuses, gaps                                                                                                                      |
+| `run.json`       | stage statuses and timings, run settings, Docker and scanner versions, context mode, token usage and cost, the safety-rewrite changes, and every unconfirmed candidate with a verdict and the oracle's note |
+| `proxy.jsonl`    | every request that crossed the logging proxy. It includes the victim's per-run password and session, which are useless once the run is torn down                                                            |
+| `pocs/<id>.json` | each confirmed finding's PoC and evidence                                                                                                                                                                   |
 
 An unconfirmed candidate's verdict is `unconfirmed` when every oracle that
 applies to its class ran and none confirmed it, `error` when an oracle or the
@@ -216,12 +216,12 @@ partial; without a victim the victim browses anonymously.
 variable of the experiment this project is built to run: does static analysis
 help an attacking agent, or does reading the source suffice?
 
-| mode | the agents get |
-| --- | --- |
-| `blackbox` | only the running app |
-| `source` | plus read/search access to the source tree |
-| `source+static` (default) | plus routes, dangerous sinks and scanner leads |
-| `source+static+plan` | plus an attack queue derived from that static signal |
+| mode                      | the agents get                                       |
+| ------------------------- | ---------------------------------------------------- |
+| `blackbox`                | only the running app                                 |
+| `source`                  | plus read/search access to the source tree           |
+| `source+static` (default) | plus routes, dangerous sinks and scanner leads       |
+| `source+static+plan`      | plus an attack queue derived from that static signal |
 
 ## Architecture
 
