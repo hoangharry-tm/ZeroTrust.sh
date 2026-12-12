@@ -18,15 +18,17 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/itest"
 )
 
-// dockerOrSkip skips the test when no Docker daemon is reachable.
+// dockerOrSkip skips the test when no Docker daemon is reachable, or fails it
+// when ZT_REQUIRE_INTEGRATION is set.
 func dockerOrSkip(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").CombinedOutput(); err != nil {
-		t.Skipf("docker daemon unreachable: %v: %s", err, out)
+		itest.SkipOrFail(t, "docker daemon unreachable: %v: %s", err, out)
 	}
 }
 

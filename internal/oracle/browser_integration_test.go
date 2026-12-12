@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/itest"
 )
 
 // chromeCandidates are the executables a system Chromium/Chrome install uses.
@@ -131,12 +132,12 @@ func (h *tcpBrowserHost) pageTargets(t *testing.T, ctx context.Context) int {
 
 // startHostChrome launches a headless Chrome whose DevTools listens on a free
 // loopback port, and returns a BrowserHost that dials it. It skips the test
-// when no browser is installed.
+// when no browser is installed, or fails it when ZT_REQUIRE_INTEGRATION is set.
 func startHostChrome(t *testing.T) *tcpBrowserHost {
 	t.Helper()
 	chrome := findChrome()
 	if chrome == "" {
-		t.Skip("no system Chromium/Chrome found; skipping victim-browser integration test")
+		itest.SkipOrFail(t, "no system Chromium/Chrome found; skipping victim-browser integration test")
 	}
 	dir, err := os.MkdirTemp("", "zt-chrome-")
 	if err != nil {

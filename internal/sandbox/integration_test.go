@@ -19,17 +19,18 @@ import (
 	"github.com/docker/docker/api/types/volume"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/itest"
 )
 
 // dockerOrSkip returns a live engine for project, or skips the test when no
-// daemon is reachable.
+// daemon is reachable (fails it when ZT_REQUIRE_INTEGRATION is set).
 func dockerOrSkip(t *testing.T, project string) *dockerEngine {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	eng, err := newDockerEngine(ctx, project, t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
-		t.Skipf("docker daemon unreachable: %v", err)
+		itest.SkipOrFail(t, "docker daemon unreachable: %v", err)
 	}
 	return eng.(*dockerEngine)
 }
