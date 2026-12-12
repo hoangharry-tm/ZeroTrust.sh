@@ -180,7 +180,7 @@ func writeUnconfirmed(b *strings.Builder, unconfirmed []Unconfirmed) {
 		return
 	}
 	fmt.Fprintf(b, "\n## Unconfirmed candidates (%d)\n\n", len(unconfirmed))
-	b.WriteString("These were submitted by the agents but not confirmed by any oracle, so they are not reported as findings. A verdict of \"error\" means confirmation could not be completed, not that the candidate was refuted.\n\n")
+	b.WriteString("These were submitted by the agents but not confirmed by any oracle, so they are not reported as findings. Only \"unconfirmed\" means every applicable oracle ran without confirming; \"error\" means confirmation could not be completed and \"not_evaluated\" means an applicable oracle never ran (the notes say why). Neither means the candidate was refuted.\n\n")
 	for _, u := range unconfirmed {
 		fmt.Fprintf(b, "- **%s** (%s, %s): %s\n", mdText(u.ID), mdText(string(u.Class)), mdText(orNone(u.Verdict)), mdText(orNone(u.Title)))
 		for _, n := range u.Notes {

@@ -443,7 +443,7 @@ func confirmCandidates(ctx context.Context, harness core.Harness, oracles Oracle
 		errCount    int
 	)
 	for _, cand := range candidates {
-		notes, conf, sawErr := confirmOne(ctx, registry, harness, oracles, disabled, cand)
+		notes, conf, sawErr, skipped := confirmOne(ctx, registry, harness, oracles, disabled, cand)
 		if sawErr {
 			errCount++
 		}
@@ -453,10 +453,15 @@ func confirmCandidates(ctx context.Context, harness core.Harness, oracles Oracle
 			continue
 		}
 		verdict := report.VerdictUnconfirmed
-		if sawErr {
+		switch {
+		case sawErr:
 			// An oracle or the sandbox failed (a Reset, or the oracle path
 			// refusing with ErrOracleNotReady after one): no verdict was reached.
 			verdict = report.VerdictError
+		case skipped:
+			// An applicable oracle never ran (disabled, not wired, or no
+			// module); the notes say which and why.
+			verdict = report.VerdictNotEvaluated
 		}
 		unconfirmed = append(unconfirmed, report.Unconfirmed{
 			ID:      cand.ID,
@@ -479,44 +484,49 @@ func confirmCandidates(ctx context.Context, harness core.Harness, oracles Oracle
 }
 
 // confirmOne tries to confirm a single candidate. It returns the per-oracle
-// notes, the confirming confirmation (nil if none confirmed), and whether any
-// oracle returned an infrastructure error.
-func confirmOne(ctx context.Context, registry *agent.Registry, harness core.Harness, oracles Oracles, disabled map[core.OracleKind]string, cand core.Finding) ([]string, *core.Confirmation, bool) {
+// notes, the confirming confirmation (nil if none confirmed), whether any
+// oracle returned an infrastructure error, and whether any applicable oracle
+// was skipped (disabled, not wired, or the class has no module or no oracle).
+func confirmOne(ctx context.Context, registry *agent.Registry, harness core.Harness, oracles Oracles, disabled map[core.OracleKind]string, cand core.Finding) (notes []string, conf *core.Confirmation, sawErr, skipped bool) {
 	module, ok := registry.Module(cand.Class)
 	if !ok {
-		return []string{fmt.Sprintf("no specialist module for class %s", cand.Class)}, nil, false
+		return []string{fmt.Sprintf("no specialist module for class %s", cand.Class)}, nil, false, true
 	}
-	var (
-		notes  []string
-		sawErr bool
-	)
+	ran := 0
 	for _, kind := range module.OracleKinds() {
 		if kind == core.OracleReplay {
 			continue // replay is the wrapper, not a selectable confirmer
 		}
 		if why, off := disabled[kind]; off {
 			notes = append(notes, fmt.Sprintf("%s oracle disabled: %s", kind, why))
+			skipped = true
 			continue
 		}
 		or, wired := oracles.Confirmers[kind]
 		if !wired {
 			notes = append(notes, fmt.Sprintf("%s oracle not wired", kind))
+			skipped = true
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, confirmTimeout)
-		conf, err := or.Confirm(cctx, harness, cand.PoC)
+		c, err := or.Confirm(cctx, harness, cand.PoC)
 		cancel()
+		ran++
 		if err != nil {
 			sawErr = true
 			notes = append(notes, fmt.Sprintf("%s oracle error: %v", kind, err))
 			continue
 		}
-		if conf.Verdict == core.VerdictConfirmed {
-			return notes, &conf, sawErr
+		if c.Verdict == core.VerdictConfirmed {
+			return notes, &c, sawErr, skipped
 		}
 		notes = append(notes, fmt.Sprintf("%s oracle: unconfirmed", kind))
 	}
-	return notes, nil, sawErr
+	if ran == 0 && !skipped {
+		notes = append(notes, fmt.Sprintf("class %s has no confirming oracle", cand.Class))
+		skipped = true
+	}
+	return notes, nil, sawErr, skipped
 }
 
 // oracleDetail joins the oracle-stage notes into a one-line detail.

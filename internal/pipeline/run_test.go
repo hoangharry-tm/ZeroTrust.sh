@@ -688,10 +688,13 @@ func TestConfirmResetFailureIsAnErrorVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The injection module also lists OOB; wire it (never confirming) so the
+	// second candidate is fully evaluated.
+	oob := &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictUnconfirmed}}}
 	rt := &fakeRuntime{
 		recon:   core.ContextPack{Mode: cfg.ContextMode},
 		harness: h,
-		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: replay}},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: replay, core.OracleOOB: oob}},
 		attackRes: agent.Result{Findings: []core.Finding{
 			candidate(core.ClassInjection, "first"), candidate(core.ClassInjection, "second"),
 		}},
@@ -756,12 +759,57 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 	}
 	var rec struct {
 		Unconfirmed []struct {
-			Notes []string `json:"notes"`
+			Verdict string   `json:"verdict"`
+			Notes   []string `json:"notes"`
 		} `json:"unconfirmed_candidates"`
 	}
 	readRunJSON(t, res, &rec)
 	if len(rec.Unconfirmed) != 1 || !strings.Contains(strings.Join(rec.Unconfirmed[0].Notes, " "), "oob oracle disabled") {
-		t.Errorf("the SSRF candidate should say the OOB oracle was disabled: %+v", rec.Unconfirmed)
+		t.Fatalf("the SSRF candidate should say the OOB oracle was disabled: %+v", rec.Unconfirmed)
+	}
+	if v := rec.Unconfirmed[0].Verdict; v != "not_evaluated" {
+		t.Errorf("SSRF verdict = %q, want not_evaluated: no oracle ran", v)
+	}
+}
+
+// TestConfirmVerdictsDistinguishSkippedFromRefuted: "unconfirmed" only when
+// every applicable oracle ran; a not-wired oracle makes it not_evaluated.
+func TestConfirmVerdictsDistinguishSkippedFromRefuted(t *testing.T) {
+	cfg := baseCfg(t)
+	// Only OOB is wired: the SSRF candidate (OOB only) is fully evaluated,
+	// the injection candidate (canary, then OOB) is missing its canary oracle.
+	oob := &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictUnconfirmed}}}
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleOOB: oob}},
+		attackRes: agent.Result{Findings: []core.Finding{
+			candidate(core.ClassSSRF, "ssrf"),
+			candidate(core.ClassInjection, "sqli"),
+		}},
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	var rec struct {
+		Unconfirmed []struct {
+			Class   string   `json:"class"`
+			Verdict string   `json:"verdict"`
+			Notes   []string `json:"notes"`
+		} `json:"unconfirmed_candidates"`
+	}
+	readRunJSON(t, res, &rec)
+	want := map[string]string{"ssrf": "unconfirmed", "injection": "not_evaluated"}
+	if len(rec.Unconfirmed) != 2 {
+		t.Fatalf("unconfirmed = %+v, want 2", rec.Unconfirmed)
+	}
+	for _, u := range rec.Unconfirmed {
+		if u.Verdict != want[u.Class] {
+			t.Errorf("%s verdict = %q, want %q (notes %q)", u.Class, u.Verdict, want[u.Class], u.Notes)
+		}
+	}
+	if n := strings.Join(rec.Unconfirmed[1].Notes, " "); !strings.Contains(n, "canary oracle not wired") {
+		t.Errorf("injection notes = %q, want the not-wired reason", n)
 	}
 }
 

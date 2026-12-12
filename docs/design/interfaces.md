@@ -352,7 +352,10 @@ Stages, each recorded in the `RunManifest` with start/end times:
    or Reset failed during confirmation (including `ErrOracleNotReady` after a
    failed Reset) gets verdict `error`, not `unconfirmed`, and makes the stage
    partial (failed if every candidate errored); the next candidate's replay
-   Reset retries the sandbox.
+   Reset retries the sandbox. A candidate for which an applicable oracle
+   never ran (disabled, e.g. OOB after `ErrOOBSinkDown`; not wired; or no
+   module for its class) gets verdict `not_evaluated`, with a note saying
+   why. `unconfirmed` means every applicable oracle ran and none confirmed.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
    cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
@@ -374,7 +377,7 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
   reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
   and each unconfirmed candidate with its verdict (`unconfirmed`: every
   applicable oracle ran and none confirmed; `error`: confirmation could not
-  be completed) and the oracles' notes.
+  be completed; `not_evaluated`: an applicable oracle never ran) and the oracles' notes.
 - `findings.sarif` — SARIF 2.1.0, confirmed findings only.
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
