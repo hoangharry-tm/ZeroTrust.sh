@@ -11,32 +11,49 @@ deleted and lives only in git history.
 
 ## Status
 
-Wave 0 scaffold. The command surface, core domain types/interfaces, and CI are
-in place; the pipeline stages are stubs. `zerotrust run` validates its flags and
-exits non-zero with "not implemented". The four pipeline slices
-(`internal/sandbox`, `internal/oracle`, `internal/recon`, `internal/agent`) will
-be built against the interfaces in `internal/core`; only the `internal/agent`
-provider factory exists so far.
+Wave 1: the four pipeline slices exist, each built and tested in isolation
+against the interfaces in `internal/core` and fakes. They are not wired
+together yet, so `zerotrust run` still validates its flags and exits non-zero
+with "not implemented". Wiring them into a run (Wave 2) is the next step.
 
 ## Architecture (as it exists today)
 
 ```text
-cmd/zerotrust/     CLI (cobra): run | doctor
+cmd/zerotrust/     CLI (cobra): run (stub) | doctor
 internal/core/     domain types + interfaces shared across the pipeline:
                    Target, Sandbox, Oracle, ContextPack/ContextMode, Finding,
                    PoC, SpecialistModule, ExperienceStore (+ no-op), RunManifest
-internal/agent/    LLM provider factory over ADK Go v2 (gemini, anthropic,
-                   openai, ollama-via-openai-chat-completions); planner and
-                   exploit agents land in Wave 1
-docs/design/       interfaces.md — package boundaries and Wave-1 ownership
+internal/sandbox/  core.Sandbox/Harness on Docker: compose-go load confined to
+                   the source tree, safety rewrite, two internal networks
+                   bridged by a logging proxy (ztproxy), attacker toolbox
+                   container, egress self-test before target code starts, reset
+internal/oracle/   deterministic confirmation: canary, out-of-band (HTTP/DNS
+                   listener), XSS (headless Chrome via chromedp, egress-confined),
+                   replay; never trusts agent-written fields
+internal/recon/    ContextPack per ContextMode: pinned opengrep (owned taint
+                   rules), ast-grep (routes/sinks), osv-scanner, gitleaks;
+                   code read/search confined to the source tree; a missing or
+                   failing scanner becomes a Gap
+internal/agent/    ADK Go v2: provider factory, planner, per-class specialist
+                   modules, typed tools, call-count + USD budget, fencing of
+                   untrusted content, scripted fake model for hermetic tests
+tools/tools.lock   pinned scanner versions + sha256 (installed by `make tools`)
+docs/design/       interfaces.md — package boundaries and ownership
 ```
 
-Planned Wave-1 packages (not yet present): `internal/sandbox` (compose
-load/rewrite, two internal networks + logging proxy, attacker container,
-lifecycle/reset), `internal/oracle` (canaries, OOB listener, victim browser,
-replay validator), `internal/recon` (OpenGrep/ast-grep/osv/gitleaks static
-context pack), and the rest of `internal/agent`. `docs/design/interfaces.md` is
-the contract between them.
+`docs/design/interfaces.md` is the contract between the slices.
+
+Known gaps carried into Wave 2:
+
+- The OOB listener and the victim browser run on the host, but on Docker
+  Desktop the host cannot route into the sandbox's internal networks (Send
+  goes through `docker exec` in the attacker container). Both have to move
+  inside the sandbox before those oracles work against a real target.
+- The victim browser refuses https targets (its egress proxy does not tunnel
+  CONNECT) and its session comes from an agent-supplied Cookie; the oracle
+  should own the victim session.
+- The sandbox refuses compose `include` and `extends.file`, and its proxy does
+  not pass websocket/h2c upgrades.
 
 - Module path: `github.com/hoangharry-tm/ZeroTrust.sh` (matches the repo).
   `go install .../cmd/zerotrust@latest` resolves once the code is on the default
@@ -54,6 +71,9 @@ make test         # go test -race ./...
 make vet          # go vet ./...
 make lint         # golangci-lint run ./... (needs golangci-lint v2)
 make fmt          # gofmt
+make tools        # download pinned, checksum-verified scanners into .tools/bin
+make test-integration  # tests needing Docker / pinned scanners / Chrome;
+                       # each skips when its dependency is absent
 
 go run ./cmd/zerotrust doctor   # check Docker + external tools, fail loudly
 go run ./cmd/zerotrust run DIR --provider ollama --model MODEL  # (stub)
