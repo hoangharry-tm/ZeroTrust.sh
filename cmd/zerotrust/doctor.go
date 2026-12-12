@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/pipeline"
 )
 
 // probeTimeout bounds each dependency probe on its own, so one slow tool does
@@ -110,16 +112,45 @@ type checkResult struct {
 func (r checkResult) ok() bool { return r.err == nil }
 
 // runChecks probes every dependency. docker compose is a required subcommand of
-// docker, so it is probed independently of the daemon.
+// docker, so it is probed independently of the daemon. doctor has no target,
+// so no binary is refused for where it lives.
 func runChecks(ctx context.Context) []checkResult {
 	results := []checkResult{
-		probeDockerDaemon(ctx),
-		probeDockerCompose(ctx),
+		probeDockerDaemon(ctx, nil),
+		probeDockerCompose(ctx, nil),
 	}
 	for _, t := range externalTools {
-		results = append(results, probeTool(ctx, t))
+		results = append(results, probeTool(ctx, t, nil))
 	}
 	return results
+}
+
+// toolGuard vets a resolved binary path before anything executes it. A nil
+// guard allows every path.
+type toolGuard func(path string) error
+
+func (g toolGuard) check(path string) error {
+	if g == nil {
+		return nil
+	}
+	return g(path)
+}
+
+// outsideTree refuses a binary that resolves (symlinks followed) into the real
+// source tree root. The target is untrusted code: running from inside it, its
+// own .tools/bin, a ZT_* override or a PATH entry could otherwise point the
+// preflight version probe, the scanners or docker itself at a binary it ships.
+func outsideTree(root string) toolGuard {
+	return func(path string) error {
+		inside, err := pipeline.InsideTree(root, path)
+		if err != nil {
+			return fmt.Errorf("resolve %q: %w", path, err)
+		}
+		if inside {
+			return fmt.Errorf("%q is inside the target source tree %q; refusing to execute a binary from the code under test", path, root)
+		}
+		return nil
+	}
 }
 
 // resolveTool finds a tool binary, preferring the checksum-verified copy from
@@ -146,11 +177,15 @@ func resolveTool(t externalTool) (string, error) {
 	return path, nil
 }
 
-// probeTool resolves a scanner, runs its version command, and checks the pin.
-func probeTool(ctx context.Context, t externalTool) checkResult {
+// probeTool resolves a scanner, vets the path with guard, runs its version
+// command, and checks the pin.
+func probeTool(ctx context.Context, t externalTool, guard toolGuard) checkResult {
 	bin, err := resolveTool(t)
 	if err != nil {
 		return checkResult{name: t.name, required: true, err: err}
+	}
+	if err := guard.check(bin); err != nil {
+		return checkResult{name: t.name, required: true, path: bin, err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -170,35 +205,51 @@ func probeTool(ctx context.Context, t externalTool) checkResult {
 	return checkResult{name: t.name, required: true, path: bin, version: v.String()}
 }
 
+// resolveDocker finds the docker CLI on PATH and vets it with guard. The
+// sandbox later runs docker by the same PATH lookup, so vetting it here covers
+// every docker invocation of the run.
+func resolveDocker(guard toolGuard) (string, error) {
+	bin, err := exec.LookPath("docker")
+	if err != nil {
+		return "", fmt.Errorf("docker CLI not found in PATH")
+	}
+	if err := guard.check(bin); err != nil {
+		return "", err
+	}
+	return bin, nil
+}
+
 // probeDockerDaemon checks both that the docker CLI exists and that the daemon
 // answers — a present CLI with a dead daemon is a common and silent failure.
-func probeDockerDaemon(ctx context.Context) checkResult {
+func probeDockerDaemon(ctx context.Context, guard toolGuard) checkResult {
 	const name = "docker daemon"
-	if _, err := exec.LookPath("docker"); err != nil {
-		return checkResult{name: name, required: true, err: fmt.Errorf("docker CLI not found in PATH")}
+	bin, err := resolveDocker(guard)
+	if err != nil {
+		return checkResult{name: name, required: true, err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").CombinedOutput()
+	out, err := exec.CommandContext(ctx, bin, "version", "--format", "{{.Server.Version}}").CombinedOutput() //nolint:gosec // G204: vetted docker path + constant args
 	if err != nil {
-		return checkResult{name: name, required: true, err: fmt.Errorf("daemon not reachable (%v): %s", err, firstLine(out))}
+		return checkResult{name: name, required: true, path: bin, err: fmt.Errorf("daemon not reachable (%v): %s", err, firstLine(out))}
 	}
-	return checkResult{name: name, required: true, version: strings.TrimSpace(string(out))}
+	return checkResult{name: name, required: true, path: bin, version: strings.TrimSpace(string(out))}
 }
 
 // probeDockerCompose checks the compose v2 plugin is present.
-func probeDockerCompose(ctx context.Context) checkResult {
+func probeDockerCompose(ctx context.Context, guard toolGuard) checkResult {
 	const name = "docker compose"
-	if _, err := exec.LookPath("docker"); err != nil {
-		return checkResult{name: name, required: true, err: fmt.Errorf("docker CLI not found in PATH")}
+	bin, err := resolveDocker(guard)
+	if err != nil {
+		return checkResult{name: name, required: true, err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "compose", "version", "--short").CombinedOutput()
+	out, err := exec.CommandContext(ctx, bin, "compose", "version", "--short").CombinedOutput() //nolint:gosec // G204: vetted docker path + constant args
 	if err != nil {
-		return checkResult{name: name, required: true, err: fmt.Errorf("%v: %s", err, firstLine(out))}
+		return checkResult{name: name, required: true, path: bin, err: fmt.Errorf("%v: %s", err, firstLine(out))}
 	}
-	return checkResult{name: name, required: true, version: firstLine(out)}
+	return checkResult{name: name, required: true, path: bin, version: firstLine(out)}
 }
 
 // toolchain is the preflight-resolved external tooling a run depends on: the
@@ -220,8 +271,13 @@ type toolchain struct {
 // a dependency it needs is absent. It shares probeTool/probeDockerDaemon/
 // probeDockerCompose with `doctor`, so a green run path and a green doctor mean
 // the same thing.
-func resolvePreflight(ctx context.Context, needScanners bool) (toolchain, []checkResult, error) {
-	results := []checkResult{probeDockerDaemon(ctx), probeDockerCompose(ctx)}
+//
+// sourceRoot is the target's real source tree (from pipeline.CheckTarget,
+// which the caller runs first). Every resolved binary is refused, before it
+// is executed, if it lies inside that tree.
+func resolvePreflight(ctx context.Context, needScanners bool, sourceRoot string) (toolchain, []checkResult, error) {
+	guard := outsideTree(sourceRoot)
+	results := []checkResult{probeDockerDaemon(ctx, guard), probeDockerCompose(ctx, guard)}
 	tc := toolchain{scannerPaths: map[string]string{}, scannerVersions: map[string]string{}}
 	if results[0].ok() {
 		tc.dockerVersion = results[0].version
@@ -231,7 +287,7 @@ func resolvePreflight(ctx context.Context, needScanners bool) (toolchain, []chec
 	}
 	if needScanners {
 		for _, t := range externalTools {
-			r := probeTool(ctx, t)
+			r := probeTool(ctx, t, guard)
 			results = append(results, r)
 			if r.ok() {
 				tc.scannerPaths[t.name] = r.path
@@ -240,9 +296,21 @@ func resolvePreflight(ctx context.Context, needScanners bool) (toolchain, []chec
 		}
 	}
 	if err := summarizeChecks(results); err != nil {
-		return toolchain{}, results, err
+		return toolchain{}, results, fmt.Errorf("%w%s", err, failureDetails(results))
 	}
 	return tc, results, nil
+}
+
+// failureDetails lists each failed check's reason, so `run` (which does not
+// print the probe table) still says why it refused to start.
+func failureDetails(results []checkResult) string {
+	var b strings.Builder
+	for _, r := range results {
+		if r.required && !r.ok() {
+			fmt.Fprintf(&b, "\n  %s: %v", r.name, r.err)
+		}
+	}
+	return b.String()
 }
 
 // summarizeChecks returns an error naming the failed required dependencies, or

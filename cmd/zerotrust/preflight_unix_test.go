@@ -1,0 +1,169 @@
+//go:build unix
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+)
+
+// markerTool writes an executable at path that records it ran by creating
+// marker, and prints a version every probe accepts.
+func markerTool(t *testing.T, path, marker string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Shell builtins only, so the script works under any PATH a test sets.
+	script := "#!/bin/sh\n: > '" + marker + "'\necho 99.0.0\n"
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+}
+
+func staticRunConfig(target, out string) runConfig {
+	return runConfig{
+		target:      core.Target{SourceDir: target},
+		provider:    agent.ProviderOllama,
+		model:       "m",
+		contextMode: core.ContextSourceStatic, // needs the scanners
+		out:         out,
+	}
+}
+
+// assertRefused checks that runPipeline failed to start with exit status 1,
+// mentioning want, and that marker was never created.
+func assertRefused(t *testing.T, err error, want, marker string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("run must be refused")
+	}
+	var ec exitCodeError
+	if !errors.As(err, &ec) || ec.code != 1 {
+		t.Errorf("err = %v, want exit status 1", err)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to mention %q", err, want)
+	}
+	if _, serr := os.Stat(marker); !os.IsNotExist(serr) {
+		t.Fatalf("a binary ran (marker %s exists)", marker)
+	}
+}
+
+// TestRunRefusesToolsFromTargetTree is the regression test for running
+// zerotrust from inside an untrusted checkout: a tool binary the target ships,
+// however it is reached, is refused before it can execute.
+func TestRunRefusesToolsFromTargetTree(t *testing.T) {
+	t.Run("pinned .tools/bin from the working directory", func(t *testing.T) {
+		target := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "ran")
+		markerTool(t, filepath.Join(target, toolsBinDir, "opengrep"), marker)
+		t.Setenv("PATH", t.TempDir()) // no docker, so nothing else is executed either
+		t.Chdir(target)
+		err := runPipeline(context.Background(), io.Discard, staticRunConfig(".", t.TempDir()), false)
+		assertRefused(t, err, "inside the target source tree", marker)
+	})
+
+	t.Run("ZT_ override into the tree", func(t *testing.T) {
+		target := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "ran")
+		tool := filepath.Join(target, "vendor", "gitleaks")
+		markerTool(t, tool, marker)
+		t.Setenv("ZT_GITLEAKS", tool)
+		t.Setenv("PATH", t.TempDir())
+		t.Chdir(t.TempDir())
+		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
+		assertRefused(t, err, "inside the target source tree", marker)
+	})
+
+	t.Run("symlink outside pointing into the tree", func(t *testing.T) {
+		target := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "ran")
+		tool := filepath.Join(target, "bin", "ast-grep")
+		markerTool(t, tool, marker)
+		link := filepath.Join(t.TempDir(), "ast-grep")
+		if err := os.Symlink(tool, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ZT_ASTGREP", link)
+		t.Setenv("PATH", t.TempDir())
+		t.Chdir(t.TempDir())
+		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
+		assertRefused(t, err, "inside the target source tree", marker)
+	})
+
+	t.Run("docker on PATH inside the tree", func(t *testing.T) {
+		target := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "ran")
+		markerTool(t, filepath.Join(target, "bin", "docker"), marker)
+		t.Setenv("PATH", filepath.Join(target, "bin"))
+		t.Chdir(t.TempDir())
+		cfg := staticRunConfig(target, t.TempDir())
+		cfg.contextMode = core.ContextBlackbox // docker only
+		err := runPipeline(context.Background(), io.Discard, cfg, false)
+		assertRefused(t, err, "inside the target source tree", marker)
+	})
+}
+
+// TestRunChecksPathsBeforeAnyTool proves the order: an output root inside the
+// target is refused before preflight resolves or runs anything, even tools
+// that live safely outside the tree.
+func TestRunChecksPathsBeforeAnyTool(t *testing.T) {
+	target := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	bin := t.TempDir()
+	markerTool(t, filepath.Join(bin, "docker"), marker)
+	markerTool(t, filepath.Join(bin, "opengrep"), marker)
+	t.Setenv("PATH", bin)
+	t.Chdir(t.TempDir())
+	err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, filepath.Join(target, "runs")), false)
+	assertRefused(t, err, "inside the target source tree", marker)
+}
+
+// TestResolvePreflightRecordsToolchain checks the happy path: tools outside
+// the target are probed and their resolved paths and versions recorded, which
+// is what the pipeline hands to recon.
+func TestResolvePreflightRecordsToolchain(t *testing.T) {
+	target := t.TempDir()
+	root, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"docker", "opengrep", "ast-grep", "osv-scanner", "gitleaks"} {
+		markerTool(t, filepath.Join(bin, name), marker)
+	}
+	t.Setenv("PATH", bin)
+	t.Chdir(t.TempDir()) // no .tools/bin
+
+	tc, results, err := resolvePreflight(context.Background(), true, root)
+	if err != nil {
+		t.Fatalf("resolvePreflight: %v", err)
+	}
+	if len(results) != 6 {
+		t.Errorf("results = %d, want docker, compose and four scanners", len(results))
+	}
+	if tc.dockerVersion != "99.0.0" || tc.composeVersion != "99.0.0" {
+		t.Errorf("docker/compose versions = %q/%q", tc.dockerVersion, tc.composeVersion)
+	}
+	for _, name := range []string{"opengrep", "ast-grep", "osv-scanner", "gitleaks"} {
+		if tc.scannerPaths[name] != filepath.Join(bin, name) || tc.scannerVersions[name] != "99.0.0" {
+			t.Errorf("%s: path=%q version=%q", name, tc.scannerPaths[name], tc.scannerVersions[name])
+		}
+	}
+
+	// Without the static modes, no scanner is probed at all.
+	tc, results, err = resolvePreflight(context.Background(), false, root)
+	if err != nil || len(results) != 2 || len(tc.scannerPaths) != 0 {
+		t.Errorf("no-scanner preflight = %d results, %v paths, err %v", len(results), tc.scannerPaths, err)
+	}
+}
