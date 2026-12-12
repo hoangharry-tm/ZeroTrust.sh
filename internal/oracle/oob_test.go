@@ -313,8 +313,8 @@ func TestListenerOrdersBySeqAndMarks(t *testing.T) {
 	}
 
 	mark, err := l.mark(t.Context())
-	if err != nil || mark != 7 {
-		t.Fatalf("mark = %d, %v; want the highest Seq, 7", mark, err)
+	if err != nil || !mark.set || mark.seq != 7 {
+		t.Fatalf("mark = %+v, %v; want the highest Seq, 7", mark, err)
 	}
 	sink.addRaw(core.OOBRecord{Seq: 9, URI: "/" + tok})
 	sink.addRaw(core.OOBRecord{Seq: 8, URI: "/unrelated"})
@@ -324,6 +324,29 @@ func TestListenerOrdersBySeqAndMarks(t *testing.T) {
 	}
 	if len(since) != 1 || since[0].Seq != 9 {
 		t.Fatalf("records since the mark = %+v, want only Seq 9", since)
+	}
+}
+
+// TestListenerMarkOnEmptySink guards against assuming the sink counts from 1:
+// a mark taken on an empty sink must let a record numbered 0 through.
+func TestListenerMarkOnEmptySink(t *testing.T) {
+	sink := newFakeSink()
+	l := startListener(t, sink, WithTrustedTopology())
+	tok := newToken(t, l).Token
+	mark, err := l.mark(t.Context())
+	if err != nil || mark.set {
+		t.Fatalf("mark on an empty sink = %+v, %v; want unset", mark, err)
+	}
+	sink.addRaw(core.OOBRecord{Seq: 0, URI: "/" + tok, SrcIP: targetIP})
+	got, err := l.recordsFor(t.Context(), tok, mark)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("records after an unset mark = %+v, %v; want the Seq 0 record", got, err)
+	}
+	if again, _ := l.mark(t.Context()); !again.set || again.seq != 0 {
+		t.Fatalf("mark after a Seq 0 record = %+v, want set at 0", again)
+	}
+	if later, _ := l.recordsFor(t.Context(), tok, oobMark{seq: 0, set: true}); len(later) != 0 {
+		t.Errorf("a record at the mark counted as later: %+v", later)
 	}
 }
 
