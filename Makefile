@@ -6,7 +6,7 @@ GO ?= go
 BIN := build/zerotrust
 PKGS := ./...
 
-.PHONY: all build test race vet lint fmt fmt-check tidy tools clean
+.PHONY: all build test race test-integration vet lint fmt fmt-check tidy tools clean
 
 all: build test vet lint
 
@@ -16,6 +16,13 @@ build:
 # Race detector on by default: the agent and sandbox slices are concurrent.
 test race:
 	$(GO) test -race $(PKGS)
+
+# Tests that drive real dependencies: Docker (sandbox), the pinned scanners
+# (recon; `make tools` first) and a system Chrome (oracle). Each test skips
+# when its dependency is absent. .tools/bin goes first on PATH so recon uses
+# the pinned scanners rather than older system installs.
+test-integration:
+	PATH="$(CURDIR)/.tools/bin:$$PATH" $(GO) test -race -tags integration $(PKGS)
 
 vet:
 	$(GO) vet $(PKGS)
