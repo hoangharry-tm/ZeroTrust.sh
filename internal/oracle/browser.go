@@ -162,7 +162,7 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	headers, dropped := victimHeaders(req.Headers)
 	rec.droppedHeaders(dropped)
 
-	proxy, err := startEgressProxy(ctx, b.origin, rec.blockedRequest)
+	proxy, err := startEgressProxy(ctx, b.origin, rec.egressRefused)
 	if err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser egress proxy: %w", err)
 	}
@@ -286,7 +286,8 @@ type probeRecorder struct {
 	executed bool
 	observed bool
 	detail   string
-	blocked  []string
+	blocked  []string // off-origin requests the page made, failed by Fetch
+	refused  []string // requests the egress proxy refused, from any target
 	dropped  []string
 }
 
@@ -336,10 +337,19 @@ func (r *probeRecorder) bindingCalled(name, payload string, id runtime.Execution
 	}
 }
 
+// blockedRequest records an off-origin request of the page, failed through the
+// Fetch domain.
 func (r *probeRecorder) blockedRequest(u string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.blocked = append(r.blocked, truncateStr(u, 128))
+}
+
+// egressRefused records a request the egress proxy refused.
+func (r *probeRecorder) egressRefused(u string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refused = append(r.refused, truncateStr(u, 128))
 }
 
 // droppedHeaders records the victim-request headers that were not sent.
@@ -357,7 +367,12 @@ func (r *probeRecorder) result() core.BrowserResult {
 		notes = append(notes, r.detail)
 	}
 	if len(r.blocked) > 0 {
-		notes = append(notes, fmt.Sprintf("blocked %d off-origin request(s), first %q", len(r.blocked), r.blocked[0]))
+		notes = append(notes, fmt.Sprintf("blocked %d off-origin page request(s), first %q", len(r.blocked), r.blocked[0]))
+	}
+	if len(r.refused) > 0 {
+		// The proxy is browser-wide, so it also sees Chrome's own background
+		// requests, not only what the page or its popups and workers asked for.
+		notes = append(notes, fmt.Sprintf("egress proxy refused %d request(s), first %q (possibly Chrome-internal)", len(r.refused), r.refused[0]))
 	}
 	if len(r.dropped) > 0 {
 		notes = append(notes, "dropped agent-supplied victim headers (only Cookie is sent): "+strings.Join(r.dropped, ", "))

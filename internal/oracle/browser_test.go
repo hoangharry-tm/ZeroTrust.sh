@@ -128,6 +128,17 @@ func TestProbeRecorderOriginRules(t *testing.T) {
 			t.Fatalf("blocked request missing from detail: %q", r.result().Detail)
 		}
 	})
+	t.Run("proxy refusals are labelled as possibly Chrome-internal", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.egressRefused("http://update.example/check")
+		d := r.result().Detail
+		if !strings.Contains(d, "update.example") || !strings.Contains(d, "possibly Chrome-internal") {
+			t.Fatalf("proxy refusal not reported with its label: %q", d)
+		}
+		if strings.Contains(d, "page request") {
+			t.Fatalf("a proxy refusal must not be reported as a page request: %q", d)
+		}
+	})
 }
 
 func TestProbeJS(t *testing.T) {
