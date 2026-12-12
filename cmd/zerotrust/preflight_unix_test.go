@@ -62,13 +62,30 @@ func assertRefused(t *testing.T, err error, want, marker string) {
 // zerotrust from inside an untrusted checkout: a tool binary the target ships,
 // however it is reached, is refused before it can execute.
 func TestRunRefusesToolsFromTargetTree(t *testing.T) {
-	t.Run("pinned .tools/bin from the working directory", func(t *testing.T) {
+	t.Run("pinned tools dir inside the tree", func(t *testing.T) {
 		target := t.TempDir()
 		marker := filepath.Join(t.TempDir(), "ran")
-		markerTool(t, filepath.Join(target, toolsBinDir, "opengrep"), marker)
+		markerTool(t, filepath.Join(target, ".tools", "bin", "opengrep"), marker)
 		t.Setenv("PATH", t.TempDir()) // no docker, so nothing else is executed either
-		t.Chdir(target)
-		err := runPipeline(context.Background(), io.Discard, staticRunConfig(".", t.TempDir()), false)
+		t.Chdir(t.TempDir())
+		cfg := staticRunConfig(target, t.TempDir())
+		cfg.toolsDir = filepath.Join(target, ".tools", "bin")
+		err := runPipeline(context.Background(), io.Discard, cfg, false)
+		assertRefused(t, err, "inside the target source tree", marker)
+	})
+
+	t.Run("case variant of the tree in a ZT_ override", func(t *testing.T) {
+		parent := t.TempDir()
+		target := filepath.Join(parent, "CaseApp")
+		marker := filepath.Join(t.TempDir(), "ran")
+		markerTool(t, filepath.Join(target, "bin", "opengrep"), marker)
+		if _, err := os.Stat(filepath.Join(parent, "caseapp")); err != nil {
+			t.Skip("filesystem is case-sensitive")
+		}
+		t.Setenv("ZT_OPENGREP", filepath.Join(parent, "caseapp", "bin", "opengrep"))
+		t.Setenv("PATH", t.TempDir())
+		t.Chdir(t.TempDir())
+		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 
@@ -143,9 +160,9 @@ func TestResolvePreflightRecordsToolchain(t *testing.T) {
 		markerTool(t, filepath.Join(bin, name), marker)
 	}
 	t.Setenv("PATH", bin)
-	t.Chdir(t.TempDir()) // no .tools/bin
+	t.Chdir(t.TempDir())
 
-	tc, results, err := resolvePreflight(context.Background(), true, root)
+	tc, results, err := resolvePreflight(context.Background(), true, root, t.TempDir())
 	if err != nil {
 		t.Fatalf("resolvePreflight: %v", err)
 	}
@@ -162,8 +179,30 @@ func TestResolvePreflightRecordsToolchain(t *testing.T) {
 	}
 
 	// Without the static modes, no scanner is probed at all.
-	tc, results, err = resolvePreflight(context.Background(), false, root)
+	tc, results, err = resolvePreflight(context.Background(), false, root, t.TempDir())
 	if err != nil || len(results) != 2 || len(tc.scannerPaths) != 0 {
 		t.Errorf("no-scanner preflight = %d results, %v paths, err %v", len(results), tc.scannerPaths, err)
+	}
+}
+
+// TestDoctorIgnoresWorkingDirectoryTools runs doctor's checks from inside a
+// directory that ships .tools/bin binaries: none may run.
+func TestDoctorIgnoresWorkingDirectoryTools(t *testing.T) {
+	cwd := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"opengrep", "ast-grep", "osv-scanner", "gitleaks"} {
+		markerTool(t, filepath.Join(cwd, ".tools", "bin", name), marker)
+	}
+	t.Chdir(cwd)
+	t.Setenv("PATH", t.TempDir())
+	for _, env := range []string{"ZT_OPENGREP", "ZT_ASTGREP", "ZT_OSV", "ZT_GITLEAKS"} {
+		t.Setenv(env, "")
+	}
+	results := runChecks(context.Background(), t.TempDir())
+	if err := summarizeChecks(results); err == nil {
+		t.Error("doctor should report the scanners missing")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("doctor ran a binary from the working directory's .tools/bin")
 	}
 }

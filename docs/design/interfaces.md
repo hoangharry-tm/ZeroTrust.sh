@@ -108,8 +108,11 @@ Contracts the slices left for wiring to honour:
   oracle confirms on it. The OOB oracle uses it only to find which
   listener-issued tokens to swap for a fresh one, so the agent should list the
   tokens it embedded there.
-- **Scanner paths.** `doctor` resolves scanners from `.tools/bin`, then `ZT_*`
-  env vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
+- **Scanner paths.** `doctor` resolves scanners from the pinned tools
+  directory, located from the running binary (`<real executable
+  dir>/../.tools/bin`, where `make tools` installs them for
+  `build/zerotrust`) and never from the working directory, then `ZT_*` env
+  vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
   must hand recon the paths `doctor` resolved, so a run cannot silently use an
   older system install.
 
@@ -258,7 +261,8 @@ Stages, each recorded in the `RunManifest` with start/end times:
    symlinks followed on both sides); then the doctor-resolved tool paths,
    refusing before execution any tool binary in the target source tree (a
    binary there, a link placed there, or a link pointing there), whether it
-   came from `.tools/bin`, a `ZT_*` variable or `PATH`, docker included.
+   came from the pinned tools directory, a `ZT_*` variable or `PATH`, docker
+   included.
    Docker required; scanners required in the static modes. Any provider
    other than ollama needs `--budget-usd`, `--price-input-per-mtok` and
    `--price-output-per-mtok`, all > 0; there is no built-in price table.

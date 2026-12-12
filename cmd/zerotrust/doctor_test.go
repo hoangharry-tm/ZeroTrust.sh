@@ -49,46 +49,70 @@ func TestSemverAtLeast(t *testing.T) {
 
 func TestResolveToolPrecedence(t *testing.T) {
 	tool := externalTool{name: "opengrep", envVar: "ZT_OPENGREP", versionArgs: []string{"--version"}, min: semver{2, 0, 0}}
+	writeBin := func(t *testing.T, p string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
 
-	t.Run("prefers .tools/bin over PATH and env", func(t *testing.T) {
-		dir := t.TempDir()
-		t.Chdir(dir)
-		pinned := filepath.Join(dir, toolsBinDir, "opengrep")
-		if err := os.MkdirAll(filepath.Dir(pinned), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(pinned, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("ZT_OPENGREP", filepath.Join(dir, "elsewhere"))
-		got, err := resolveTool(tool)
+	t.Run("prefers the pinned dir over env and PATH", func(t *testing.T) {
+		pinnedDir := t.TempDir()
+		pinned := writeBin(t, filepath.Join(pinnedDir, "opengrep"))
+		t.Setenv("ZT_OPENGREP", writeBin(t, filepath.Join(t.TempDir(), "elsewhere")))
+		got, err := resolveTool(tool, pinnedDir)
 		if err != nil || got != pinned {
 			t.Fatalf("resolveTool = %q, %v; want %q", got, err, pinned)
 		}
 	})
 
-	t.Run("env override used when no pinned binary", func(t *testing.T) {
-		dir := t.TempDir()
-		t.Chdir(dir) // no .tools/bin here
-		envBin := filepath.Join(dir, "myopengrep")
-		if err := os.WriteFile(envBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
+	t.Run("never looks in the working directory", func(t *testing.T) {
+		cwd := t.TempDir()
+		writeBin(t, filepath.Join(cwd, ".tools", "bin", "opengrep"))
+		t.Chdir(cwd)
+		t.Setenv("ZT_OPENGREP", "")
+		t.Setenv("PATH", t.TempDir())
+		if got, err := resolveTool(tool, t.TempDir()); err == nil {
+			t.Fatalf("resolveTool = %q; the working directory's .tools/bin must not be used", got)
 		}
+	})
+
+	t.Run("env override used when no pinned binary", func(t *testing.T) {
+		envBin := writeBin(t, filepath.Join(t.TempDir(), "myopengrep"))
 		t.Setenv("ZT_OPENGREP", envBin)
-		got, err := resolveTool(tool)
+		got, err := resolveTool(tool, t.TempDir())
 		if err != nil || got != envBin {
 			t.Fatalf("resolveTool = %q, %v; want %q", got, err, envBin)
 		}
 	})
 
 	t.Run("env pointing at a missing file errors", func(t *testing.T) {
-		dir := t.TempDir()
-		t.Chdir(dir)
-		t.Setenv("ZT_OPENGREP", filepath.Join(dir, "nope"))
-		if _, err := resolveTool(tool); err == nil {
+		t.Setenv("ZT_OPENGREP", filepath.Join(t.TempDir(), "nope"))
+		if _, err := resolveTool(tool, ""); err == nil {
 			t.Error("want error when ZT_OPENGREP points at a missing file")
 		}
 	})
+
+}
+
+func TestPinnedToolsDirIsBesideTheBinary(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.Dir(filepath.Dir(exe)), ".tools", "bin")
+	t.Chdir(t.TempDir())
+	if got := pinnedToolsDir(); got != want {
+		t.Errorf("pinnedToolsDir = %q, want %q (relative to the executable, not the working directory)", got, want)
+	}
 }
 
 func TestSummarizeChecks(t *testing.T) {

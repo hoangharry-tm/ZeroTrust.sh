@@ -59,6 +59,7 @@ func newRunCmd() *cobra.Command {
 			if err != nil {
 				return exitCode(1, err)
 			}
+			cfg.toolsDir = pinnedToolsDir()
 			return runPipeline(cmd.Context(), cmd.OutOrStdout(), cfg, f.verbose)
 		},
 	}
@@ -97,6 +98,10 @@ type runConfig struct {
 	entryPort     int
 	out           string
 	attackTimeout time.Duration
+
+	// toolsDir is the pinned scanners directory (pinnedToolsDir), injectable so
+	// tests never depend on where the test binary lives.
+	toolsDir string
 }
 
 // parseRunConfig validates and normalises the raw flags. It is pure (no I/O) so
@@ -186,7 +191,7 @@ func runPipeline(ctx context.Context, out io.Writer, cfg runConfig, verbose bool
 
 	// Docker and compose are always required; the scanners only in static modes.
 	needScanners := cfg.contextMode.IncludesStatic()
-	tc, _, err := resolvePreflight(ctx, needScanners, sourceRoot)
+	tc, _, err := resolvePreflight(ctx, needScanners, sourceRoot, cfg.toolsDir)
 	if err != nil {
 		return exitCode(1, err)
 	}

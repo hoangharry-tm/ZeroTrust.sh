@@ -20,9 +20,25 @@ import (
 // not make the probes after it fail with a misleading deadline error.
 const probeTimeout = 10 * time.Second
 
-// toolsBinDir is where `make tools` installs pinned, checksum-verified binaries.
-// It is resolved relative to the current working directory.
-const toolsBinDir = ".tools/bin"
+// pinnedToolsDir returns the directory holding the pinned, checksum-verified
+// scanners from `make tools`. It is located from the running binary, never
+// from the working directory: `make build` writes build/zerotrust and `make
+// tools` writes .tools/bin beside build/, so the directory is
+// <real executable dir>/../.tools/bin. Resolving it from the working directory
+// would let `cd untrusted && zerotrust doctor` run binaries the untrusted
+// directory ships. It returns "" when the executable cannot be located; the
+// pinned step is then skipped.
+func pinnedToolsDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), "..", ".tools", "bin")
+}
 
 // semver is a coarse major.minor.patch version. Pre-release/build suffixes are
 // ignored — we only gate on the release triple.
@@ -81,14 +97,16 @@ func newDoctorCmd() *cobra.Command {
 		Short: "Check that every external dependency is present and usable",
 		Long: "doctor probes the tools zerotrust shells out to (the Docker daemon, the\n" +
 			"docker compose plugin, and the pinned scanners opengrep, ast-grep, osv-scanner\n" +
-			"and gitleaks) and reports each one's version. Scanners are resolved from\n" +
-			"./.tools/bin (populated by `make tools`), then the ZT_* env override, then\n" +
-			"PATH. It exits non-zero if any required dependency is missing, unusable, or\n" +
-			"older than the pinned minimum, so a broken environment fails loudly instead of\n" +
-			"at scan time.",
+			"and gitleaks) and reports each one's version. Scanners are resolved from the\n" +
+			"pinned tools directory next to the binary (<binary dir>/../.tools/bin, which\n" +
+			"is where `make tools` installs them for build/zerotrust), then the ZT_* env\n" +
+			"override, then PATH; never from the working directory.\n" +
+			"It exits non-zero if any required dependency is missing, unusable, or older\n" +
+			"than the pinned minimum, so a broken environment fails loudly instead of at\n" +
+			"scan time.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			results := runChecks(cmd.Context())
+			results := runChecks(cmd.Context(), pinnedToolsDir())
 			out := cmd.OutOrStdout()
 			for _, r := range results {
 				if _, err := fmt.Fprintln(out, formatCheck(r)); err != nil {
@@ -111,16 +129,17 @@ type checkResult struct {
 
 func (r checkResult) ok() bool { return r.err == nil }
 
-// runChecks probes every dependency. docker compose is a required subcommand of
-// docker, so it is probed independently of the daemon. doctor has no target,
-// so no binary is refused for where it lives.
-func runChecks(ctx context.Context) []checkResult {
+// runChecks probes every dependency, with scanners looked up in pinnedDir
+// first. docker compose is a required subcommand of docker, so it is probed
+// independently of the daemon. doctor has no target, so no binary is refused
+// for where it lives.
+func runChecks(ctx context.Context, pinnedDir string) []checkResult {
 	results := []checkResult{
 		probeDockerDaemon(ctx, nil),
 		probeDockerCompose(ctx, nil),
 	}
 	for _, t := range externalTools {
-		results = append(results, probeTool(ctx, t, nil))
+		results = append(results, probeTool(ctx, t, pinnedDir, nil))
 	}
 	return results
 }
@@ -136,10 +155,11 @@ func (g toolGuard) check(path string) error {
 	return g(path)
 }
 
-// outsideTree refuses a binary that resolves (symlinks followed) into the real
-// source tree root. The target is untrusted code: running from inside it, its
-// own .tools/bin, a ZT_* override or a PATH entry could otherwise point the
-// preflight version probe, the scanners or docker itself at a binary it ships.
+// outsideTree refuses a binary reached through the source tree root (see
+// pipeline.InsideTree: decided by file identity, every symlink and alias
+// followed). The target is untrusted code: a ZT_* override, a PATH entry or a
+// pinned directory inside it could otherwise point the preflight version
+// probe, the scanners or docker itself at a binary it ships.
 func outsideTree(root string) toolGuard {
 	return func(path string) error {
 		inside, err := pipeline.InsideTree(root, path)
@@ -153,12 +173,12 @@ func outsideTree(root string) toolGuard {
 	}
 }
 
-// resolveTool finds a tool binary, preferring the checksum-verified copy from
-// `make tools`, then the ZT_* override, then PATH — the same precedence
-// internal/recon uses (plus .tools/bin), so a green doctor implies a working scan.
-func resolveTool(t externalTool) (string, error) {
-	if cwd, err := os.Getwd(); err == nil {
-		pinned := filepath.Join(cwd, toolsBinDir, t.name)
+// resolveTool finds a tool binary, preferring the checksum-verified copy in
+// pinnedDir (see pinnedToolsDir; "" skips it), then the ZT_* override, then
+// PATH.
+func resolveTool(t externalTool, pinnedDir string) (string, error) {
+	if pinnedDir != "" {
+		pinned := filepath.Join(pinnedDir, t.name)
 		if fi, statErr := os.Stat(pinned); statErr == nil && !fi.IsDir() {
 			return pinned, nil
 		}
@@ -172,15 +192,15 @@ func resolveTool(t externalTool) (string, error) {
 	}
 	path, err := exec.LookPath(t.name)
 	if err != nil {
-		return "", fmt.Errorf("%q not found in %s, $%s, or PATH", t.name, toolsBinDir, t.envVar)
+		return "", fmt.Errorf("%q not found in the pinned tools dir, $%s, or PATH", t.name, t.envVar)
 	}
 	return path, nil
 }
 
 // probeTool resolves a scanner, vets the path with guard, runs its version
 // command, and checks the pin.
-func probeTool(ctx context.Context, t externalTool, guard toolGuard) checkResult {
-	bin, err := resolveTool(t)
+func probeTool(ctx context.Context, t externalTool, pinnedDir string, guard toolGuard) checkResult {
+	bin, err := resolveTool(t, pinnedDir)
 	if err != nil {
 		return checkResult{name: t.name, required: true, err: err}
 	}
@@ -274,8 +294,9 @@ type toolchain struct {
 //
 // sourceRoot is the target's real source tree (from pipeline.CheckTarget,
 // which the caller runs first). Every resolved binary is refused, before it
-// is executed, if it lies inside that tree.
-func resolvePreflight(ctx context.Context, needScanners bool, sourceRoot string) (toolchain, []checkResult, error) {
+// is executed, if it is reached through that tree. pinnedDir is where the
+// pinned scanners are looked up first (pinnedToolsDir in production).
+func resolvePreflight(ctx context.Context, needScanners bool, sourceRoot, pinnedDir string) (toolchain, []checkResult, error) {
 	guard := outsideTree(sourceRoot)
 	results := []checkResult{probeDockerDaemon(ctx, guard), probeDockerCompose(ctx, guard)}
 	tc := toolchain{scannerPaths: map[string]string{}, scannerVersions: map[string]string{}}
@@ -287,7 +308,7 @@ func resolvePreflight(ctx context.Context, needScanners bool, sourceRoot string)
 	}
 	if needScanners {
 		for _, t := range externalTools {
-			r := probeTool(ctx, t, guard)
+			r := probeTool(ctx, t, pinnedDir, guard)
 			results = append(results, r)
 			if r.ok() {
 				tc.scannerPaths[t.name] = r.path
