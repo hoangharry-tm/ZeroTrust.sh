@@ -475,7 +475,7 @@ type xssCheckResult struct {
 func newXSSCheckTool(b core.VictimBrowser) (tool.Tool, error) {
 	return functiontool.New(functiontool.Config{
 		Name:        toolXSSCheck,
-		Description: "Load a page in a victim browser and report whether injected script actually executed. Only execution counts as XSS.",
+		Description: "Load a page in a victim browser and report whether injected script executed (script_executed) and whether the required probe read the victim's canary cookie (canary_observed). Only canary_observed confirms XSS.",
 	}, func(ctx adkagent.Context, in httpRequestArgs) (xssCheckResult, error) {
 		res, err := b.Visit(ctx, in.toCore())
 		if err != nil {
