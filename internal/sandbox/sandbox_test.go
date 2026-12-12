@@ -315,6 +315,44 @@ func TestBootRunAndTeardown(t *testing.T) {
 	}
 }
 
+// TestProxyLogLossIsAnError: a log with a missing entry is never handed out or
+// snapshotted as if complete, and a lost final snapshot is reported by
+// Teardown, which still removes everything.
+func TestProxyLogLossIsAnError(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(id string) string {
+		return `{"id":"` + id + `","time":"2026-01-01T00:00:00Z","request":{"method":"GET","url":"/"}}` + "\n"
+	}
+	snapshot := filepath.Join(sb.StateDir(), "proxy.jsonl")
+	fe.files["proxy-id:"+proxyLogPath] = []byte(entry("px-a-000001"))
+	if _, err := sb.ProxyLog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fe.files["proxy-id:"+proxyLogPath] = []byte(entry("px-a-000001") + entry("px-a-000003"))
+	if _, err := sb.ProxyLog(ctx); err == nil || !strings.Contains(err.Error(), "missing entries") {
+		t.Fatalf("ProxyLog on a gapped log = %v, want a missing-entries error", err)
+	}
+	if b, _ := os.ReadFile(snapshot); string(b) != entry("px-a-000001") {
+		t.Errorf("a gapped log replaced the last good snapshot: %q", b)
+	}
+
+	err := sb.Teardown(ctx)
+	if err == nil || !strings.Contains(err.Error(), "final proxy log snapshot lost") {
+		t.Fatalf("Teardown = %v, want the lost snapshot reported", err)
+	}
+	if len(fe.callsMatching(" down ")) != 1 || len(fe.callsMatching("removeLeftovers")) != 1 || !fe.closed {
+		t.Errorf("Teardown did not finish removing the sandbox: %v", fe.calls)
+	}
+	if err := sb.Teardown(ctx); err != nil {
+		t.Errorf("Teardown after a completed teardown = %v, want a no-op", err)
+	}
+}
+
 // TestBootFailsClosed covers every way Boot must refuse to hand out a sandbox,
 // and that each one leaves nothing behind and permits a clean retry.
 func TestBootFailsClosed(t *testing.T) {

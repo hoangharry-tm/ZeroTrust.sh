@@ -117,3 +117,27 @@ func TestParseProxyLog(t *testing.T) {
 		t.Error("a corrupt complete line must be an error")
 	}
 }
+
+func TestParseProxyLogDetectsLostEntries(t *testing.T) {
+	entry := func(id string) string {
+		return `{"id":"` + id + `","time":"2026-01-01T00:00:00Z","request":{"method":"GET","url":"/"}}` + "\n"
+	}
+	// A restarted proxy starts a new prefix at 1.
+	ok := entry("px-aa-000001") + entry("px-aa-000002") + entry("px-bb-000001") + entry("px-bb-000002")
+	if e, _, err := parseProxyLog([]byte(ok)); err != nil || len(e) != 4 {
+		t.Fatalf("contiguous log = %d entries, %v", len(e), err)
+	}
+	for name, raw := range map[string]string{
+		"gap":            entry("px-aa-000001") + entry("px-aa-000003"),
+		"first missing":  entry("px-aa-000002"),
+		"reordered":      entry("px-aa-000002") + entry("px-aa-000001"),
+		"duplicate":      entry("px-aa-000001") + entry("px-aa-000001"),
+		"no sequence":    entry("px-aa"),
+		"empty id":       entry(""),
+		"non-numeric id": entry("px-aa-x"),
+	} {
+		if _, _, err := parseProxyLog([]byte(raw)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}

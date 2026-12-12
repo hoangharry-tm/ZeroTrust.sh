@@ -718,11 +718,13 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 		s.state = stateIdle
 		return nil
 	}
-	if s.proxyID != "" {
-		if raw, err := s.eng.readFile(ctx, s.proxyID, proxyLogPath); err == nil {
-			if _, n, perr := parseProxyLog(raw); perr == nil {
-				_ = s.writeSnapshot(raw[:n])
-			}
+	// Take the final snapshot of a running sandbox's proxy log. Losing it is
+	// reported, not swallowed, but never stops the teardown itself. After a
+	// failed Boot there is no evidence worth reporting on.
+	var snapErr error
+	if s.proxyID != "" && s.state == stateRunning {
+		if _, err := s.snapshotLocked(ctx); err != nil {
+			snapErr = fmt.Errorf("sandbox: final proxy log snapshot lost: %w", err)
 		}
 	}
 	args := []string{"down", "--volumes", "--remove-orphans", "--rmi", "local", "--timeout", "5"}
@@ -739,13 +741,13 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	}
 	if len(errs) > 0 {
 		s.state = stateDirty
-		return errors.Join(errs...)
+		return errors.Join(append(errs, snapErr)...)
 	}
 	_ = s.eng.close()
 	s.eng = nil
 	s.attackerID, s.proxyID, s.baseURL = "", "", ""
 	s.state = stateIdle
-	return nil
+	return snapErr
 }
 
 // ProxyLog returns a snapshot of every exchange the proxy has recorded and
@@ -756,6 +758,12 @@ func (s *Sandbox) ProxyLog(ctx context.Context) ([]core.ProxyLogEntry, error) {
 	if s.state != stateRunning {
 		return nil, ErrNotRunning
 	}
+	return s.snapshotLocked(ctx)
+}
+
+// snapshotLocked reads and checks the proxy log and, only if it is intact,
+// writes it to StateDir.
+func (s *Sandbox) snapshotLocked(ctx context.Context) ([]core.ProxyLogEntry, error) {
 	raw, err := s.eng.readFile(ctx, s.proxyID, proxyLogPath)
 	if err != nil {
 		return nil, err

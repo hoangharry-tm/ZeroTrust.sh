@@ -65,7 +65,7 @@ type execOutput struct {
 const (
 	labelProject = "com.docker.compose.project"
 	labelService = "com.docker.compose.service"
-	// maxReadFile bounds readFile (the proxy log).
+	// maxReadFile bounds readFile (the proxy log); a larger file is an error.
 	maxReadFile = 512 << 20
 )
 
@@ -258,7 +258,14 @@ func (e *dockerEngine) readFile(ctx context.Context, id, path string) ([]byte, e
 		return nil, fmt.Errorf("sandbox: copy %s from container: %w", path, err)
 	}
 	defer func() { _ = rc.Close() }()
-	tr := tar.NewReader(rc)
+	return firstRegularFile(rc, path, maxReadFile)
+}
+
+// firstRegularFile returns the content of the first regular file in a tar
+// stream. Past limit it fails rather than truncates: a cut-off proxy log would
+// pass for a complete one.
+func firstRegularFile(r io.Reader, path string, limit int64) ([]byte, error) {
+	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -267,13 +274,20 @@ func (e *dockerEngine) readFile(ctx context.Context, id, path string) ([]byte, e
 		if err != nil {
 			return nil, fmt.Errorf("sandbox: read archive of %s: %w", path, err)
 		}
-		if hdr.Typeflag == tar.TypeReg {
-			b, err := io.ReadAll(io.LimitReader(tr, maxReadFile))
-			if err != nil {
-				return nil, fmt.Errorf("sandbox: read %s: %w", path, err)
-			}
-			return b, nil
+		if hdr.Typeflag != tar.TypeReg {
+			continue
 		}
+		if hdr.Size > limit {
+			return nil, fmt.Errorf("sandbox: %s is %d bytes, over the %d-byte read limit", path, hdr.Size, limit)
+		}
+		b, err := io.ReadAll(io.LimitReader(tr, limit+1))
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: read %s: %w", path, err)
+		}
+		if int64(len(b)) > limit {
+			return nil, fmt.Errorf("sandbox: %s is over the %d-byte read limit", path, limit)
+		}
+		return b, nil
 	}
 }
 

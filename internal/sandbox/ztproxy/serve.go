@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -89,8 +88,6 @@ type proxy struct {
 	rp       *httputil.ReverseProxy
 	log      *entryLog
 	bodyCap  int
-	idPrefix string
-	seq      atomic.Uint64
 }
 
 type exchangeKey struct{}
@@ -110,9 +107,8 @@ func newProxy(upstream *url.URL, logw io.Writer, bodyCap int) (*proxy, error) {
 	}
 	p := &proxy{
 		upstream: upstream,
-		log:      &entryLog{w: logw},
+		log:      &entryLog{w: logw, prefix: "px-" + hex.EncodeToString(prefix)},
 		bodyCap:  bodyCap,
-		idPrefix: "px-" + hex.EncodeToString(prefix),
 	}
 	p.rp = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -174,7 +170,6 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	logged.Body = reqBody.bytes()
 	entry := logEntry{
-		ID:      fmt.Sprintf("%s-%06d", p.idPrefix, p.seq.Add(1)),
 		Time:    start,
 		Src:     r.RemoteAddr,
 		Dst:     p.upstream.Host,
@@ -185,7 +180,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := p.log.write(entry); err != nil {
 		// Losing evidence must not be silent: the operator sees it in the
-		// container log, and the host side treats a short log as a failure.
+		// container log, and the host side treats the gap it leaves in the
+		// ID sequence as a failure.
 		fmt.Fprintln(os.Stderr, "ztproxy: write log:", err)
 	}
 }
@@ -215,20 +211,28 @@ func requestHeaders(r *http.Request) map[string][]string {
 // entryLog appends JSON lines. Each entry is written with a single Write call
 // under a mutex so concurrent requests never interleave, and a reader taking a
 // snapshot mid-write sees at most one incomplete trailing line.
+//
+// IDs are <prefix>-<seq>, with a random prefix per proxy process and seq
+// assigned under the same lock as the write. Within a prefix, IDs therefore
+// appear in the file as 1, 2, 3... with no gaps, and the host side treats a
+// gap as an entry the proxy failed to write.
 type entryLog struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu     sync.Mutex
+	w      io.Writer
+	prefix string
+	seq    uint64
 }
 
 func (l *entryLog) write(e logEntry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq++
+	e.ID = fmt.Sprintf("%s-%06d", l.prefix, l.seq)
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	_, err = l.w.Write(b)
+	_, err = l.w.Write(append(b, '\n'))
 	return err
 }
 

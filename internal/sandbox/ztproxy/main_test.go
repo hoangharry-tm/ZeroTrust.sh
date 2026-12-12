@@ -213,6 +213,37 @@ func TestProxyForwardsVerbatimAndLogs(t *testing.T) {
 	}
 }
 
+// TestLogIDsAreGapless checks the property the host relies on to detect lost
+// entries: under concurrency, IDs still appear in file order as 1, 2, 3...
+func TestLogIDsAreGapless(t *testing.T) {
+	up := httptest.NewServer(&upstreamRecorder{})
+	defer up.Close()
+	px, logBuf := startProxy(t, up.URL, defaultBodyCap)
+
+	const n = 32
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			if resp, err := do(t, http.MethodGet, px.URL+"/", ""); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	wg.Wait()
+
+	entries := logBuf.entries(t)
+	if len(entries) != n {
+		t.Fatalf("want %d entries, got %d", n, len(entries))
+	}
+	prefix, _, _ := strings.Cut(strings.TrimPrefix(entries[0].ID, "px-"), "-")
+	for i, e := range entries {
+		if want := fmt.Sprintf("px-%s-%06d", prefix, i+1); e.ID != want {
+			t.Fatalf("entry %d has ID %s, want %s", i, e.ID, want)
+		}
+	}
+}
+
 // TestProxyIsNotAnOpenRelay sends an absolute-form request naming another host.
 // It must still land on the configured upstream.
 func TestProxyIsNotAnOpenRelay(t *testing.T) {
