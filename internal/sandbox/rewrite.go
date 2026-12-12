@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -883,7 +882,7 @@ func writeProject(path string, p *types.Project) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := writeNew(path, b, 0o600); err != nil {
 		return fmt.Errorf("sandbox: write rewritten compose: %w", err)
 	}
 	return nil

@@ -343,6 +343,70 @@ func TestStateDirsArePrivate(t *testing.T) {
 	}
 }
 
+// TestStateDirRefusesPlantedLinks: symlinks left in the state directory never
+// redirect what the sandbox writes or chmods, and a state directory inside the
+// untrusted source tree is refused outright.
+func TestStateDirRefusesPlantedLinks(t *testing.T) {
+	ctx := context.Background()
+	victimDir := t.TempDir()
+	if err := os.Chmod(victimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victimFile := filepath.Join(t.TempDir(), "victim")
+	writeFile(t, victimFile, "untouched")
+
+	for _, sub := range []string{"secrets", "build"} {
+		t.Run(sub+" dir is a symlink", func(t *testing.T) {
+			fe := newFakeEngine()
+			sb, engines := newTestSandbox(t, fe)
+			symlink(t, victimDir, filepath.Join(sb.cfg.StateDir, sub))
+			if err := sb.Boot(ctx); err == nil || !strings.Contains(err.Error(), "symlink") {
+				t.Fatalf("Boot = %v, want a refusal to follow the symlink", err)
+			}
+			if *engines != 0 {
+				t.Error("the engine must not be created")
+			}
+		})
+	}
+	if fi, _ := os.Stat(victimDir); fi.Mode().Perm() != 0o755 {
+		t.Errorf("victim dir mode changed to %v", fi.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(victimDir); len(ents) != 0 {
+		t.Errorf("files written into the victim dir: %v", ents)
+	}
+
+	t.Run("files are symlinks", func(t *testing.T) {
+		fe := newFakeEngine()
+		sb, _ := newTestSandbox(t, fe)
+		symlink(t, victimFile, filepath.Join(sb.cfg.StateDir, "compose.yaml"))
+		writeFile(t, filepath.Join(sb.cfg.StateDir, "secrets", "keep"), "")
+		symlink(t, victimFile, filepath.Join(sb.cfg.StateDir, "secrets", "api_token"))
+		if err := sb.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(victimFile); string(b) != "untouched" {
+			t.Errorf("victim file overwritten: %q", b)
+		}
+		for _, f := range []string{"compose.yaml", filepath.Join("secrets", "api_token")} {
+			if fi, err := os.Lstat(filepath.Join(sb.StateDir(), f)); err != nil || !fi.Mode().IsRegular() {
+				t.Errorf("%s is not a fresh regular file: %v", f, err)
+			}
+		}
+	})
+
+	t.Run("state dir inside the source tree", func(t *testing.T) {
+		fe := newFakeEngine()
+		sb, _ := newTestSandbox(t, fe)
+		sb.cfg.StateDir = filepath.Join(sb.cfg.Target.SourceDir, "state")
+		if err := sb.Boot(ctx); err == nil || !strings.Contains(err.Error(), "inside the target source tree") {
+			t.Fatalf("Boot = %v, want the state dir refused", err)
+		}
+		if !missing(sb.cfg.StateDir) {
+			t.Error("the refused state dir was created")
+		}
+	})
+}
+
 // TestConcurrentProxyLog: concurrent callers each get the full log and the
 // snapshot on disk is never torn. Run with -race.
 func TestConcurrentProxyLog(t *testing.T) {

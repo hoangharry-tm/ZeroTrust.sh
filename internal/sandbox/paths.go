@@ -91,6 +91,52 @@ func (pp pathPolicy) labelFiles(where string, lfs []string) error {
 	return nil
 }
 
+// privateDir creates dir if needed and makes it owner-only even when it
+// already existed with a wider mode (MkdirAll leaves an existing directory
+// alone). A symlink is refused rather than followed, so a planted link
+// cannot redirect the chmod or the files written below it. Chmod fails
+// unless the caller owns dir.
+func privateDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		fi, err = os.Lstat(dir)
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; refusing to follow it", dir)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory needs the x bit; 0700 is owner-only
+}
+
+// writeNew writes b to path as a fresh file with exactly mode. Whatever was
+// at path is removed first and the file is created with O_EXCL, so a symlink
+// left there is replaced, never followed.
+func writeNew(path string, b []byte, mode fs.FileMode) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // G304: path is under the sandbox state dir
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chmod(mode) // creation mode is subject to the umask
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 // missing reports whether nothing, not even a dangling symlink, is at path.
 func missing(path string) bool {
 	_, err := os.Lstat(path)

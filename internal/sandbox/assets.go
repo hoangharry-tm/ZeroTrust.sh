@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 )
 
@@ -48,12 +47,12 @@ func writeBuildContext(dir string) error {
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(path))
 		if d.IsDir() {
-			return os.MkdirAll(dst, 0o700)
+			return privateDir(dst)
 		}
 		b, err := buildFiles.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(dst, b, 0o600)
+		return writeNew(dst, b, 0o600)
 	})
 }

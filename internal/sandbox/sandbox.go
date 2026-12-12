@@ -151,7 +151,8 @@ func (s *Sandbox) boot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.prepareStateDir(); err != nil {
+	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
+	if err := s.prepareStateDir(roots); err != nil {
 		return err
 	}
 	buildDir := filepath.Join(s.stateDir, "build")
@@ -163,7 +164,6 @@ func (s *Sandbox) boot(ctx context.Context) error {
 		return err
 	}
 
-	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
 	proj, err := loadProject(ctx, target, s.project, roots)
 	if err != nil {
 		return err
@@ -249,37 +249,19 @@ func writeSecretFiles(dir string, files map[string][]byte) error {
 		return fmt.Errorf("sandbox: secrets dir: %w", err)
 	}
 	// 0644 so a non-root container user can read the bind-mounted file; the
-	// 0700 secrets and state directories keep other host users out. Chmod
-	// covers a file left by an earlier run, whose mode WriteFile keeps.
+	// 0700 secrets and state directories keep other host users out.
 	for _, path := range sortedKeys(files) {
-		if err := os.WriteFile(path, files[path], 0o644); err != nil { //nolint:gosec // G306: must be readable by the container's uid; the 0700 dir guards it
-			return fmt.Errorf("sandbox: write secret: %w", err)
-		}
-		if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // G302: as above
+		if err := writeNew(path, files[path], 0o644); err != nil {
 			return fmt.Errorf("sandbox: write secret: %w", err)
 		}
 	}
 	return nil
 }
 
-// privateDir creates dir if needed and makes it owner-only even when it
-// already existed with a wider mode (MkdirAll leaves an existing directory
-// alone). Chmod fails unless the caller owns dir.
-func privateDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory needs the x bit; 0700 is owner-only
-}
-
-func (s *Sandbox) prepareStateDir() error {
+// prepareStateDir creates (or adopts) the state directory. It may not lie
+// inside the target's source tree: the untrusted tree could then plant
+// symlinks where the sandbox writes secrets and the compose file.
+func (s *Sandbox) prepareStateDir(roots []string) error {
 	if s.stateDir != "" {
 		return nil
 	}
@@ -294,6 +276,9 @@ func (s *Sandbox) prepareStateDir() error {
 	dir, err := filepath.Abs(s.cfg.StateDir)
 	if err != nil {
 		return fmt.Errorf("sandbox: state dir: %w", err)
+	}
+	if newPathPolicy(roots).inside(realPath(dir)) {
+		return fmt.Errorf("sandbox: state dir %s is inside the target source tree", dir)
 	}
 	if err := privateDir(dir); err != nil {
 		return fmt.Errorf("sandbox: state dir: %w", err)
