@@ -75,6 +75,14 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 // they are done (the browser reset is repeated); once a call has succeeded,
 // later calls do nothing. It is exclusive like Reset (it waits for
 // in-flight calls).
+//
+// A dead OOB sink does not hold up the other oracles. If zt-oob is not
+// running, StopAttacker still stops the attacker and replaces the browser,
+// skips the rotation, and returns an error wrapping ErrOOBSinkDown: the
+// agent's influence has ended, and only out-of-band confirmation is lost
+// (nothing restarts the sink). Later calls do nothing and return the same
+// error. Every other error means the influence has not ended yet: confirm
+// nothing, or retry.
 func (s *Sandbox) StopAttacker(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -83,7 +91,7 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 	}
 	s.agentClosed = true
 	if s.influenceEnded {
-		return nil
+		return s.oobDown
 	}
 	if !s.attackerStopped {
 		if err := s.stopAttacker(ctx); err != nil {
@@ -95,13 +103,17 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 		return err
 	}
 	if !s.oobRotated {
-		if err := s.rotateOOB(ctx); err != nil {
+		switch err := s.rotateOOB(ctx); {
+		case errors.Is(err, ErrOOBSinkDown):
+			s.oobDown = err
+		case err != nil:
 			return err
+		default:
+			s.oobRotated = true
 		}
-		s.oobRotated = true
 	}
 	s.influenceEnded = true
-	return nil
+	return s.oobDown
 }
 
 // stopAttacker stops zt-attacker and confirms with the daemon that it is no

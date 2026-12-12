@@ -334,7 +334,7 @@ func TestIntegrationOracleTopology(t *testing.T) {
 	if err := probe.cli.ContainerStop(ctx, sb.oobID, container.StopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sb.OOBRecords(ctx); err == nil || !strings.Contains(err.Error(), "not running") {
+	if _, err := sb.OOBRecords(ctx); !errors.Is(err, ErrOOBSinkDown) {
 		t.Errorf("OOBRecords with zt-oob stopped = %v", err)
 	} else {
 		t.Logf("dead sink reported: %v", err)

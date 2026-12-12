@@ -76,8 +76,9 @@
 // full, the sandbox starts one new epoch over its life (StopAttacker), and it
 // serves at most 64 connections at once, without keep-alive. Records carry a
 // seq that counts on across epochs, and a restarted sink resumes it from its
-// file. OOBRecords reads the file with the archive API and fails if the sink
-// is not running; records survive Reset. DNS callbacks are not supported.
+// file. OOBRecords reads the file with the archive API and fails with
+// ErrOOBSinkDown if the sink is not running; records survive Reset. DNS
+// callbacks are not supported.
 //
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that
@@ -103,8 +104,10 @@
 // agent left running there survives into confirmation, and Exec/Send return
 // ErrAttackerStopped from then on; the victim browser is replaced; and the
 // OOB sink starts its second epoch, so callbacks during the attack cannot use
-// up the record cap confirmation needs. The oracle path does not depend on
-// the attacker.
+// up the record cap confirmation needs. If the sink has died, StopAttacker
+// does the rest and returns an error wrapping ErrOOBSinkDown: only
+// out-of-band confirmation is lost. The oracle path does not depend on the
+// attacker.
 //
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
 // CLI and exec/inspection through the moby client, both from the host, and

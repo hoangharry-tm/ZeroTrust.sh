@@ -98,11 +98,13 @@ type Sandbox struct {
 	// and Send refuse, whether or not the rest of StopAttacker succeeded.
 	// attackerStopped and oobRotated record the steps StopAttacker has
 	// completed, so a retry does not repeat them; influenceEnded records that
-	// all of them have.
+	// all of them have, or that the rotation was skipped because the sink is
+	// dead, in which case oobDown holds the error StopAttacker returns.
 	agentClosed     bool
 	attackerStopped bool
 	oobRotated      bool
 	influenceEnded  bool
+	oobDown         error
 }
 
 var (
@@ -871,6 +873,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
 	s.agentClosed, s.attackerStopped, s.oobRotated, s.influenceEnded = false, false, false, false
+	s.oobDown = nil
 	s.state = stateIdle
 	return snapErr
 }

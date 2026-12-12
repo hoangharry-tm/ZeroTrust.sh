@@ -596,7 +596,7 @@ func TestStopAttacker(t *testing.T) {
 		}
 		return execOutput{Stdout: []byte("ok rotation 1 seq 0\n")}, nil
 	}
-	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") {
+	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") || errors.Is(err, ErrOOBSinkDown) {
 		t.Fatalf("StopAttacker with the rotation failing = %v", err)
 	}
 	if err := sb.StopAttacker(ctx); err != nil {
@@ -659,6 +659,103 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); err != nil {
 		t.Errorf("Exec after a fresh Boot = %v", err)
 	}
+}
+
+// TestStopAttackerSinkDown: a dead OOB sink costs out-of-band confirmation
+// and nothing else. StopAttacker still stops the attacker and replaces the
+// browser, then reports ErrOOBSinkDown, and keeps reporting it without doing
+// anything again. A daemon that cannot say whether the sink runs is a plain,
+// retryable failure.
+func TestStopAttackerSinkDown(t *testing.T) {
+	ctx := context.Background()
+	rotate := []string{proxyBin, "oob-rotate", "-control", oobControlPath, "-to", "1"}
+	boot := func(t *testing.T) (sb *Sandbox, fe *fakeEngine, attacker, oob int) {
+		t.Helper()
+		fe = newFakeEngine()
+		sb, _ = newTestSandbox(t, fe)
+		if err := sb.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		attacker = slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+		oob = slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+		fe.composeFn = func(args []string) error {
+			if slices.Contains(args, "stop") {
+				fe.cs[attacker].State.Running = false
+			}
+			return nil
+		}
+		return sb, fe, attacker, oob
+	}
+	// ended checks what a sink-down StopAttacker must still have done.
+	ended := func(t *testing.T, sb *Sandbox, fe *fakeEngine, attacker int) {
+		t.Helper()
+		if fe.cs[attacker].State.Running {
+			t.Error("the attacker still runs")
+		}
+		if got := fe.generation(); got != 1 {
+			t.Errorf("browser generation = %d, want 1", got)
+		}
+		if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+			t.Errorf("Exec = %v, want ErrAttackerStopped", err)
+		}
+		if _, err := sb.OracleHarness().Send(ctx, core.HTTPRequest{URL: "/"}); err != nil {
+			t.Errorf("oracle Send = %v", err)
+		}
+	}
+
+	t.Run("dead before the call", func(t *testing.T) {
+		sb, fe, attacker, oob := boot(t)
+		fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 2}
+		err := sb.StopAttacker(ctx)
+		if !errors.Is(err, ErrOOBSinkDown) || !strings.Contains(err.Error(), "exited (exit 2)") {
+			t.Fatalf("StopAttacker with the sink exited = %v, want ErrOOBSinkDown", err)
+		}
+		ended(t, sb, fe, attacker)
+		if n := countExecs(fe, "oob-id", rotate); n != 0 {
+			t.Errorf("%d rotations attempted on a dead sink", n)
+		}
+		if _, err := sb.OOBRecords(ctx); !errors.Is(err, ErrOOBSinkDown) {
+			t.Errorf("OOBRecords = %v, want ErrOOBSinkDown", err)
+		}
+		n, execs := len(fe.calls), len(fe.execs)
+		if err := sb.StopAttacker(ctx); !errors.Is(err, ErrOOBSinkDown) || len(fe.calls) != n || len(fe.execs) != execs {
+			t.Errorf("second StopAttacker = %v, calls %v, %d execs; want the same error and nothing done", err, fe.calls[n:], len(fe.execs)-execs)
+		}
+	})
+
+	t.Run("dies during the rotation", func(t *testing.T) {
+		sb, fe, attacker, oob := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, rotate) {
+				fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 137}
+				return execOutput{}, errors.New("Error response from daemon: container is not running")
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.StopAttacker(ctx); !errors.Is(err, ErrOOBSinkDown) {
+			t.Fatalf("StopAttacker with the sink dying = %v, want ErrOOBSinkDown", err)
+		}
+		ended(t, sb, fe, attacker)
+	})
+
+	t.Run("the daemon cannot tell", func(t *testing.T) {
+		sb, fe, attacker, oob := boot(t)
+		fe.cs[oob].ID = "elsewhere" // inspecting oob-id fails
+		err := sb.StopAttacker(ctx)
+		if err == nil || errors.Is(err, ErrOOBSinkDown) {
+			t.Fatalf("StopAttacker with the sink's state unknown = %v, want a plain error", err)
+		}
+		fe.cs[oob].ID = "oob-id"
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Fatalf("retried StopAttacker = %v", err)
+		}
+		if n := countExecs(fe, "oob-id", rotate); n != 1 {
+			t.Errorf("rotations = %d, want 1", n)
+		}
+		if fe.cs[attacker].State.Running {
+			t.Error("the attacker still runs")
+		}
+	})
 }
 
 func countExecs(fe *fakeEngine, id string, cmd []string) int {
