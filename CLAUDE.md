@@ -11,49 +11,72 @@ deleted and lives only in git history.
 
 ## Status
 
-Wave 1: the four pipeline slices exist, each built and tested in isolation
-against the interfaces in `internal/core` and fakes. They are not wired
-together yet, so `zerotrust run` still validates its flags and exits non-zero
-with "not implemented". Wiring them into a run (Wave 2) is the next step.
+Wave 2: `zerotrust run` works end to end. It boots the target from source and
+compose in the sandbox, runs the egress self-test, builds the static context,
+seeds the oracles, lets the agent team attack, stops the attacker, replays
+every candidate against a reset target through its oracle, tears down, and
+writes `runs/<id>/`. The scripted-model end-to-end test (`internal/e2e`)
+exercises this against `testdata/vulnapp` and its patched twin on real Docker.
+There are no benchmark results yet; that is the next phase.
 
 ## Architecture (as it exists today)
 
 ```text
-cmd/zerotrust/     CLI (cobra): run (stub) | doctor
+cmd/zerotrust/     CLI (cobra): run | doctor; preflight shared by both
+internal/pipeline/ stage orchestration (sandbox → recon → oracle → attack →
+                   confirm → teardown → report), zerotrust.yaml harness spec,
+                   RunManifest timings, exit status 0/2/1
 internal/core/     domain types + interfaces shared across the pipeline:
-                   Target, Sandbox, Oracle, ContextPack/ContextMode, Finding,
-                   PoC, SpecialistModule, ExperienceStore (+ no-op), RunManifest
-internal/sandbox/  core.Sandbox/Harness on Docker: compose-go load confined to
-                   the source tree, safety rewrite, two internal networks
-                   bridged by a logging proxy (ztproxy), attacker toolbox
-                   container, egress self-test before target code starts, reset
-internal/oracle/   deterministic confirmation: canary, out-of-band (HTTP/DNS
-                   listener), XSS (headless Chrome via chromedp, egress-confined),
+                   Target, Sandbox/Harness, Oracle, OOBSink, BrowserHost,
+                   ContextPack/ContextMode, Finding, PoC, SpecialistModule,
+                   ExperienceStore (+ no-op), RunManifest
+internal/sandbox/  core.Harness on Docker: compose-go load confined to the
+                   source tree, safety rewrite, three internal networks
+                   (attack, target, oracle) bridged only by a logging proxy
+                   (ztproxy), attacker toolbox, zt-oob sink (target network
+                   only), zt-oracle victim Chrome (DevTools on its loopback
+                   only) + the oracle's request path, egress self-test before
+                   target code starts, reset, StopAttacker
+internal/oracle/   deterministic confirmation: canary, out-of-band (reads the
+                   in-sandbox sink), XSS (in-sandbox Chrome over BrowserHost,
+                   oracle-owned victim session, per-visit zt_canary cookie),
                    replay; never trusts agent-written fields
 internal/recon/    ContextPack per ContextMode: pinned opengrep (owned taint
-                   rules), ast-grep (routes/sinks), osv-scanner, gitleaks;
-                   code read/search confined to the source tree; a missing or
-                   failing scanner becomes a Gap
+                   rules), ast-grep (routes/sinks), osv-scanner, gitleaks, at
+                   the paths preflight resolved; code read/search confined to the
+                   source tree; a missing or failing scanner becomes a Gap
 internal/agent/    ADK Go v2: provider factory, planner, per-class specialist
                    modules, typed tools, call-count + USD budget, fencing of
-                   untrusted content, scripted fake model for hermetic tests
+                   untrusted content, scripted models for hermetic tests
+internal/report/   runs/<id>/: findings.sarif (SARIF 2.1.0, schema-tested),
+                   report.md, run.json, proxy.jsonl, pocs/
+internal/e2e/      integration-tagged end-to-end tests (scripted model)
+internal/itest/    SkipOrFail: skip, or fail when ZT_REQUIRE_INTEGRATION is set
+testdata/vulnapp*  Flask fixture with seeded vulns + decoys, and its patched twin
 tools/tools.lock   pinned scanner versions + sha256 (installed by `make tools`)
-docs/design/       interfaces.md — package boundaries and ownership
+docs/design/       interfaces.md — package boundaries, Wave 2 contracts
 ```
 
-`docs/design/interfaces.md` is the contract between the slices.
+`docs/design/interfaces.md` is the contract between the packages.
 
-Known gaps carried into Wave 2:
+Known gaps:
 
-- The OOB listener and the victim browser run on the host, but on Docker
-  Desktop the host cannot route into the sandbox's internal networks (Send
-  goes through `docker exec` in the attacker container). Both have to move
-  inside the sandbox before those oracles work against a real target.
-- The victim browser refuses https targets (its egress proxy does not tunnel
-  CONNECT) and its session comes from an agent-supplied Cookie; the oracle
-  should own the victim session.
-- The sandbox refuses compose `include` and `extends.file`, and its proxy does
-  not pass websocket/h2c upgrades.
+- https targets, websocket/h2c upgrades through the proxy, compose `include`
+  and `extends.file`, and DNS out-of-band callbacks are not supported.
+- Image builds keep network access; only the running app is isolated.
+- The canary oracle needs `zerotrust.yaml` canaries; stored XSS behind a login
+  needs its victim recipe (seed, login, check).
+- `proxy.jsonl` contains the victim's per-run credentials and session.
+- The victim Chrome runs with --no-sandbox inside zt-oracle. zt-oracle is
+  replaced on every StopAttacker and Reset, but within one phase a page that
+  compromised Chrome can disturb the in-container supervisor loop.
+- Unconfirmed candidates carry a verdict: `unconfirmed` (every applicable
+  oracle ran), `error` or `not_evaluated`; only the first is a refutation.
+- The sandbox, oracle (host Chrome) and pipeline integration tests still
+  skip, rather than fail, when their dependency is missing, even under
+  ZT_REQUIRE_INTEGRATION=1; the e2e and recon tests fail loudly.
+- The CI integration job has not yet been proven on a GitHub runner (first
+  run of the sandbox on rootful Linux Docker).
 
 - Module path: `github.com/hoangharry-tm/ZeroTrust.sh` (matches the repo).
   `go install .../cmd/zerotrust@latest` resolves once the code is on the default
@@ -73,10 +96,14 @@ make lint         # golangci-lint run ./... (needs golangci-lint v2)
 make fmt          # gofmt
 make tools        # download pinned, checksum-verified scanners into .tools/bin
 make test-integration  # tests needing Docker / pinned scanners / Chrome;
-                       # each skips when its dependency is absent
+                       # each skips when its dependency is absent, unless
+                       # ZT_REQUIRE_INTEGRATION=1 (CI) turns skips into failures
 
-go run ./cmd/zerotrust doctor   # check Docker + external tools, fail loudly
-go run ./cmd/zerotrust run DIR --provider ollama --model MODEL  # (stub)
+./build/zerotrust doctor        # check Docker + scanners, fail loudly
+./build/zerotrust run DIR --provider ollama --model MODEL
+# The binary finds scanners in <its dir>/../.tools/bin (never the working
+# directory), then absolute ZT_* paths, then PATH; `go run` binaries live in
+# the build cache, so they only see ZT_* and PATH.
 ```
 
 ## Rules
