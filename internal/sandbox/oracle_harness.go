@@ -80,12 +80,11 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 //     stay readable through OOBRecords.
 //
 // From the first call on, the agent-facing Exec and Send return
-// ErrAttackerStopped, even if a later step fails. Each call also takes the
-// oracle path down until it succeeds: the oracle harness's Send and
-// DialBrowser return ErrOracleNotReady meanwhile, and keep doing so after a
-// failure, since zt-oracle may then still be the attack stage's container.
-// Once a call has succeeded, OracleHarness, ExecService, ProxyLog, the OOB
-// sink and the browser work; Reset does not restart the attacker, and
+// ErrAttackerStopped, even if a later step fails. Each call also closes the
+// oracle path until a call succeeds: after a failure the oracle harness's
+// Send and DialBrowser return ErrOracleNotReady, since zt-oracle may still
+// be the attack stage's container. ExecService, ProxyLog and the OOB sink
+// keep working either way. Reset does not restart the attacker, and
 // Teardown still removes it. A failed call can be retried and does not
 // repeat the attacker stop or the rotation once they are done (the
 // replacement of zt-oracle is repeated); once a call has succeeded, later
