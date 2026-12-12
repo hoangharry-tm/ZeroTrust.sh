@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -66,8 +67,13 @@ func ProbeJS() string {
 //     also covers popups, new tabs and workers.
 //   - As defence in depth, the page's own requests are intercepted through the
 //     Fetch domain and failed unless they are to the target origin.
-//   - The popup blocker and Chrome's sandbox stay on, and non-proxied WebRTC
-//     UDP and DNS prefetching are disabled.
+//   - WebRTC is limited to proxied traffic. The proxy carries no UDP, so STUN
+//     and ICE cannot reach the host or the LAN. Chrome ignores the
+//     --force-webrtc-ip-handling-policy switch, so each visit runs on a fresh
+//     temporary profile whose Preferences set webrtc.ip_handling_policy to
+//     disable_non_proxied_udp. The profile is deleted afterwards.
+//   - The popup blocker and Chrome's sandbox stay on, and DNS prefetching is
+//     disabled.
 //
 // Script dialogs are accepted so an alert() cannot stall the page load.
 //
@@ -156,11 +162,18 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser egress proxy: %w", err)
 	}
 	defer proxy.close()
+	// Registered before the allocator's cancel, so it runs after Chrome exits.
+	profile, removeProfile, err := newVictimProfile()
+	if err != nil {
+		return core.BrowserResult{}, fmt.Errorf("oracle: create victim browser profile: %w", err)
+	}
+	defer removeProfile()
 
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
 	allocOpts = append(allocOpts,
 		chromedp.Headless,
 		chromedp.DisableGPU,
+		chromedp.UserDataDir(profile),
 		// Undo chromedp defaults that weaken containment: it disables the popup
 		// blocker, and adds --no-sandbox when run as root.
 		chromedp.Flag("disable-popup-blocking", false),
@@ -168,7 +181,6 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 		// Every request, loopback included, goes through the egress proxy.
 		chromedp.ProxyServer(proxy.url()),
 		chromedp.Flag("proxy-bypass-list", "<-loopback>"),
-		chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"),
 		chromedp.Flag("dns-prefetch-disable", true),
 	)
 	if b.execPath != "" {
@@ -445,6 +457,40 @@ func victimHeaders(h map[string][]string) (network.Headers, []string) {
 	}
 	sort.Strings(dropped)
 	return out, dropped
+}
+
+// victimProfilePrefs is the Preferences file of a victim browser profile. Chrome
+// honours the WebRTC IP-handling policy only as a profile preference (or
+// enterprise policy), not through its command-line switch. With an HTTP proxy
+// that cannot carry UDP, disable_non_proxied_udp leaves WebRTC no path at all.
+const victimProfilePrefs = `{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}`
+
+// newVictimProfile creates a fresh temporary Chrome user-data directory whose
+// default profile carries victimProfilePrefs, and returns it with a function
+// that deletes it. Chrome helper processes (the crashpad handler) can still
+// write into the directory briefly after the browser exits, so the remover
+// retries for a few seconds, as chromedp does for the profiles it creates.
+func newVictimProfile() (dir string, remove func(), err error) {
+	dir, err = os.MkdirTemp("", "zt-victim-")
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for os.RemoveAll(dir) != nil && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	def := filepath.Join(dir, "Default")
+	if err := os.Mkdir(def, 0o700); err != nil {
+		remove()
+		return "", nil, err
+	}
+	if err := os.WriteFile(filepath.Join(def, "Preferences"), []byte(victimProfilePrefs), 0o600); err != nil {
+		remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
 }
 
 // truncateStr caps a string at n bytes for logging.

@@ -1,6 +1,9 @@
 package oracle
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -161,6 +164,50 @@ func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
 		if res.ScriptExecuted || !strings.Contains(res.Detail, "refused") {
 			t.Errorf("Visit(%q) = %+v, want a refusal", u, res)
 		}
+	}
+}
+
+func TestVictimProfileDisablesNonProxiedWebRTC(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir, remove, err := newVictimProfile()
+	if err != nil {
+		t.Fatalf("newVictimProfile: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "Default", "Preferences"))
+	if err != nil {
+		t.Fatalf("read Preferences: %v", err)
+	}
+	var prefs struct {
+		WebRTC struct {
+			IPHandlingPolicy string `json:"ip_handling_policy"`
+		} `json:"webrtc"`
+	}
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		t.Fatalf("Preferences is not JSON: %v", err)
+	}
+	if prefs.WebRTC.IPHandlingPolicy != "disable_non_proxied_udp" {
+		t.Errorf("webrtc.ip_handling_policy = %q", prefs.WebRTC.IPHandlingPolicy)
+	}
+	remove()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("profile %s still exists after removal (stat err %v)", dir, err)
+	}
+}
+
+// TestVisitRemovesProfileWhenChromeFails covers an exit path after the profile
+// exists: Chrome cannot start. It is hermetic, since the executable is missing.
+func TestVisitRemovesProfileWhenChromeFails(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	b, err := NewBrowser("http://127.0.0.1:1", WithChromePath(filepath.Join(tmp, "no-such-chrome")))
+	if err != nil {
+		t.Fatalf("NewBrowser: %v", err)
+	}
+	if _, err := b.Visit(t.Context(), core.HTTPRequest{URL: "/"}); err == nil {
+		t.Fatal("Visit with no Chrome executable should fail")
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "zt-victim-*")); len(left) != 0 {
+		t.Fatalf("victim profile left behind: %v", left)
 	}
 }
 

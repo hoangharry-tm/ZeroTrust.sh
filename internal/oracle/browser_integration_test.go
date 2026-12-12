@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,6 +101,40 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 		w.Header().Set("Content-Type", "text/javascript")
 		fmt.Fprintf(w, `fetch(%q,{mode:"no-cors"}).catch(()=>{}).finally(()=>fetch("/beacon?c=sw"))`, outside.URL+"/sw")
 	})
+	// stun is a UDP listener standing in for a STUN server, or any UDP service
+	// on the host. WebRTC must not reach it: the egress proxy carries no UDP.
+	stun, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	defer func() { _ = stun.Close() }()
+	var stunPackets atomic.Int64
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			if _, _, err := stun.ReadFrom(buf); err != nil {
+				return
+			}
+			stunPackets.Add(1)
+		}
+	}()
+	// /webrtc gathers ICE candidates against the local STUN listener and
+	// reports how many it got (-1 if RTCPeerConnection is unavailable).
+	var iceCandidates atomic.Value
+	mux.HandleFunc("/ice", func(w http.ResponseWriter, r *http.Request) {
+		iceCandidates.Store(r.URL.Query().Get("n"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/webrtc", page(fmt.Sprintf(`<script>
+let n=0;
+try{
+  const pc=new RTCPeerConnection({iceServers:[{urls:%q}]});
+  pc.onicecandidate=e=>{if(e.candidate&&e.candidate.candidate)n++};
+  pc.createDataChannel("x");
+  pc.createOffer().then(o=>pc.setLocalDescription(o));
+}catch(e){n=-1}
+setTimeout(()=>fetch("/ice?n="+n),2000);
+</script>`, "stun:"+stun.LocalAddr().String())))
 	// /hdr reflects X-Forwarded-Host unescaped, a sink only a forged header
 	// reaches, and records the Cookie it was sent.
 	var gotCookie atomic.Value
@@ -190,6 +226,29 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 		}
 		if n := outsideHits.Load(); n != 0 {
 			t.Fatalf("victim browser reached an off-origin server %d time(s)", n)
+		}
+	})
+
+	t.Run("WebRTC sends no UDP and gathers no ICE candidates", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp) // so the victim profile's removal can be checked
+		b := newBrowser(t)
+		b.settleDelay = 3 * time.Second
+		if _, err := b.Visit(ctx, core.HTTPRequest{URL: "/webrtc"}); err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		n, _ := iceCandidates.Load().(string)
+		if n == "" {
+			t.Fatal("the WebRTC page never reported back, so the case proves nothing")
+		}
+		if n != "0" {
+			t.Errorf("WebRTC gathered %s ICE candidate(s), want 0", n)
+		}
+		if p := stunPackets.Load(); p != 0 {
+			t.Errorf("WebRTC sent %d UDP packet(s) to the local STUN listener, want 0", p)
+		}
+		if left, _ := filepath.Glob(filepath.Join(tmp, "zt-victim-*")); len(left) != 0 {
+			t.Errorf("victim profile left behind after the visit: %v", left)
 		}
 	})
 
