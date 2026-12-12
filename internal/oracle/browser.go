@@ -47,6 +47,11 @@ type Browser struct {
 	settleDelay time.Duration
 }
 
+var (
+	_ core.VictimBrowser = (*Browser)(nil)
+	_ core.Oracle        = (*BrowserOracle)(nil)
+)
+
 // BrowserOption configures a [Browser] (and, through [NewBrowserOracle], the
 // browser oracle).
 type BrowserOption func(*Browser)

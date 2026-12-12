@@ -25,6 +25,8 @@ type CanaryOracle struct {
 	reset    bool
 }
 
+var _ core.Oracle = (*CanaryOracle)(nil)
+
 type seededCanary struct {
 	canary core.Canary
 	plant  func(ctx context.Context, h core.Harness, token string) error

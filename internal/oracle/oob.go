@@ -43,6 +43,11 @@ type Listener struct {
 	closed bool
 }
 
+var (
+	_ core.OOBListener = (*Listener)(nil)
+	_ core.Oracle      = (*OOBOracle)(nil)
+)
+
 // Option configures a [Listener].
 type Option func(*Listener)
 

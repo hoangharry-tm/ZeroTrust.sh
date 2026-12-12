@@ -21,6 +21,8 @@ type ReplayOracle struct {
 	reseed func(ctx context.Context, h core.Harness) error
 }
 
+var _ core.Oracle = (*ReplayOracle)(nil)
+
 // ReplayOption configures a [ReplayOracle].
 type ReplayOption func(*ReplayOracle)
 
