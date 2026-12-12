@@ -1,0 +1,372 @@
+package sandbox
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// pipeReadyLine is what `ztproxy pipe -announce` writes once its TCP
+// connection is up (pipeReady in ztproxy/pipe.go; a test pins the two).
+const pipeReadyLine = "ztpipe-ready\n"
+
+const (
+	// browserDialWait bounds how long DialBrowser keeps retrying while
+	// Chrome is not listening yet (just booted, or restarting after a crash).
+	browserDialWait = 15 * time.Second
+	// pipeReadyWait bounds the wait for one pipe's ready line (and is
+	// clipped to the caller's own deadline).
+	pipeReadyWait = 10 * time.Second
+	// stderrKeep is how much of a pipe's stderr is kept for error messages.
+	stderrKeep = 4 << 10
+)
+
+// errBrowserNotListening marks a dial that failed because nothing listens on
+// the DevTools port yet; DialBrowser retries those.
+var errBrowserNotListening = errors.New("sandbox: the victim browser is not listening")
+
+// DialBrowser opens a fresh connection to the victim browser's DevTools
+// endpoint, which listens only on the loopback of the zt-oracle container. It
+// runs `ztproxy pipe` there through docker exec (stdin attached, no TTY) and
+// returns the exec stream as a net.Conn: Write goes to the pipe's stdin and so
+// to Chrome, Read returns what Chrome sent, Close half-closes stdin and then
+// closes the stream. Read and write deadlines apply to the stream.
+//
+// Each call is an independent exec and TCP connection. While Chrome is not
+// listening yet (or is being restarted by its supervisor), DialBrowser
+// retries for a bounded time. Chrome's DevTools HTTP endpoint accepts only a
+// Host header that is an IP address or "localhost", for example
+// "127.0.0.1:9222".
+func (s *Sandbox) DialBrowser(ctx context.Context) (net.Conn, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return nil, ErrNotRunning
+	}
+	deadline := clipDeadline(ctx, browserDialWait)
+	for {
+		c, err := s.dialBrowserOnce(ctx, deadline)
+		if err == nil {
+			return c, nil
+		}
+		if !errors.Is(err, errBrowserNotListening) || time.Now().Add(250*time.Millisecond).After(deadline) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("sandbox: dial browser: %w", context.Cause(ctx))
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// clipDeadline is now+d, or ctx's deadline if that comes first.
+func clipDeadline(ctx context.Context, d time.Duration) time.Time {
+	deadline := time.Now().Add(d)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		return dl
+	}
+	return deadline
+}
+
+// dialBrowserOnce makes one attempt; the wait for the pipe's ready line ends
+// at pipeReadyWait or at deadline, whichever comes first. Callers hold mu.
+func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*execConn, error) {
+	st, err := s.eng.attach(ctx, s.oracleID, []string{toolboxBin, "pipe", "-announce", devtoolsAddr})
+	if err != nil {
+		return nil, err
+	}
+	c := newExecConn(st, execAddr(svcOracle+"/"+devtoolsAddr))
+	if ready := time.Now().Add(pipeReadyWait); ready.Before(deadline) {
+		deadline = ready
+	}
+	if err := c.awaitReady(ctx, deadline); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// killBrowserCmd SIGKILLs the victim browser's process group (see
+// chromeCommand): Chrome and every helper process it started die at once,
+// and the supervisor loop starts a new Chrome on a fresh profile.
+var killBrowserCmd = []string{"/bin/sh", "-c", `read -r pid < ` + chromePIDFile + ` && kill -s KILL -- "-$pid"`}
+
+// resetBrowser replaces the victim browser with a new one: it kills Chrome's
+// process group, so the supervisor loop starts a new Chrome on a new, empty
+// profile, waits until the browser answering on the DevTools port is a
+// different one from before, and checks again that the new one's DevTools
+// port is loopback-only. Nothing an earlier page ran (agent-written
+// JavaScript included) survives: not its processes, not its profile. Callers
+// hold mu exclusively, so no DialBrowser or oracle Send runs meanwhile;
+// connections DialBrowser returned earlier break with the old browser.
+func (s *Sandbox) resetBrowser(ctx context.Context) error {
+	before, err := s.browserIdentity(ctx)
+	switch {
+	case errors.Is(err, errBrowserNotListening):
+		before = "" // already between two browsers: whichever answers next is new
+	case err != nil:
+		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+	}
+	out, err := s.eng.exec(ctx, s.oracleID, execSpec{Cmd: killBrowserCmd, Limit: 4 << 10})
+	if err != nil {
+		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+	}
+	if before != "" && (out.Interrupted || out.ExitCode != 0) {
+		return fmt.Errorf("sandbox: reset the victim browser: kill failed (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
+	}
+	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
+	defer cancel()
+	last := "no answer yet"
+	for {
+		id, err := s.browserIdentity(wctx)
+		switch {
+		case err == nil && id != before:
+			return s.checkDevtoolsLoopback(ctx)
+		case err == nil:
+			last = "the old browser still answers"
+		default:
+			last = err.Error()
+		}
+		select {
+		case <-wctx.Done():
+			return fmt.Errorf("sandbox: the victim browser did not come back after a reset (last: %s)", last)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// browserIdentity returns the webSocketDebuggerUrl the browser reports on
+// /json/version. Its path ends in an ID Chrome generates when it starts, so a
+// different value means a different browser. Callers hold mu.
+func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
+	deadline := clipDeadline(ctx, pipeReadyWait)
+	c, err := s.dialBrowserOnce(ctx, deadline)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(deadline)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+devtoolsAddr+"/json/version", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Close = true
+	if err := req.Write(c); err != nil {
+		return "", fmt.Errorf("sandbox: ask the browser for its version: %w", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), req)
+	if err != nil {
+		return "", fmt.Errorf("sandbox: read the browser's version: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("sandbox: the browser answered /json/version with %s", resp.Status)
+	}
+	var v struct {
+		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v); err != nil {
+		return "", fmt.Errorf("sandbox: decode the browser's version: %w", err)
+	}
+	if v.WebSocketDebuggerURL == "" {
+		return "", errors.New("sandbox: the browser's version has no webSocketDebuggerUrl")
+	}
+	return v.WebSocketDebuggerURL, nil
+}
+
+// execAddr names the far end of an exec stream for LocalAddr/RemoteAddr.
+type execAddr string
+
+func (a execAddr) Network() string { return "docker-exec" }
+func (a execAddr) String() string  { return string(a) }
+
+// execConn presents an execStream as a net.Conn carrying the process's
+// stdin and stdout. stderr is kept (up to stderrKeep bytes) for diagnostics,
+// never mixed into the data.
+type execConn struct {
+	st   execStream
+	addr execAddr
+
+	readMu sync.Mutex // serialises Reads: the demultiplexer is a state machine
+	demux  *demuxReader
+
+	closeOnce sync.Once
+}
+
+var _ net.Conn = (*execConn)(nil)
+
+func newExecConn(st execStream, addr execAddr) *execConn {
+	c := &execConn{st: st, addr: addr}
+	if st.Multiplexed() {
+		c.demux = &demuxReader{r: st, stderr: &cappedBuffer{max: stderrKeep}}
+	}
+	return c
+}
+
+// awaitReady reads the pipe's ready line until deadline. If the pipe failed
+// to connect it exits and the stream ends first; its stderr then explains
+// why.
+func (c *execConn) awaitReady(ctx context.Context, deadline time.Time) error {
+	_ = c.SetReadDeadline(deadline)
+	// A cancelled ctx without a deadline still interrupts the read. If the
+	// callback has started, wait for it, so it cannot set its past deadline
+	// after the reset below.
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.SetReadDeadline(time.Unix(1, 0))
+		close(fired)
+	})
+	buf := make([]byte, len(pipeReadyLine))
+	_, err := io.ReadFull(c, buf)
+	if !stop() {
+		<-fired
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	if err == nil && string(buf) == pipeReadyLine {
+		return nil
+	}
+	stderr := strings.TrimSpace(c.stderr())
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("sandbox: dial browser: %w", context.Cause(ctx))
+	case strings.Contains(stderr, "connection refused"):
+		return fmt.Errorf("%w (%s)", errBrowserNotListening, stderr)
+	case err == nil:
+		return fmt.Errorf("sandbox: browser pipe sent %q instead of its ready line", buf)
+	default:
+		return fmt.Errorf("sandbox: browser pipe did not connect: %w (stderr: %q)", err, stderr)
+	}
+}
+
+func (c *execConn) stderr() string {
+	if c.demux == nil {
+		return ""
+	}
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	return string(c.demux.stderr.Bytes())
+}
+
+func (c *execConn) Read(p []byte) (int, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.demux == nil {
+		return c.st.Read(p)
+	}
+	return c.demux.Read(p)
+}
+
+func (c *execConn) Write(p []byte) (int, error) { return c.st.Write(p) }
+
+// CloseWrite ends the process's stdin (the pipe half-closes its TCP
+// connection in turn) while the read side stays open, like
+// (*net.TCPConn).CloseWrite.
+func (c *execConn) CloseWrite() error { return c.st.CloseWrite() }
+
+// Close half-closes the process's stdin, so the pipe sees a clean EOF and
+// passes it on to Chrome, then closes the stream. A second Close reports
+// net.ErrClosed.
+func (c *execConn) Close() error {
+	err := net.ErrClosed
+	c.closeOnce.Do(func() {
+		_ = c.st.CloseWrite()
+		err = c.st.Close()
+	})
+	return err
+}
+
+func (c *execConn) LocalAddr() net.Addr                { return execAddr("host") }
+func (c *execConn) RemoteAddr() net.Addr               { return c.addr }
+func (c *execConn) SetDeadline(t time.Time) error      { return c.st.SetDeadline(t) }
+func (c *execConn) SetReadDeadline(t time.Time) error  { return c.st.SetReadDeadline(t) }
+func (c *execConn) SetWriteDeadline(t time.Time) error { return c.st.SetWriteDeadline(t) }
+
+// Stream types of Docker's multiplexed exec output (see pkg/stdcopy).
+const (
+	streamStdout    = 1
+	streamSystemErr = 3
+)
+
+// demuxReader returns the stdout payload of a stdcopy-framed stream and
+// diverts everything else. Unlike stdcopy.StdCopy it reads incrementally and
+// keeps its position across errors, so a read deadline that fires in the
+// middle of a frame header or payload does not corrupt the stream: the next
+// Read carries on where the last one stopped.
+type demuxReader struct {
+	r      io.Reader
+	hdr    [8]byte
+	hdrN   int    // header bytes read so far
+	stream byte   // stream of the current frame
+	left   int    // payload bytes of the current frame not yet read
+	sysErr []byte // payload of a daemon error frame
+	stderr *cappedBuffer
+}
+
+func (d *demuxReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var scratch [512]byte
+	for {
+		if d.left == 0 && d.hdrN < len(d.hdr) {
+			n, err := d.r.Read(d.hdr[d.hdrN:])
+			d.hdrN += n
+			if d.hdrN < len(d.hdr) {
+				if err == nil {
+					continue
+				}
+				if errors.Is(err, io.EOF) && d.hdrN > 0 {
+					err = io.ErrUnexpectedEOF
+				}
+				return 0, err
+			}
+			d.stream = d.hdr[0]
+			d.left = int(binary.BigEndian.Uint32(d.hdr[4:]))
+			if d.left == 0 {
+				d.hdrN = 0 // an empty frame; read the next header
+			}
+			continue
+		}
+		var (
+			n   int
+			err error
+		)
+		if d.stream == streamStdout {
+			n, err = d.r.Read(p[:min(len(p), d.left)])
+		} else {
+			n, err = d.r.Read(scratch[:min(len(scratch), d.left)])
+			if d.stream == streamSystemErr {
+				d.sysErr = append(d.sysErr, scratch[:n]...)
+			} else {
+				_, _ = d.stderr.Write(scratch[:n])
+			}
+		}
+		d.left -= n
+		if d.left == 0 {
+			d.hdrN = 0
+			if d.stream == streamSystemErr {
+				return 0, fmt.Errorf("sandbox: exec stream error from the daemon: %s", d.sysErr)
+			}
+		}
+		if d.stream == streamStdout && n > 0 {
+			return n, nil
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF // EOF inside a frame
+			}
+			return 0, err
+		}
+	}
+}

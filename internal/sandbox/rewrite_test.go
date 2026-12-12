@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,6 +25,7 @@ func testHarness() harnessSpec {
 		ToolboxImage:   "zerotrust-toolbox:test",
 		ProxyLimits:    proxyLimits,
 		AttackerLimits: defaultAttackerLimits,
+		OracleLimits:   oracleLimits,
 	}
 }
 
@@ -151,10 +153,10 @@ func reload(t *testing.T, rw *rewriteResult) (*types.Project, string) {
 // assertHardened checks the sandbox invariants on a (reloaded) project.
 func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 	t.Helper()
-	if len(p.Networks) != 2 {
-		t.Errorf("project networks = %v, want only attack and target", sortedKeys(p.Networks))
+	if got := sortedKeys(p.Networks); !slices.Equal(got, []string{netAttack, netOracle, netTarget}) {
+		t.Errorf("project networks = %v, want only attack, oracle and target", got)
 	}
-	for _, key := range []string{netAttack, netTarget} {
+	for _, key := range sandboxNetworks {
 		n, ok := p.Networks[key]
 		if !ok || !n.Internal || bool(n.External) || n.Driver != "" || len(n.DriverOpts) != 1 || n.DriverOpts[inhibitIPv4] != "true" {
 			t.Errorf("network %s = %+v, want an internal network with no host address on the bridge", key, n)
@@ -202,9 +204,13 @@ func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 		wantNets := []string{netTarget}
 		switch name {
 		case svcProxy:
-			caps, lim, wantNets = nil, proxyLimits, []string{netAttack, netTarget}
+			caps, lim, wantNets = nil, proxyLimits, []string{netAttack, netOracle, netTarget}
 		case svcAttacker:
 			caps, lim, wantNets = nil, defaultAttackerLimits, []string{netAttack}
+		case svcOOB:
+			caps, lim, wantNets = nil, proxyLimits, []string{netTarget}
+		case svcOracle:
+			caps, lim, wantNets = nil, oracleLimits, []string{netOracle}
 		}
 		if svc.NetworkMode == "none" || strings.HasPrefix(svc.NetworkMode, "service:") {
 			wantNets = nil
@@ -406,6 +412,67 @@ func TestRewriteDangerousFixture(t *testing.T) {
 	}
 	if a := p.Services[svcAttacker]; a.Init == nil || !*a.Init || a.PullPolicy != types.PullPolicyNever {
 		t.Errorf("attacker init/pull_policy wrong: %+v", a)
+	}
+}
+
+// TestRewriteInjectsOracleTopology checks the harness containers the oracle
+// layer relies on, in the file docker compose actually runs.
+func TestRewriteInjectsOracleTopology(t *testing.T) {
+	dir := copyFixture(t, "benign")
+	writeFile(t, filepath.Join(dir, ".env"), "")
+	rw := mustRewrite(t, dir, nil)
+	p, raw := reload(t, rw)
+	assertHardened(t, p, nil)
+
+	proxy := p.Services[svcProxy]
+	for _, key := range []string{netAttack, netOracle} {
+		if a := proxy.Networks[key].Aliases; !slices.Equal(a, []string{proxyAlias}) {
+			t.Errorf("proxy aliases on %s = %v, want [%s]", key, a, proxyAlias)
+		}
+	}
+	if a := proxy.Networks[netTarget].Aliases; len(a) != 0 {
+		t.Errorf("proxy aliases on target = %v, want none", a)
+	}
+
+	oob := p.Services[svcOOB]
+	if a := oob.Networks[netTarget].Aliases; !slices.Equal(a, []string{oobAlias}) {
+		t.Errorf("oob aliases = %v", a)
+	}
+	wantCmd := []string{
+		"oob", "-listen", ":8081", "-log", oobLogPath, "-control", oobControlPath,
+		"-max-records", "4096", "-max-field", "1024", "-max-rotations", "1", "-max-conns", "64",
+	}
+	if !slices.Equal(oob.Command, wantCmd) {
+		t.Errorf("oob command = %v, want %v", oob.Command, wantCmd)
+	}
+
+	oracle := p.Services[svcOracle]
+	if oracle.Init == nil || !*oracle.Init {
+		t.Error("zt-oracle needs init to reap Chrome's helpers")
+	}
+	if !slices.Equal(oracle.Command, chromeCommand()) {
+		t.Errorf("zt-oracle command changed in the round trip:\n got %q\nwant %q", oracle.Command, chromeCommand())
+	}
+	cmd := strings.Join(oracle.Command, " ")
+	for _, want := range []string{
+		"chromium-headless-shell", "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox",
+		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", "mktemp -d", "--user-data-dir=",
+		`HOME="$d" setsid -w chromium-headless-shell`, "> " + chromePIDFile + ".new", `wait "$!"`,
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("zt-oracle command lacks %q: %s", want, cmd)
+		}
+	}
+	if !strings.Contains(raw, "$$(mktemp -d ") {
+		t.Error("the supervisor loop's $ must be escaped in the compose file, or compose interpolates it away")
+	}
+
+	// zt-oob and zt-oracle reuse the images the proxy and attacker build.
+	for svc, image := range map[string]string{svcOOB: testHarness().ProxyImage, svcOracle: testHarness().ToolboxImage} {
+		c := p.Services[svc]
+		if c.Image != image || c.Build != nil || c.PullPolicy != types.PullPolicyNever {
+			t.Errorf("%s = image %q build %v pull_policy %q, want %q, no build, never pull", svc, c.Image, c.Build, c.PullPolicy, image)
+		}
 	}
 }
 
@@ -644,7 +711,7 @@ func TestRewriteRejectsHarnessReferences(t *testing.T) {
 	opts := rewriteOptions{ProjectName: testProject, Limits: defaultTargetLimits, Harness: testHarness()}
 	for _, position := range []string{"service", "pre_start", "job"} {
 		for _, f := range fields {
-			for _, ref := range []string{svcProxy, svcAttacker, "nope"} {
+			for _, ref := range append(slices.Clone(harnessServices), "nope") {
 				_, err := rewrite(project(position, f, ref), opts)
 				if err == nil || !strings.Contains(err.Error(), "does not name one of the target's services") {
 					t.Errorf("%s %s -> %s: error %v, want a refusal", position, f.name, ref, err)
@@ -783,12 +850,30 @@ func TestRewriteRejects(t *testing.T) {
 			compose: web("    links: [\"zt-proxy:db\"]\n    depends_on:\n      zt-proxy:\n        condition: service_started\n        required: false\n  zt-proxy:\n    image: busybox\n    profiles: [never]\n"),
 			wantErr: `"zt-proxy" uses the reserved`,
 		},
+		{name: "reserved name in another case", compose: web("  ZT-oob:\n    image: busybox\n"), wantErr: `"ZT-oob" uses the reserved`},
+		{name: "reserved hostname", compose: web("    hostname: zt-oob\n"), wantErr: `service web: hostname "zt-oob" uses the reserved "zt-" prefix`},
+		{name: "reserved hostname in another case", compose: web("    hostname: Zt-Oob\n"), wantErr: `hostname "Zt-Oob" uses the reserved`},
+		{name: "reserved domainname", compose: web("    domainname: zt-oob\n"), wantErr: `service web: domainname "zt-oob" uses the reserved "zt-" prefix`},
+		{name: "reserved hostname in a job", compose: web("jobs:\n  migrate:\n    image: busybox\n    hostname: zt-oracle\n    triggers:\n      manual: true\n"), wantErr: `hostname "zt-oracle" uses the reserved`},
+		{name: "reserved hostname in a pre_start hook", compose: web("    pre_start:\n      - image: busybox\n        hostname: zt-oob\n"), wantErr: `hostname "zt-oob" uses the reserved`},
+		{name: "reserved link alias", compose: web("    links: [\"db:zt-oob\"]\n  db:\n    image: postgres\n"), wantErr: `links "db:zt-oob" uses the reserved`},
+		{name: "reserved extra host", compose: web("    extra_hosts: [\"zt-oob=10.0.0.9\"]\n"), wantErr: `extra_hosts entry "zt-oob" uses the reserved`},
 		{name: "option-like service name", compose: web("  --remove-orphans:\n    image: busybox\n"), wantErr: `service name "--remove-orphans" must start with a letter or digit`},
 		{name: "ambiguous entrypoint", compose: web("  db:\n    image: postgres\n    ports: [\"5432:5432\"]\n"), wantErr: "services db, web all publish ports"},
 		{name: "no entrypoint", compose: "services:\n  web:\n    image: nginx\n", wantErr: "no service publishes a port"},
 		{name: "unknown entry service", compose: web(""), opts: func(o *rewriteOptions) { o.EntryService = "api" }, wantErr: `entry service "api"`},
 		{name: "entry without network", compose: "services:\n  web:\n    image: nginx\n    network_mode: none\n    ports: [\"80:80\"]\n", wantErr: "network_mode: none"},
 		{name: "unsafe capability", compose: web(""), opts: func(o *rewriteOptions) { o.AddCaps = []string{"SYS_ADMIN"} }, wantErr: "may not be re-added"},
+		// An environment-backed secret's name is joined onto the secrets
+		// directory; every secret and config name must be one safe path
+		// element.
+		{name: "secret named ..", compose: web(namedSecret("secrets", "..", "environment: TOKEN")), wantErr: `secret or config name ".."`},
+		{name: "secret named .", compose: web(namedSecret("secrets", ".", "environment: TOKEN")), wantErr: `secret or config name "."`},
+		// compose-go's schema refuses this one already; TestRewriteRejectsUnsafeSecretNames
+		// checks the rewrite refuses it on its own.
+		{name: "secret name with a slash", compose: web(namedSecret("secrets", "x/../../y", "environment: TOKEN")), wantErr: "'x/../../y' not allowed"},
+		{name: "hidden file secret name", compose: web(namedSecret("secrets", ".env", "file: ./Dockerfile")), wantErr: `secret or config name ".env"`},
+		{name: "config named ..", compose: web(namedSecret("configs", "..", "environment: TOKEN")), wantErr: `secret or config name ".."`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -807,6 +892,48 @@ func TestRewriteRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// namedSecret renders the web service's reference to a top-level secret or
+// config called name (kind "secrets" or "configs"), followed by its
+// definition.
+func namedSecret(kind, name, def string) string {
+	q := strconv.Quote(name)
+	return "    " + kind + ": [" + q + "]\n" + kind + ":\n  " + q + ":\n    " + def + "\n"
+}
+
+// TestRewriteRejectsUnsafeSecretNames builds the project in code, past the
+// loader's schema, so the rewrite's own check is what is tested.
+func TestRewriteRejectsUnsafeSecretNames(t *testing.T) {
+	for _, name := range []string{".", "..", "x/../../y", "/abs", `a\b`, "", ".hidden", "-opt"} {
+		for _, kind := range []string{"secret", "config"} {
+			web := types.ServiceConfig{Name: "web"}
+			web.Image = "nginx"
+			web.Ports = []types.ServicePortConfig{{Target: 80, Published: "8080"}}
+			p := &types.Project{Name: testProject, Services: types.Services{"web": web}, Environment: types.Mapping{"TOKEN": "x"}}
+			if kind == "secret" {
+				p.Secrets = types.Secrets{name: {Environment: "TOKEN"}}
+			} else {
+				p.Configs = types.Configs{name: {Environment: "TOKEN"}}
+			}
+			secrets := t.TempDir()
+			rw, err := rewrite(p, rewriteOptions{ProjectName: testProject, Limits: defaultTargetLimits, SecretsDir: secrets, Harness: testHarness()})
+			if err == nil || !strings.Contains(err.Error(), "secret or config name") {
+				t.Errorf("%s %q: error %v, want a refusal", kind, name, err)
+			}
+			if rw != nil {
+				t.Errorf("%s %q: secret files %v planned outside a refusal", kind, name, rw.SecretFiles)
+			}
+		}
+	}
+}
+
+func TestRewriteAcceptsOrdinarySecretNames(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n"+
+		namedSecret("secrets", "db.password_v-2", "environment: TOKEN"))
+	writeFile(t, filepath.Join(dir, ".env"), "TOKEN=x\n")
+	mustRewrite(t, dir, nil)
 }
 
 func TestDetectEntryExplicit(t *testing.T) {
@@ -906,5 +1033,16 @@ func TestLoadSkipsMissingOptionalEnvFile(t *testing.T) {
 	}
 	if len(web.EnvFiles) != 0 {
 		t.Fatalf("env_file references kept: %v", web.EnvFiles)
+	}
+}
+
+func TestReservedName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"zt-oob": true, "ZT-OOB": true, "Zt-target": true, "zt-": true,
+		"zt": false, "ztoob": false, "web": false, "": false, "a-zt-oob": false,
+	} {
+		if got := reservedName(name); got != want {
+			t.Errorf("reservedName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

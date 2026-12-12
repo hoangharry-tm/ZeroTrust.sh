@@ -45,18 +45,32 @@ func compliantContainer(id, svc string, nets ...string) container.InspectRespons
 func testPolicy(roots ...string) runtimePolicy {
 	return runtimePolicy{
 		project:  testProject,
-		internal: map[string]bool{netName(netAttack): true, netName(netTarget): true},
+		internal: map[string]bool{netName(netAttack): true, netName(netTarget): true, netName(netOracle): true},
 		addCaps:  []string{"CHOWN"},
 		roots:    roots,
 	}
+}
+
+// Addresses of the harness containers in compliantSet.
+const (
+	testAttackerIP = "172.30.0.3"
+	testOOBIP      = "172.31.0.4"
+	testOracleIP   = "172.32.0.3"
+)
+
+func withIP(c container.InspectResponse, net, ip string) container.InspectResponse {
+	c.NetworkSettings.Networks[net].IPAddress = ip
+	return c
 }
 
 func compliantSet() []container.InspectResponse {
 	return []container.InspectResponse{
 		compliantContainer("web-id", "web", netName(netTarget)),
 		compliantContainer("db-id", "db", netName(netTarget)),
-		compliantContainer("proxy-id", svcProxy, netName(netAttack), netName(netTarget)),
-		compliantContainer("attacker-id", svcAttacker, netName(netAttack)),
+		compliantContainer("proxy-id", svcProxy, netName(netAttack), netName(netTarget), netName(netOracle)),
+		withIP(compliantContainer("attacker-id", svcAttacker, netName(netAttack)), netName(netAttack), testAttackerIP),
+		withIP(compliantContainer("oob-id", svcOOB, netName(netTarget)), netName(netTarget), testOOBIP),
+		withIP(compliantContainer("oracle-id", svcOracle, netName(netOracle)), netName(netOracle), testOracleIP),
 	}
 }
 
@@ -66,6 +80,13 @@ func TestVerifyAcceptsCompliantProject(t *testing.T) {
 	side.HostConfig.NetworkMode = "container:web-id" // network_mode: service:web
 	side.HostConfig.PidMode = "container:web-id"
 	cs = append(cs, side)
+	// Ordinary target names pass, and harness containers carry the reserved
+	// names they are meant to.
+	cs[0].Config.Hostname, cs[0].Config.Domainname = "web", "example.internal"
+	cs[0].NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-web-1", "web", "1234567890ab"}
+	cs[0].HostConfig.ExtraHosts = []string{"api.local:10.0.0.9", "zt.example=10.0.0.10"}
+	cs[2].NetworkSettings.Networks[netName(netAttack)].Aliases = []string{svcProxy, proxyAlias}
+	cs[4].NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-zt-oob-1", svcOOB, oobAlias}
 	if err := verifyContainers(cs, testPolicy()); err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +158,84 @@ func TestVerifyRejects(t *testing.T) {
 		{"attacker on target net", svcAttacker, func(c *container.InspectResponse) {
 			c.NetworkSettings.Networks[netName(netTarget)] = &network.EndpointSettings{}
 		}, "want [run-test_attack]"},
+		{"attacker on oracle net", svcAttacker, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netOracle)] = &network.EndpointSettings{}
+		}, "want [run-test_attack]"},
 		{"proxy missing a net", svcProxy, func(c *container.InspectResponse) {
 			delete(c.NetworkSettings.Networks, netName(netTarget))
-		}, "want [run-test_attack run-test_target]"},
+		}, "want [run-test_attack run-test_oracle run-test_target]"},
+		{"proxy missing the oracle net", svcProxy, func(c *container.InspectResponse) {
+			delete(c.NetworkSettings.Networks, netName(netOracle))
+		}, "want [run-test_attack run-test_oracle run-test_target]"},
+		{"oob sink on attack net", svcOOB, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netAttack)] = &network.EndpointSettings{}
+		}, "want [run-test_target]"},
+		{"oob sink on oracle net", svcOOB, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netOracle)] = &network.EndpointSettings{}
+		}, "want [run-test_target]"},
+		{"oob sink in another container's namespace", svcOOB, func(c *container.InspectResponse) {
+			c.HostConfig.NetworkMode = "container:web-id"
+			c.NetworkSettings.Networks = nil
+		}, "networks [], want [run-test_target]"},
+		{"oracle on target net", svcOracle, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)] = &network.EndpointSettings{}
+		}, "want [run-test_oracle]"},
+		{"oracle on attack net", svcOracle, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netAttack)] = &network.EndpointSettings{}
+		}, "want [run-test_oracle]"},
+		{"oracle moved to target net", svcOracle, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks = map[string]*network.EndpointSettings{netName(netTarget): {}}
+		}, "want [run-test_oracle]"},
+		{"target on oracle net", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netOracle)] = &network.EndpointSettings{}
+		}, "want [run-test_target]"},
+		{"oracle privileged", svcOracle, func(c *container.InspectResponse) { c.HostConfig.Privileged = true }, "privileged"},
+		{"oracle keeps a cap", svcOracle, func(c *container.InspectResponse) { c.HostConfig.CapAdd = []string{"SYS_ADMIN"} }, "adds capability SYS_ADMIN"},
+		{"oracle allowed target cap", svcOracle, func(c *container.InspectResponse) { c.HostConfig.CapAdd = []string{"CHOWN"} }, "adds capability CHOWN"},
+		{"oracle without nnp", svcOracle, func(c *container.InspectResponse) { c.HostConfig.SecurityOpt = nil }, "no-new-privileges"},
+		{"oob without cap drop", svcOOB, func(c *container.InspectResponse) { c.HostConfig.CapDrop = nil }, "does not drop all"},
+		{"oob without limits", svcOOB, func(c *container.InspectResponse) { c.HostConfig.PidsLimit = nil }, "memory or pids"},
+		{"oob device", svcOOB, func(c *container.InspectResponse) {
+			c.HostConfig.Devices = []container.DeviceMapping{{PathOnHost: "/dev/fuse"}}
+		}, "device access"},
+		{"target hostname in the harness namespace", "web", func(c *container.InspectResponse) { c.Config.Hostname = "zt-oob" },
+			`claims the name "zt-oob", which uses the reserved "zt-" prefix`},
+		{"target domain name in the harness namespace", "db", func(c *container.InspectResponse) { c.Config.Domainname = "zt-oracle" },
+			`claims the name "zt-oracle"`},
+		{"target alias in another case", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].Aliases = []string{"web", "ZT-OOB"}
+		}, `claims the name "ZT-OOB"`},
+		{"target DNS name", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-web-1", "zt-oob"}
+		}, `claims the name "zt-oob"`},
+		{"target link alias", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].Links = []string{"run-test-db-1:zt-oob"}
+		}, `claims the name "zt-oob"`},
+		{"legacy link alias", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Links = []string{"/run-test-db-1:/run-test-web-1/zt-target"}
+		}, `claims the name "zt-target"`},
+		{"target extra host", "web", func(c *container.InspectResponse) { c.HostConfig.ExtraHosts = []string{"zt-oob:10.0.0.9"} },
+			`claims the name "zt-oob"`},
+		{"oracle binds a host dir", svcOracle, func(c *container.InspectResponse) {
+			c.HostConfig.Binds = []string{"/var/run:/var/run:ro"}
+		}, "harness container has mounts"},
+		{"oracle binds a secret from the roots", svcOracle, func(c *container.InspectResponse) {
+			c.HostConfig.Binds = []string{filepath.Join(secrets, "s") + ":/run/secrets/s:ro"}
+		}, "harness container has mounts"},
+		{"oob mounts a socket from the roots", svcOOB, func(c *container.InspectResponse) {
+			c.Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: filepath.Join(secrets, "app.sock")}}
+		}, "harness container has mounts"},
+		{"oob mounts a volume", svcOOB, func(c *container.InspectResponse) {
+			c.Mounts = []container.MountPoint{{Type: mount.TypeVolume, Name: testProject + "_data"}}
+		}, "harness container has mounts"},
+		{"attacker api mount", svcAttacker, func(c *container.InspectResponse) {
+			c.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: "/var/run", ReadOnly: true}}
+		}, "harness container has mounts"},
+		{"injected proxy env on the oracle", svcOracle, func(c *container.InspectResponse) {
+			c.Config.Env = []string{"ALL_PROXY=socks5://corp:1080"}
+		}, "environment sets ALL_PROXY"},
+		{"target joins oracle network namespace", "web", func(c *container.InspectResponse) { c.HostConfig.NetworkMode = "container:oracle-id" }, "network mode joins harness container oracle-id"},
+		{"target joins oob pid namespace", "db", func(c *container.InspectResponse) { c.HostConfig.PidMode = "container:oob-id" }, "pid mode joins harness container oob-id"},
 		{"target joins proxy pid namespace", "web", func(c *container.InspectResponse) { c.HostConfig.PidMode = "container:proxy-id" }, "pid mode joins harness container proxy-id"},
 		{"target joins proxy network", "db", func(c *container.InspectResponse) { c.HostConfig.NetworkMode = "container:proxy-id" }, "network mode joins harness container proxy-id"},
 		{"target joins attacker ipc", "web", func(c *container.InspectResponse) { c.HostConfig.IpcMode = "container:attacker-id" }, "ipc mode joins harness container attacker-id"},

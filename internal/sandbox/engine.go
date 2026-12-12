@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
@@ -33,10 +35,16 @@ type engine interface {
 	compose(ctx context.Context, args ...string) error
 	// containers inspects every container of the project, running or not.
 	containers(ctx context.Context) ([]container.InspectResponse, error)
+	// inspect inspects one container.
+	inspect(ctx context.Context, containerID string) (container.InspectResponse, error)
 	// network inspects a network by name.
 	network(ctx context.Context, name string) (network.Inspect, error)
 	// exec runs a command in a container and captures its output.
 	exec(ctx context.Context, containerID string, spec execSpec) (execOutput, error)
+	// attach starts cmd in a container with stdin attached (no TTY) and
+	// returns the live stream. ctx bounds only the setup; the caller closes
+	// the stream.
+	attach(ctx context.Context, containerID string, cmd []string) (execStream, error)
 	// readFile returns the contents of a regular file inside a container.
 	readFile(ctx context.Context, containerID, path string) ([]byte, error)
 	// removeVolumes deletes every volume of the project.
@@ -61,6 +69,16 @@ type execOutput struct {
 	Stderr      []byte
 	Truncated   bool
 	Interrupted bool // ctx ended before the command's output closed
+}
+
+// execStream is a live exec session. Write feeds the process's stdin and
+// CloseWrite ends it; Read returns the process's output, framed by
+// stdcopy (stdout and stderr interleaved) when Multiplexed reports true and
+// raw otherwise. Deadlines apply to the underlying transport.
+type execStream interface {
+	net.Conn
+	CloseWrite() error
+	Multiplexed() bool
 }
 
 const (
@@ -191,6 +209,14 @@ func (e *dockerEngine) containers(ctx context.Context) ([]container.InspectRespo
 	return out, nil
 }
 
+func (e *dockerEngine) inspect(ctx context.Context, id string) (container.InspectResponse, error) {
+	insp, err := e.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return insp, fmt.Errorf("sandbox: inspect container %s: %w", id, err)
+	}
+	return insp, nil
+}
+
 func (e *dockerEngine) network(ctx context.Context, name string) (network.Inspect, error) {
 	n, err := e.cli.NetworkInspect(ctx, name, network.InspectOptions{})
 	if err != nil {
@@ -267,6 +293,46 @@ func (e *dockerEngine) exec(ctx context.Context, id string, s execSpec) (execOut
 		}
 	}
 }
+
+func (e *dockerEngine) attach(ctx context.Context, id string, cmd []string) (execStream, error) {
+	created, err := e.cli.ContainerExecCreate(ctx, id, container.ExecOptions{
+		Cmd:          cmd,
+		AttachStdin:  true,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: exec create: %w", err)
+	}
+	att, err := e.cli.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: exec attach: %w", err)
+	}
+	// Without a TTY the daemon multiplexes stdout and stderr; it says so in
+	// the media type from API 1.42 on, and older daemons always do.
+	mt, known := att.MediaType()
+	return &hijackedStream{
+		Conn:        att.Conn,
+		r:           att.Reader,
+		closeWrite:  att.CloseWrite,
+		multiplexed: !known || mt != types.MediaTypeRawStream,
+	}, nil
+}
+
+// hijackedStream adapts the daemon's hijacked exec connection to execStream.
+// Reads go through the client's buffered reader, which may already hold
+// output read during the HTTP upgrade; it reads from Conn, so Conn's
+// deadlines apply.
+type hijackedStream struct {
+	net.Conn
+	r           io.Reader
+	closeWrite  func() error
+	multiplexed bool
+}
+
+func (h *hijackedStream) Read(p []byte) (int, error) { return h.r.Read(p) }
+func (h *hijackedStream) CloseWrite() error          { return h.closeWrite() }
+func (h *hijackedStream) Multiplexed() bool          { return h.multiplexed }
 
 func (e *dockerEngine) readFile(ctx context.Context, id, path string) ([]byte, error) {
 	rc, _, err := e.cli.CopyFromContainer(ctx, id, path)

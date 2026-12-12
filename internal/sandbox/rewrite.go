@@ -17,19 +17,58 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-// Names the sandbox injects into every rewritten project. A target compose file
-// may not use the reserved prefix for its own services, jobs or aliases, so it
-// can never shadow the proxy or attacker on either network.
+// Names the sandbox injects into every rewritten project. Every harness name
+// starts with reservedPrefix, and no target may claim a name with that prefix
+// in any letter case (DNS names are case-insensitive): the rewrite refuses it
+// as a service or job name, depends_on entry, network alias, hostname, domain
+// name, link alias or extra_hosts entry, and the runtime check refuses a
+// target container that ends up with such a DNS name anyway. So a target can
+// never answer for zt-oob on the target network (the only network targets
+// join) or change where its own lookups of a harness name lead.
 const (
 	reservedPrefix = "zt-"
 	netAttack      = "attack"
 	netTarget      = "target"
+	netOracle      = "oracle"
 	svcProxy       = "zt-proxy"
 	svcAttacker    = "zt-attacker"
-	proxyAlias     = "zt-target" // the proxy's name on the attack network
+	svcOOB         = "zt-oob"
+	svcOracle      = "zt-oracle"
+	proxyAlias     = "zt-target" // the proxy's name on the attack and oracle networks
 	proxyPort      = 8080
 	proxyLogPath   = "/var/log/ztproxy/proxy.jsonl"
+	oobAlias       = "zt-oob" // the OOB sink's name on the target network
+	oobPort        = 8081
+	oobLogPath     = "/var/log/ztproxy/oob.jsonl"
+	oobControlPath = "/var/log/ztproxy/oob.sock"
+	// The OOB sink's bounds (see ztproxy/oob.go), which cap what a target
+	// can make it write or hold: per epoch at most oobMaxRecords records,
+	// each string field at most oobMaxField bytes once JSON-encoded (so a
+	// line is at most oobMaxLine bytes), oobMaxRotations new epochs over the
+	// sandbox's life, and oobMaxConns connections served at once.
+	oobMaxRecords   = 4096
+	oobMaxField     = 1024
+	oobLineOverhead = 256 // ztproxy's oobLineOverhead; a test pins the two
+	oobMaxLine      = 4*oobMaxField + oobLineOverhead
+	oobMaxRotations = 1
+	oobMaxConns     = 64
+	// devtoolsAddr is the victim browser's DevTools endpoint. It listens on
+	// zt-oracle's own loopback only, so no network peer can reach it.
+	devtoolsAddr = "127.0.0.1:9222"
 )
+
+// sandboxNetworks are the project's networks, all internal (sandboxNetwork).
+var sandboxNetworks = []string{netAttack, netTarget, netOracle}
+
+// harnessServices are the containers the sandbox adds to every project, in the
+// order Boot starts them.
+var harnessServices = []string{svcProxy, svcAttacker, svcOOB, svcOracle}
+
+func isHarnessService(svc string) bool { return slices.Contains(harnessServices, svc) }
+
+// reservedName reports whether name is in the harness's namespace (see
+// reservedPrefix).
+func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), reservedPrefix) }
 
 // inhibitIPv4 stops Docker from giving the bridge (the Docker host's side of
 // the network) an address. `internal: true` alone removes the route out but
@@ -125,13 +164,14 @@ func loadProject(ctx context.Context, t core.Target, projectName string, roots [
 	return p, nil
 }
 
-// harnessSpec describes the two containers the sandbox adds to every project.
+// harnessSpec describes the containers the sandbox adds to every project.
 type harnessSpec struct {
 	BuildDir       string // build context holding toolbox/ and ztproxy/
-	ProxyImage     string
-	ToolboxImage   string
-	ProxyLimits    Limits
+	ProxyImage     string // also runs the OOB sink
+	ToolboxImage   string // also runs the victim browser
+	ProxyLimits    Limits // the proxy and the OOB sink
 	AttackerLimits Limits
+	OracleLimits   Limits
 }
 
 // rewriteOptions controls rewrite.
@@ -172,8 +212,8 @@ type rewriteResult struct {
 
 // rewrite strips everything from p that could reach the host or the internet
 // or escalate privilege, puts every target container on the internal target
-// network, applies resource limits, and injects the proxy and attacker
-// containers. It mutates p.
+// network, applies resource limits, and injects the harness containers (see
+// injectHarness). It mutates p.
 //
 // The rule is allowlist-shaped where it can be: volumes keep only volume,
 // tmpfs and image mounts; namespaces keep only private/service-scoped modes;
@@ -196,7 +236,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	// under that name: the reservation covers them too.
 	names := slices.Concat(sortedKeys(p.Services), sortedKeys(p.Jobs), sortedKeys(p.DisabledServices), sortedKeys(p.DisabledJobs))
 	for _, name := range names {
-		if strings.HasPrefix(name, reservedPrefix) {
+		if reservedName(name) {
 			return nil, fmt.Errorf("sandbox: %q uses the reserved %q prefix", name, reservedPrefix)
 		}
 		// Service names reach the docker compose command line (Reset);
@@ -238,9 +278,9 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	}
 
 	p.Name = o.ProjectName
-	p.Networks = types.Networks{
-		netAttack: sandboxNetwork(),
-		netTarget: sandboxNetwork(),
+	p.Networks = types.Networks{}
+	for _, key := range sandboxNetworks {
+		p.Networks[key] = sandboxNetwork()
 	}
 	injectHarness(p, o.Harness, entry)
 
@@ -276,8 +316,12 @@ func (r *rewriter) service(svc *types.ServiceConfig) error {
 		svc.ExternalLinks = nil
 	}
 	for _, l := range svc.Links {
-		if name, _, _ := strings.Cut(l, ":"); !r.services[name] {
+		name, alias, _ := strings.Cut(l, ":")
+		if !r.services[name] {
 			return fmt.Errorf("sandbox: %s: links %q does not name one of the target's services", where, l)
+		}
+		if reservedName(alias) {
+			return fmt.Errorf("sandbox: %s: links %q uses the reserved %q prefix", where, l, reservedPrefix)
 		}
 	}
 	if svc.Net != "" {
@@ -316,7 +360,7 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 // workload hardens the parts shared by services and jobs.
 func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec) error {
 	for _, dep := range sortedKeys(w.DependsOn) {
-		if strings.HasPrefix(dep, reservedPrefix) {
+		if reservedName(dep) {
 			return fmt.Errorf("sandbox: %s: depends_on %q names a sandbox harness service", where, dep)
 		}
 	}
@@ -350,6 +394,18 @@ func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.Workl
 func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, addCaps []string) error {
 	if len(c.Models) > 0 {
 		return fmt.Errorf("sandbox: %s: models run on the host's model runner and cannot be sandboxed", where)
+	}
+	// Names the container answers to or resolves locally stay out of the
+	// harness's namespace (see reservedPrefix).
+	for _, f := range [][2]string{{"hostname", c.Hostname}, {"domainname", c.DomainName}} {
+		if reservedName(f[1]) {
+			return fmt.Errorf("sandbox: %s: %s %q uses the reserved %q prefix", where, f[0], f[1], reservedPrefix)
+		}
+	}
+	for _, name := range sortedKeys(c.ExtraHosts) {
+		if reservedName(name) {
+			return fmt.Errorf("sandbox: %s: extra_hosts entry %q uses the reserved %q prefix", where, name, reservedPrefix)
+		}
 	}
 	if c.UseAPISocket {
 		r.changef(where, "removed use_api_socket (would mount the Docker API socket)")
@@ -694,7 +750,16 @@ func (r *rewriter) volumes(p *types.Project) {
 // own process environment, i.e. the host. Configs take the value inline; the
 // compose schema does not allow inline secret content, so a secret's value is
 // returned for the caller to write under SecretsDir and referenced by file.
+//
+// Every secret and config name must be a single safe path element: an
+// environment-backed secret's name is joined onto SecretsDir, and compose
+// uses the names as default mount targets inside containers.
 func (r *rewriter) fileObjects(p *types.Project) (map[string][]byte, error) {
+	for _, name := range slices.Concat(sortedKeys(p.Secrets), sortedKeys(p.Configs)) {
+		if !serviceNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("sandbox: secret or config name %q must be a single path element of letters, digits, '.', '_' or '-', starting with a letter or digit", name)
+		}
+	}
 	files := map[string][]byte{}
 	for _, name := range sortedKeys(p.Secrets) {
 		s := p.Secrets[name]
@@ -753,7 +818,7 @@ func attachTarget(c *types.ContainerSpec, r *rewriter, where string) {
 			continue
 		}
 		for _, a := range n.Aliases {
-			if strings.HasPrefix(a, reservedPrefix) {
+			if reservedName(a) {
 				r.changef(where, "removed reserved alias %q", a)
 				continue
 			}
@@ -765,12 +830,25 @@ func attachTarget(c *types.ContainerSpec, r *rewriter, where string) {
 	c.Networks = map[string]*types.ServiceNetworkConfig{netTarget: {Aliases: aliases}}
 }
 
-// injectHarness adds the logging proxy (on both networks, aliased zt-target on
-// the attack side) and the attacker toolbox (attack network only). Both get
-// the same container hardening as the target, and pull_policy: never so they
-// are only ever the images built from the embedded Dockerfiles.
+// injectHarness adds the harness containers:
+//
+//   - zt-proxy, the logging proxy, on all three networks, aliased zt-target on
+//     the attack and oracle sides;
+//   - zt-attacker, the agent's toolbox, on the attack network only;
+//   - zt-oob, the out-of-band sink, on the target network only, so only
+//     target services can reach it;
+//   - zt-oracle, the victim browser and the oracle's request path, on the
+//     oracle network only, so it reaches nothing but the proxy.
+//
+// All get the same container hardening as the target and pull_policy: never,
+// so they are only ever the images built from the embedded Dockerfiles. zt-oob
+// and zt-oracle reuse the proxy and toolbox images by tag rather than building
+// them a second time; `compose build` has built both before anything is
+// created.
 func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	r := &rewriter{} // the harness has nothing to strip; reuse the rules
+	initTrue := true
+
 	proxy := types.ServiceConfig{Name: svcProxy}
 	proxy.Image = h.ProxyImage
 	proxy.PullPolicy = types.PullPolicyNever
@@ -783,6 +861,7 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	proxy.Networks = map[string]*types.ServiceNetworkConfig{
 		netAttack: {Aliases: []string{proxyAlias}},
 		netTarget: {},
+		netOracle: {Aliases: []string{proxyAlias}},
 	}
 
 	attacker := types.ServiceConfig{Name: svcAttacker}
@@ -790,13 +869,82 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	attacker.PullPolicy = types.PullPolicyNever
 	attacker.Build = &types.BuildConfig{Context: h.BuildDir, Dockerfile: "toolbox/Dockerfile"}
 	attacker.Command = types.ShellCommand{"sleep", "infinity"}
-	initTrue := true
 	attacker.Init = &initTrue // reap exec'd tool processes, forward SIGTERM
 	_ = r.container("service "+svcAttacker, &attacker.ContainerSpec, h.AttackerLimits, nil)
 	attacker.Networks = map[string]*types.ServiceNetworkConfig{netAttack: {}}
 
-	p.Services[svcProxy] = proxy
-	p.Services[svcAttacker] = attacker
+	oob := types.ServiceConfig{Name: svcOOB}
+	oob.Image = h.ProxyImage
+	oob.PullPolicy = types.PullPolicyNever
+	oob.Command = types.ShellCommand{
+		"oob", "-listen", ":" + strconv.Itoa(oobPort), "-log", oobLogPath, "-control", oobControlPath,
+		"-max-records", strconv.Itoa(oobMaxRecords), "-max-field", strconv.Itoa(oobMaxField),
+		"-max-rotations", strconv.Itoa(oobMaxRotations), "-max-conns", strconv.Itoa(oobMaxConns),
+	}
+	_ = r.container("service "+svcOOB, &oob.ContainerSpec, h.ProxyLimits, nil)
+	oob.Networks = map[string]*types.ServiceNetworkConfig{netTarget: {Aliases: []string{oobAlias}}}
+
+	oracle := types.ServiceConfig{Name: svcOracle}
+	oracle.Image = h.ToolboxImage
+	oracle.PullPolicy = types.PullPolicyNever
+	oracle.Command = chromeCommand()
+	oracle.Init = &initTrue // reap Chrome's children and exec'd pipes
+	_ = r.container("service "+svcOracle, &oracle.ContainerSpec, h.OracleLimits, nil)
+	oracle.Networks = map[string]*types.ServiceNetworkConfig{netOracle: {}}
+
+	for _, svc := range []types.ServiceConfig{proxy, attacker, oob, oracle} {
+		p.Services[svc.Name] = svc
+	}
+}
+
+// chromeFlags start the victim browser in zt-oracle.
+//
+// --no-sandbox: the container leaves Chrome no way to build its own sandbox.
+// cap_drop: ALL and Docker's default seccomp profile deny the user and PID
+// namespaces its namespace sandbox needs, and no-new-privileges disables the
+// setuid helper. The container is the sandbox instead: no capabilities,
+// no-new-privileges, memory and pids limits, and a network on which the only
+// peer is the logging proxy, which forwards only to the target entrypoint.
+//
+// DevTools listens on the container's loopback only; the host reaches it with
+// `ztproxy pipe` over docker exec (see DialBrowser).
+var chromeFlags = []string{
+	"--headless",
+	"--disable-gpu",
+	"--disable-dev-shm-usage", // the container's /dev/shm is Docker's small default
+	"--no-sandbox",
+	"--remote-debugging-address=127.0.0.1",
+	"--remote-debugging-port=9222",
+	"--no-first-run",
+	"--no-default-browser-check",
+	"--disable-background-networking",
+	"--disable-component-update",
+	"--disable-sync",
+	"--disable-extensions",
+}
+
+// chromePIDFile is where the supervisor loop records the running Chrome's
+// PID. Chrome runs in a session of its own, so the PID is also the process
+// group ID of Chrome and every helper process it starts (see
+// killBrowserCmd).
+const chromePIDFile = "/tmp/zt-chrome-pid"
+
+// chromeCommand runs Chrome under a minimal supervisor loop: whenever the
+// browser exits, crashes or is killed (resetBrowser), it is started again a
+// second later on a fresh, empty profile directory, which is also its HOME,
+// so nothing a page did (cookies, storage, service workers, cache) carries
+// over to the next browser. A loop is used rather than a container restart
+// because a restart would cut every open DevTools stream and re-run the
+// container's network setup outside the boot-time checks. Chrome runs under
+// setsid so that killing its process group ends every Chrome process at
+// once; init: true (tini) reaps them. The profile directory is removed only
+// when mktemp created it.
+func chromeCommand() types.ShellCommand {
+	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then ` +
+		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank & ` +
+		`echo "$!" > ` + chromePIDFile + `.new && mv -f ` + chromePIDFile + `.new ` + chromePIDFile + `; ` +
+		`wait "$!"; rm -rf -- "$d"; fi; sleep 1; done`
+	return append(types.ShellCommand{"/bin/sh", "-c", loop, "zt-chrome"}, chromeFlags...)
 }
 
 // detectEntry picks the service and port the proxy forwards to. An explicit

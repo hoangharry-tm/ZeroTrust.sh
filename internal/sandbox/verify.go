@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -47,8 +48,7 @@ func verifyContainers(cs []container.InspectResponse, p runtimePolicy) error {
 	for _, c := range cs {
 		harness := false
 		if c.Config != nil {
-			svc := c.Config.Labels[labelService]
-			harness = svc == svcProxy || svc == svcAttacker
+			harness = isHarnessService(c.Config.Labels[labelService])
 		}
 		ids[c.ID] = harness
 		ids[strings.TrimPrefix(c.Name, "/")] = harness
@@ -83,11 +83,12 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 	if len(h.PortBindings) > 0 || h.PublishAllPorts {
 		fail("publishes ports")
 	}
-	isHarness := svc == svcProxy || svc == svcAttacker
+	isHarness := isHarnessService(svc)
 	// joins checks a reference to another container's namespace or volumes:
 	// it must be a project container, and target containers may not reach
 	// into the harness (the proxy's pid namespace holds the evidence log; its
-	// network namespace is on the attack network).
+	// network namespace is on the attack network; the OOB sink's file is the
+	// callback evidence; the oracle container drives the victim browser).
 	joins := func(what, ref string) {
 		harness, ok := projectIDs[ref]
 		switch {
@@ -155,6 +156,12 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 			fail("extra host %q", eh)
 		}
 	}
+	// The harness mounts nothing at all: no host path, socket or volume.
+	// Target containers may hold only the read-only secret binds checked
+	// below.
+	if isHarness && (len(h.Binds) > 0 || len(h.Mounts) > 0 || len(c.Mounts) > 0) {
+		fail("harness container has mounts")
+	}
 	// compose passes named volumes through Binds too ("project_data:/data:rw");
 	// only an absolute-path source is a host bind.
 	for _, b := range h.Binds {
@@ -174,6 +181,13 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 			fail("mounts %s %s", m.Type, m.Source)
 		}
 	}
+	if !isHarness {
+		for _, n := range claimedNames(c) {
+			if reservedName(n) {
+				fail("claims the name %q, which uses the reserved %q prefix", n, reservedPrefix)
+			}
+		}
+	}
 	bad = append(bad, p.checkNetworks(c, svc)...)
 
 	if len(bad) > 0 {
@@ -181,6 +195,47 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 		return fmt.Errorf("sandbox: %s violates the sandbox policy: %s", name, strings.Join(bad, "; "))
 	}
 	return nil
+}
+
+// claimedNames lists every name a container answers to on its networks or
+// resolves for itself: its hostname and domain name, its network aliases and
+// DNS names, link aliases and extra hosts entries.
+func claimedNames(c container.InspectResponse) []string {
+	var names []string
+	if c.Config != nil {
+		names = append(names, c.Config.Hostname, c.Config.Domainname)
+	}
+	linkAlias := func(l string) string {
+		// "container:alias", or "/container:/linker/alias" in HostConfig.
+		_, alias, _ := strings.Cut(l, ":")
+		return alias[strings.LastIndexByte(alias, '/')+1:]
+	}
+	if c.HostConfig != nil {
+		for _, l := range c.HostConfig.Links {
+			names = append(names, linkAlias(l))
+		}
+		for _, eh := range c.HostConfig.ExtraHosts {
+			// "name:ip" or "name=ip"; a hostname contains neither.
+			if i := strings.IndexAny(eh, ":="); i >= 0 {
+				eh = eh[:i]
+			}
+			names = append(names, eh)
+		}
+	}
+	if c.NetworkSettings != nil {
+		for _, key := range slices.Sorted(maps.Keys(c.NetworkSettings.Networks)) {
+			ep := c.NetworkSettings.Networks[key]
+			if ep == nil {
+				continue
+			}
+			names = append(names, ep.Aliases...)
+			names = append(names, ep.DNSNames...)
+			for _, l := range ep.Links {
+				names = append(names, linkAlias(l))
+			}
+		}
+	}
+	return names
 }
 
 // allowedBind permits only the read-only bind mounts compose uses for
@@ -193,10 +248,11 @@ func (p runtimePolicy) allowedBind(t mount.Type, source string, readOnly bool) b
 	return newPathPolicy(p.roots).check(source) == nil
 }
 
-// checkNetworks enforces the topology: the attacker only on attack, the proxy
-// on both, target containers only on target (or sharing a project
-// container's namespace, or with networking disabled). Every network must be
-// internal.
+// checkNetworks enforces the topology: the proxy on attack, target and
+// oracle; the attacker only on attack; the OOB sink only on target; the
+// oracle container only on oracle; target containers only on target (or
+// sharing a project container's namespace, or with networking disabled).
+// Every network must be internal.
 func (p runtimePolicy) checkNetworks(c container.InspectResponse, svc string) []string {
 	var bad []string
 	var got []string
@@ -215,9 +271,13 @@ func (p runtimePolicy) checkNetworks(c container.InspectResponse, svc string) []
 	var want []string
 	switch {
 	case svc == svcProxy:
-		want = []string{p.net(netAttack), p.net(netTarget)}
+		want = []string{p.net(netAttack), p.net(netTarget), p.net(netOracle)}
 	case svc == svcAttacker:
 		want = []string{p.net(netAttack)}
+	case svc == svcOOB:
+		want = []string{p.net(netTarget)}
+	case svc == svcOracle:
+		want = []string{p.net(netOracle)}
 	case mode == "none" || strings.HasPrefix(mode, "container:"):
 		want = nil
 	default:

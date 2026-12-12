@@ -31,6 +31,7 @@ func TestShapesMatchCore(t *testing.T) {
 		{httpRequest{}, core.HTTPRequest{}},
 		{httpResponse{}, core.HTTPResponse{}},
 		{logEntry{}, core.ProxyLogEntry{}},
+		{oobRecord{}, core.OOBRecord{}},
 	}
 	for _, p := range pairs {
 		lt, ct := reflect.TypeOf(p.local), reflect.TypeOf(p.core)
@@ -68,6 +69,44 @@ func TestShapesMatchCore(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip mismatch:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestOOBRecordMatchesCore pins oobRecord to core.OOBRecord in both
+// directions: the conversions compile only while the two have the same
+// fields in the same order, and the JSON round trips catch a tag that drifts
+// on either side.
+func TestOOBRecordMatchesCore(t *testing.T) {
+	local := oobRecord{
+		Seq: 7, Time: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC), Protocol: "http",
+		Method: "GET", URI: "/cb/tok?x=1", Host: "zt-oob:8081", SrcIP: "172.31.0.5",
+	}
+	b, err := json.Marshal(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromLocal core.OOBRecord
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&fromLocal); err != nil {
+		t.Fatal(err)
+	}
+	if fromLocal != core.OOBRecord(local) {
+		t.Errorf("sink -> core: %+v, want %+v", fromLocal, core.OOBRecord(local))
+	}
+
+	b, err = json.Marshal(core.OOBRecord(local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromCore oobRecord
+	dec = json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&fromCore); err != nil {
+		t.Fatal(err)
+	}
+	if fromCore != local {
+		t.Errorf("core -> sink: %+v, want %+v", fromCore, local)
 	}
 }
 
