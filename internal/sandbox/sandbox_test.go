@@ -405,6 +405,17 @@ func TestStateDirRefusesPlantedLinks(t *testing.T) {
 			t.Error("the refused state dir was created")
 		}
 	})
+
+	// A state dir that contains the source tree would put target files in
+	// the harness build context, next to the proxy's sources.
+	t.Run("state dir contains the source tree", func(t *testing.T) {
+		fe := newFakeEngine()
+		sb, _ := newTestSandbox(t, fe)
+		sb.cfg.StateDir = filepath.Dir(sb.cfg.Target.SourceDir)
+		if err := sb.Boot(ctx); err == nil || !strings.Contains(err.Error(), "contains the target source tree") {
+			t.Fatalf("Boot = %v, want the state dir refused", err)
+		}
+	})
 }
 
 // TestConcurrentProxyLog: concurrent callers each get the full log and the

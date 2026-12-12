@@ -258,9 +258,11 @@ func writeSecretFiles(dir string, files map[string][]byte) error {
 	return nil
 }
 
-// prepareStateDir creates (or adopts) the state directory. It may not lie
-// inside the target's source tree: the untrusted tree could then plant
-// symlinks where the sandbox writes secrets and the compose file.
+// prepareStateDir creates (or adopts) the state directory. It may not overlap
+// the target's source tree in either direction: inside the tree, the untrusted
+// tree could plant symlinks where the sandbox writes secrets and the compose
+// file; containing the tree, target files could sit in the harness build
+// context and be compiled into the proxy or attacker images.
 func (s *Sandbox) prepareStateDir(roots []string) error {
 	if s.stateDir != "" {
 		return nil
@@ -277,8 +279,12 @@ func (s *Sandbox) prepareStateDir(roots []string) error {
 	if err != nil {
 		return fmt.Errorf("sandbox: state dir: %w", err)
 	}
-	if newPathPolicy(roots).inside(realPath(dir)) {
+	realDir := realPath(dir)
+	if newPathPolicy(roots).inside(realDir) {
 		return fmt.Errorf("sandbox: state dir %s is inside the target source tree", dir)
+	}
+	if contains := newPathPolicy([]string{realDir}); slices.ContainsFunc(roots, func(r string) bool { return contains.inside(realPath(r)) }) {
+		return fmt.Errorf("sandbox: state dir %s contains the target source tree", dir)
 	}
 	if err := privateDir(dir); err != nil {
 		return fmt.Errorf("sandbox: state dir: %w", err)
