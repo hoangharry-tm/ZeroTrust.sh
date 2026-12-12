@@ -20,9 +20,6 @@
 //   - ztproxy pipe: relays stdin/stdout to one TCP address. The host runs it
 //     (via docker exec) in the oracle container to reach the victim browser's
 //     DevTools port, which listens only on that container's loopback.
-//   - ztproxy sweep: run (via docker exec) in the oracle container to replace
-//     the victim browser. It kills every process there except the init and
-//     the supervisor loop, which then starts a new Chrome.
 //
 // It must stay standard-library only: the image build compiles this directory
 // on its own (go mod init + go build), without the main module's go.mod.
@@ -43,7 +40,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ztproxy serve|send|probe|oob|oob-rotate|pipe|sweep [flags]")
+		return fmt.Errorf("usage: ztproxy serve|send|probe|oob|oob-rotate|pipe [flags]")
 	}
 	switch args[0] {
 	case "serve":
@@ -58,10 +55,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runOOBRotate(args[1:], stdout)
 	case "pipe":
 		return runPipe(args[1:], stdin, stdout)
-	case "sweep":
-		return runSweep(args[1:], stdout)
 	default:
-		return fmt.Errorf("unknown subcommand %q (want serve, send, probe, oob, oob-rotate, pipe or sweep)", args[0])
+		return fmt.Errorf("unknown subcommand %q (want serve, send, probe, oob, oob-rotate or pipe)", args[0])
 	}
 }
 
