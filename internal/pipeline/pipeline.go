@@ -15,8 +15,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -37,9 +40,14 @@ const DefaultAttackTimeout = 30 * time.Minute
 // confirmTimeout bounds one candidate's confirmation attempt against one oracle.
 const confirmTimeout = 5 * time.Minute
 
-// teardownTimeout bounds the deferred teardown, which runs on a fresh context
-// so it fires even when the run's context was cancelled.
+// teardownTimeout bounds the teardown stage, which runs on a fresh context so
+// it fires even when the run's context was cancelled.
 const teardownTimeout = 3 * time.Minute
+
+// proxySnapshotTimeout bounds the final proxy-log snapshot taken just before
+// teardown, on its own fresh context so a hung snapshot cannot eat into the
+// teardown's budget.
+const proxySnapshotTimeout = 30 * time.Second
 
 // runIDPattern mirrors the sandbox's accepted run-ID shape, so a generated or
 // supplied ID is valid for the compose project namespace.
@@ -52,7 +60,8 @@ type Config struct {
 
 	// HarnessSpecPath is the zerotrust.yaml harness spec. Empty means
 	// <source>/zerotrust.yaml if it exists, otherwise no spec (anonymous
-	// victim, no canaries).
+	// victim, no canaries). Run replaces it with the spec actually loaded ("" when
+	// there was none), so run.json records what the run used.
 	HarnessSpecPath string
 
 	// ContextMode selects the static-context ablation arm.
@@ -70,8 +79,17 @@ type Config struct {
 	LLM model.LLM
 
 	// Budget and MaxLLMCalls cap the attack's cost and per-agent call count.
+	// Budget.Prices and Budget.DefaultPrice are ignored: Price is the one
+	// price the run uses.
 	Budget      agent.BudgetConfig
 	MaxLLMCalls int
+
+	// Price is what the model costs, in USD per million tokens. There is no
+	// built-in price table: the operator states it, it is recorded in
+	// run.json, and the USD cap is computed from it. Any provider other than
+	// ollama needs both prices and Budget.MaxUSD > 0; ollama runs locally,
+	// costs nothing, and must leave Price zero.
+	Price agent.ModelPrice
 
 	// AttackTimeout bounds the attack stage; zero means DefaultAttackTimeout.
 	AttackTimeout time.Duration
@@ -159,8 +177,12 @@ type Runtime interface {
 	// engine's run-ending error (a budget/cap stop, a timeout, or a failure);
 	// the pipeline classifies it.
 	Attack(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error)
-	// StopAttacker stops the attacker container so nothing it left running can
-	// interfere with confirmation.
+	// StopAttacker ends the agent's influence before confirmation: it stops
+	// the attacker container, resets the victim browser and rotates the OOB
+	// epoch. An error wrapping errOOBSinkDown means all of that happened except
+	// that the OOB sink is down, so confirmation can continue without the OOB
+	// oracle; any other error means the agent's influence may not have ended,
+	// and nothing may be confirmed.
 	StopAttacker(ctx context.Context) error
 	// Harness is the oracle harness confirmation runs through (never the
 	// agent-facing sandbox).
@@ -197,6 +219,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	if err != nil {
 		return Result{RunID: cfg.RunID, Overall: core.StatusFailed}, err
 	}
+	cfg.HarnessSpecPath = spec.path
 	rt, err := newDockerRuntime(cfg, spec)
 	if err != nil {
 		return Result{RunID: cfg.RunID, Overall: core.StatusFailed}, err
@@ -225,31 +248,115 @@ func (cfg Config) prepare() (Config, error) {
 	if !runIDPattern.MatchString(cfg.RunID) {
 		return cfg, fmt.Errorf("pipeline: run ID %q must match %s", cfg.RunID, runIDPattern)
 	}
-	if strings.TrimSpace(cfg.Target.SourceDir) == "" {
-		return cfg, fmt.Errorf("pipeline: target source directory is required")
+	if _, err := CheckTarget(cfg.Target.SourceDir, cfg.OutputRoot); err != nil {
+		return cfg, err
 	}
-	if err := checkOutputRoot(cfg.OutputRoot, cfg.Target.SourceDir); err != nil {
+	if err := cfg.checkPricing(); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
 }
 
-// checkOutputRoot refuses an output root inside the target source tree: a scan
-// must not write its own results into the code it is scanning (recon would read
-// them back, and a reset could wipe them).
-func checkOutputRoot(outputRoot, sourceDir string) error {
-	absOut, err := filepath.Abs(outputRoot)
-	if err != nil {
-		return fmt.Errorf("pipeline: resolve output root: %w", err)
+// checkPricing enforces the cost contract: a hosted provider needs a spend cap
+// and both token prices (there is no built-in price table, so without them
+// the cap could never fire); ollama is local and costs nothing.
+func (cfg Config) checkPricing() error {
+	p := cfg.Price
+	if cfg.Budget.MaxUSD < 0 || p.InputPerMTok < 0 || p.OutputPerMTok < 0 {
+		return errors.New("pipeline: budget and prices must not be negative")
 	}
-	absSrc, err := filepath.Abs(sourceDir)
-	if err != nil {
-		return fmt.Errorf("pipeline: resolve source dir: %w", err)
+	if cfg.Provider == string(agent.ProviderOllama) {
+		if p.InputPerMTok != 0 || p.OutputPerMTok != 0 {
+			return errors.New("pipeline: ollama runs locally and costs nothing; leave the token prices unset")
+		}
+		return nil
 	}
-	if within(absSrc, absOut) {
-		return fmt.Errorf("pipeline: output root %q is inside the target source tree %q; choose a root outside it", absOut, absSrc)
+	if cfg.Budget.MaxUSD <= 0 || p.InputPerMTok <= 0 || p.OutputPerMTok <= 0 {
+		return fmt.Errorf("pipeline: provider %q needs a USD budget and both token prices (USD per million tokens), all > 0", cfg.Provider)
 	}
 	return nil
+}
+
+// CheckTarget validates the target source tree and the output root before
+// anything else runs, and returns the source tree's real path (absolute, every
+// symlink resolved). The source must be an existing directory. The output root
+// must not lie inside it: a scan must not write its results into the code it
+// scans (recon would read them back, and a reset could wipe them). Both sides
+// are compared after resolving symlinks, the output root through its nearest
+// existing ancestor, so a symlinked path cannot smuggle it in.
+func CheckTarget(sourceDir, outputRoot string) (string, error) {
+	if strings.TrimSpace(sourceDir) == "" {
+		return "", errors.New("pipeline: target source directory is required")
+	}
+	src, err := realPath(sourceDir)
+	if err != nil {
+		return "", fmt.Errorf("pipeline: target source directory: %w", err)
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		return "", fmt.Errorf("pipeline: target source directory: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("pipeline: target source %q is not a directory", sourceDir)
+	}
+	out, err := realPathAllowMissing(outputRoot)
+	if err != nil {
+		return "", fmt.Errorf("pipeline: resolve output root: %w", err)
+	}
+	if within(src, out) {
+		return "", fmt.Errorf("pipeline: output root %q resolves to %q, inside the target source tree %q; choose a root outside it", outputRoot, out, src)
+	}
+	return src, nil
+}
+
+// InsideTree reports whether path, after resolving symlinks, lies within the
+// real directory root (as returned by CheckTarget). It is how the CLI refuses
+// to execute a tool binary that lives in the target's own source tree.
+func InsideTree(root, path string) (bool, error) {
+	p, err := realPathAllowMissing(path)
+	if err != nil {
+		return false, err
+	}
+	return within(root, p), nil
+}
+
+// realPath returns the absolute, symlink-free form of an existing path.
+func realPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// realPathAllowMissing resolves p's nearest existing ancestor through its
+// symlinks and re-attaches the components that do not exist yet, so a
+// not-yet-created output root is placed where it will really be created.
+func realPathAllowMissing(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	var missing []string
+	cur := abs
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // within reports whether child is parent or lies under it.

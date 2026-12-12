@@ -120,15 +120,21 @@ func TestIntegrationPipelineBlackboxNoFindings(t *testing.T) {
 
 	// Stage statuses: everything complete except oracle (no canaries -> partial).
 	wantStatus := map[core.Stage]core.StageStatus{
-		core.StageSandbox: core.StatusComplete,
-		core.StageRecon:   core.StatusComplete,
-		core.StageOracle:  core.StatusPartial,
-		core.StageAttack:  core.StatusComplete,
-		core.StageConfirm: core.StatusComplete,
-		core.StageReport:  core.StatusComplete,
+		core.StageSandbox:  core.StatusComplete,
+		core.StageRecon:    core.StatusComplete,
+		core.StageOracle:   core.StatusPartial,
+		core.StageAttack:   core.StatusComplete,
+		core.StageConfirm:  core.StatusComplete,
+		core.StageTeardown: core.StatusComplete,
+		core.StageReport:   core.StatusComplete,
 	}
 	for _, st := range res.Manifest.Stages {
-		if want, ok := wantStatus[st.Stage]; ok && st.Status != want {
+		want, ok := wantStatus[st.Stage]
+		if !ok {
+			t.Errorf("unexpected stage %s in manifest", st.Stage)
+			continue
+		}
+		if st.Status != want {
 			t.Errorf("stage %s = %s, want %s (%s)", st.Stage, st.Status, want, st.Detail)
 		}
 	}

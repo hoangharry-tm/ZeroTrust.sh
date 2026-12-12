@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -364,5 +366,436 @@ func TestRunCancellationTearsDown(t *testing.T) {
 	// Boot saw the cancelled context and failed, so the run is failed.
 	if res.Overall != core.StatusFailed {
 		t.Errorf("overall = %s, want failed on a cancelled boot", res.Overall)
+	}
+}
+
+// readRunJSON decodes the run's run.json into v.
+func readRunJSON(t *testing.T, res Result, v any) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(res.Dir, "run.json"))
+	if err != nil {
+		t.Fatalf("read run.json: %v", err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("decode run.json: %v", err)
+	}
+}
+
+func stageDetail(t *testing.T, r Result, s core.Stage) string {
+	t.Helper()
+	for _, st := range r.Manifest.Stages {
+		if st.Stage == s {
+			return st.Detail
+		}
+	}
+	t.Fatalf("stage %s not in manifest", s)
+	return ""
+}
+
+func TestRunTeardownFailureFailsRun(t *testing.T) {
+	cfg := baseCfg(t)
+	rt := &fakeRuntime{
+		recon:       core.ContextPack{Mode: cfg.ContextMode},
+		oracles:     Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+		teardownErr: errors.New("network zt-x still has endpoints"),
+	}
+	var runJSONAtTeardown bool
+	rt.onTeardown = func(context.Context) {
+		_, err := os.Stat(filepath.Join(cfg.OutputRoot, cfg.RunID, "run.json"))
+		runJSONAtTeardown = err == nil
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if runJSONAtTeardown {
+		t.Error("teardown must run before the report is written")
+	}
+	if got := stageStatus(t, res, core.StageTeardown); got != core.StatusFailed {
+		t.Errorf("teardown stage = %s, want failed", got)
+	}
+	if res.Overall != core.StatusFailed || res.ExitCode() != 1 {
+		t.Errorf("overall=%s exit=%d, want failed/1", res.Overall, res.ExitCode())
+	}
+	var rec struct {
+		Overall  string `json:"overall"`
+		Manifest struct {
+			Stages []core.StageResult `json:"stages"`
+		} `json:"manifest"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.Overall != string(core.StatusFailed) {
+		t.Errorf("run.json overall = %q, want failed", rec.Overall)
+	}
+	var sawDetail, reportComplete bool
+	for _, s := range rec.Manifest.Stages {
+		if s.Stage == core.StageTeardown && strings.Contains(s.Detail, "still has endpoints") {
+			sawDetail = true
+		}
+		if s.Stage == core.StageReport && s.Status == core.StatusComplete {
+			reportComplete = true
+		}
+	}
+	if !sawDetail {
+		t.Error("run.json must carry the teardown failure detail")
+	}
+	if !reportComplete {
+		t.Error("run.json (written last) must show the report stage complete")
+	}
+}
+
+func TestRunProxySnapshotSurvivesCancel(t *testing.T) {
+	cfg := baseCfg(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(context.Context, core.ContextPack, Oracles) (agent.Result, error) {
+		cancel() // SIGTERM arrives mid-attack
+		return agent.Result{}, context.Canceled
+	}
+	var snapshotLive, snapshotBounded, teardownLive bool
+	rt.onProxyLog = func(c context.Context) {
+		_, snapshotBounded = c.Deadline()
+		snapshotLive = c.Err() == nil
+	}
+	rt.onTeardown = func(c context.Context) { teardownLive = c.Err() == nil }
+
+	res, err := runWith(ctx, cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if !snapshotLive || !snapshotBounded {
+		t.Errorf("proxy snapshot ctx live=%v bounded=%v; want a fresh bounded context after cancel", snapshotLive, snapshotBounded)
+	}
+	if !teardownLive {
+		t.Error("teardown must get a live context after cancel")
+	}
+	if got := stageStatus(t, res, core.StageTeardown); got != core.StatusComplete {
+		t.Errorf("teardown stage = %s, want complete", got)
+	}
+	// Confirmation cannot run on a cancelled run.
+	if rt.stopAttackerCalls != 0 {
+		t.Error("a cancelled run must not proceed to stop the attacker and confirm")
+	}
+	if got := stageStatus(t, res, core.StageConfirm); got != core.StatusFailed {
+		t.Errorf("confirm stage = %s, want failed after cancel", got)
+	}
+}
+
+func TestRunPanicIsRecoveredAndTornDown(t *testing.T) {
+	cfg := baseCfg(t)
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(context.Context, core.ContextPack, Oracles) (agent.Result, error) {
+		panic("nil map in specialist")
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("runWith err = %v, want a recovered panic error", err)
+	}
+	if res.Overall != core.StatusFailed || res.ExitCode() != 1 {
+		t.Errorf("overall=%s exit=%d, want failed/1", res.Overall, res.ExitCode())
+	}
+	if rt.teardownCalls != 1 {
+		t.Errorf("teardown calls = %d, want 1 after a panic", rt.teardownCalls)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusFailed {
+		t.Errorf("attack stage = %s, want failed", got)
+	}
+	if !strings.Contains(stageDetail(t, res, core.StageAttack), "nil map") {
+		t.Error("the panic value must be recorded on the stage that panicked")
+	}
+	if _, err := os.Stat(filepath.Join(res.Dir, "run.json")); err != nil {
+		t.Errorf("a panicked run should still write run.json: %v", err)
+	}
+}
+
+func TestConfirmUsesOracleHarnessAfterStopAttacker(t *testing.T) {
+	cfg := baseCfg(t)
+	oh := newFakeHarness()
+	rt := &fakeRuntime{
+		recon:     core.ContextPack{Mode: cfg.ContextMode},
+		harness:   oh,
+		attackRes: agent.Result{Findings: []core.Finding{candidate(core.ClassInjection, "a"), candidate(core.ClassInjection, "b")}},
+	}
+	canary := &fakeOracle{kind: core.OracleCanary, events: &rt.events}
+	oob := &fakeOracle{kind: core.OracleOOB, events: &rt.events}
+	rt.oracles = Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: canary, core.OracleOOB: oob}}
+
+	if _, err := runWith(context.Background(), cfg, rt); err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	stop, firstConfirm := -1, -1
+	for i, e := range rt.events {
+		if e == "stop" && stop < 0 {
+			stop = i
+		}
+		if strings.HasPrefix(e, "confirm:") && firstConfirm < 0 {
+			firstConfirm = i
+		}
+	}
+	if stop < 0 || firstConfirm < 0 || stop > firstConfirm {
+		t.Fatalf("events = %v; StopAttacker must precede the first Confirm", rt.events)
+	}
+	for _, o := range []*fakeOracle{canary, oob} {
+		if len(o.harnesses) == 0 {
+			t.Fatalf("%s oracle never confirmed", o.kind)
+		}
+		for _, h := range o.harnesses {
+			if h != core.Harness(oh) {
+				t.Errorf("%s oracle got harness %T, want the runtime's oracle harness", o.kind, h)
+			}
+		}
+	}
+}
+
+func TestStopAttackerFailureFailsConfirmAndListsCandidates(t *testing.T) {
+	cfg := baseCfg(t)
+	canary := &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}
+	rt := &fakeRuntime{
+		recon:     core.ContextPack{Mode: cfg.ContextMode},
+		oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: canary}},
+		attackRes: agent.Result{Findings: []core.Finding{candidate(core.ClassInjection, "sqli")}},
+		stopErr:   errors.New("zt-attacker still running"),
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if canary.calls != 0 {
+		t.Error("nothing may be confirmed when the attacker could not be stopped")
+	}
+	if got := stageStatus(t, res, core.StageConfirm); got != core.StatusFailed {
+		t.Errorf("confirm stage = %s, want failed", got)
+	}
+	if res.ExitCode() != 1 || len(res.Confirmed) != 0 {
+		t.Errorf("exit=%d confirmed=%d, want 1/0", res.ExitCode(), len(res.Confirmed))
+	}
+	var rec struct {
+		CandidateCount int `json:"candidate_count"`
+		Unconfirmed    []struct {
+			ID    string   `json:"id"`
+			Notes []string `json:"notes"`
+		} `json:"unconfirmed_candidates"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.CandidateCount != 1 || len(rec.Unconfirmed) != 1 || rec.Unconfirmed[0].ID != "testrun-001-001" {
+		t.Fatalf("candidates not listed: %+v", rec)
+	}
+	if !strings.Contains(strings.Join(rec.Unconfirmed[0].Notes, " "), "stop attacker failed") {
+		t.Errorf("unconfirmed note should give the reason: %v", rec.Unconfirmed[0].Notes)
+	}
+}
+
+func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
+	cfg := baseCfg(t)
+	oob := &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}
+	canary := &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}
+	rt := &fakeRuntime{
+		recon: core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{
+			core.OracleOOB:    oob,
+			core.OracleCanary: canary,
+		}},
+		attackRes: agent.Result{Findings: []core.Finding{
+			candidate(core.ClassSSRF, "ssrf"),      // oob only
+			candidate(core.ClassInjection, "sqli"), // canary, then oob
+		}},
+		stopErr: fmt.Errorf("sandbox: zt-oob exited: %w", errOOBSinkDown),
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if oob.calls != 0 {
+		t.Error("the OOB oracle must not be asked once its sink is down")
+	}
+	if len(res.Confirmed) != 1 || res.Confirmed[0].Class != core.ClassInjection {
+		t.Fatalf("confirmed = %+v, want only the canary-confirmed injection", res.Confirmed)
+	}
+	if got := stageStatus(t, res, core.StageConfirm); got != core.StatusPartial {
+		t.Errorf("confirm stage = %s, want partial", got)
+	}
+	if !strings.Contains(stageDetail(t, res, core.StageConfirm), "OOB oracle disabled") {
+		t.Errorf("confirm detail = %q", stageDetail(t, res, core.StageConfirm))
+	}
+	var rec struct {
+		Unconfirmed []struct {
+			Notes []string `json:"notes"`
+		} `json:"unconfirmed_candidates"`
+	}
+	readRunJSON(t, res, &rec)
+	if len(rec.Unconfirmed) != 1 || !strings.Contains(strings.Join(rec.Unconfirmed[0].Notes, " "), "oob oracle disabled") {
+		t.Errorf("the SSRF candidate should say the OOB oracle was disabled: %+v", rec.Unconfirmed)
+	}
+}
+
+func TestRunOutputRootSymlinkIntoSourceRefused(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "results"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "out")
+	if err := os.Symlink(filepath.Join(src, "results"), link); err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseCfg(t)
+	cfg.Target = core.Target{SourceDir: src}
+	for name, root := range map[string]string{
+		"symlink itself":       link,
+		"missing under a link": filepath.Join(link, "a", "b"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg.OutputRoot = root
+			rt := &fakeRuntime{}
+			if _, err := runWith(context.Background(), cfg, rt); err == nil {
+				t.Fatal("an output root that resolves into the source tree must be refused")
+			}
+			if rt.bootCalls != 0 {
+				t.Error("nothing should boot when the config is refused")
+			}
+		})
+	}
+
+	// A symlinked source dir with the output root reached through its real path.
+	realSrc := t.TempDir()
+	srcLink := filepath.Join(t.TempDir(), "src")
+	if err := os.Symlink(realSrc, srcLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckTarget(srcLink, filepath.Join(realSrc, "runs")); err == nil {
+		t.Error("a source given through a symlink must still contain its real subdirectories")
+	}
+	if _, err := CheckTarget(srcLink, t.TempDir()); err != nil {
+		t.Errorf("an output root outside the source must be accepted: %v", err)
+	}
+}
+
+func TestPrepareEnforcesPricing(t *testing.T) {
+	price := agent.ModelPrice{InputPerMTok: 3, OutputPerMTok: 15}
+	cases := []struct {
+		name     string
+		provider string
+		maxUSD   float64
+		price    agent.ModelPrice
+		ok       bool
+	}{
+		{"ollama free", "ollama", 0, agent.ModelPrice{}, true},
+		{"ollama with prices", "ollama", 0, price, false},
+		{"openai full", "openai", 2, price, true},
+		{"openai no budget", "openai", 0, price, false},
+		{"openai no prices", "openai", 2, agent.ModelPrice{}, false},
+		{"openai one price", "openai", 2, agent.ModelPrice{InputPerMTok: 3}, false},
+		{"negative", "openai", 2, agent.ModelPrice{InputPerMTok: -1, OutputPerMTok: 1}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := baseCfg(t)
+			cfg.Provider = c.provider
+			cfg.Budget.MaxUSD = c.maxUSD
+			cfg.Price = c.price
+			_, err := cfg.prepare()
+			if (err == nil) != c.ok {
+				t.Errorf("prepare err = %v, want ok=%v", err, c.ok)
+			}
+		})
+	}
+}
+
+// TestRunBudgetCapStopsRealEngine drives the real agent engine and budget
+// plugin through the pipeline with a fake model that reports token usage: the
+// operator's prices must make the USD cap fire.
+func TestRunBudgetCapStopsRealEngine(t *testing.T) {
+	cfg := baseCfg(t)
+	cfg.Provider = "openai"
+	cfg.ContextMode = core.ContextBlackbox
+	cfg.Budget = agent.BudgetConfig{MaxUSD: 0.1}
+	cfg.Price = agent.ModelPrice{InputPerMTok: 1000, OutputPerMTok: 1000} // 0.2 USD per call below
+	// Backstop: if the prices stopped reaching the budget, the call cap would
+	// end the loop (and fail the assertions) instead of hanging the test.
+	cfg.MaxLLMCalls = 5
+	loop := agent.NewFakeModel("looping",
+		agent.FakeStep{Calls: []agent.FakeCall{{Name: "submit_plan", Args: map[string]any{
+			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+		}}}, PromptTokens: 100, OutputTokens: 100},
+	).RepeatLast(true)
+	cfg.LLM = loop
+
+	sb := newFakeHarness()
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: core.ContextBlackbox},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error) {
+		return attackWith(ctx, cfg, cfg.LLM, sb, o, pack)
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+		t.Errorf("attack stage = %s, want partial (budget stop)", got)
+	}
+	if d := stageDetail(t, res, core.StageAttack); d != "budget exceeded" {
+		t.Errorf("attack detail = %q, want budget exceeded", d)
+	}
+	if calls := loop.Calls(); calls != 1 {
+		t.Errorf("model calls = %d, want 1 before the cap refused the next", calls)
+	}
+	var rec struct {
+		StopReason string `json:"stop_reason"`
+		Usage      struct {
+			USD float64 `json:"usd"`
+		} `json:"usage"`
+		Settings struct {
+			BudgetUSD          float64 `json:"budget_usd"`
+			PriceInputPerMTok  float64 `json:"price_input_per_mtok"`
+			PriceOutputPerMTok float64 `json:"price_output_per_mtok"`
+		} `json:"settings"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.StopReason != "budget" || rec.Usage.USD < 0.1 {
+		t.Errorf("stop_reason=%q usd=%v, want budget and >= 0.1", rec.StopReason, rec.Usage.USD)
+	}
+	if rec.Settings.BudgetUSD != 0.1 || rec.Settings.PriceInputPerMTok != 1000 || rec.Settings.PriceOutputPerMTok != 1000 {
+		t.Errorf("settings = %+v, want the budget and prices used", rec.Settings)
+	}
+}
+
+func TestRunRecordsSettingsAndAttackGaps(t *testing.T) {
+	cfg := baseCfg(t)
+	cfg.HarnessSpecPath = "/specs/zerotrust.yaml"
+	cfg.MaxLLMCalls = 40
+	cfg.AttackTimeout = 10 * time.Minute
+	rt := &fakeRuntime{
+		recon:     core.ContextPack{Mode: cfg.ContextMode},
+		oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+		attackRes: agent.Result{Gaps: []string{"no specialist for class xxe"}},
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	var rec struct {
+		AttackGaps []string `json:"attack_gaps"`
+		Settings   struct {
+			TargetDir     string `json:"target_dir"`
+			HarnessSpec   string `json:"harness_spec"`
+			MaxLLMCalls   int    `json:"max_llm_calls"`
+			AttackTimeout string `json:"attack_timeout"`
+		} `json:"settings"`
+	}
+	readRunJSON(t, res, &rec)
+	if len(rec.AttackGaps) != 1 {
+		t.Errorf("attack_gaps = %v", rec.AttackGaps)
+	}
+	if rec.Settings.TargetDir == "" || rec.Settings.HarnessSpec != "/specs/zerotrust.yaml" ||
+		rec.Settings.MaxLLMCalls != 40 || rec.Settings.AttackTimeout != "10m0s" {
+		t.Errorf("settings = %+v", rec.Settings)
 	}
 }

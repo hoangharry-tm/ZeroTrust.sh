@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
@@ -13,6 +15,13 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 	"google.golang.org/adk/v2/model"
 )
+
+// errOOBSinkDown marks a StopAttacker error that left the attacker stopped
+// and the victim browser reset, but found the OOB sink dead: confirmation may
+// continue, without the OOB oracle. dockerRuntime.StopAttacker wraps the
+// sandbox's own sentinel in it, so the stage logic (and its fake-runtime
+// tests) need not import the sandbox.
+var errOOBSinkDown = errors.New("OOB sink down")
 
 // dockerRuntime is the production Runtime: a real sandbox plus the real oracle
 // and agent constructors. It is deliberately thin — the stage sequencing lives
@@ -24,10 +33,6 @@ type dockerRuntime struct {
 	oh     core.Harness
 	recon  *recon.Builder
 	logger *slog.Logger
-
-	// inner holds the pre-replay oracles, so the reseed hook can re-seed every
-	// one of them after a confirmation Reset.
-	inner []core.Oracle
 }
 
 var _ Runtime = (*dockerRuntime)(nil)
@@ -76,6 +81,9 @@ func (r *dockerRuntime) Meta() Meta {
 	}
 }
 
+// StopAttacker ends the agent's influence through the sandbox. The sandbox's
+// "OOB sink down" outcome is not yet exported on this base; once
+// sandbox.ErrOOBSinkDown lands it is wrapped here in errOOBSinkDown.
 func (r *dockerRuntime) StopAttacker(ctx context.Context) error { return r.sb.StopAttacker(ctx) }
 
 func (r *dockerRuntime) Teardown(ctx context.Context) error { return r.sb.Teardown(ctx) }
@@ -93,44 +101,51 @@ func (r *dockerRuntime) ProxyLogPath(ctx context.Context) (string, error) {
 	return filepath.Join(dir, "proxy.jsonl"), nil
 }
 
-// SeedOracles builds the canary / OOB / browser oracles from the parsed harness
-// spec, each wrapped in a replay validator whose reseed hook re-seeds every
-// oracle, then seeds them all through the oracle harness. Without canaries the
-// canary oracle is not wired and the stage is partial.
+// SeedOracles builds and seeds the oracle set against the booted sandbox: the
+// sandbox is the OOB sink and the browser host, and every seed goes through
+// the oracle harness.
 func (r *dockerRuntime) SeedOracles(ctx context.Context) (Oracles, error) {
-	oh := r.oh
+	return buildOracles(ctx, oracleDeps{sink: r.sb, host: r.sb, harness: r.oh}, r.spec)
+}
+
+// oracleDeps is what buildOracles needs from the sandbox, as interfaces so the
+// wiring is unit-testable without Docker.
+type oracleDeps struct {
+	sink    core.OOBSink
+	host    core.BrowserHost
+	harness core.Harness // the oracle harness; never the agent-facing sandbox
+}
+
+// buildOracles builds the OOB, browser and (when the spec plants any) canary
+// oracles, wraps each in a replay validator, and seeds them all through the
+// oracle harness. Missing canaries, and every degradation the spec carries
+// (such as an unverified victim login), make the result Partial.
+//
+// Re-seeding after a confirmation's Reset happens exactly once per oracle:
+// the replay wrapper re-seeds its own inner oracle, and its WithReseed hook
+// re-seeds every other one. The OOB oracle gets no WithOOBReseed hook of its
+// own, since it only ever confirms inside a replay wrapper whose harness
+// already re-seeds on Reset; adding one would plant everything twice.
+func buildOracles(ctx context.Context, d oracleDeps, spec parsedHarness) (Oracles, error) {
 	out := Oracles{Confirmers: map[core.OracleKind]core.Oracle{}}
-	out.Notes = append(out.Notes, r.spec.notes...)
+	out.Notes = append(out.Notes, spec.notes...)
+	out.Partial = len(spec.notes) > 0
 
-	// reseedAll re-seeds every inner oracle, run after a confirmation Reset.
-	reseedAll := func(ctx context.Context, h core.Harness) error {
-		for _, o := range r.inner {
-			if _, err := o.Seed(ctx, h); err != nil {
-				return fmt.Errorf("re-seed %s oracle: %w", o.Kind(), err)
-			}
-		}
-		return nil
-	}
-
-	// OOB: sink-backed, trusted topology (only the target can reach the sink).
-	listener := oracle.NewListener(oracle.WithSink(r.sb), oracle.WithTrustedTopology())
+	// OOB: sink-backed, trusted topology (only target services can reach it).
+	listener := oracle.NewListener(oracle.WithSink(d.sink), oracle.WithTrustedTopology())
 	if err := listener.Start(ctx); err != nil {
 		return Oracles{}, fmt.Errorf("start OOB listener: %w", err)
 	}
-	oobOracle := oracle.NewOOBOracle(listener, oracle.WithOOBReseed(reseedAll))
 	out.OOB = listener
-	r.inner = append(r.inner, oobOracle)
-	if err := r.wrapConfirmer(&out, oobOracle, reseedAll); err != nil {
-		return Oracles{}, err
-	}
+	inner := []core.Oracle{oracle.NewOOBOracle(listener)}
 
 	// Browser: one shared *Victim between the agent-facing browser and the
-	// browser oracle, so both use the seeded password.
-	browserOpts := []oracle.BrowserOption{oracle.WithBrowserHost(r.sb)}
-	if r.spec.victim != nil {
-		browserOpts = append(browserOpts, oracle.WithVictim(r.spec.victim))
+	// browser oracle, so both log in with the seeded password.
+	browserOpts := []oracle.BrowserOption{oracle.WithBrowserHost(d.host)}
+	if spec.victim != nil {
+		browserOpts = append(browserOpts, oracle.WithVictim(spec.victim))
 	}
-	agentBrowser, err := oracle.NewBrowser(oh.BaseURL(), append(append([]oracle.BrowserOption(nil), browserOpts...), oracle.WithLoginHarness(oh))...)
+	agentBrowser, err := oracle.NewBrowser(d.harness.BaseURL(), append(slices.Clone(browserOpts), oracle.WithLoginHarness(d.harness))...)
 	if err != nil {
 		return Oracles{}, fmt.Errorf("build victim browser: %w", err)
 	}
@@ -139,29 +154,31 @@ func (r *dockerRuntime) SeedOracles(ctx context.Context) (Oracles, error) {
 	if err != nil {
 		return Oracles{}, fmt.Errorf("build browser oracle: %w", err)
 	}
-	r.inner = append(r.inner, browserOracle)
-	if err := r.wrapConfirmer(&out, browserOracle, reseedAll); err != nil {
-		return Oracles{}, err
-	}
+	inner = append(inner, browserOracle)
 
 	// Canary: only when the spec declares plants.
-	if len(r.spec.canaries) > 0 {
-		canaryOracle, cerr := oracle.NewCanaryOracle(r.spec.canaries)
+	if len(spec.canaries) > 0 {
+		canaryOracle, cerr := oracle.NewCanaryOracle(spec.canaries)
 		if cerr != nil {
 			return Oracles{}, fmt.Errorf("build canary oracle: %w", cerr)
 		}
-		r.inner = append(r.inner, canaryOracle)
-		if err := r.wrapConfirmer(&out, canaryOracle, reseedAll); err != nil {
-			return Oracles{}, err
-		}
+		inner = append(inner, canaryOracle)
 	} else {
 		out.Partial = true
 		out.Notes = append(out.Notes, "no canaries configured: canary oracle not wired")
 	}
 
+	for _, o := range inner {
+		ro, rerr := oracle.NewReplayOracle(o, oracle.WithReseed(reseedOthers(inner, o)))
+		if rerr != nil {
+			return Oracles{}, fmt.Errorf("wrap %s oracle in replay: %w", o.Kind(), rerr)
+		}
+		out.Confirmers[o.Kind()] = ro
+	}
+
 	// Seed every oracle through the oracle harness, collecting canaries.
-	for _, o := range r.inner {
-		cs, serr := o.Seed(ctx, oh)
+	for _, o := range inner {
+		cs, serr := o.Seed(ctx, d.harness)
 		if serr != nil {
 			return Oracles{}, fmt.Errorf("seed %s oracle: %w", o.Kind(), serr)
 		}
@@ -170,45 +187,68 @@ func (r *dockerRuntime) SeedOracles(ctx context.Context) (Oracles, error) {
 	return out, nil
 }
 
-// wrapConfirmer wraps inner in a replay oracle (reseed hook re-seeds all) and
-// registers it under the inner oracle's kind.
-func (r *dockerRuntime) wrapConfirmer(out *Oracles, inner core.Oracle, reseed func(context.Context, core.Harness) error) error {
-	ro, err := oracle.NewReplayOracle(inner, oracle.WithReseed(reseed))
-	if err != nil {
-		return fmt.Errorf("wrap %s oracle in replay: %w", inner.Kind(), err)
+// reseedOthers returns a replay reseed hook that re-seeds every oracle in all
+// except self (the replay wrapper re-seeds self already).
+func reseedOthers(all []core.Oracle, self core.Oracle) func(context.Context, core.Harness) error {
+	return func(ctx context.Context, h core.Harness) error {
+		for _, o := range all {
+			if o == self {
+				continue
+			}
+			if _, err := o.Seed(ctx, h); err != nil {
+				return fmt.Errorf("re-seed %s oracle: %w", o.Kind(), err)
+			}
+		}
+		return nil
 	}
-	out.Confirmers[inner.Kind()] = ro
-	return nil
 }
 
-// Attack builds the agent engine with the plain sandbox, the sink-backed
-// listener, the in-sandbox browser, the seeded canaries and the XSS probe, and
-// runs it against the target.
+// Attack builds the agent engine on the plain sandbox (never the oracle
+// harness) and runs it against the target.
 func (r *dockerRuntime) Attack(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error) {
 	mdl, err := r.model(ctx)
 	if err != nil {
 		return agent.Result{}, err
 	}
-	budget := r.cfg.Budget
-	if r.cfg.MaxLLMCalls != 0 {
-		budget.MaxLLMCalls = r.cfg.MaxLLMCalls
-	}
-	eng, err := agent.NewEngine(agent.EngineConfig{
-		Model:    mdl,
-		Sandbox:  r.sb, // the plain sandbox, never the oracle harness
-		OOB:      o.OOB,
-		Browser:  o.Browser,
-		Target:   r.cfg.Target,
-		Mode:     r.cfg.ContextMode,
-		Budget:   budget,
-		Canaries: o.Canaries,
-		XSSProbe: oracle.ProbeJS(),
-		Logger:   r.logger,
-	})
+	return attackWith(ctx, r.cfg, mdl, r.sb, o, pack)
+}
+
+// attackWith builds the agent engine from the run config — the USD cap priced
+// with the operator's Price, the call cap, the seeded canaries and the XSS
+// probe — and runs it. It is separate from dockerRuntime so a test can drive
+// the real engine and budget against a fake sandbox.
+func attackWith(ctx context.Context, cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles, pack core.ContextPack) (agent.Result, error) {
+	eng, err := agent.NewEngine(engineConfig(cfg, mdl, sb, o))
 	if err != nil {
 		return agent.Result{}, err
 	}
 	return eng.Attack(ctx, pack)
+}
+
+// engineConfig maps the run config onto the engine's. The budget is priced
+// with cfg.Price for every model name, so the cap cannot be dodged by a model
+// name that is missing from a table.
+func engineConfig(cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles) agent.EngineConfig {
+	budget := agent.BudgetConfig{
+		MaxUSD:       cfg.Budget.MaxUSD,
+		MaxLLMCalls:  cfg.Budget.MaxLLMCalls,
+		DefaultPrice: cfg.Price,
+	}
+	if cfg.MaxLLMCalls != 0 {
+		budget.MaxLLMCalls = cfg.MaxLLMCalls
+	}
+	return agent.EngineConfig{
+		Model:    mdl,
+		Sandbox:  sb,
+		OOB:      o.OOB,
+		Browser:  o.Browser,
+		Target:   cfg.Target,
+		Mode:     cfg.ContextMode,
+		Budget:   budget,
+		Canaries: o.Canaries,
+		XSSProbe: oracle.ProbeJS(),
+		Logger:   cfg.Logger,
+	}
 }
 
 // model returns the configured model, building one from the provider/model when
