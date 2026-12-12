@@ -438,6 +438,7 @@ func TestNewVictimSessionChecksTheJarItInstalls(t *testing.T) {
 		checks        int               // check requests sent
 		want          map[string]string // cookies installed, besides the canary; nil when an error is expected
 		err           string            // a substring of the expected error
+		note          string            // a substring of the visit's description of the victim
 	}{
 		{name: "nothing changed", checks: 1, want: all},
 		{
@@ -465,6 +466,16 @@ func TestNewVictimSessionChecksTheJarItInstalls(t *testing.T) {
 			name:   "a deletion of a cookie the check was not sent",
 			first:  []string{"api=; Path=/api; Max-Age=0"},
 			checks: 1, want: without("api"),
+		},
+		{
+			name:   "a cookie set outside the check's path is not installed",
+			first:  []string{"sid=B; Path=/app"},
+			checks: 1, want: all, note: `not installed (set by the check response for a path outside the check URL, so no check vouched for it): cookie "sid"`,
+		},
+		{
+			name:   "a login cookie replaced outside the check's path is dropped",
+			first:  []string{"api=2; Path=/api"},
+			checks: 1, want: without("api"), note: `cookie "api"`,
 		},
 		{
 			name:   "a deletion with a two-digit-year Expires Go does not parse",
@@ -557,8 +568,8 @@ func TestNewVictimSessionChecksTheJarItInstalls(t *testing.T) {
 			if !maps.Equal(got, tc.want) {
 				t.Errorf("installed cookies = %v, want %v", got, tc.want)
 			}
-			if !strings.Contains(sess.who, "session verified") {
-				t.Errorf("who = %q, want the session verified", sess.who)
+			if !strings.Contains(sess.who, "session verified") || !strings.Contains(sess.who, tc.note) {
+				t.Errorf("who = %q, want the session verified and %q", sess.who, tc.note)
 			}
 		})
 	}

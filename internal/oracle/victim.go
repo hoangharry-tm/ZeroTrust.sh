@@ -234,36 +234,44 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 // replacement; any other change it makes is not applied, so the browser gets
 // the cookies the second check vouched for. An app that retires a session
 // value on every request it accepts is therefore left with a retired value.
-func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, error) {
+func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, []string, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
 	if err != nil {
-		return nil, v.redact(fmt.Errorf("oracle: victim check request: %w", err))
+		return nil, nil, v.redact(fmt.Errorf("oracle: victim check request: %w", err))
 	}
 	if note := checkRequest(baseURL, "victim check request", req); note != "" {
-		return nil, v.redact(fmt.Errorf("oracle: %s", note))
+		return nil, nil, v.redact(fmt.Errorf("oracle: %s", note))
 	}
 	sent := cookiesFor(cookies, checkURL)
 	if len(sent) == 0 {
-		return nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
+		return nil, nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
 	}
 	resp, err := v.sendCheck(ctx, h, req, checkURL, sent, "victim check",
 		"the login did not produce a usable session (check the harness spec's victim login, seed and check)")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	merged := mergeSetCookies(cookies, checkURL, resp.Headers, time.Now())
+	// A cookie set for a path the check URL is not under is never sent to a
+	// check, so nothing would vouch for it: it is dropped, not installed.
+	merged, unvouched := applySetCookies(cookies, checkURL, resp.Headers, time.Now(), func(c *network.CookieParam) bool {
+		return len(cookiesFor([]*network.CookieParam{c}, checkURL)) == 1
+	})
+	var notes []string
+	if len(unvouched) > 0 {
+		notes = append(notes, "not installed (set by the check response for a path outside the check URL, so no check vouched for it): "+quotedNames(unvouched))
+	}
 	resent := cookiesFor(merged, checkURL)
 	if sameCookies(sent, resent) {
-		return merged, nil
+		return merged, notes, nil
 	}
 	if len(resent) == 0 {
-		return nil, fmt.Errorf("oracle: the victim check response deleted every cookie that applies to the check URL %q", checkURL)
+		return nil, nil, fmt.Errorf("oracle: the victim check response deleted every cookie that applies to the check URL %q", checkURL)
 	}
 	resp, err = v.sendCheck(ctx, h, req, checkURL, resent, "re-sent victim check",
 		"the cookies the first check response set are not a usable session")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	after := mergeSetCookies(merged, checkURL, resp.Headers, time.Now())
 	for _, c := range resent {
@@ -271,11 +279,11 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 			return m.Name == c.Name && cookiePath(m) == cookiePath(c)
 		})
 		if !kept {
-			return nil, fmt.Errorf("oracle: the re-sent victim check's response deleted the cookie %q it was sent and set no replacement, so the session is not verified (use a check whose response keeps the session's cookies)",
+			return nil, nil, fmt.Errorf("oracle: the re-sent victim check's response deleted the cookie %q it was sent and set no replacement, so the session is not verified (use a check whose response keeps the session's cookies)",
 				truncateStr(c.Name, 64))
 		}
 	}
-	return merged, nil
+	return merged, notes, nil
 }
 
 // sendCheck sends the check request with jar as its Cookie header and
@@ -464,11 +472,16 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)"))
 		}
 		if v.check != nil {
-			if cookies, err = v.verify(ctx, h, baseURL, cookies); err != nil {
+			var notes []string
+			if cookies, notes, err = v.verify(ctx, h, baseURL, cookies); err != nil {
 				return victimSession{}, err
 			}
-			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s)",
+			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s",
 				v.username, methodOr(v.check.Method), truncateStr(v.checkRequest().URL, 100))
+			for _, n := range notes {
+				s.who += "; " + n
+			}
+			s.who += ")"
 		} else {
 			s.who = fmt.Sprintf("victim %q (logged in by the oracle; login unverified: no victim check configured)", v.username)
 		}
@@ -496,6 +509,16 @@ func sessionCookies(loginURL string, headers map[string][]string, now time.Time)
 // same name and path (explicit, or the default path of the URL that set it),
 // and a deletion removes it. The result is a new slice; jar is not modified.
 func mergeSetCookies(jar []*network.CookieParam, setURL string, headers map[string][]string, now time.Time) []*network.CookieParam {
+	out, _ := applySetCookies(jar, setURL, headers, now, nil)
+	return out
+}
+
+// applySetCookies is mergeSetCookies with a filter: a cookie that install
+// rejects is not added, though it still removes the cookie it would have
+// replaced, as it would in a browser. It also returns the names of the
+// rejected cookies. A nil install accepts every cookie.
+func applySetCookies(jar []*network.CookieParam, setURL string, headers map[string][]string, now time.Time, install func(*network.CookieParam) bool) ([]*network.CookieParam, []string) {
+	var rejected []string
 	secure := strings.HasPrefix(strings.ToLower(setURL), "https:")
 	out := append([]*network.CookieParam(nil), jar...)
 	names := make([]string, 0, len(headers))
@@ -539,10 +562,23 @@ func mergeSetCookies(jar []*network.CookieParam, setURL string, headers map[stri
 			if c.MaxAge < 0 || (c.MaxAge == 0 && !c.Expires.IsZero() && c.Expires.Before(now)) {
 				continue // a deletion
 			}
+			if install != nil && !install(p) {
+				rejected = append(rejected, p.Name)
+				continue
+			}
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, rejected
+}
+
+// quotedNames renders cookie names for a note, each quoted and capped.
+func quotedNames(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", truncateStr(n, 64))
+	}
+	return "cookie " + strings.Join(q, ", ")
 }
 
 // cookiePath is a cookie's effective path: its Path attribute, or the default
