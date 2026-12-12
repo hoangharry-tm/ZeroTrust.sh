@@ -161,7 +161,7 @@ type rewriteResult struct {
 	TargetServices []string // the target's own services, sorted (excludes the harness)
 	Changes        []string // human-readable record of every dangerous setting removed
 	// SecretFiles maps a path under SecretsDir to the value of an
-	// environment-backed secret; the caller writes them (0600) before compose
+	// environment-backed secret; the caller writes them before compose
 	// runs.
 	SecretFiles map[string][]byte
 }

@@ -205,7 +205,7 @@ func TestBootRunAndTeardown(t *testing.T) {
 	for f, mode := range map[string]os.FileMode{
 		file:                                    0o600,
 		filepath.Join(sb.StateDir(), "secrets"): 0o700,
-		filepath.Join(sb.StateDir(), "secrets", "api_token"): 0o600,
+		filepath.Join(sb.StateDir(), "secrets", "api_token"): 0o644, // readable by a non-root container user
 	} {
 		info, err := os.Stat(f)
 		if err != nil {

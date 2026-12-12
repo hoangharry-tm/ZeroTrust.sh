@@ -246,8 +246,10 @@ func writeSecretFiles(dir string, files map[string][]byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("sandbox: create secrets dir: %w", err)
 	}
+	// 0644 so a non-root container user can read the bind-mounted file; the
+	// 0700 secrets and state directories keep other host users out.
 	for _, path := range sortedKeys(files) {
-		if err := os.WriteFile(path, files[path], 0o600); err != nil {
+		if err := os.WriteFile(path, files[path], 0o644); err != nil { //nolint:gosec // G306: must be readable by the container's uid; the 0700 dir guards it
 			return fmt.Errorf("sandbox: write secret: %w", err)
 		}
 	}
