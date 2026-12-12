@@ -177,7 +177,8 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
 	allocOpts = append(allocOpts,
 		chromedp.Headless,
-		chromedp.DisableGPU,
+		// Not chromedp.DisableGPU, which also adds --enable-unsafe-swiftshader.
+		chromedp.Flag("disable-gpu", true),
 		chromedp.UserDataDir(profile),
 		// Undo chromedp defaults that weaken containment: it disables the popup
 		// blocker, and adds --no-sandbox when run as root.
