@@ -14,12 +14,12 @@ import (
 // unforgeable proof the exploit reached real data — the oracle never takes the
 // agent's word for it.
 //
-// The one trap a canary must avoid is reflection. The planter tokens are handed
-// to the planner so it can aim an exploit at them, so a payload could simply
-// send a token in its own request and have the app echo it back. CanaryOracle
-// defends against that by discounting any token that appears in the PoC's own
-// requests: a token counts only when it surfaces in a response without having
-// been sent in.
+// The one trap a canary must avoid is reflection. The Seed tokens are handed to
+// the planner so it can aim an exploit at them, so a payload could send a token
+// in its own request (encoded, if need be) and have the app echo it back.
+// CanaryOracle defends in two layers: by default Confirm re-plants fresh tokens
+// the agent has never seen and checks for those, and any token that appears in
+// the PoC's own requests — literally or under a common encoding — is discounted.
 type CanaryOracle struct {
 	canaries []seededCanary
 	reset    bool
@@ -137,49 +137,77 @@ func (o *CanaryOracle) Seed(ctx context.Context, h core.Harness) ([]core.Canary,
 }
 
 // Confirm fires the PoC and confirms only if a planted canary surfaces in a
-// response without having been reflected from one of the PoC's own requests. By
-// default it first resets and re-seeds so the check runs against a clean,
-// freshly-planted target. A transport or reset failure is returned as an error,
-// distinct from an unconfirmed verdict.
+// response without having been reflected from one of the PoC's own requests.
+//
+// By default it first resets the target and plants a fresh set of tokens minted
+// for this confirmation alone. The planner told the agent the Seed tokens, so a
+// payload could smuggle one in under some encoding and have the app echo it;
+// the confirm-time tokens were never shown to anyone, so they can only reach a
+// response by the exploit actually reading the planted data. The target is left
+// holding the confirm-time tokens; the pipeline re-runs Seed after its next
+// Reset. With WithoutReset the Seed tokens are checked instead and the
+// reflection guard is the only defence against an echo.
+//
+// A malformed PoC is unconfirmed with a note; a reset, plant or transport
+// failure is returned as an error, distinct from an unconfirmed verdict.
 func (o *CanaryOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
+	if len(poc.Requests) == 0 {
+		return unconfirmed(core.OracleCanary, "PoC has no requests to fire"), nil
+	}
+	if note := checkRequests(h.BaseURL(), poc.Requests); note != "" {
+		return unconfirmed(core.OracleCanary, note), nil
+	}
+
+	active := make([]core.Canary, len(o.canaries))
+	for i, sc := range o.canaries {
+		active[i] = sc.canary
+	}
 	if o.reset {
 		if err := h.Reset(ctx); err != nil {
 			return core.Confirmation{}, fmt.Errorf("oracle: reset before canary confirm: %w", err)
 		}
-		if _, err := o.Seed(ctx, h); err != nil {
-			return core.Confirmation{}, fmt.Errorf("oracle: re-seed canaries after reset: %w", err)
+		for i, sc := range o.canaries {
+			token, err := randomToken()
+			if err != nil {
+				return core.Confirmation{}, err
+			}
+			if err := sc.plant(ctx, h, token); err != nil {
+				return core.Confirmation{}, fmt.Errorf("oracle: plant confirm-time canary: %w", err)
+			}
+			active[i].Token = token
 		}
 	}
 
+	pre := proxyLen(ctx, h)
 	responses, err := fireRequests(ctx, h, poc.Requests)
 	if err != nil {
 		return core.Confirmation{}, err
 	}
 
 	var evidence []core.Evidence
-	for _, sc := range o.canaries {
-		token := sc.canary.Token
-		if reflectedInAny(poc.Requests, token) {
-			// The payload sent the token in itself; an echo in the response
-			// proves nothing. Discount it rather than trust a reflection.
+	for _, c := range active {
+		if reflectedInAny(poc.Requests, c.Token) {
+			// The payload sent the token in itself (possibly encoded); an echo
+			// in the response proves nothing.
 			continue
 		}
-		idx := firstResponseWith(responses, token)
+		idx := firstResponseWith(responses, c.Token)
 		if idx < 0 {
 			continue
 		}
 		resp := responses[idx]
+		req := reqPtr(poc.Requests, idx)
 		evidence = append(evidence, core.Evidence{
 			Kind:        core.OracleCanary,
-			Description: fmt.Sprintf("canary planted as %s surfaced in the response to PoC request %d", sc.canary.Where, idx),
-			Request:     reqPtr(poc.Requests, idx),
+			Description: fmt.Sprintf("canary planted as %s surfaced in the response to PoC request %d", c.Where, idx),
+			Request:     req,
 			Response:    &resp,
-			ProxyLogRef: proxyRefFor(ctx, h, token),
+			ProxyLogRef: proxyRefFor(ctx, h, pre, c.Token, req),
 		})
 	}
 
 	if len(evidence) == 0 {
-		return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+		return unconfirmed(core.OracleCanary, "no planted canary surfaced in a PoC response"), nil
 	}
 	return core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: evidence}, nil
 }

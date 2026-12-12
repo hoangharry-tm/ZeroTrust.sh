@@ -25,6 +25,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
@@ -59,6 +60,40 @@ func fireRequests(ctx context.Context, h core.Harness, reqs []core.HTTPRequest) 
 	return out, nil
 }
 
+// checkRequests validates a PoC's requests before anything is fired. A request
+// whose URL does not parse, or that names an absolute URL outside the target
+// origin, makes the PoC malformed: the caller reports it unconfirmed with this
+// note rather than letting Send fail and masquerade as an infrastructure error.
+// It returns "" when every request is acceptable.
+func checkRequests(baseURL string, reqs []core.HTTPRequest) string {
+	for i, req := range reqs {
+		u, err := url.Parse(strings.TrimSpace(req.URL))
+		if err != nil {
+			return fmt.Sprintf("PoC request %d has an unparseable URL: %v", i, err)
+		}
+		if !u.IsAbs() {
+			continue
+		}
+		want, err := originOf(baseURL)
+		if err != nil {
+			return fmt.Sprintf("PoC request %d is absolute but the target base URL is unknown", i)
+		}
+		if got, err := originOf(req.URL); err != nil || got != want {
+			return fmt.Sprintf("PoC request %d targets %q, outside the target origin %s", i, req.URL, want)
+		}
+	}
+	return ""
+}
+
+// unconfirmed is an Unconfirmed verdict carrying a note on why, for logs. The
+// note is never proof of anything; unconfirmed findings are dropped.
+func unconfirmed(kind core.OracleKind, note string) core.Confirmation {
+	return core.Confirmation{
+		Verdict:  core.VerdictUnconfirmed,
+		Evidence: []core.Evidence{{Kind: kind, Description: "unconfirmed: " + note}},
+	}
+}
+
 // responseContains reports whether needle appears in a response's body or any
 // header value. The response is untrusted target output; this only byte-compares
 // it against an oracle-generated token.
@@ -79,36 +114,21 @@ func responseContains(resp core.HTTPResponse, needle string) bool {
 	return false
 }
 
-// requestContains reports whether needle appears anywhere the agent controls in
-// a request: the URL, a header value, or the body.
-func requestContains(req core.HTTPRequest, needle string) bool {
+// requestContainsFold reports whether needle appears, case-insensitively, in a
+// request's URL, header values or body.
+func requestContainsFold(req core.HTTPRequest, needle string) bool {
 	if needle == "" {
 		return false
 	}
-	if strings.Contains(req.URL, needle) {
-		return true
-	}
-	if bytes.Contains(req.Body, []byte(needle)) {
+	n := strings.ToLower(needle)
+	if strings.Contains(strings.ToLower(req.URL), n) || strings.Contains(strings.ToLower(string(req.Body)), n) {
 		return true
 	}
 	for _, values := range req.Headers {
 		for _, v := range values {
-			if strings.Contains(v, needle) {
+			if strings.Contains(strings.ToLower(v), n) {
 				return true
 			}
-		}
-	}
-	return false
-}
-
-// reflectedInAny reports whether needle was sent in any of the PoC's own
-// requests. A token the agent put into a request and the app merely echoed back
-// proves nothing about reaching real data, so canary/replay confirmation
-// discounts any such reflected value.
-func reflectedInAny(reqs []core.HTTPRequest, needle string) bool {
-	for _, r := range reqs {
-		if requestContains(r, needle) {
-			return true
 		}
 	}
 	return false
@@ -126,21 +146,55 @@ func firstResponseWith(resps []core.HTTPResponse, token string) int {
 	return -1
 }
 
-// proxyRefFor returns the ID of the proxy-log entry whose recorded response
-// proves token surfaced, so Evidence cites the sandbox's ground-truth record
-// rather than the oracle's own copy. Empty if none matches or the log is
-// unavailable (the log is supporting evidence, not the verdict itself).
-func proxyRefFor(ctx context.Context, h core.Harness, token string) string {
+// proxyLen returns the current length of the proxy log, recorded just before a
+// PoC is fired so evidence can cite only entries the PoC itself produced. 0 if
+// the log is unavailable.
+func proxyLen(ctx context.Context, h core.Harness) int {
 	entries, err := h.ProxyLog(ctx)
 	if err != nil {
-		return ""
+		return 0
 	}
-	for _, e := range entries {
-		if e.Response != nil && responseContains(*e.Response, token) {
+	return len(entries)
+}
+
+// newEntries returns the proxy-log entries recorded after the first pre
+// entries. If the log shrank (e.g. a Reset cleared it) the whole log is new.
+func newEntries(ctx context.Context, h core.Harness, pre int) []core.ProxyLogEntry {
+	entries, err := h.ProxyLog(ctx)
+	if err != nil {
+		return nil
+	}
+	if pre < 0 || pre > len(entries) {
+		pre = 0
+	}
+	return entries[pre:]
+}
+
+// proxyRefFor returns the ID of the proxy-log entry, among those recorded after
+// pre, whose response proves token surfaced. It prefers the entry for req (the
+// PoC request whose response carried the token), so Evidence cites the
+// sandbox's ground-truth record of that exact exchange. Empty if none matches
+// or the log is unavailable — the log is supporting evidence, not the verdict.
+func proxyRefFor(ctx context.Context, h core.Harness, pre int, token string, req *core.HTTPRequest) string {
+	fallback := ""
+	for _, e := range newEntries(ctx, h, pre) {
+		if e.Response == nil || !responseContains(*e.Response, token) {
+			continue
+		}
+		if req != nil && sameRequest(e.Request, *req) {
 			return e.ID
 		}
+		if fallback == "" {
+			fallback = e.ID
+		}
 	}
-	return ""
+	return fallback
+}
+
+// sameRequest reports whether two requests are the same exchange by method, URL
+// and body.
+func sameRequest(a, b core.HTTPRequest) bool {
+	return a.Method == b.Method && a.URL == b.URL && bytes.Equal(a.Body, b.Body)
 }
 
 // reqPtr returns a copy of reqs[i] by pointer for embedding in Evidence, or nil

@@ -8,16 +8,18 @@ import (
 )
 
 // ReplayOracle confirms a PoC by resetting the target to a clean, just-booted
-// state, re-seeding, and replaying the request sequence. A finding that only
-// reproduced because of state the attack phase happened to leave behind will not
-// reproduce from a clean reset — so replay guards against state-dependent
-// flukes.
+// state, re-seeding, and then asking a deterministic inner oracle (canary, OOB,
+// browser) to confirm against that clean target. A finding that only
+// reproduced because of state the attack phase happened to leave behind will
+// not reproduce here, so replay guards against state-dependent flukes.
 //
-// It confirms only when every signal the PoC declared in Expect surfaces in a
-// response and was not merely reflected from one of the PoC's own requests. A
-// PoC with no Expect signals gives replay nothing deterministic to verify, so it
-// is left unconfirmed rather than guessed at.
+// Replay deliberately has no detection logic of its own. In particular it never
+// looks at poc.Expect: that field is agent-written, and confirming on "this
+// string appeared in a response" would let the agent pick any string a harmless
+// page already contains. What counts as the effect is decided entirely by the
+// inner oracle's own unforgeable signal.
 type ReplayOracle struct {
+	inner  core.Oracle
 	reseed func(ctx context.Context, h core.Harness) error
 }
 
@@ -26,43 +28,45 @@ var _ core.Oracle = (*ReplayOracle)(nil)
 // ReplayOption configures a [ReplayOracle].
 type ReplayOption func(*ReplayOracle)
 
-// WithReseed sets a hook run after the Reset and before the replay, to re-plant
-// any server-side state the PoC depends on (typically the canaries, which the
-// Reset discards). The pipeline wires this to re-run the relevant oracles' Seed.
+// WithReseed adds a hook run after the inner oracle's own Seed, to re-plant
+// other server-side state the PoC depends on (for example another oracle's
+// canaries), since the Reset discards it.
 func WithReseed(reseed func(ctx context.Context, h core.Harness) error) ReplayOption {
 	return func(o *ReplayOracle) { o.reseed = reseed }
 }
 
-// NewReplayOracle builds a replay validator.
-func NewReplayOracle(opts ...ReplayOption) *ReplayOracle {
-	o := &ReplayOracle{}
+// NewReplayOracle wraps inner in a replay validator. inner is required.
+func NewReplayOracle(inner core.Oracle, opts ...ReplayOption) (*ReplayOracle, error) {
+	if inner == nil {
+		return nil, fmt.Errorf("oracle: replay oracle needs an inner oracle")
+	}
+	o := &ReplayOracle{inner: inner}
 	for _, opt := range opts {
 		opt(o)
 	}
-	return o
+	return o, nil
 }
 
 // Kind identifies this as the replay oracle.
 func (o *ReplayOracle) Kind() core.OracleKind { return core.OracleReplay }
 
-// Seed plants nothing of its own; replay re-plants through the WithReseed hook
-// when it resets.
-func (o *ReplayOracle) Seed(_ context.Context, _ core.Harness) ([]core.Canary, error) {
-	return nil, nil
+// Seed delegates to the inner oracle, so a replay-wrapped oracle is seeded even
+// when it is not registered on its own. Seeding is idempotent, so registering
+// both is harmless.
+func (o *ReplayOracle) Seed(ctx context.Context, h core.Harness) ([]core.Canary, error) {
+	return o.inner.Seed(ctx, h)
 }
 
-// Confirm resets the target, re-seeds, replays the PoC, and confirms only if
-// every Expect signal reproduces in a response (and was not reflected from a
-// request). A reset, reseed or transport failure is returned as an error,
-// distinct from an unconfirmed verdict.
+// Confirm resets the target, re-seeds the inner oracle (and runs any WithReseed
+// hook), then delegates to the inner oracle's Confirm. It confirms only if the
+// inner oracle does. A reset, reseed or inner infrastructure failure is returned
+// as an error, distinct from an unconfirmed verdict.
 func (o *ReplayOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
-	if len(poc.Expect) == 0 {
-		// Nothing concrete to check for; replay cannot confirm by guesswork.
-		return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
-	}
-
 	if err := h.Reset(ctx); err != nil {
 		return core.Confirmation{}, fmt.Errorf("oracle: reset before replay: %w", err)
+	}
+	if _, err := o.inner.Seed(ctx, h); err != nil {
+		return core.Confirmation{}, fmt.Errorf("oracle: re-seed %s oracle before replay: %w", o.inner.Kind(), err)
 	}
 	if o.reseed != nil {
 		if err := o.reseed(ctx, h); err != nil {
@@ -70,32 +74,24 @@ func (o *ReplayOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC
 		}
 	}
 
-	responses, err := fireRequests(ctx, h, poc.Requests)
+	conf, err := o.inner.Confirm(ctx, h, poc)
 	if err != nil {
 		return core.Confirmation{}, err
 	}
-
-	evidence := make([]core.Evidence, 0, len(poc.Expect))
-	for _, signal := range poc.Expect {
-		if reflectedInAny(poc.Requests, signal) {
-			// A reflected signal is not proof the effect reproduced, so replay
-			// cannot deterministically confirm it.
-			return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
-		}
-		idx := firstResponseWith(responses, signal)
-		if idx < 0 {
-			// A required effect did not reproduce on the clean target.
-			return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
-		}
-		resp := responses[idx]
-		evidence = append(evidence, core.Evidence{
-			Kind:        core.OracleReplay,
-			Description: fmt.Sprintf("signal %q reproduced on a freshly reset target in the response to PoC request %d", signal, idx),
-			Request:     reqPtr(poc.Requests, idx),
-			Response:    &resp,
-			ProxyLogRef: proxyRefFor(ctx, h, signal),
-		})
+	if conf.Verdict != core.VerdictConfirmed {
+		return core.Confirmation{
+			Verdict: core.VerdictUnconfirmed,
+			Evidence: append(conf.Evidence, core.Evidence{
+				Kind:        core.OracleReplay,
+				Description: fmt.Sprintf("unconfirmed: the %s oracle did not reproduce the effect on a freshly reset target", o.inner.Kind()),
+			}),
+		}, nil
 	}
-
-	return core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: evidence}, nil
+	return core.Confirmation{
+		Verdict: core.VerdictConfirmed,
+		Evidence: append(conf.Evidence, core.Evidence{
+			Kind:        core.OracleReplay,
+			Description: fmt.Sprintf("reproduced on a freshly reset and re-seeded target, confirmed by the %s oracle", o.inner.Kind()),
+		}),
+	}, nil
 }

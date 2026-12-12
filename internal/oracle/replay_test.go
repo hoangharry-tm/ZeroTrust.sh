@@ -8,107 +8,135 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-func TestReplayConfirmsReproducibleEffect(t *testing.T) {
-	const token = "canary-abc123"
-	var reseeded bool
-	o := NewReplayOracle(WithReseed(func(context.Context, core.Harness) error {
-		reseeded = true
+// stubOracle is an inner oracle that records the order of calls relative to
+// the harness's resets.
+type stubOracle struct {
+	verdict       core.Verdict
+	confirmErr    error
+	seeds         int
+	resetsAtCheck int
+}
+
+func (s *stubOracle) Kind() core.OracleKind { return core.OracleCanary }
+
+func (s *stubOracle) Seed(context.Context, core.Harness) ([]core.Canary, error) {
+	s.seeds++
+	return nil, nil
+}
+
+func (s *stubOracle) Confirm(_ context.Context, h core.Harness, _ core.PoC) (core.Confirmation, error) {
+	s.resetsAtCheck = h.(*fakeHarness).resetCount()
+	if s.confirmErr != nil {
+		return core.Confirmation{}, s.confirmErr
+	}
+	return core.Confirmation{Verdict: s.verdict}, nil
+}
+
+func TestNewReplayOracleNeedsInner(t *testing.T) {
+	if _, err := NewReplayOracle(nil); err == nil {
+		t.Fatal("want error for a replay oracle with no inner oracle")
+	}
+}
+
+func TestReplayResetsReseedsThenDelegates(t *testing.T) {
+	inner := &stubOracle{verdict: core.VerdictConfirmed}
+	var hooked bool
+	o, err := NewReplayOracle(inner, WithReseed(func(context.Context, core.Harness) error {
+		hooked = true
 		return nil
 	}))
-	h := &fakeHarness{send: func(context.Context, core.HTTPRequest) (core.HTTPResponse, error) {
-		return core.HTTPResponse{Status: 200, Body: []byte("value=" + token)}, nil
-	}}
-	poc := core.PoC{
-		Requests: []core.HTTPRequest{{Method: "GET", URL: "/item/1"}},
-		Expect:   []string{token},
+	if err != nil {
+		t.Fatalf("NewReplayOracle: %v", err)
 	}
-
-	conf, err := o.Confirm(t.Context(), h, poc)
+	h := &fakeHarness{}
+	conf, err := o.Confirm(t.Context(), h, core.PoC{})
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	if conf.Verdict != core.VerdictConfirmed {
 		t.Fatalf("verdict = %q, want confirmed", conf.Verdict)
 	}
-	if h.resetCount() != 1 {
-		t.Errorf("resets = %d, want 1", h.resetCount())
+	if inner.resetsAtCheck != 1 || inner.seeds != 1 || !hooked {
+		t.Errorf("want reset, inner reseed and hook before delegating: resets=%d seeds=%d hook=%v",
+			inner.resetsAtCheck, inner.seeds, hooked)
 	}
-	if !reseeded {
-		t.Error("reseed hook was not run")
-	}
-	if len(conf.Evidence) != 1 || conf.Evidence[0].ProxyLogRef == "" {
-		t.Errorf("evidence should cite a proxy log entry: %+v", conf.Evidence)
+	if last := conf.Evidence[len(conf.Evidence)-1]; last.Kind != core.OracleReplay {
+		t.Errorf("want a replay evidence entry, got %+v", conf.Evidence)
 	}
 }
 
-func TestReplayUnconfirmedWhenEffectDoesNotReproduce(t *testing.T) {
-	o := NewReplayOracle()
+func TestReplayUnconfirmedWhenInnerIs(t *testing.T) {
+	o, err := NewReplayOracle(&stubOracle{verdict: core.VerdictUnconfirmed})
+	if err != nil {
+		t.Fatalf("NewReplayOracle: %v", err)
+	}
+	conf, err := o.Confirm(t.Context(), &fakeHarness{}, core.PoC{})
+	if err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if conf.Verdict != core.VerdictUnconfirmed {
+		t.Fatalf("verdict = %q, want unconfirmed", conf.Verdict)
+	}
+}
+
+// TestReplayIgnoresAgentChosenExpect is the regression for the replay bypass:
+// an agent-chosen Expect string that any harmless page contains must not
+// confirm. Replay delegates to the canary oracle, which only accepts tokens it
+// minted itself.
+func TestReplayIgnoresAgentChosenExpect(t *testing.T) {
+	canary, err := NewCanaryOracle([]CanaryPlant{FileCanary("web", "/flag")})
+	if err != nil {
+		t.Fatalf("NewCanaryOracle: %v", err)
+	}
+	o, err := NewReplayOracle(canary)
+	if err != nil {
+		t.Fatalf("NewReplayOracle: %v", err)
+	}
 	h := &fakeHarness{send: func(context.Context, core.HTTPRequest) (core.HTTPResponse, error) {
-		return core.HTTPResponse{Status: 404, Body: []byte("gone")}, nil
+		return core.HTTPResponse{Status: 200, Body: []byte("<html><title>Home</title></html>")}, nil
 	}}
-	poc := core.PoC{
-		Requests: []core.HTTPRequest{{Method: "GET", URL: "/item/1"}},
-		Expect:   []string{"canary-xyz"},
-	}
+	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "/"}}, Expect: []string{"<title>"}}
 	conf, err := o.Confirm(t.Context(), h, poc)
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	if conf.Verdict != core.VerdictUnconfirmed {
-		t.Fatalf("verdict = %q, want unconfirmed", conf.Verdict)
+		t.Fatalf("verdict = %q: replay confirmed on an agent-chosen string", conf.Verdict)
 	}
 }
 
-func TestReplayUnconfirmedWithoutExpect(t *testing.T) {
-	o := NewReplayOracle()
-	h := &fakeHarness{}
-	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "/x"}}}
-	conf, err := o.Confirm(t.Context(), h, poc)
+func TestReplayInfraErrorsPropagate(t *testing.T) {
+	innerErr := errors.New("inner broke")
+	o, err := NewReplayOracle(&stubOracle{confirmErr: innerErr})
 	if err != nil {
-		t.Fatalf("Confirm: %v", err)
+		t.Fatalf("NewReplayOracle: %v", err)
 	}
-	if conf.Verdict != core.VerdictUnconfirmed {
-		t.Fatalf("verdict = %q, want unconfirmed", conf.Verdict)
+	if _, err := o.Confirm(t.Context(), &fakeHarness{}, core.PoC{}); !errors.Is(err, innerErr) {
+		t.Fatalf("Confirm error = %v, want inner error", err)
 	}
-	// With nothing to verify it must not even reset.
-	if h.resetCount() != 0 {
-		t.Errorf("resets = %d, want 0 for an empty Expect", h.resetCount())
-	}
-}
 
-func TestReplayRejectsReflectedSignal(t *testing.T) {
-	const token = "sig-123"
-	o := NewReplayOracle()
-	h := &fakeHarness{send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
-		return core.HTTPResponse{Status: 200, Body: req.Body}, nil
-	}}
-	poc := core.PoC{
-		Requests: []core.HTTPRequest{{Method: "POST", URL: "/echo", Body: []byte(token)}},
-		Expect:   []string{token},
-	}
-	conf, err := o.Confirm(t.Context(), h, poc)
-	if err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
-	if conf.Verdict != core.VerdictUnconfirmed {
-		t.Fatalf("verdict = %q, want unconfirmed (reflected signal is not proof)", conf.Verdict)
-	}
-}
-
-func TestReplayReseedErrorIsInfra(t *testing.T) {
 	reseedErr := errors.New("reseed failed")
-	o := NewReplayOracle(WithReseed(func(context.Context, core.Harness) error {
+	o2, err := NewReplayOracle(&stubOracle{verdict: core.VerdictConfirmed}, WithReseed(func(context.Context, core.Harness) error {
 		return reseedErr
 	}))
-	h := &fakeHarness{}
-	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "/x"}}, Expect: []string{"t"}}
-	if _, err := o.Confirm(t.Context(), h, poc); !errors.Is(err, reseedErr) {
-		t.Fatalf("Confirm error = %v, want it to wrap the reseed error", err)
+	if err != nil {
+		t.Fatalf("NewReplayOracle: %v", err)
+	}
+	if _, err := o2.Confirm(t.Context(), &fakeHarness{}, core.PoC{}); !errors.Is(err, reseedErr) {
+		t.Fatalf("Confirm error = %v, want reseed error", err)
 	}
 }
 
-func TestReplayKind(t *testing.T) {
-	if NewReplayOracle().Kind() != core.OracleReplay {
+func TestReplayKindAndSeed(t *testing.T) {
+	inner := &stubOracle{}
+	o, err := NewReplayOracle(inner)
+	if err != nil {
+		t.Fatalf("NewReplayOracle: %v", err)
+	}
+	if o.Kind() != core.OracleReplay {
 		t.Error("Kind() should be replay")
+	}
+	if _, err := o.Seed(t.Context(), &fakeHarness{}); err != nil || inner.seeds != 1 {
+		t.Errorf("Seed should delegate to the inner oracle: seeds=%d err=%v", inner.seeds, err)
 	}
 }
