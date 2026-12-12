@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -220,19 +221,22 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 }
 
 // verify sends the check request with the session cookies that apply to its
-// URL and requires an exact 2xx answer.
-func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) error {
+// URL and requires an exact 2xx answer. It returns the session cookies with
+// any Set-Cookie of the check response applied, as a browser's jar would
+// apply them, so an app that rotates the session on every request leaves the
+// visit holding the live session, not the one the check just retired.
+func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
 	if err != nil {
-		return v.redact(fmt.Errorf("oracle: victim check request: %w", err))
+		return nil, v.redact(fmt.Errorf("oracle: victim check request: %w", err))
 	}
 	if note := checkRequest(baseURL, "victim check request", req); note != "" {
-		return v.redact(fmt.Errorf("oracle: %s", note))
+		return nil, v.redact(fmt.Errorf("oracle: %s", note))
 	}
 	jar := cookieHeader(cookies, checkURL)
 	if jar == "" {
-		return fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
+		return nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
 	}
 	if req.Headers == nil {
 		req.Headers = map[string][]string{}
@@ -240,13 +244,17 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 	req.Headers["Cookie"] = []string{jar}
 	resp, err := h.Send(ctx, req)
 	if err != nil {
-		return v.redact(fmt.Errorf("oracle: send victim check: %w", err))
+		return nil, v.redact(fmt.Errorf("oracle: send victim check: %w", err))
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return fmt.Errorf("oracle: victim check %s %s answered status %d, want 2xx without a redirect: the login did not produce a usable session (check the harness spec's victim login, seed and check)",
+		return nil, fmt.Errorf("oracle: victim check %s %s answered status %d, want 2xx without a redirect: the login did not produce a usable session (check the harness spec's victim login, seed and check)",
 			methodOr(req.Method), checkURL, resp.Status)
 	}
-	return nil
+	merged := mergeSetCookies(cookies, checkURL, resp.Headers, time.Now())
+	if len(merged) == 0 {
+		return nil, fmt.Errorf("oracle: the victim check response deleted every session cookie")
+	}
+	return merged, nil
 }
 
 // cookieHeader renders the cookies a browser would send to target as a
@@ -263,11 +271,7 @@ func cookieHeader(cookies []*network.CookieParam, target string) string {
 	}
 	var parts []string
 	for _, c := range cookies {
-		p := c.Path
-		if p == "" {
-			p = defaultCookiePath(c.URL)
-		}
-		if pathMatch(reqPath, p) {
+		if pathMatch(reqPath, cookiePath(c)) {
 			parts = append(parts, c.Name+"="+c.Value)
 		}
 	}
@@ -382,7 +386,7 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)"))
 		}
 		if v.check != nil {
-			if err := v.verify(ctx, h, baseURL, cookies); err != nil {
+			if cookies, err = v.verify(ctx, h, baseURL, cookies); err != nil {
 				return victimSession{}, err
 			}
 			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s)",
@@ -405,13 +409,21 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 // Chrome would refuse or never send such a cookie there and the sandbox serves
 // the app without TLS.
 func sessionCookies(loginURL string, headers map[string][]string, now time.Time) []*network.CookieParam {
-	secure := strings.HasPrefix(strings.ToLower(loginURL), "https:")
+	return mergeSetCookies(nil, loginURL, headers, now)
+}
+
+// mergeSetCookies applies the Set-Cookie headers of a response from setURL to
+// jar, as a browser's cookie store would: a cookie replaces the one with the
+// same name and path (explicit, or the default path of the URL that set it),
+// and a deletion removes it. The result is a new slice; jar is not modified.
+func mergeSetCookies(jar []*network.CookieParam, setURL string, headers map[string][]string, now time.Time) []*network.CookieParam {
+	secure := strings.HasPrefix(strings.ToLower(setURL), "https:")
+	out := append([]*network.CookieParam(nil), jar...)
 	names := make([]string, 0, len(headers))
 	for name := range headers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var out []*network.CookieParam
 	for _, name := range names {
 		if http.CanonicalHeaderKey(name) != "Set-Cookie" {
 			continue
@@ -421,13 +433,10 @@ func sessionCookies(loginURL string, headers map[string][]string, now time.Time)
 			if err != nil {
 				continue
 			}
-			if c.MaxAge < 0 || (!c.Expires.IsZero() && c.Expires.Before(now)) {
-				continue
-			}
 			p := &network.CookieParam{
 				Name:     c.Name,
 				Value:    c.Value,
-				URL:      loginURL,
+				URL:      setURL,
 				Path:     c.Path,
 				HTTPOnly: c.HttpOnly,
 				Secure:   secure && c.Secure,
@@ -442,10 +451,26 @@ func sessionCookies(loginURL string, headers map[string][]string, now time.Time)
 					p.SameSite = network.CookieSameSiteNone
 				}
 			}
+			key := cookiePath(p)
+			out = slices.DeleteFunc(out, func(o *network.CookieParam) bool {
+				return o.Name == p.Name && cookiePath(o) == key
+			})
+			if c.MaxAge < 0 || (!c.Expires.IsZero() && c.Expires.Before(now)) {
+				continue // a deletion
+			}
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// cookiePath is a cookie's effective path: its Path attribute, or the default
+// path of the URL that set it.
+func cookiePath(c *network.CookieParam) string {
+	if c.Path != "" {
+		return c.Path
+	}
+	return defaultCookiePath(c.URL)
 }
 
 // canaryCookieParam is the per-visit CanaryCookie for the target origin:

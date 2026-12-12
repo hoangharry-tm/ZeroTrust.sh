@@ -351,6 +351,99 @@ func TestNewVictimSessionVerifiesWithCheck(t *testing.T) {
 	}
 }
 
+// TestNewVictimSessionKeepsRotatedSession covers an app that rotates the
+// session on every request: the check's Set-Cookie must replace the login's
+// session in the cookies the browser gets.
+func TestNewVictimSessionKeepsRotatedSession(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	h := &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		switch req.URL {
+		case "/login":
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{
+				"Set-Cookie": {"session=first; Path=/; HttpOnly", "flash=hi", "api=1; Path=/api"},
+			}}, nil
+		case "/inbox":
+			if !strings.Contains(strings.Join(req.Headers["Cookie"], ";"), "session=first") {
+				return core.HTTPResponse{Status: 302}, nil
+			}
+			return core.HTTPResponse{Status: 200, Headers: map[string][]string{
+				"set-cookie": {"session=rotated; Path=/; HttpOnly", "flash=; Max-Age=0"},
+			}}, nil
+		}
+		return core.HTTPResponse{Status: 404}, nil
+	}}
+	sess, err := newVictimSession(t.Context(), v, h, h.baseURL)
+	if err != nil {
+		t.Fatalf("newVictimSession: %v", err)
+	}
+	got := map[string]string{}
+	for _, c := range sess.cookies {
+		got[c.Name] = c.Value
+	}
+	if got["session"] != "rotated" || got["api"] != "1" || got[CanaryCookie] != sess.canary {
+		t.Errorf("cookies = %v, want the rotated session, the /api cookie and the canary", got)
+	}
+	if _, ok := got["flash"]; ok {
+		t.Errorf("a cookie the check deleted is still installed: %v", got)
+	}
+	n := 0
+	for _, c := range sess.cookies {
+		if c.Name == "session" {
+			n++
+			if !c.HTTPOnly || c.Path != "/" {
+				t.Errorf("rotated session cookie = %+v, want HttpOnly on /", c)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("want exactly one session cookie, got %d", n)
+	}
+
+	// A check that deletes the whole session leaves nothing usable.
+	h.send = func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		if req.URL == "/login" {
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Set-Cookie": {"session=first; Path=/"}}}, nil
+		}
+		return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": {"session=; Path=/; Max-Age=0"}}}, nil
+	}
+	if _, err := newVictimSession(t.Context(), v, h, h.baseURL); err == nil {
+		t.Error("a check that deletes every session cookie must fail")
+	}
+}
+
+func TestMergeSetCookiesKeysByNameAndPath(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	jar := []*network.CookieParam{
+		{Name: "sid", Value: "root", URL: "http://t/login", Path: "/"},
+		{Name: "sid", Value: "api", URL: "http://t/login", Path: "/api"},
+		{Name: "pref", Value: "1", URL: "http://t/auth/login"}, // default path /auth
+	}
+	out := mergeSetCookies(jar, "http://t/auth/check", map[string][]string{"Set-Cookie": {
+		"sid=new; Path=/api", // replaces only the /api one
+		"pref=2",             // default path /auth: replaces pref
+		"other=x; Path=/",
+	}}, now)
+	got := map[string]string{}
+	for _, c := range out {
+		got[c.Name+"@"+cookiePath(c)] = c.Value
+	}
+	want := map[string]string{"sid@/": "root", "sid@/api": "new", "pref@/auth": "2", "other@/": "x"}
+	if len(got) != len(want) {
+		t.Fatalf("merged = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("merged[%s] = %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
+	if jar[1].Value != "api" || len(jar) != 3 {
+		t.Error("mergeSetCookies modified its input")
+	}
+}
+
 func TestNewVictimSessionCheckFailures(t *testing.T) {
 	good, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
 	if err != nil {
