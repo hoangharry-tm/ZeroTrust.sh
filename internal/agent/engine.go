@@ -24,9 +24,12 @@ const (
 
 // defaultRunTools is the attacker toolbox the run_tool tool exposes when a
 // caller names none. It is an allow-list: run_tool refuses anything outside it.
-var defaultRunTools = []string{
-	"curl", "wget", "sqlmap", "nmap", "nikto", "ffuf", "nuclei", "httpx", "dig", "nslookup",
-}
+//
+// It must name exactly the tools the attacker image installs
+// (internal/sandbox/toolbox/Dockerfile): offering a tool the image lacks only
+// wastes agent calls on "executable not found". Change the two together. The
+// image also carries python3 and chromium, deliberately not offered here.
+var defaultRunTools = []string{"curl", "sqlmap", "ffuf", "nuclei"}
 
 // EngineConfig configures an Engine. Model and Sandbox are required; the rest
 // default (a nil Registry uses DefaultRegistry, nil RunTools uses
