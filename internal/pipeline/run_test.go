@@ -799,3 +799,67 @@ func TestRunRecordsSettingsAndAttackGaps(t *testing.T) {
 		t.Errorf("settings = %+v", rec.Settings)
 	}
 }
+
+// TestRunArtifactsAgreeOnVerdict checks that report.md, findings.sarif and
+// run.json state the same verdict. The first two are written while the
+// report stage is still in progress, so they must not count it as pending.
+func TestRunArtifactsAgreeOnVerdict(t *testing.T) {
+	cases := []struct {
+		name    string
+		gaps    []string
+		overall core.StageStatus
+	}{
+		{"complete", nil, core.StatusComplete},
+		{"partial", []string{"gitleaks skipped"}, core.StatusPartial},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := baseCfg(t)
+			rt := &fakeRuntime{
+				recon:   core.ContextPack{Mode: cfg.ContextMode, Gaps: c.gaps},
+				oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			}
+			res, err := runWith(context.Background(), cfg, rt)
+			if err != nil {
+				t.Fatalf("runWith: %v", err)
+			}
+			if res.Overall != c.overall {
+				t.Fatalf("overall = %s, want %s", res.Overall, c.overall)
+			}
+
+			var rec struct {
+				Overall string `json:"overall"`
+			}
+			readRunJSON(t, res, &rec)
+			if rec.Overall != string(c.overall) {
+				t.Errorf("run.json overall = %q, want %q", rec.Overall, c.overall)
+			}
+
+			md, err := os.ReadFile(filepath.Join(res.Dir, "report.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "- Overall status: **" + string(c.overall) + "**"; !strings.Contains(string(md), want) {
+				t.Errorf("report.md does not say %q:\n%s", want, md)
+			}
+
+			b, err := os.ReadFile(filepath.Join(res.Dir, "findings.sarif"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sarif struct {
+				Runs []struct {
+					Invocations []struct {
+						ExecutionSuccessful bool `json:"executionSuccessful"`
+					} `json:"invocations"`
+				} `json:"runs"`
+			}
+			if err := json.Unmarshal(b, &sarif); err != nil {
+				t.Fatal(err)
+			}
+			if got := sarif.Runs[0].Invocations[0].ExecutionSuccessful; got != (c.overall == core.StatusComplete) {
+				t.Errorf("SARIF executionSuccessful = %v on a %s run", got, c.overall)
+			}
+		})
+	}
+}

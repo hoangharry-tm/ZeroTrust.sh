@@ -140,9 +140,16 @@ func buildSARIF(in Input) sarifLog {
 				srcRoot: {Description: &sarifText{Text: "The scanned target's source root."}},
 			},
 			Results:     results,
-			Invocations: []sarifInvocation{{ExecutionSuccessful: in.Manifest.Succeeded()}},
+			Invocations: []sarifInvocation{{ExecutionSuccessful: executionSuccessful(in)}},
 		}},
 	}
+}
+
+// executionSuccessful mirrors the run verdict: true only when every stage
+// completed (the in-progress report stage aside; see artifactVerdict).
+func executionSuccessful(in Input) bool {
+	v, _ := in.artifactVerdict()
+	return v == core.StatusComplete
 }
 
 // rulesFor builds one rule per vulnerability class present among the confirmed

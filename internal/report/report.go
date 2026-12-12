@@ -101,3 +101,24 @@ type Input struct {
 
 // confirmedCount is the number of confirmed findings.
 func (in Input) confirmedCount() int { return len(in.Confirmed) }
+
+// artifactVerdict is the run verdict that report.md and findings.sarif show,
+// and whether it leaves out the report stage. Both files are written as part
+// of the report stage, while it is still pending, and RunManifest.Overall
+// counts a pending stage as partial, so a fully complete run would otherwise
+// read "partial" in its own report. The in-progress report stage is therefore
+// left out; every other stage counts, pending ones included (an aborted run is
+// never complete). run.json, written after the report stage ends, carries the
+// manifest's own Overall.
+func (in Input) artifactVerdict() (verdict core.StageStatus, reportExcluded bool) {
+	m := in.Manifest
+	stages := make([]core.StageResult, 0, len(m.Stages))
+	for _, s := range m.Stages {
+		if s.Stage == core.StageReport && s.Status == core.StatusPending {
+			reportExcluded = true
+			continue
+		}
+		stages = append(stages, s)
+	}
+	return (&core.RunManifest{Stages: stages}).Overall(), reportExcluded
+}

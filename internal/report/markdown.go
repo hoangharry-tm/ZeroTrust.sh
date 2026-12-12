@@ -24,7 +24,12 @@ func buildMarkdown(in Input) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# ZeroTrust.sh run %s\n\n", mdText(in.RunID))
-	fmt.Fprintf(&b, "- Overall status: **%s**\n", in.Manifest.Overall())
+	verdict, reportExcluded := in.artifactVerdict()
+	if reportExcluded {
+		fmt.Fprintf(&b, "- Overall status: **%s** (every stage before this report; run.json records the final verdict)\n", verdict)
+	} else {
+		fmt.Fprintf(&b, "- Overall status: **%s**\n", verdict)
+	}
 	fmt.Fprintf(&b, "- Provider / model: %s / %s\n", mdText(orNone(in.Provider)), mdText(orNone(in.Model)))
 	fmt.Fprintf(&b, "- Context mode: %s\n", mdText(in.ContextMode.String()))
 	if in.EntryService != "" {
