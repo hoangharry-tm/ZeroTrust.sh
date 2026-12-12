@@ -271,6 +271,13 @@ func (fe *fakeEngine) exec(_ context.Context, id string, s execSpec) (execOutput
 	fe.execs = append(fe.execs, fakeExec{id, s})
 	fe.events = append(fe.events, "exec "+id+" "+strings.Join(s.Cmd, " "))
 	fn := fe.execFn
+	// Like the daemon, refuse a container that exists but does not run.
+	for _, c := range fe.cs {
+		if c.ID == id && (c.State == nil || !c.State.Running) {
+			fe.mu.Unlock()
+			return execOutput{}, errors.New("Error response from daemon: container " + id + " is not running")
+		}
+	}
 	fe.mu.Unlock()
 	return fn(id, s)
 }

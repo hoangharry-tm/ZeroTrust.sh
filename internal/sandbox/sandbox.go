@@ -423,9 +423,7 @@ func declaredProxyEnv(p *types.Project) map[string]map[string]string {
 }
 
 // findHarness records the harness containers' IDs and the addresses the
-// egress self-test probes them on. Once StopAttacker has stopped the
-// attacker, its container has no address (a stopped container releases it),
-// so none is required or recorded.
+// egress self-test probes them on (at Boot, when all of them run).
 func (s *Sandbox) findHarness(ctx context.Context) error {
 	cs, err := s.eng.containers(ctx)
 	if err != nil {
@@ -440,9 +438,6 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 			continue
 		}
 		ids[svc] = c.ID
-		if svc == svcAttacker && s.attackerStopped {
-			continue
-		}
 		if key, ok := home[svc]; ok && c.NetworkSettings != nil {
 			if ep := c.NetworkSettings.Networks[s.project+"_"+key]; ep != nil {
 				s.harnessIPs[svc] = ep.IPAddress
@@ -453,12 +448,49 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 		if ids[svc] == "" {
 			return fmt.Errorf("sandbox: harness container %s not found after start", svc)
 		}
-		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" && (svc != svcAttacker || !s.attackerStopped) {
+		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" {
 			return fmt.Errorf("sandbox: harness container %s has no address on its network", svc)
 		}
 	}
 	s.proxyID, s.attackerID, s.oobID, s.oracleID = ids[svcProxy], ids[svcAttacker], ids[svcOOB], ids[svcOracle]
 	return nil
+}
+
+// findOracle records the replaced zt-oracle's ID and address, and reports
+// which harness containers run. A reset replaces no other harness
+// container, so nothing else is refreshed; a stopped attacker or a dead OOB
+// sink has no address any more (a stopped container releases it).
+func (s *Sandbox) findOracle(ctx context.Context) (running map[string]bool, err error) {
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running = map[string]bool{}
+	var id, ip string
+	for _, c := range cs {
+		svc := c.Config.Labels[labelService]
+		if !isHarnessService(svc) {
+			continue
+		}
+		running[svc] = c.State != nil && c.State.Running
+		if svc != svcOracle {
+			continue
+		}
+		id = c.ID
+		if c.NetworkSettings != nil {
+			if ep := c.NetworkSettings.Networks[s.project+"_"+netOracle]; ep != nil {
+				ip = ep.IPAddress
+			}
+		}
+	}
+	switch {
+	case id == "":
+		return nil, fmt.Errorf("sandbox: harness container %s not found after start", svcOracle)
+	case ip == "":
+		return nil, fmt.Errorf("sandbox: harness container %s has no address on its network", svcOracle)
+	}
+	s.oracleID, s.harnessIPs[svcOracle] = id, ip
+	return running, nil
 }
 
 func hostPort(host string, port int) string { return host + ":" + strconv.Itoa(port) }

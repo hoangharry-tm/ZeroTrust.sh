@@ -101,8 +101,8 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 // the container's PID namespace as a whole, whatever those processes did to
 // hide or to protect themselves) and its writable layer, then brings up a
 // new one through the steps Boot uses: create, runtime policy check, start,
-// harness lookup (the new container may have a new address), the egress
-// checks that involve zt-oracle (oracleEgressPlan), the wait for DevTools
+// lookup (the new container may have a new address), the egress checks that
+// involve zt-oracle (oracleEgressPlan), the wait for DevTools
 // and the loopback check. Last, the browser that answers must have a
 // different identity from the old one, if the old one answered. Any failure
 // is returned, and a retry starts over. Callers hold mu exclusively, so no
@@ -128,7 +128,8 @@ func (s *Sandbox) replaceOracle(ctx context.Context) error {
 	if err := s.start(ctx, svcOracle); err != nil {
 		return fmt.Errorf("sandbox: start the new %s: %w", svcOracle, err)
 	}
-	if err := s.findHarness(ctx); err != nil {
+	running, err := s.findOracle(ctx)
+	if err != nil {
 		return err
 	}
 	if s.oracleID == old {
@@ -138,7 +139,7 @@ func (s *Sandbox) replaceOracle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.runEgress(ctx, oracleEgressPlan(gateways, s.harnessIPs, !s.attackerStopped)); err != nil {
+	if err := s.runEgress(ctx, oracleEgressPlan(gateways, s.harnessIPs, running)); err != nil {
 		return err
 	}
 	if err := s.waitBrowser(ctx); err != nil {

@@ -708,6 +708,7 @@ func TestStopAttackerSinkDown(t *testing.T) {
 	t.Run("dead before the call", func(t *testing.T) {
 		sb, fe, attacker, oob := boot(t)
 		fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 2}
+		fe.cs[oob].NetworkSettings.Networks[netName(netTarget)].IPAddress = "" // released, as by the daemon
 		err := sb.StopAttacker(ctx)
 		if !errors.Is(err, ErrOOBSinkDown) || !strings.Contains(err.Error(), "exited (exit 2)") {
 			t.Fatalf("StopAttacker with the sink exited = %v, want ErrOOBSinkDown", err)
@@ -911,8 +912,22 @@ func TestReplaceOracle(t *testing.T) {
 				}
 			}
 		}
-		if _, ok := sb.harnessIPs[svcAttacker]; ok {
-			t.Errorf("stopped attacker still has an address: %v", sb.harnessIPs)
+	})
+
+	t.Run("OOB sink down", func(t *testing.T) {
+		sb, fe := boot(t)
+		oob := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+		fe.cs[oob].State = &container.State{Status: "exited"}
+		fe.cs[oob].NetworkSettings.Networks[netName(netTarget)].IPAddress = ""
+		old, n := sb.oracleID, len(fe.events)
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset with the sink down = %v", err)
+		}
+		replaced(t, sb, fe, old)
+		for _, e := range fe.events[n:] {
+			if strings.HasPrefix(e, "exec oob-id") {
+				t.Errorf("probe from the dead sink: %s", e)
+			}
 		}
 	})
 
@@ -1076,42 +1091,42 @@ func TestEgressPlan(t *testing.T) {
 }
 
 // TestOracleEgressPlan: a replaced zt-oracle is checked again in full, on
-// its new address, and against the attacker only while the attacker runs.
+// its new address, and against the attacker and the OOB sink only while
+// they run.
 func TestOracleEgressPlan(t *testing.T) {
 	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
 	negative := egressTargets(gateways)
 	const newOracleIP = "172.32.0.9"
+	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP}
 	type row struct {
 		bin            string
 		targets, reach []string
 	}
+	oracleRow := func(attacker bool) row {
+		extra := []string{"zt-oob:8081", "172.31.0.4:8081"}
+		if attacker {
+			extra = append(extra, "172.30.0.3:80")
+		}
+		return row{toolboxBin, append(append(slices.Clone(negative), extra...), "zt-target:8080"), []string{"zt-target:8080"}}
+	}
+	oobRow := row{proxyBin, []string{newOracleIP + ":9222"}, nil}
+	attackerRow := row{toolboxBin, []string{"zt-oracle:9222", newOracleIP + ":9222"}, nil}
 	for _, tc := range []struct {
 		name    string
-		running bool
-		ips     map[string]string
+		running map[string]bool
 		want    map[string]row
 	}{
-		{
-			name:    "attacker running",
-			running: true,
-			ips:     map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP},
-			want: map[string]row{
-				svcOracle:   {toolboxBin, append(slices.Clone(negative), "zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "zt-target:8080"), []string{"zt-target:8080"}},
-				svcOOB:      {proxyBin, []string{newOracleIP + ":9222"}, nil},
-				svcAttacker: {toolboxBin, []string{"zt-oracle:9222", newOracleIP + ":9222"}, nil},
-			},
-		},
-		{
-			name: "attacker stopped",
-			ips:  map[string]string{svcOOB: testOOBIP, svcOracle: newOracleIP},
-			want: map[string]row{
-				svcOracle: {toolboxBin, append(slices.Clone(negative), "zt-oob:8081", "172.31.0.4:8081", "zt-target:8080"), []string{"zt-target:8080"}},
-				svcOOB:    {proxyBin, []string{newOracleIP + ":9222"}, nil},
-			},
-		},
+		{"all running", map[string]bool{svcAttacker: true, svcOOB: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(true), svcOOB: oobRow, svcAttacker: attackerRow}},
+		{"attacker stopped", map[string]bool{svcOOB: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(false), svcOOB: oobRow}},
+		{"OOB sink down", map[string]bool{svcAttacker: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(true), svcAttacker: attackerRow}},
+		{"both stopped", map[string]bool{svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(false)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan := oracleEgressPlan(gateways, tc.ips, tc.running)
+			plan := oracleEgressPlan(gateways, ips, tc.running)
 			if len(plan) != len(tc.want) {
 				t.Fatalf("plan = %+v, want rows for %v", plan, slices.Collect(maps.Keys(tc.want)))
 			}
@@ -1128,9 +1143,8 @@ func TestOracleEgressPlan(t *testing.T) {
 		})
 	}
 	// The full plan is left as it was.
-	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP}
 	before := egressPlan(gateways, ips)
-	_ = oracleEgressPlan(gateways, ips, false)
+	_ = oracleEgressPlan(gateways, ips, nil)
 	if after := egressPlan(gateways, ips); !reflect.DeepEqual(before, after) {
 		t.Error("oracleEgressPlan changed egressPlan's result")
 	}

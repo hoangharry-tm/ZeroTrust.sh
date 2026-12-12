@@ -136,10 +136,12 @@ func (s *Sandbox) checkDevtoolsLoopback(ctx context.Context) error {
 // neither zt-oob, by name or address, nor the attacker), the OOB sink's
 // probe of the oracle's address, and the attacker's probes of the oracle by
 // name and address. The new container may have a new address, so every
-// probe of it is repeated. A stopped attacker is left out on both sides: it
-// runs nothing, so it cannot probe, and it holds no address, so there is
-// nothing to probe it on.
-func oracleEgressPlan(gateways []string, ips map[string]string, attackerRunning bool) []egressCheck {
+// probe of it is repeated. A harness container that is not running (the
+// attacker after StopAttacker, a dead OOB sink) cannot probe, so its row is
+// left out; the oracle still probes zt-oob by name and old address, which
+// shows there is no route to the target network, but not a stopped
+// attacker's released address.
+func oracleEgressPlan(gateways []string, ips map[string]string, running map[string]bool) []egressCheck {
 	oracleName := net.JoinHostPort(svcOracle, devtoolsPort())
 	oracleIP := net.JoinHostPort(ips[svcOracle], devtoolsPort())
 	attackerIP := net.JoinHostPort(ips[svcAttacker], strconv.Itoa(closedProbePort))
@@ -147,14 +149,16 @@ func oracleEgressPlan(gateways []string, ips map[string]string, attackerRunning 
 	for _, c := range egressPlan(gateways, ips) {
 		switch c.svc {
 		case svcOracle:
-			if !attackerRunning {
+			if !running[svcAttacker] {
 				c.targets = slices.DeleteFunc(c.targets, func(t string) bool { return t == attackerIP })
 			}
 			plan = append(plan, c)
 		case svcOOB:
-			plan = append(plan, egressCheck{svc: svcOOB, bin: c.bin, targets: []string{oracleIP}})
+			if running[svcOOB] {
+				plan = append(plan, egressCheck{svc: svcOOB, bin: c.bin, targets: []string{oracleIP}})
+			}
 		case svcAttacker:
-			if attackerRunning {
+			if running[svcAttacker] {
 				plan = append(plan, egressCheck{svc: svcAttacker, bin: c.bin, targets: []string{oracleName, oracleIP}})
 			}
 		}

@@ -99,11 +99,10 @@
 // processes did to hide, such as a thread-group leader that exited while
 // its other threads run) and drops its writable layer. The new container
 // goes through the boot-time steps again: create, runtime policy check,
-// start, the egress checks that involve zt-oracle (its own row; the OOB
-// sink's probe of its address; the attacker's probes of it while the
-// attacker runs, since a stopped attacker can neither probe nor be probed),
-// the wait for DevTools and the loopback check, and the browser that answers
-// must have a new identity. Any failure fails the call. zt-oracle's address
+// start, the egress checks that involve zt-oracle (its own row, and the OOB
+// sink's and the attacker's probes of its address while each of them runs:
+// a stopped container cannot probe), the wait for DevTools and the loopback
+// check, and the browser that answers must have a new identity. Any failure fails the call. zt-oracle's address
 // may change at each reset, and connections DialBrowser returned earlier
 // break. The second half is the oracle's: each visit opens its own browser
 // context and disposes of it afterwards.
