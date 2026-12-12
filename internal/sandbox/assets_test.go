@@ -1,0 +1,110 @@
+package sandbox
+
+import (
+	"bufio"
+	"bytes"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestEveryProxySourceIsEmbedded: the image build compiles only what is
+// embedded, so a ztproxy source file missing from the go:embed list would
+// build here and fail (or silently lack a subcommand) inside the image.
+func TestEveryProxySourceIsEmbedded(t *testing.T) {
+	ents, err := os.ReadDir("ztproxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if _, err := fs.Stat(buildFiles, path.Join("ztproxy", name)); err != nil {
+			t.Errorf("ztproxy/%s is not in the embedded build context", name)
+		}
+	}
+}
+
+// proxyVarNames are the variables the docker CLI fills from the operator's
+// proxy configuration. A Dockerfile that declares one as ARG makes the build
+// accept the operator's value (credentials included); an ENV bakes a value
+// into the image.
+var proxyVarNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "FTP_PROXY"}
+
+// dockerfileVars returns the names each ARG and ENV instruction declares,
+// with line continuations joined. It is deliberately loose: every
+// whitespace-separated word of the instruction counts as a name (up to any
+// '='), which over-reports for `ENV KEY value` but never misses a key.
+func dockerfileVars(src []byte) []string {
+	var names []string
+	var logical strings.Builder
+	flush := func() {
+		fields := strings.Fields(logical.String())
+		logical.Reset()
+		if len(fields) == 0 {
+			return
+		}
+		switch strings.ToUpper(fields[0]) {
+		case "ARG", "ENV":
+			for _, f := range fields[1:] {
+				name, _, _ := strings.Cut(f, "=")
+				names = append(names, strings.Trim(name, `"'`))
+			}
+		}
+	}
+	sc := bufio.NewScanner(bytes.NewReader(src))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "#") && logical.Len() == 0 {
+			continue
+		}
+		if cont, ok := strings.CutSuffix(line, `\`); ok {
+			logical.WriteString(cont + " ")
+			continue
+		}
+		logical.WriteString(line)
+		flush()
+	}
+	flush()
+	return names
+}
+
+func TestDockerfileVars(t *testing.T) {
+	src := []byte("# ARG HTTP_PROXY in a comment\nFROM x\nARG a=1\narg B\nENV C=1 \\\n    d=2\nENV E value\nRUN echo ARG F\n")
+	if got, want := dockerfileVars(src), []string{"a", "B", "C", "d", "E", "value"}; !slices.Equal(got, want) {
+		t.Errorf("dockerfileVars = %v, want %v", got, want)
+	}
+}
+
+// TestEmbeddedDockerfilesDeclareNoProxyVars: neither harness image may take
+// the operator's proxy settings into its build or bake any into the image.
+func TestEmbeddedDockerfilesDeclareNoProxyVars(t *testing.T) {
+	seen := 0
+	err := fs.WalkDir(buildFiles, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Base(p) != "Dockerfile" {
+			return err
+		}
+		seen++
+		src, err := buildFiles.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, name := range dockerfileVars(src) {
+			if slices.ContainsFunc(proxyVarNames, func(v string) bool { return strings.EqualFold(v, name) }) {
+				t.Errorf("%s declares %s as ARG or ENV", p, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != 2 {
+		t.Errorf("checked %d embedded Dockerfiles, want the proxy and toolbox ones", seen)
+	}
+}
