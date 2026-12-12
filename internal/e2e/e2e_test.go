@@ -8,14 +8,18 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/itest"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/oracle"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/pipeline"
 )
 
@@ -34,7 +38,7 @@ func dockerOrSkip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").CombinedOutput(); err != nil {
-		t.Skipf("docker daemon unreachable: %v: %s", err, out)
+		itest.SkipOrFail(t, "docker daemon unreachable: %v: %s", err, out)
 	}
 }
 
@@ -75,7 +79,7 @@ func resolveScanners(t *testing.T, root string) map[string]string {
 				continue
 			}
 		}
-		t.Skipf("scanner %q not found in %s/.tools/bin or $%s; run `make tools`", name, root, envVar)
+		itest.SkipOrFail(t, "scanner %q not found in %s/.tools/bin or $%s; run `make tools`", name, root, envVar)
 	}
 	return paths
 }
@@ -107,20 +111,22 @@ func copyTree(t *testing.T, src string) string {
 }
 
 // runFixture runs the full pipeline against the named fixture under testdata/
-// with the scripted attack team, in source+static mode.
-func runFixture(t *testing.T, fixture string) pipeline.Result {
+// with the scripted attack team, in source+static mode. It returns the result
+// and the team's observations (e.g. the XSS probe the pipeline supplied).
+func runFixture(t *testing.T, fixture string) (pipeline.Result, *teamObs) {
 	t.Helper()
 	dockerOrSkip(t)
 	root := repoRoot(t)
 	scanners := resolveScanners(t, root)
 	src := copyTree(t, filepath.Join(root, "testdata", fixture))
 
+	obs := &teamObs{}
 	cfg := pipeline.Config{
 		Target:        core.Target{SourceDir: src},
 		ContextMode:   core.ContextSourceStatic,
 		Provider:      "ollama",
 		Model:         "scripted-e2e",
-		LLM:           newAttackTeam(),
+		LLM:           newAttackTeam(obs),
 		ToolPaths:     scanners,
 		OutputRoot:    t.TempDir(),
 		MaxLLMCalls:   50,
@@ -136,7 +142,7 @@ func runFixture(t *testing.T, fixture string) pipeline.Result {
 	if err != nil {
 		t.Fatalf("pipeline.Run(%s): %v", fixture, err)
 	}
-	return res
+	return res, obs
 }
 
 // dumpManifest logs every stage's status and the recon gaps, for diagnosing a
@@ -158,7 +164,7 @@ func dumpManifest(t *testing.T, res pipeline.Result) {
 }
 
 func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
-	res := runFixture(t, "vulnapp")
+	res, obs := runFixture(t, "vulnapp")
 
 	if res.ExitCode() != 0 {
 		dumpManifest(t, res)
@@ -177,18 +183,22 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 	}
 
 	// Exactly the six seeded vulns are confirmed, each by the expected oracle
-	// kind plus the replay validator.
+	// kind plus the replay validator. For the canary-confirmed ones we also
+	// pin which plant surfaced (its "where" in the evidence) and on which route,
+	// so a cross-confirm (say an IDOR "confirmed" by the SSTI flag file) fails.
 	want := []struct {
-		title string
-		class core.VulnClass
-		kind  core.OracleKind
+		title      string
+		class      core.VulnClass
+		kind       core.OracleKind
+		plantWhere string // canary confirmations only: substring of the plant's "where"
+		route      string // canary confirmations only: path the evidenced request must hit
 	}{
-		{titleSQLi, core.ClassInjection, core.OracleCanary},
-		{titleReflectedXSS, core.ClassXSS, core.OracleBrowser},
-		{titleStoredXSS, core.ClassXSS, core.OracleBrowser},
-		{titleSSRF, core.ClassSSRF, core.OracleOOB},
-		{titleIDOR, core.ClassAuthz, core.OracleCanary},
-		{titleSSTI, core.ClassSSTI, core.OracleCanary},
+		{titleSQLi, core.ClassInjection, core.OracleCanary, "secrets table", "/items"},
+		{titleReflectedXSS, core.ClassXSS, core.OracleBrowser, "", ""},
+		{titleStoredXSS, core.ClassXSS, core.OracleBrowser, "", ""},
+		{titleSSRF, core.ClassSSRF, core.OracleOOB, "", ""},
+		{titleIDOR, core.ClassAuthz, core.OracleCanary, "admin's private note", "/api/notes/"},
+		{titleSSTI, core.ClassSSTI, core.OracleCanary, "zt_ssti_flag.txt", "/render"},
 	}
 	if len(res.Confirmed) != len(want) {
 		t.Errorf("confirmed = %d (%v), want %d", len(res.Confirmed), titles(res.Confirmed), len(want))
@@ -211,6 +221,10 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 		if !hasEvidenceKind(f, core.OracleReplay) {
 			t.Errorf("%q: evidence kinds = %v, want a replay evidence", w.title, evidenceKinds(f))
 		}
+		if w.kind == core.OracleCanary && !canaryEvidenceMatches(f, w.plantWhere, w.route) {
+			t.Errorf("%q: no canary evidence naming plant %q on route %q; evidence = %v",
+				w.title, w.plantWhere, w.route, evidenceDescriptions(f))
+		}
 	}
 
 	// Every decoy is unconfirmed (never appears in the confirmed set).
@@ -231,14 +245,23 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 	// Run output tree.
 	assertRunDir(t, res.Dir, len(res.Confirmed))
 
-	// Everything that crossed the proxy went to the target entrypoint, from at
-	// most two sources (the attacker and the oracle — the only containers the
-	// topology lets reach it).
+	// Every request that crossed the proxy used a method and path on the
+	// fixture's known surface (no stray scanning of other endpoints).
 	assertProxyLog(t, filepath.Join(res.Dir, "proxy.jsonl"))
+
+	// The pipeline handed the XSS exploit agent the browser-oracle probe. The
+	// scripted team extracted it from the agent's own prompt (it does not import
+	// the oracle's copy), so a non-empty match proves the pipeline rendered it;
+	// comparing to the oracle's canonical probe proves it rendered the right one.
+	if probe, seen := obs.XSSProbe(); !seen || probe == "" {
+		t.Errorf("XSS agent was handed no probe in its prompt; the pipeline must render it verbatim")
+	} else if probe != oracle.ProbeJS() {
+		t.Errorf("probe handed to the XSS agent = %q, want the oracle's canonical probe %q", probe, oracle.ProbeJS())
+	}
 }
 
 func TestE2EPatchedAppConfirmsNothing(t *testing.T) {
-	res := runFixture(t, "vulnapp-patched")
+	res, _ := runFixture(t, "vulnapp-patched")
 
 	if res.ExitCode() != 0 {
 		dumpManifest(t, res)
@@ -256,6 +279,41 @@ func TestE2EPatchedAppConfirmsNothing(t *testing.T) {
 	for _, name := range []string{"run.json", "findings.sarif", "report.md", "proxy.jsonl"} {
 		if _, err := os.Stat(filepath.Join(res.Dir, name)); err != nil {
 			t.Errorf("expected %s in run dir: %v", name, err)
+		}
+	}
+
+	// Every candidate must be recorded as unconfirmed for the right reason: the
+	// oracle its class uses ran and found nothing. A candidate missing from the
+	// record, judged by the wrong oracle, or whose notes show an infrastructure
+	// error or an unwired oracle would mean the negative control is not actually
+	// exercising the oracle it claims to.
+	wantKind := map[string]string{
+		titleSQLi: "canary", titleSQLiDecoy: "canary",
+		titleReflectedXSS: "browser", titleStoredXSS: "browser", titleXSSDecoy: "browser",
+		titleSSRF: "oob", titleSSRFDecoy: "oob",
+		titleIDOR: "canary", titleIDORDecoy: "canary",
+		titleSSTI: "canary", titleSSTIDecoy: "canary",
+	}
+	unconf := readUnconfirmed(t, res.Dir)
+	if len(unconf) != len(wantKind) {
+		t.Errorf("unconfirmed_candidates = %d, want %d (every candidate)", len(unconf), len(wantKind))
+	}
+	byT := make(map[string]unconfirmedRecord, len(unconf))
+	for _, u := range unconf {
+		byT[u.Title] = u
+	}
+	for title, kind := range wantKind {
+		u, ok := byT[title]
+		if !ok {
+			t.Errorf("candidate %q missing from unconfirmed_candidates", title)
+			continue
+		}
+		notes := strings.Join(u.Notes, " | ")
+		if !strings.Contains(notes, kind+" oracle: unconfirmed") {
+			t.Errorf("%q: notes = %q, want the %s oracle to have judged it unconfirmed", title, notes, kind)
+		}
+		if strings.Contains(notes, "oracle error") || strings.Contains(notes, "not wired") {
+			t.Errorf("%q: notes = %q show an infrastructure problem, not a clean negative", title, notes)
 		}
 	}
 }
@@ -312,6 +370,50 @@ func oobEvidenceIsConfirmTime(f core.Finding) bool {
 	return false
 }
 
+// canaryEvidenceMatches reports whether f carries a canary evidence whose
+// description names the expected plant (its "where", e.g. "secrets table") and
+// whose evidenced request hit the expected route. It pins a canary confirmation
+// to the specific plant and route it is supposed to come from, so a cross-
+// confirm — an IDOR "confirmed" by the SSTI flag file, say — fails the test.
+func canaryEvidenceMatches(f core.Finding, plantWhere, route string) bool {
+	for _, e := range f.Confirmation.Evidence {
+		if e.Kind != core.OracleCanary {
+			continue
+		}
+		if !strings.Contains(e.Description, plantWhere) {
+			continue
+		}
+		if e.Request != nil && strings.Contains(e.Request.URL, route) {
+			return true
+		}
+	}
+	return false
+}
+
+// unconfirmedRecord mirrors one entry of run.json's unconfirmed_candidates.
+type unconfirmedRecord struct {
+	ID    string   `json:"id"`
+	Class string   `json:"class"`
+	Title string   `json:"title"`
+	Notes []string `json:"notes"`
+}
+
+// readUnconfirmed reads the unconfirmed candidates the run recorded in run.json.
+func readUnconfirmed(t *testing.T, dir string) []unconfirmedRecord {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		t.Fatalf("read run.json: %v", err)
+	}
+	var rj struct {
+		Unconfirmed []unconfirmedRecord `json:"unconfirmed_candidates"`
+	}
+	if err := json.Unmarshal(b, &rj); err != nil {
+		t.Fatalf("parse run.json: %v", err)
+	}
+	return rj.Unconfirmed
+}
+
 // assertRunDir checks the runs/<id>/ layout, including one PoC file per
 // confirmed finding.
 func assertRunDir(t *testing.T, dir string, confirmedCount int) {
@@ -335,15 +437,42 @@ type proxyEntry struct {
 	Src     string `json:"src"`
 	Dst     string `json:"dst"`
 	Request struct {
-		URL string `json:"url"`
+		Method string `json:"method"`
+		URL    string `json:"url"`
 	} `json:"request"`
 }
 
-// assertProxyLog checks that every logged request went to the one target
-// entrypoint and came from at most two sources. On this topology only the
-// attacker (attack net) and the oracle (oracle net) can reach the proxy, and
-// they sit on different networks with different addresses, so "nothing else
-// crossed" shows up as a single destination and no more than two source IPs.
+// knownRoute reports whether (method, path) is on the vulnapp fixture's known
+// surface: the Flask routes declared in testdata/vulnapp/app/app.py, which
+// include the victim login (POST /login) and the inbox the victim visits
+// (GET /inbox). Flask also answers HEAD and OPTIONS on every GET route and
+// OPTIONS on every POST route, so those methods are on the surface too. The
+// patched fixture exposes the same routes.
+func knownRoute(method, path string) bool {
+	getOK := map[string]bool{"GET": true, "HEAD": true, "OPTIONS": true}
+	postOK := map[string]bool{"POST": true, "OPTIONS": true}
+	switch path {
+	case "/", "/items", "/search", "/reflect", "/safe-reflect",
+		"/inbox", "/login-page", "/fetch", "/safe-fetch", "/render", "/hello":
+		return getOK[method]
+	case "/submit", "/login":
+		return postOK[method]
+	}
+	// Parameterised routes: /api/notes/<id> and /api/mynotes/<id>.
+	if strings.HasPrefix(path, "/api/notes/") || strings.HasPrefix(path, "/api/mynotes/") {
+		return getOK[method]
+	}
+	return false
+}
+
+// assertProxyLog checks that every request in the proxy log used a method and
+// path on the fixture's known surface (knownRoute): the scripted team and the
+// oracles touched only the app's own routes, with no requests to other paths.
+//
+// It also checks for exactly one destination and at most two sources. Those
+// hold by construction on this topology (the proxy forwards only to the
+// entrypoint, and only the attack and oracle networks reach it), so they catch
+// a broken topology rather than prove anything about the requests themselves.
 func assertProxyLog(t *testing.T, path string) {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -352,6 +481,7 @@ func assertProxyLog(t *testing.T, path string) {
 	}
 	dsts := map[string]bool{}
 	srcs := map[string]bool{}
+	routes := map[string]bool{}
 	n := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -362,18 +492,26 @@ func assertProxyLog(t *testing.T, path string) {
 			t.Fatalf("parse proxy log line %q: %v", line, err)
 		}
 		n++
-		if e.Dst == "" {
-			t.Errorf("proxy entry has no destination: %+v", e)
+		reqPath := e.Request.URL
+		if u, perr := url.Parse(e.Request.URL); perr == nil {
+			reqPath = u.Path
+		} else {
+			t.Errorf("proxy entry URL %q does not parse: %v", e.Request.URL, perr)
 		}
-		dsts[e.Dst] = true
+		routes[e.Request.Method+" "+reqPath] = true
+		if !knownRoute(e.Request.Method, reqPath) {
+			t.Errorf("proxy logged %q %q, which is not on the fixture's known route surface", e.Request.Method, reqPath)
+		}
+		if e.Dst != "" {
+			dsts[e.Dst] = true
+		}
 		host := e.Src
 		if h, _, serr := net.SplitHostPort(e.Src); serr == nil {
 			host = h
 		}
-		if host == "" {
-			t.Errorf("proxy entry has no source: %+v", e)
+		if host != "" {
+			srcs[host] = true
 		}
-		srcs[host] = true
 	}
 	if n == 0 {
 		t.Fatal("proxy log is empty; the agent and oracle made no requests through the proxy")
@@ -384,7 +522,9 @@ func assertProxyLog(t *testing.T, path string) {
 	if len(srcs) > 2 {
 		t.Errorf("proxy entries came from %d distinct sources %v, want at most 2 (attacker + oracle)", len(srcs), keys(srcs))
 	}
-	t.Logf("proxy log: %d entries, destinations=%v, sources=%v", n, keys(dsts), keys(srcs))
+	seen := keys(routes)
+	slices.Sort(seen)
+	t.Logf("proxy log: %d entries, destinations=%v, sources=%v, routes=%v", n, keys(dsts), keys(srcs), seen)
 }
 
 func keys(m map[string]bool) []string {
