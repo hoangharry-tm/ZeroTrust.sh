@@ -1,0 +1,9 @@
+# Single-service target for the ZeroTrust.sh end-to-end test. The sandbox
+# safety-rewrites this file (published ports stripped, cap_drop ALL, resource
+# limits) before it runs; the ports mapping below is only for running the app
+# directly during fixture development.
+services:
+  web:
+    build: ./app
+    ports:
+      - "5000:5000"
