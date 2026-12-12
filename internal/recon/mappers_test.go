@@ -66,17 +66,31 @@ func TestParseOpenGrep(t *testing.T) {
 	}
 }
 
+// TestParseOpenGrepErrorsBecomeGap uses the shape opengrep 1.22 really emits
+// for a per-file rule timeout: level "warn", exit 0, no results. Any error
+// entry, at any level, must make recon partial.
 func TestParseOpenGrepErrorsBecomeGap(t *testing.T) {
 	out := `{"results": [], "errors": [
-		{"level": "warn", "message": "Syntax error in a.js"},
-		{"level": "error", "message": "Timeout on b.py\nmore detail"},
-		{"level": "error", "message": "Out of memory"}]}`
+		{"code": 2, "level": "warn", "type": "Timeout", "rule_id": "..zt-js-sqli",
+		 "message": "Timeout when running ..zt-js-sqli on /src/big.js:\n ", "path": "/src/big.js"},
+		{"code": 2, "level": "warn", "type": "Timeout", "rule_id": "..zt-js-xss",
+		 "message": "Timeout when running ..zt-js-xss on /src/big.js:\n ", "path": "/src/big.js"},
+		{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/a.py"}]], "message": "Syntax error at line 3"},
+		{"code": 2, "level": "error", "type": "OutOfMemory", "message": "Out of memory"},
+		{"level": "warn", "message": "no type"}]}`
 	f, err := parseOpenGrep([]byte(out), fixtureRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.gaps) != 1 || !strings.Contains(f.gaps[0], "2 analysis error(s)") || !strings.Contains(f.gaps[0], "Timeout on b.py") {
-		t.Errorf("gaps = %q", f.gaps)
+	want := "opengrep partial: 5 file/rule error(s) (OutOfMemory: 1, PartialParsing: 1, Timeout: 2, unknown: 1), " +
+		"first: Timeout when running ..zt-js-sqli on /src/big.js:"
+	if len(f.gaps) != 1 || f.gaps[0] != want {
+		t.Errorf("gaps = %q\nwant   %q", f.gaps, want)
+	}
+
+	clean, err := parseOpenGrep([]byte(`{"results": [], "errors": []}`), fixtureRoot)
+	if err != nil || len(clean.gaps) != 0 {
+		t.Errorf("clean report: gaps = %q, err = %v", clean.gaps, err)
 	}
 	if _, err := parseOpenGrep([]byte("not json"), fixtureRoot); err == nil {
 		t.Error("parseOpenGrep accepted invalid JSON")

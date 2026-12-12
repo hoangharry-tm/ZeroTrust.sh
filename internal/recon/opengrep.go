@@ -74,14 +74,16 @@ type ogOutput struct {
 		} `json:"extra"`
 	} `json:"results"`
 	Errors []struct {
-		Level   string `json:"level"`
-		Message string `json:"message"`
+		Type    json.RawMessage `json:"type"`
+		Message string          `json:"message"`
 	} `json:"errors"`
 }
 
-// parseOpenGrep maps an opengrep JSON report to classified signals. Errors the
-// report lists at level "error" (a rule or file opengrep could not analyse)
-// become one gap: the run is usable but incomplete.
+// parseOpenGrep maps an opengrep JSON report to classified signals. Every
+// entry in the report's errors list becomes part of one gap, whatever its
+// level: opengrep reports a per-file rule timeout as level "warn" with exit 0
+// and no results, so filtering by level would let a scan that analysed
+// nothing read as complete.
 func parseOpenGrep(out []byte, srcDir string) (findings, error) {
 	var rep ogOutput
 	if err := json.Unmarshal(out, &rep); err != nil {
@@ -110,21 +112,34 @@ func parseOpenGrep(out []byte, srcDir string) (findings, error) {
 		f.signals = append(f.signals, s)
 	}
 
-	var errs int
-	var first string
-	for _, e := range rep.Errors {
-		if e.Level != "error" {
-			continue
+	if len(rep.Errors) > 0 {
+		byType := map[string]int{}
+		for _, e := range rep.Errors {
+			byType[errorType(e.Type)]++
 		}
-		if errs == 0 {
-			first = firstLine([]byte(e.Message))
+		counts := make([]string, 0, len(byType))
+		for _, t := range slices.Sorted(maps.Keys(byType)) {
+			counts = append(counts, fmt.Sprintf("%s: %d", t, byType[t]))
 		}
-		errs++
-	}
-	if errs > 0 {
-		f.gaps = append(f.gaps, fmt.Sprintf("opengrep partial: %d analysis error(s), first: %s", errs, first))
+		f.gaps = append(f.gaps, fmt.Sprintf("opengrep partial: %d file/rule error(s) (%s), first: %s",
+			len(rep.Errors), strings.Join(counts, ", "), firstLine([]byte(rep.Errors[0].Message))))
 	}
 	return f, nil
+}
+
+// errorType names an opengrep error. The type is a plain string ("Timeout")
+// or, for variants that carry data, an array headed by the name
+// (["PartialParsing", [...]]).
+func errorType(raw json.RawMessage) string {
+	var name string
+	if json.Unmarshal(raw, &name) == nil && name != "" {
+		return name
+	}
+	var variant []json.RawMessage
+	if json.Unmarshal(raw, &variant) == nil && len(variant) > 0 && json.Unmarshal(variant[0], &name) == nil && name != "" {
+		return name
+	}
+	return "unknown"
 }
 
 // ruleName strips the dotted prefix opengrep derives from the config path
