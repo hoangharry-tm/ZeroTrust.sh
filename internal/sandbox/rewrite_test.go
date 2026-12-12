@@ -448,7 +448,7 @@ func TestRewriteInjectsOracleTopology(t *testing.T) {
 
 	oracle := p.Services[svcOracle]
 	if oracle.Init == nil || !*oracle.Init {
-		t.Error("zt-oracle needs init: it reaps Chrome's helpers, and ztproxy sweep keeps its first child")
+		t.Error("zt-oracle needs init to reap Chrome's helpers")
 	}
 	if !slices.Equal(oracle.Command, chromeCommand()) {
 		t.Errorf("zt-oracle command changed in the round trip:\n got %q\nwant %q", oracle.Command, chromeCommand())
@@ -462,11 +462,6 @@ func TestRewriteInjectsOracleTopology(t *testing.T) {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("zt-oracle command lacks %q: %s", want, cmd)
 		}
-	}
-	// The loop runs as Chrome's user, so it must not keep state in a file
-	// Chrome could rewrite.
-	if loop := oracle.Command[2]; strings.Contains(loop, ">") {
-		t.Errorf("the supervisor loop writes a file: %s", loop)
 	}
 	if !strings.Contains(raw, "$$(mktemp -d ") {
 		t.Error("the supervisor loop's $ must be escaped in the compose file, or compose interpolates it away")

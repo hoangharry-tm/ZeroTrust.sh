@@ -423,7 +423,9 @@ func declaredProxyEnv(p *types.Project) map[string]map[string]string {
 }
 
 // findHarness records the harness containers' IDs and the addresses the
-// egress self-test probes them on.
+// egress self-test probes them on. Once StopAttacker has stopped the
+// attacker, its container has no address (a stopped container releases it),
+// so none is required or recorded.
 func (s *Sandbox) findHarness(ctx context.Context) error {
 	cs, err := s.eng.containers(ctx)
 	if err != nil {
@@ -438,6 +440,9 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 			continue
 		}
 		ids[svc] = c.ID
+		if svc == svcAttacker && s.attackerStopped {
+			continue
+		}
 		if key, ok := home[svc]; ok && c.NetworkSettings != nil {
 			if ep := c.NetworkSettings.Networks[s.project+"_"+key]; ep != nil {
 				s.harnessIPs[svc] = ep.IPAddress
@@ -448,7 +453,7 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 		if ids[svc] == "" {
 			return fmt.Errorf("sandbox: harness container %s not found after start", svc)
 		}
-		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" {
+		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" && (svc != svcAttacker || !s.attackerStopped) {
 			return fmt.Errorf("sandbox: harness container %s has no address on its network", svc)
 		}
 	}
@@ -794,12 +799,13 @@ func upper(ss []string) []string {
 }
 
 // Reset recreates every target service container and its volumes from the
-// already-built images, leaving the networks and every harness container in
-// place (a stopped attacker stays stopped; the OOB sink keeps its records and
-// its epoch). The recreated containers go through the same create, check and
-// start sequence as Boot. Then the victim browser is replaced with a fresh
-// one (see resetBrowser), so every replay against the clean target also
-// starts on a clean browser.
+// already-built images, leaving the networks, the proxy, the attacker and the
+// OOB sink in place (a stopped attacker stays stopped; the sink keeps its
+// records and its epoch). The recreated containers go through the same
+// create, check and start sequence as Boot. Then zt-oracle is replaced as
+// well (see replaceOracle), so every replay against the clean target also
+// starts on a new victim browser in a new container, whose address may
+// differ from the old one's.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -824,7 +830,7 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
-	return s.resetBrowser(ctx)
+	return s.replaceOracle(ctx)
 }
 
 // Teardown removes every container, network, volume and locally built image of

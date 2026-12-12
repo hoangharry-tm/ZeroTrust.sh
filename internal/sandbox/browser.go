@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -97,37 +96,63 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 	return c, nil
 }
 
-// sweepOracleCmd kills every process in zt-oracle except the init and the
-// supervisor loop (see `ztproxy sweep`): Chrome, every helper it started,
-// and anything else running there, whatever its process group or session.
-// The supervisor then starts a new Chrome on a fresh profile.
-var sweepOracleCmd = []string{toolboxBin, "sweep"}
-
-// resetBrowser replaces the victim browser with a new one: it sweeps
-// zt-oracle, so the supervisor loop starts a new Chrome on a new, empty
-// profile, waits until the browser answering on the DevTools port is a
-// different one from before, and checks again that the new one's DevTools
-// port is loopback-only. Nothing an earlier page ran (agent-written
-// JavaScript included) survives: not its processes, not its profile, not a
-// process a page that compromised Chrome left behind outside Chrome's
-// process group. Callers hold mu exclusively, so no DialBrowser or oracle
-// Send runs meanwhile; connections DialBrowser returned earlier break (their
-// `ztproxy pipe` processes are swept too).
-func (s *Sandbox) resetBrowser(ctx context.Context) error {
-	before, err := s.browserIdentity(ctx)
-	switch {
-	case errors.Is(err, errBrowserNotListening):
-		before = "" // already between two browsers: whichever answers next is new
-	case err != nil:
-		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+// replaceOracle replaces the victim browser by replacing its container. It
+// removes zt-oracle, and with it every process inside (the kernel tears down
+// the container's PID namespace as a whole, whatever those processes did to
+// hide or to protect themselves) and its writable layer, then brings up a
+// new one through the steps Boot uses: create, runtime policy check, start,
+// harness lookup (the new container may have a new address), the egress
+// checks that involve zt-oracle (oracleEgressPlan), the wait for DevTools
+// and the loopback check. Last, the browser that answers must have a
+// different identity from the old one, if the old one answered. Any failure
+// is returned, and a retry starts over. Callers hold mu exclusively, so no
+// DialBrowser or oracle Send runs meanwhile; connections DialBrowser
+// returned earlier break with the old container.
+func (s *Sandbox) replaceOracle(ctx context.Context) error {
+	// The old identity is only compared against, so a browser that is down
+	// or answers garbage does not hold up its own replacement.
+	before, _ := s.browserIdentity(ctx)
+	old := s.oracleID
+	rm := s.composeArgs([]string{"rm", "--stop", "--force"}, []string{svcOracle})
+	if err := s.eng.compose(ctx, rm...); err != nil {
+		return fmt.Errorf("sandbox: remove %s: %w", svcOracle, err)
 	}
-	out, err := s.eng.exec(ctx, s.oracleID, execSpec{Cmd: sweepOracleCmd, Limit: 4 << 10})
+	if err := s.createAndVerify(ctx, svcOracle); err != nil {
+		// A container that failed the check must not stay: every later
+		// check of the project would fail on it.
+		if rerr := s.eng.compose(ctx, rm...); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("remove it again: %w", rerr))
+		}
+		return fmt.Errorf("sandbox: recreate %s: %w", svcOracle, err)
+	}
+	if err := s.start(ctx, svcOracle); err != nil {
+		return fmt.Errorf("sandbox: start the new %s: %w", svcOracle, err)
+	}
+	if err := s.findHarness(ctx); err != nil {
+		return err
+	}
+	if s.oracleID == old {
+		return fmt.Errorf("sandbox: %s was not replaced: container %s is still there", svcOracle, old)
+	}
+	gateways, err := s.gateways(ctx)
 	if err != nil {
-		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+		return err
 	}
-	if out.Interrupted || out.ExitCode != 0 {
-		return fmt.Errorf("sandbox: reset the victim browser: sweep failed (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
+	if err := s.runEgress(ctx, oracleEgressPlan(gateways, s.harnessIPs, !s.attackerStopped)); err != nil {
+		return err
 	}
+	if err := s.waitBrowser(ctx); err != nil {
+		return err
+	}
+	if err := s.checkDevtoolsLoopback(ctx); err != nil {
+		return err
+	}
+	return s.awaitNewBrowser(ctx, before)
+}
+
+// awaitNewBrowser waits until the browser answers on the DevTools port with
+// an identity other than before.
+func (s *Sandbox) awaitNewBrowser(ctx context.Context, before string) error {
 	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
 	defer cancel()
 	last := "no answer yet"
@@ -135,15 +160,15 @@ func (s *Sandbox) resetBrowser(ctx context.Context) error {
 		id, err := s.browserIdentity(wctx)
 		switch {
 		case err == nil && id != before:
-			return s.checkDevtoolsLoopback(ctx)
+			return nil
 		case err == nil:
-			last = "the old browser still answers"
+			last = "it has the old browser's identity " + id
 		default:
 			last = err.Error()
 		}
 		select {
 		case <-wctx.Done():
-			return fmt.Errorf("sandbox: the victim browser did not come back after a reset (last: %s)", last)
+			return fmt.Errorf("sandbox: no new victim browser answered in the new %s (last: %s)", svcOracle, last)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

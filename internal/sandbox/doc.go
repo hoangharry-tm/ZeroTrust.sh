@@ -83,7 +83,7 @@
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that
 // starts it again on a fresh, empty profile (also its HOME) whenever it
-// exits or is killed. DevTools listens on 127.0.0.1:9222 inside that
+// exits or crashes. DevTools listens on 127.0.0.1:9222 inside that
 // container only, so no network peer can reach it. DialBrowser runs
 // `ztproxy pipe 127.0.0.1:9222` there through docker exec and hands the host
 // the stream as a net.Conn. Chrome runs with --no-sandbox: cap_drop: ALL,
@@ -93,20 +93,25 @@
 // The browser is shared by the attack and confirm stages: during the attack
 // the agent's xss_check runs pages the agent wrote in it. The rule is one
 // fresh browser per confirmation phase, and one fresh browser context per
-// visit. The sandbox owns the first half: StopAttacker and every Reset kill
-// every process in zt-oracle except the init and the supervisor loop
-// (`ztproxy sweep`, which finds the loop from /proc rather than from any file
-// a process there could write) and wait until DevTools answers with a
-// browser of a different identity, so no process, profile or page state of
-// an earlier phase survives, including a process a page that compromised
-// Chrome left outside Chrome's process group. The second half is the
-// oracle's: each visit opens its own browser context and disposes of it
-// afterwards.
+// visit. The sandbox owns the first half: StopAttacker and every Reset
+// replace the zt-oracle container. Removing it ends every process inside at
+// once (the kernel tears down its PID namespace as a whole, whatever those
+// processes did to hide, such as a thread-group leader that exited while
+// its other threads run) and drops its writable layer. The new container
+// goes through the boot-time steps again: create, runtime policy check,
+// start, the egress checks that involve zt-oracle (its own row; the OOB
+// sink's probe of its address; the attacker's probes of it while the
+// attacker runs, since a stopped attacker can neither probe nor be probed),
+// the wait for DevTools and the loopback check, and the browser that answers
+// must have a new identity. Any failure fails the call. zt-oracle's address
+// may change at each reset, and connections DialBrowser returned earlier
+// break. The second half is the oracle's: each visit opens its own browser
+// context and disposes of it afterwards.
 //
 // After the attack stage the pipeline calls StopAttacker, the one step that
 // ends the agent's influence: the attacker container stops, so nothing the
 // agent left running there survives into confirmation, and Exec/Send return
-// ErrAttackerStopped from then on; the victim browser is replaced; and the
+// ErrAttackerStopped from then on; zt-oracle is replaced; and the
 // OOB sink starts its second epoch, so callbacks during the attack cannot use
 // up the record cap confirmation needs. If the sink has died, StopAttacker
 // does the rest and returns an error wrapping ErrOOBSinkDown: only
@@ -125,14 +130,11 @@
 // therefore guarded by the rewrite alone (it is built from the same
 // rewritten configuration), not by the runtime check.
 //
-// The victim browser's supervisor loop runs as Chrome's user, since the
-// container leaves no way to run them as different uids. A page that
-// compromised Chrome (which runs with --no-sandbox) can therefore kill the
-// loop, which stops zt-oracle and makes the next browser operation fail, or,
-// where the kernel lets a process trace another of the same uid, tamper with
-// it and so outlive a browser reset. Restarting zt-oracle per phase would
-// close this, at the cost of re-running its network setup outside the
-// boot-time checks.
+// Isolation between phases comes from replacing zt-oracle; within a phase,
+// a page that compromised Chrome (which runs with --no-sandbox) controls
+// zt-oracle until the next reset. Confirmation visits render target pages,
+// which may carry content the agent planted, so a Chrome exploit there could
+// tamper with that phase's browser confirmation.
 //
 // The OOB sink records the request line and Host only: request bodies are
 // not recorded, and for an absolute-form request target the Host header is
