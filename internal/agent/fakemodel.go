@@ -1,0 +1,155 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"sync"
+
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
+)
+
+// FakeModel is a scripted model.LLM that replays a fixed sequence of assistant
+// turns. It makes the whole planner -> exploit -> submit_finding loop drivable
+// with no network and no API key, so CI can exercise the agent runtime (tool
+// dispatch, fencing, budget accounting, the cap paths) deterministically.
+//
+// It is in a normal (non-test) file on purpose: the sandbox, oracle and recon
+// slices can reuse it to drive the agent side of their own integration tests.
+//
+// Each call to GenerateContent consumes the next FakeStep. A step is either a
+// set of tool calls (which ADK dispatches, feeding the results back and calling
+// the model again) or a final text turn (no calls), which ends the agent's run.
+// When the script is exhausted the model errors, unless RepeatLast is set, in
+// which case it replays the final step forever — the way to script a model that
+// never terminates, for exercising the call/cost caps.
+type FakeModel struct {
+	mu         sync.Mutex
+	name       string
+	steps      []FakeStep
+	repeatLast bool
+	calls      int
+	requests   []*model.LLMRequest
+}
+
+// FakeStep is one scripted assistant turn.
+type FakeStep struct {
+	// Text is a final assistant message. A step whose Calls is empty and whose
+	// Text is non-empty ends the agent's run.
+	Text string
+	// Calls are the function (tool) calls this turn emits. A step with any
+	// Calls drives a tool round-trip rather than ending the run.
+	Calls []FakeCall
+	// PromptTokens and OutputTokens are reported as this turn's usage, so the
+	// budget plugin can accrue cost deterministically. Zero means no usage.
+	PromptTokens int32
+	OutputTokens int32
+	// Err, when set, is yielded instead of a response, simulating a backend
+	// failure on this turn.
+	Err error
+}
+
+// FakeCall is one scripted tool call: the tool name and its JSON arguments.
+type FakeCall struct {
+	Name string
+	Args map[string]any
+}
+
+// NewFakeModel builds a scripted model named name that replays steps in order.
+func NewFakeModel(name string, steps ...FakeStep) *FakeModel {
+	return &FakeModel{name: name, steps: steps}
+}
+
+// RepeatLast makes the model replay its final step forever once the script is
+// exhausted, instead of erroring. Use it to script a non-terminating model for
+// the MaxLLMCalls / budget cap tests. It returns the receiver for chaining.
+func (m *FakeModel) RepeatLast(v bool) *FakeModel {
+	m.repeatLast = v
+	return m
+}
+
+// Name reports the scripted model's name.
+func (m *FakeModel) Name() string { return m.name }
+
+// Capabilities reports no optional capabilities: findings flow through a
+// function tool, never a native output schema, so the runtime never asks this
+// model to combine an output schema with tools.
+func (m *FakeModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+// Calls reports how many times GenerateContent has been invoked.
+func (m *FakeModel) Calls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
+}
+
+// Requests returns the requests the model has been asked to answer, in order.
+// Tests use it to assert that untrusted context reached the model fenced.
+func (m *FakeModel) Requests() []*model.LLMRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*model.LLMRequest, len(m.requests))
+	copy(out, m.requests)
+	return out
+}
+
+// errScriptExhausted is yielded when a non-repeating script runs out of steps.
+var errScriptExhausted = errors.New("fakemodel: script exhausted")
+
+// GenerateContent returns the next scripted turn as a single-element sequence.
+func (m *FakeModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		m.mu.Lock()
+		m.requests = append(m.requests, req)
+		i := m.calls
+		m.calls++
+		var step FakeStep
+		switch {
+		case i < len(m.steps):
+			step = m.steps[i]
+		case m.repeatLast && len(m.steps) > 0:
+			step = m.steps[len(m.steps)-1]
+		default:
+			m.mu.Unlock()
+			yield(nil, errScriptExhausted)
+			return
+		}
+		m.mu.Unlock()
+
+		if step.Err != nil {
+			yield(nil, step.Err)
+			return
+		}
+		yield(stepResponse(step, i), nil)
+	}
+}
+
+// stepResponse renders a FakeStep as an LLMResponse. callIdx scopes the function
+// call IDs so every call across the whole script is unique and non-empty, which
+// ADK's call/response matching relies on.
+func stepResponse(step FakeStep, callIdx int) *model.LLMResponse {
+	var parts []*genai.Part
+	if step.Text != "" {
+		parts = append(parts, &genai.Part{Text: step.Text})
+	}
+	for j, c := range step.Calls {
+		parts = append(parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+			ID:   fmt.Sprintf("fc-%d-%d", callIdx, j),
+			Name: c.Name,
+			Args: c.Args,
+		}})
+	}
+	return &model.LLMResponse{
+		Content: &genai.Content{Role: "model", Parts: parts},
+		UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount:     step.PromptTokens,
+			CandidatesTokenCount: step.OutputTokens,
+			TotalTokenCount:      step.PromptTokens + step.OutputTokens,
+		},
+	}
+}
+
+// compile-time check that FakeModel is a model.LLM.
+var _ model.LLM = (*FakeModel)(nil)
