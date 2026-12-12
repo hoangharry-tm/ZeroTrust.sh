@@ -28,6 +28,9 @@ const (
 	pipeReadyWait = 10 * time.Second
 	// stderrKeep is how much of a pipe's stderr is kept for error messages.
 	stderrKeep = 4 << 10
+	// oracleCleanupTimeout bounds the removal of a replacement zt-oracle
+	// that failed, which runs even when the caller's context has ended.
+	oracleCleanupTimeout = 30 * time.Second
 )
 
 // errBrowserNotListening marks a dial that failed because nothing listens on
@@ -111,10 +114,15 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 // involve zt-oracle (oracleEgressPlan), the wait for DevTools
 // and the loopback check. Last, the browser that answers must have a
 // different identity from the old one, if the old one answered. Any failure
-// is returned, and a retry starts over. Callers hold mu exclusively, so no
-// DialBrowser or oracle Send runs meanwhile; connections DialBrowser
+// is returned, and a retry starts over. A failure after the old container
+// is gone also removes the new one, whatever state it reached: one that
+// broke the policy would fail every later check of the project, and one
+// that failed a later check must not be left running. That removal runs
+// even if ctx has ended. Callers hold mu exclusively, so no DialBrowser or
+// oracle Send runs meanwhile, and they keep the oracle path closed until
+// the whole call has succeeded (see oracleReady); connections DialBrowser
 // returned earlier break with the old container.
-func (s *Sandbox) replaceOracle(ctx context.Context) error {
+func (s *Sandbox) replaceOracle(ctx context.Context) (err error) {
 	// The old identity is only compared against, so a browser that is down
 	// or answers garbage does not hold up its own replacement.
 	before, _ := s.browserIdentity(ctx)
@@ -123,12 +131,17 @@ func (s *Sandbox) replaceOracle(ctx context.Context) error {
 	if err := s.eng.compose(ctx, rm...); err != nil {
 		return fmt.Errorf("sandbox: remove %s: %w", svcOracle, err)
 	}
-	if err := s.createAndVerify(ctx, svcOracle); err != nil {
-		// A container that failed the check must not stay: every later
-		// check of the project would fail on it.
-		if rerr := s.eng.compose(ctx, rm...); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("remove it again: %w", rerr))
+	defer func() {
+		if err == nil {
+			return
 		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), oracleCleanupTimeout)
+		defer cancel()
+		if rerr := s.eng.compose(cleanup, rm...); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("sandbox: remove the failed %s: %w", svcOracle, rerr))
+		}
+	}()
+	if err := s.createAndVerify(ctx, svcOracle); err != nil {
 		return fmt.Errorf("sandbox: recreate %s: %w", svcOracle, err)
 	}
 	if err := s.start(ctx, svcOracle); err != nil {

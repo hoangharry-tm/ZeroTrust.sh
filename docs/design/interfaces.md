@@ -155,7 +155,8 @@ Consequences the oracle layer relies on:
   used: runtime policy, the egress checks that involve it, and DevTools on
   loopback only. Consequences for callers: connections `DialBrowser`
   returned earlier break at each reset, and `zt-oracle`'s address can change,
-  so nothing may cache it. If any step fails, the call fails.
+  so nothing may cache it. If any step fails, the call fails and the new
+  container is removed.
 - The oracle path is closed while a browser reset is not done: from the
   start of a `StopAttacker` or `Reset` call until a call succeeds,
   `OracleHarness().Send` and `DialBrowser` return

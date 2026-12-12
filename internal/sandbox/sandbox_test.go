@@ -231,7 +231,12 @@ func (fe *fakeEngine) record(call string) {
 	fe.events = append(fe.events, call)
 }
 
-func (fe *fakeEngine) compose(_ context.Context, args ...string) error {
+func (fe *fakeEngine) compose(ctx context.Context, args ...string) error {
+	// Like the docker CLI run under an ended context, do nothing.
+	if err := ctx.Err(); err != nil {
+		fe.record("compose (" + err.Error() + ") " + strings.Join(args, " "))
+		return err
+	}
 	fe.record("compose " + strings.Join(args, " "))
 	if fe.composeFn != nil {
 		if err := fe.composeFn(args); err != nil {

@@ -1060,8 +1060,17 @@ func TestReplaceOracle(t *testing.T) {
 			if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Reset = %v, want it to mention %q", err, tc.want)
 			}
-			// The failed container is not used.
+			// The failed container is not used, and nothing of the failed
+			// replacement is left: only a failed removal of the old
+			// container leaves that one in place.
 			oracleDown(t, sb, fe)
+			left := ""
+			if tc.name == "removal fails" {
+				left = "oracle-id"
+			}
+			if cur := fe.currentOracle(); cur != left {
+				t.Errorf("after the failure zt-oracle is %q, want %q", cur, left)
+			}
 			// Once the fault is gone, a retry replaces the oracle.
 			fe.composeFn, fe.oracleMut, fe.execFn = nil, nil, fe.isolated
 			old := fe.currentOracle()
@@ -1071,6 +1080,32 @@ func TestReplaceOracle(t *testing.T) {
 			replaced(t, sb, fe, old)
 		})
 	}
+
+	// The failed container is removed even when the caller's context has
+	// ended, so it cannot fail every later Reset.
+	t.Run("cleanup after the context ends", func(t *testing.T) {
+		sb, fe := boot(t)
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		fe.oracleMut = func(c *container.InspectResponse) { c.HostConfig.Privileged = true }
+		fe.composeFn = func(args []string) error {
+			if strings.Contains(strings.Join(args, " "), "up --no-start --no-build -- "+svcOracle) {
+				cancel() // the caller gives up while the new container is checked
+			}
+			return nil
+		}
+		if err := sb.Reset(cctx); err == nil || !strings.Contains(err.Error(), "violates the sandbox policy") {
+			t.Fatalf("Reset = %v, want the policy failure", err)
+		}
+		if cur := fe.currentOracle(); cur != "" {
+			t.Fatalf("the violating zt-oracle %s was left behind", cur)
+		}
+		fe.composeFn, fe.oracleMut = nil, nil
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset after the fault = %v", err)
+		}
+		replaced(t, sb, fe, "")
+	})
 
 	// A call that fails before it reaches the replacement leaves the
 	// previous phase's zt-oracle in place, and the oracle path closed.
