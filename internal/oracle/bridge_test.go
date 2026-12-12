@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -67,13 +68,17 @@ func upgradeHead(path string) string {
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
 }
 
-// expectClosed fails the test unless the peer closes c without sending a byte.
+// expectClosed fails the test unless the peer has closed c without sending a
+// byte: a read must end in EOF or a reset within the deadline. A read that
+// times out means c is still open.
 func expectClosed(t *testing.T, c net.Conn, what string) {
 	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if n, err := c.Read(make([]byte, 1)); err == nil || n > 0 {
-		t.Errorf("%s: connection still open (read %d byte(s), err %v)", what, n, err)
+	n, err := c.Read(make([]byte, 1))
+	if n == 0 && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)) {
+		return
 	}
+	t.Errorf("%s: want the connection closed by the bridge, read %d byte(s), err %v", what, n, err)
 }
 
 func TestDevtoolsBridgeSplicesOnlyTheUpgrade(t *testing.T) {
