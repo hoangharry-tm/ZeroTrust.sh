@@ -109,10 +109,7 @@ func TestLoadHarnessSpecCanaryValidation(t *testing.T) {
 	}
 }
 
-func TestLoadHarnessSpecVictimCheckNoteUnwired(t *testing.T) {
-	// victim.check is accepted by the parser (so the YAML is valid) but cannot be
-	// wired against this base's NewVictim; the parser surfaces a note.
-	body := `
+const victimWithCheck = `
 victim:
   username: victim
   login:
@@ -124,13 +121,59 @@ victim:
     method: GET
     path: /me
 `
-	dir := writeSpec(t, body)
+
+func TestLoadHarnessSpecVictimCheckWired(t *testing.T) {
+	dir := writeSpec(t, victimWithCheck)
 	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
 	if err != nil {
 		t.Fatalf("loadHarnessSpec: %v", err)
 	}
-	if len(ph.notes) == 0 || !strings.Contains(strings.Join(ph.notes, " "), "victim.check") {
-		t.Errorf("expected a victim.check not-wired note, got %v", ph.notes)
+	if ph.victim == nil {
+		t.Fatal("victim not built")
+	}
+	if len(ph.notes) != 0 {
+		t.Errorf("a victim with a check should leave no degradation note, got %v", ph.notes)
+	}
+	if ph.path != filepath.Join(dir, "zerotrust.yaml") {
+		t.Errorf("spec path = %q, want the loaded file", ph.path)
+	}
+}
+
+func TestLoadHarnessSpecVictimWithoutCheckNoted(t *testing.T) {
+	// fullSpec's victim has no check: the login is accepted unverified, which
+	// must surface as a note (and so a partial oracle stage).
+	dir := writeSpec(t, fullSpec)
+	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
+	if err != nil {
+		t.Fatalf("loadHarnessSpec: %v", err)
+	}
+	if len(ph.notes) != 1 || !strings.Contains(ph.notes[0], "victim login unverified") {
+		t.Errorf("notes = %v, want one victim-login-unverified note", ph.notes)
+	}
+}
+
+func TestLoadHarnessSpecVictimCheckRejectsPassword(t *testing.T) {
+	// The oracle refuses a check that carries the password; that must fail
+	// the spec, not be dropped.
+	body := strings.Replace(victimWithCheck, "path: /me", "path: /me\n    body: \"{{password}}\"", 1)
+	dir := writeSpec(t, body)
+	if _, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}}); err == nil {
+		t.Error("a victim check carrying {{password}} must be refused")
+	}
+}
+
+func TestLoadHarnessSpecEmptyFileIsClearError(t *testing.T) {
+	for name, body := range map[string]string{"empty": "", "comments only": "# nothing yet\n"} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeSpec(t, body)
+			_, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
+			if err == nil {
+				t.Fatal("an empty harness spec must be an error")
+			}
+			if strings.Contains(err.Error(), "EOF") || !strings.Contains(err.Error(), "no YAML document") {
+				t.Errorf("error should explain the empty file, got %v", err)
+			}
+		})
 	}
 }
 
@@ -141,7 +184,7 @@ func TestLoadHarnessSpecNoFileIsFine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadHarnessSpec with no spec file: %v", err)
 	}
-	if len(ph.canaries) != 0 || ph.victim != nil {
+	if len(ph.canaries) != 0 || ph.victim != nil || ph.path != "" {
 		t.Errorf("expected an empty harness, got %+v", ph)
 	}
 }

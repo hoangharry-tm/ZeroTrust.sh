@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,11 +63,14 @@ type requestSpec struct {
 // parsedHarness is the harness spec turned into the oracle objects the runtime
 // wires, plus the resolved entrypoint.
 type parsedHarness struct {
+	path         string // the spec file loaded; "" when the run had none
 	entryService string
 	entryPort    int
 	canaries     []oracle.CanaryPlant
 	victim       *oracle.Victim
-	notes        []string // degradations surfaced to the oracle stage / report
+	// notes are degradations of the oracle set the spec describes; each one
+	// makes the oracle stage partial.
+	notes []string
 }
 
 // loadHarnessSpec resolves and parses the harness spec, applies the flag entry
@@ -78,7 +83,10 @@ func loadHarnessSpec(cfg Config) (parsedHarness, error) {
 		return parsedHarness{}, err
 	}
 
-	var spec harnessSpec
+	var (
+		spec   harnessSpec
+		loaded string
+	)
 	if path != "" {
 		raw, rerr := os.ReadFile(path) //nolint:gosec // G304: path is the operator's harness spec (flag or <source>/zerotrust.yaml), not attacker input
 		if rerr != nil {
@@ -89,9 +97,15 @@ func loadHarnessSpec(cfg Config) (parsedHarness, error) {
 			if perr := parseHarnessSpec(raw, &spec); perr != nil {
 				return parsedHarness{}, fmt.Errorf("pipeline: parse harness spec %q: %w", path, perr)
 			}
+			loaded = path
 		}
 	}
-	return buildParsedHarness(cfg, spec)
+	ph, err := buildParsedHarness(cfg, spec)
+	if err != nil {
+		return parsedHarness{}, err
+	}
+	ph.path = loaded
+	return ph, nil
 }
 
 // harnessSpecPath returns the spec path to use, whether it was explicitly named
@@ -112,6 +126,11 @@ func parseHarnessSpec(raw []byte, spec *harnessSpec) error {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(spec); err != nil {
+		if errors.Is(err, io.EOF) {
+			// The decoder reports a file with no YAML document (empty, or only
+			// comments) as a bare EOF; say what that means instead.
+			return errors.New("the file holds no YAML document; declare at least one of entry, canaries or victim, or delete the file")
+		}
 		return err
 	}
 	return nil
@@ -175,31 +194,26 @@ func buildCanaryPlants(specs []canarySpec) ([]oracle.CanaryPlant, error) {
 	return plants, nil
 }
 
-// buildVictim builds the oracle victim from the spec. It returns a note when a
-// field cannot be wired against the current oracle API.
+// buildVictim builds the oracle victim from the spec, wiring its check
+// request when one is declared. Without a check, the oracle accepts any login
+// that answers 2xx/3xx and sets a cookie, so it cannot tell a working session
+// from a login page that sets a tracking cookie; the returned note says so and
+// makes the oracle stage partial.
 func buildVictim(v victimSpec) (*oracle.Victim, string, error) {
 	var seed *oracle.VictimSeed
 	if v.Seed != nil {
 		seed = &oracle.VictimSeed{Service: v.Seed.Service, Argv: append([]string(nil), v.Seed.Command...)}
 	}
-	login := toHTTPRequest(v.Login)
-
-	// victim.check wiring: E2 is adding oracle.VictimCheck(req) VictimOption as a
-	// variadic option to NewVictim. It is NOT in this base's NewVictim signature
-	// yet, so a configured check cannot be wired here. When the option lands,
-	// replace this block with:
-	//
-	//	opts := []oracle.VictimOption{}
-	//	if v.Check != nil { opts = append(opts, oracle.VictimCheck(toHTTPRequest(*v.Check))) }
-	//	victim, err := oracle.NewVictim(v.Username, seed, login, opts...)
-	//
-	// TODO(E2 VictimCheck): wire victim.check once NewVictim accepts VictimOption.
-	var note string
+	var (
+		opts []oracle.VictimOption
+		note string
+	)
 	if v.Check != nil {
-		note = "victim.check is declared but not yet wired (oracle.VictimCheck not in this base); the check request is ignored"
+		opts = append(opts, oracle.VictimCheck(toHTTPRequest(*v.Check)))
+	} else {
+		note = "victim login unverified: the harness spec's victim has no check request"
 	}
-
-	victim, err := oracle.NewVictim(v.Username, seed, login)
+	victim, err := oracle.NewVictim(v.Username, seed, toHTTPRequest(v.Login), opts...)
 	if err != nil {
 		return nil, "", fmt.Errorf("pipeline: victim: %w", err)
 	}
