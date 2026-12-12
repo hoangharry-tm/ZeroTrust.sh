@@ -12,11 +12,30 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
+
+// ProbeBinding is the name of the function the victim browser installs in the
+// page through the DevTools protocol. Injected script proves it ran by calling
+// window.__zt_xss_probe(data). The name is fixed and public on purpose: an
+// exploit is written before any confirmation runs, so the agent has to know it,
+// and secrecy would add nothing — the function only exists because the browser
+// installed it, and only script executing in the page can call it.
+const ProbeBinding = "__zt_xss_probe"
+
+// ProbeJS returns a JavaScript statement to place in an XSS payload. When it
+// runs it reports execution to the victim browser, passing document.cookie so
+// that a canary planted in a cookie is observed. It needs no quotes or angle
+// brackets, so it fits a <script> body, an event-handler attribute or a
+// javascript-context injection alike.
+func ProbeJS() string {
+	return "try{window." + ProbeBinding + "(String(document.cookie))}catch(e){}"
+}
 
 // Browser is a headless victim browser used to confirm cross-site scripting. It
 // proves that attacker-injected script actually executed — not merely that a
@@ -25,22 +44,29 @@ import (
 //
 // How it avoids false positives:
 //
-//   - It installs a CDP runtime binding whose name carries a per-run random
-//     nonce (window.__ztxss_<nonce>). That function exists only because this
-//     browser installed it, and it is called only if script runs. A reflected
-//     but inert payload, or the nonce merely appearing in the page text, never
-//     calls it — so a "same-nonce coincidence" cannot be mistaken for execution.
+//   - It installs a CDP runtime binding, [ProbeBinding]. The function exists
+//     only because this browser installed it, and it is called only if script
+//     runs. A reflected but inert payload never calls it, however often the name
+//     appears in the page text.
 //   - Every binding call is tied to the V8 execution context that made it, and
-//     it counts only if that context's origin equals the target origin. Script
-//     running in a cross-origin iframe, or in about:blank, is rejected.
-//   - javascript: and data: URLs are refused before navigation: those execute
-//     script by definition and would be a self-inflicted false positive, not a
-//     vulnerability in the target.
+//     it counts only if that context's origin equals the target origin.
+//   - javascript:, data: and any URL off the target origin are refused before
+//     navigation.
+//
+// How it stays inside the target: it navigates only to the target origin, and
+// it intercepts every request the page makes (subresources, redirects, iframes)
+// through the Fetch domain, failing any that is not to the target origin, so a
+// payload cannot use the browser for SSRF or host access. Script dialogs are
+// accepted so an alert() cannot stall the page load.
+//
+// Wave-1 limitation: the browser is a local headless Chrome on the host, so its
+// traffic to the target does not pass through the sandbox's logging proxy and
+// its isolation rests on the interception above. Wave-2 wiring moves it into
+// the attacker container (chromedp's remote allocator), where the sandbox's
+// network isolation applies as well.
 type Browser struct {
 	baseURL     string
 	origin      string
-	binding     string
-	nonce       string
 	canaries    []string
 	execPath    string
 	navTimeout  time.Duration
@@ -62,9 +88,9 @@ func WithChromePath(path string) BrowserOption {
 	return func(b *Browser) { b.execPath = path }
 }
 
-// WithCanaries sets values whose appearance in a binding-call payload means the
-// injected script exfiltrated a secret (the unforgeable XSS-plus-read signal,
-// reported as CanaryObserved).
+// WithCanaries sets oracle-planted values whose appearance in a probe payload
+// means the injected script read a secret (reported as CanaryObserved). Pass
+// tokens the oracle layer minted — never agent-supplied strings.
 func WithCanaries(canaries []string) BrowserOption {
 	return func(b *Browser) { b.canaries = append([]string(nil), canaries...) }
 }
@@ -75,22 +101,15 @@ func WithNavTimeout(d time.Duration) BrowserOption {
 }
 
 // NewBrowser builds a victim browser that resolves visited requests against
-// baseURL and verifies script executes in baseURL's origin. baseURL must be
-// absolute.
+// baseURL and confines itself to baseURL's origin. baseURL must be absolute.
 func NewBrowser(baseURL string, opts ...BrowserOption) (*Browser, error) {
 	origin, err := originOf(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: browser base URL: %w", err)
 	}
-	nonce, err := randomToken()
-	if err != nil {
-		return nil, err
-	}
 	b := &Browser{
 		baseURL:     strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		origin:      origin,
-		nonce:       nonce,
-		binding:     "__ztxss_" + nonce,
 		navTimeout:  15 * time.Second,
 		settleDelay: 500 * time.Millisecond,
 		execPath:    findChrome(),
@@ -102,22 +121,17 @@ func NewBrowser(baseURL string, opts ...BrowserOption) (*Browser, error) {
 }
 
 // Visit loads the resolved page in a fresh headless browser context and reports
-// whether attacker-injected script executed in the target origin. A non-HTTP(S)
-// URL is refused up front (not an infrastructure error, just not confirmable). A
-// Go error means the browser could not run the visit at all.
+// whether injected script executed in the target origin. A victim URL that is
+// malformed, not http(s), or off the target origin is refused with a Detail note
+// and no error. A Go error means the browser could not run the visit at all.
 func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.BrowserResult, error) {
-	target, err := resolveURL(b.baseURL, req.URL)
+	target, err := resolveVictimURL(b.baseURL, b.origin, req.URL)
 	if err != nil {
-		return core.BrowserResult{}, fmt.Errorf("oracle: resolve victim URL: %w", err)
-	}
-	if !isNavigableScheme(target) {
-		return core.BrowserResult{
-			Detail: fmt.Sprintf("refused to visit non-HTTP(S) URL %q: javascript:/data: execution is not a target vulnerability", target),
-		}, nil
+		return core.BrowserResult{Detail: "refused to visit: " + err.Error()}, nil
 	}
 
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	allocOpts = append(allocOpts, chromedp.Headless, chromedp.DisableGPU, chromedp.NoSandbox)
+	allocOpts = append(allocOpts, chromedp.Headless, chromedp.DisableGPU)
 	if b.execPath != "" {
 		allocOpts = append(allocOpts, chromedp.ExecPath(b.execPath))
 	}
@@ -128,56 +142,57 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	runCtx, cancelRun := context.WithTimeout(browserCtx, b.navTimeout)
 	defer cancelRun()
 
-	var (
-		mu       sync.Mutex
-		origins  = map[runtime.ExecutionContextID]string{}
-		executed bool
-		observed bool
-		detail   string
-	)
-	// Subscribe to events before navigating so no binding call is missed. The
-	// listener fn must return fast and must not issue commands (chromedp rule),
-	// so it only records under the mutex.
-	if err := chromedp.Listen(runCtx, func(ev any) {
-		switch e := ev.(type) {
-		case *runtime.EventExecutionContextCreated:
-			if e.Context == nil {
-				return
-			}
-			mu.Lock()
-			origins[e.Context.ID] = e.Context.Origin
-			mu.Unlock()
-		case *runtime.EventBindingCalled:
-			if e.Name != b.binding {
-				return
-			}
-			mu.Lock()
-			org := origins[e.ExecutionContextID]
-			if sameOrigin(org, b.origin) {
-				executed = true
-				detail = fmt.Sprintf("binding %s called from target origin %s with payload %q",
-					b.binding, org, truncateStr(e.Payload, 256))
-				if b.payloadCarriesCanary(e.Payload) {
-					observed = true
-				}
-			} else if detail == "" {
-				detail = fmt.Sprintf("binding called from non-target origin %q: rejected", org)
-			}
-			mu.Unlock()
-		}
-	}); err != nil {
+	rec := newProbeRecorder(b.origin, b.canaries)
+	// Subscribe before navigating so no event is missed. The listener fn must
+	// return fast and must not issue commands (chromedp rule); it only records.
+	if err := chromedp.Listen(runCtx, rec.handle); err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: attach victim browser listener: %w", err)
 	}
 
 	headers := extraHeaders(req.Headers)
 	setup := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		// Subscribe to paused requests and dialogs before enabling interception,
+		// and answer them off the event loop (commands may not run inside it).
+		paused := cdp.Events(ctx, t, fetch.RequestPaused)
+		dialogs := cdp.Events(ctx, t, page.JavascriptDialogOpening)
+		go func() {
+			for ev, err := range paused {
+				if err != nil {
+					return
+				}
+				if ev.Request != nil && sameOrigin(ev.Request.URL, b.origin) {
+					_, _ = cdp.Call(ctx, t, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: ev.RequestID})
+					continue
+				}
+				if ev.Request != nil {
+					rec.blockedRequest(ev.Request.URL)
+				}
+				_, _ = cdp.Call(ctx, t, fetch.FailRequest, fetch.FailRequestParams{
+					RequestID: ev.RequestID, ErrorReason: network.ErrorReasonBlockedByClient,
+				})
+			}
+		}()
+		go func() {
+			for _, err := range dialogs {
+				if err != nil {
+					return
+				}
+				_, _ = cdp.Call(ctx, t, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true})
+			}
+		}()
+
+		if _, err := cdp.Call(ctx, t, fetch.Enable, fetch.EnableParams{
+			Patterns: []*fetch.RequestPattern{{URLPattern: "*"}},
+		}); err != nil {
+			return err
+		}
 		if _, err := cdp.Call(ctx, t, runtime.Enable, cdp.Empty{}); err != nil {
 			return err
 		}
-		// A page-target binding is not installed in cross-origin (out-of-process)
-		// iframes, which are separate targets; combined with the origin check
-		// below, only script in the target origin can mark execution.
-		if _, err := cdp.Call(ctx, t, runtime.AddBinding, runtime.AddBindingParams{Name: b.binding}); err != nil {
+		// A page-target binding is not installed in out-of-process (cross-site)
+		// iframes; with the origin check in probeRecorder, only script in the
+		// target origin can mark execution.
+		if _, err := cdp.Call(ctx, t, runtime.AddBinding, runtime.AddBindingParams{Name: ProbeBinding}); err != nil {
 			return err
 		}
 		if len(headers) > 0 {
@@ -192,45 +207,127 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	})
 
 	err = chromedp.Do(runCtx, setup, chromedp.Navigate(target), chromedp.Sleep(b.settleDelay))
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	var loadErr *chromedp.LoadError
+	switch {
+	case err == nil, errors.Is(err, context.DeadlineExceeded):
+		// Timing out just means nothing (more) happened in time.
+	case errors.As(err, &loadErr) && strings.Contains(loadErr.ErrorText, "ERR_BLOCKED_BY_CLIENT"):
+		// Our own interception stopped the page load (e.g. an off-origin
+		// redirect): not confirmable, but not an infrastructure failure.
+	default:
 		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser visit %q: %w", target, err)
 	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	return core.BrowserResult{ScriptExecuted: executed, CanaryObserved: observed, Detail: detail}, nil
+	return rec.result(), nil
 }
 
-// payloadCarriesCanary reports whether a binding-call payload contains one of
-// the configured canary values.
-func (b *Browser) payloadCarriesCanary(payload string) bool {
-	for _, c := range b.canaries {
+// probeRecorder turns CDP events into a browser verdict. It is kept apart from
+// the browser plumbing so the origin rules can be tested without Chrome. Safe
+// for concurrent use.
+type probeRecorder struct {
+	origin   string
+	canaries []string
+
+	mu       sync.Mutex
+	contexts map[runtime.ExecutionContextID]string
+	executed bool
+	observed bool
+	detail   string
+	blocked  []string
+}
+
+func newProbeRecorder(origin string, canaries []string) *probeRecorder {
+	return &probeRecorder{origin: origin, canaries: canaries, contexts: map[runtime.ExecutionContextID]string{}}
+}
+
+// handle is the chromedp.Listen callback.
+func (r *probeRecorder) handle(ev any) {
+	switch e := ev.(type) {
+	case *runtime.EventExecutionContextCreated:
+		if e.Context != nil {
+			r.contextCreated(e.Context.ID, e.Context.Origin)
+		}
+	case *runtime.EventBindingCalled:
+		r.bindingCalled(e.Name, e.Payload, e.ExecutionContextID)
+	}
+}
+
+func (r *probeRecorder) contextCreated(id runtime.ExecutionContextID, origin string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.contexts[id] = origin
+}
+
+// bindingCalled counts a probe call only when it came from an execution context
+// whose origin is known and equals the target origin.
+func (r *probeRecorder) bindingCalled(name, payload string, id runtime.ExecutionContextID) {
+	if name != ProbeBinding {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	org, known := r.contexts[id]
+	if !known || !sameOrigin(org, r.origin) {
+		if !r.executed {
+			r.detail = fmt.Sprintf("probe called from non-target or unknown origin %q: rejected", org)
+		}
+		return
+	}
+	r.executed = true
+	r.detail = fmt.Sprintf("probe called from target origin %s with payload %q", org, truncateStr(payload, 256))
+	for _, c := range r.canaries {
 		if c != "" && strings.Contains(payload, c) {
-			return true
+			r.observed = true
 		}
 	}
-	return false
 }
 
-// resolveURL resolves a PoC request URL (which may be absolute, root-relative,
-// or relative) against the sandbox base URL.
-func resolveURL(base, ref string) (string, error) {
+func (r *probeRecorder) blockedRequest(u string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blocked = append(r.blocked, truncateStr(u, 128))
+}
+
+func (r *probeRecorder) result() core.BrowserResult {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	detail := r.detail
+	if len(r.blocked) > 0 {
+		if detail != "" {
+			detail += "; "
+		}
+		detail += fmt.Sprintf("blocked %d off-origin request(s), first %q", len(r.blocked), r.blocked[0])
+	}
+	return core.BrowserResult{ScriptExecuted: r.executed, CanaryObserved: r.observed, Detail: detail}
+}
+
+// resolveVictimURL resolves a PoC victim URL (absolute, root-relative or
+// relative) against the base URL and refuses anything that is not an http(s)
+// URL on the target origin: javascript: and data: execute script by definition
+// (a self-inflicted false positive), and any other origin would turn the victim
+// browser into an SSRF primitive.
+func resolveVictimURL(base, origin, ref string) (string, error) {
 	r, err := url.Parse(strings.TrimSpace(ref))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("unparseable victim URL: %w", err)
 	}
-	if r.IsAbs() {
-		return r.String(), nil
+	if !r.IsAbs() {
+		b, err := url.Parse(base)
+		if err != nil {
+			return "", fmt.Errorf("unparseable base URL: %w", err)
+		}
+		r = b.ResolveReference(r)
 	}
-	b, err := url.Parse(base)
-	if err != nil {
-		return "", err
+	resolved := r.String()
+	if !isNavigableScheme(resolved) {
+		return "", fmt.Errorf("%q is not an http(s) page load (javascript:/data: execution is not a target vulnerability)", resolved)
 	}
-	return b.ResolveReference(r).String(), nil
+	if !sameOrigin(resolved, origin) {
+		return "", fmt.Errorf("%q is outside the target origin %s", resolved, origin)
+	}
+	return resolved, nil
 }
 
-// isNavigableScheme reports whether a URL is an http(s) page load. It rejects
-// javascript:, data: and everything else.
+// isNavigableScheme reports whether a URL is an http(s) page load with a host.
 func isNavigableScheme(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -244,7 +341,7 @@ func isNavigableScheme(raw string) bool {
 	}
 }
 
-// originOf returns the scheme://host origin of an absolute URL.
+// originOf returns the scheme://host[:port] origin of an absolute URL.
 func originOf(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -257,12 +354,10 @@ func originOf(raw string) (string, error) {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
 }
 
-// sameOrigin compares a browser-reported origin (e.g. "http://127.0.0.1:8080")
-// against the target origin, case-insensitively on scheme and host.
+// sameOrigin reports whether a URL or browser-reported origin (e.g.
+// "http://127.0.0.1:8080") has the target origin, case-insensitively on scheme
+// and host. Opaque or empty origins never match.
 func sameOrigin(got, want string) bool {
-	if got == "" || got == "://" {
-		return false
-	}
 	g, err := originOf(got)
 	if err != nil {
 		return false
@@ -322,14 +417,15 @@ func findChrome() string {
 // BrowserOracle confirms XSS using a victim [Browser]. For stored XSS it first
 // replays the PoC's planting requests through the harness, then loads the victim
 // page; for reflected XSS the payload is already in the victim request. It
-// confirms only when the browser observes injected script execute in the target
-// origin.
+// confirms only when the browser observes injected script (calling
+// [ProbeBinding], e.g. via [ProbeJS]) execute in the target origin.
 type BrowserOracle struct {
 	opts []BrowserOption
 }
 
 // NewBrowserOracle builds a browser oracle. The options are applied to the
-// victim browser it constructs for each Confirm.
+// victim browser it constructs for each Confirm; pass WithCanaries with
+// oracle-minted tokens to have CanaryObserved reported.
 func NewBrowserOracle(opts ...BrowserOption) *BrowserOracle {
 	return &BrowserOracle{opts: append([]BrowserOption(nil), opts...)}
 }
@@ -345,29 +441,33 @@ func (o *BrowserOracle) Seed(_ context.Context, _ core.Harness) ([]core.Canary, 
 
 // Confirm fires any planting requests, then loads the PoC's victim page in the
 // headless browser and confirms if injected script executed in the target
-// origin. A PoC with no victim page cannot be confirmed by this oracle and is
-// unconfirmed, not an error.
+// origin. A PoC with no victim page, a malformed or off-origin victim URL, or a
+// malformed planting request is unconfirmed with a note, not an error.
 func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
 	if poc.Victim == nil {
-		return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+		return unconfirmed(core.OracleBrowser, "PoC has no victim page to load"), nil
+	}
+	browser, err := NewBrowser(h.BaseURL(), o.opts...)
+	if err != nil {
+		return core.Confirmation{}, err
+	}
+	if _, err := resolveVictimURL(browser.baseURL, browser.origin, poc.Victim.URL); err != nil {
+		return unconfirmed(core.OracleBrowser, err.Error()), nil
+	}
+	if note := checkRequests(h.BaseURL(), poc.Requests); note != "" {
+		return unconfirmed(core.OracleBrowser, note), nil
 	}
 	if _, err := fireRequests(ctx, h, poc.Requests); err != nil {
 		return core.Confirmation{}, err
 	}
 
-	opts := append(append([]BrowserOption(nil), o.opts...), WithCanaries(poc.Expect))
-	browser, err := NewBrowser(h.BaseURL(), opts...)
-	if err != nil {
-		return core.Confirmation{}, err
-	}
 	res, err := browser.Visit(ctx, *poc.Victim)
 	if err != nil {
 		return core.Confirmation{}, err
 	}
 	if !res.ScriptExecuted {
-		return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+		return unconfirmed(core.OracleBrowser, "no injected script executed in the target origin ("+res.Detail+")"), nil
 	}
-
 	victim := *poc.Victim
 	return core.Confirmation{
 		Verdict: core.VerdictConfirmed,

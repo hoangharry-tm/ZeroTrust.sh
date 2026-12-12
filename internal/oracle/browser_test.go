@@ -4,36 +4,41 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-func TestResolveURL(t *testing.T) {
-	cases := []struct {
-		base, ref, want string
-	}{
-		{"http://t:8080", "/p?x=1", "http://t:8080/p?x=1"},
-		{"http://t:8080/", "page", "http://t:8080/page"},
-		{"http://t:8080", "https://other/abs", "https://other/abs"},
+const testOrigin = "http://t:8080"
+
+func TestResolveVictimURLAcceptsTargetOrigin(t *testing.T) {
+	cases := []struct{ ref, want string }{
+		{"/p?x=1", "http://t:8080/p?x=1"},
+		{"page", "http://t:8080/page"},
+		{"http://T:8080/abs", "http://T:8080/abs"},
 	}
 	for _, c := range cases {
-		got, err := resolveURL(c.base, c.ref)
+		got, err := resolveVictimURL("http://t:8080/", testOrigin, c.ref)
 		if err != nil || got != c.want {
-			t.Errorf("resolveURL(%q,%q) = %q, %v; want %q", c.base, c.ref, got, err, c.want)
+			t.Errorf("resolveVictimURL(%q) = %q, %v; want %q", c.ref, got, err, c.want)
 		}
 	}
 }
 
-func TestIsNavigableScheme(t *testing.T) {
-	ok := []string{"http://t/", "https://t:8080/p", "HTTP://t/"}
-	bad := []string{"javascript:alert(1)", "data:text/html,<script>1</script>", "ftp://t/", "mailto:a@b", "http:///nohost", ""}
-	for _, u := range ok {
-		if !isNavigableScheme(u) {
-			t.Errorf("isNavigableScheme(%q) = false, want true", u)
-		}
+func TestResolveVictimURLRefusesOffTargetAndScriptURLs(t *testing.T) {
+	refused := []string{
+		"https://other/abs",           // another host
+		"http://169.254.169.254/meta", // cloud metadata
+		"http://127.0.0.1:5432/",      // host service
+		"https://t:8080/p",            // same host, other scheme = other origin
+		"http://t:9090/p",             // same host, other port
+		"//example.com/p",             // scheme-relative to another host
+		"javascript:alert(1)",         // executes by definition
+		"data:text/html,<script>1</script>",
+		"http://[::1", // unparseable
 	}
-	for _, u := range bad {
-		if isNavigableScheme(u) {
-			t.Errorf("isNavigableScheme(%q) = true, want false", u)
+	for _, ref := range refused {
+		if got, err := resolveVictimURL("http://t:8080", testOrigin, ref); err == nil {
+			t.Errorf("resolveVictimURL(%q) = %q, want refusal", ref, got)
 		}
 	}
 }
@@ -42,13 +47,91 @@ func TestSameOrigin(t *testing.T) {
 	if !sameOrigin("http://127.0.0.1:8080", "http://127.0.0.1:8080") {
 		t.Error("identical origins should match")
 	}
-	if !sameOrigin("HTTP://127.0.0.1:8080", "http://127.0.0.1:8080") {
-		t.Error("origin match should be case-insensitive on scheme/host")
+	if !sameOrigin("HTTP://127.0.0.1:8080/path?q", "http://127.0.0.1:8080") {
+		t.Error("origin match should ignore path and case of scheme/host")
 	}
-	for _, got := range []string{"http://127.0.0.1:9999", "https://127.0.0.1:8080", "", "://", "about:blank"} {
+	for _, got := range []string{"http://127.0.0.1:9999", "https://127.0.0.1:8080", "", "://", "null", "about:blank"} {
 		if sameOrigin(got, "http://127.0.0.1:8080") {
 			t.Errorf("sameOrigin(%q, target) = true, want false", got)
 		}
+	}
+}
+
+func TestProbeRecorderOriginRules(t *testing.T) {
+	const target = "http://127.0.0.1:8080"
+	created := func(id int64, origin string) *runtime.EventExecutionContextCreated {
+		return &runtime.EventExecutionContextCreated{Context: &runtime.ExecutionContextDescription{ID: runtime.ExecutionContextID(id), Origin: origin}}
+	}
+	called := func(name string, id int64, payload string) *runtime.EventBindingCalled {
+		return &runtime.EventBindingCalled{Name: name, Payload: payload, ExecutionContextID: runtime.ExecutionContextID(id)}
+	}
+
+	t.Run("target origin counts", func(t *testing.T) {
+		r := newProbeRecorder(target, []string{"canary-1"})
+		r.handle(created(1, target))
+		r.handle(called(ProbeBinding, 1, "session=canary-1"))
+		res := r.result()
+		if !res.ScriptExecuted || !res.CanaryObserved {
+			t.Fatalf("want executed+observed, got %+v", res)
+		}
+	})
+	t.Run("cross-origin context is rejected", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.handle(created(2, "http://evil.example"))
+		r.handle(called(ProbeBinding, 2, "x"))
+		if res := r.result(); res.ScriptExecuted {
+			t.Fatalf("cross-origin probe call counted: %+v", res)
+		}
+	})
+	t.Run("opaque and blank origins are rejected", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.handle(created(3, "null"))
+		r.handle(created(4, "://"))
+		r.handle(called(ProbeBinding, 3, "x"))
+		r.handle(called(ProbeBinding, 4, "x"))
+		if r.result().ScriptExecuted {
+			t.Fatal("opaque/blank-origin probe call counted")
+		}
+	})
+	t.Run("unknown context is rejected", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.handle(called(ProbeBinding, 99, "x"))
+		if r.result().ScriptExecuted {
+			t.Fatal("probe call from an untracked context counted")
+		}
+	})
+	t.Run("other bindings are ignored", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.handle(created(5, target))
+		r.handle(called("somethingElse", 5, "x"))
+		if r.result().ScriptExecuted {
+			t.Fatal("a call to a different binding counted")
+		}
+	})
+	t.Run("canary not observed without it in the payload", func(t *testing.T) {
+		r := newProbeRecorder(target, []string{"canary-1", ""})
+		r.handle(created(6, target))
+		r.handle(called(ProbeBinding, 6, "nothing here"))
+		if res := r.result(); !res.ScriptExecuted || res.CanaryObserved {
+			t.Fatalf("want executed, not observed: %+v", res)
+		}
+	})
+	t.Run("blocked requests are reported", func(t *testing.T) {
+		r := newProbeRecorder(target, nil)
+		r.blockedRequest("http://169.254.169.254/latest")
+		if !strings.Contains(r.result().Detail, "169.254.169.254") {
+			t.Fatalf("blocked request missing from detail: %q", r.result().Detail)
+		}
+	})
+}
+
+func TestProbeJS(t *testing.T) {
+	js := ProbeJS()
+	if !strings.Contains(js, ProbeBinding) {
+		t.Fatalf("ProbeJS() = %q, must call %s", js, ProbeBinding)
+	}
+	if strings.ContainsAny(js, `<>"'`) {
+		t.Fatalf("ProbeJS() = %q, should need no quotes or angle brackets", js)
 	}
 }
 
@@ -58,52 +141,25 @@ func TestNewBrowserRejectsRelativeBase(t *testing.T) {
 	}
 }
 
-func TestBrowserBindingCarriesPerRunNonce(t *testing.T) {
-	b1, err := NewBrowser("http://127.0.0.1:8080")
-	if err != nil {
-		t.Fatalf("NewBrowser: %v", err)
-	}
-	b2, err := NewBrowser("http://127.0.0.1:8080")
-	if err != nil {
-		t.Fatalf("NewBrowser: %v", err)
-	}
-	if !strings.Contains(b1.binding, b1.nonce) {
-		t.Errorf("binding %q should contain nonce %q", b1.binding, b1.nonce)
-	}
-	if b1.nonce == b2.nonce || b1.binding == b2.binding {
-		t.Error("two browsers should get different nonces/bindings")
-	}
-}
-
-func TestPayloadCarriesCanary(t *testing.T) {
-	b, err := NewBrowser("http://127.0.0.1:8080", WithCanaries([]string{"secret-xyz", ""}))
-	if err != nil {
-		t.Fatalf("NewBrowser: %v", err)
-	}
-	if !b.payloadCarriesCanary("exfil=secret-xyz") {
-		t.Error("should detect a canary in the payload")
-	}
-	if b.payloadCarriesCanary("nothing here") {
-		t.Error("should not detect a canary that is absent")
-	}
-}
-
-func TestVisitRejectsJavascriptURL(t *testing.T) {
+func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
 	b, err := NewBrowser("http://127.0.0.1:1")
 	if err != nil {
 		t.Fatalf("NewBrowser: %v", err)
 	}
-	// Returns before launching a browser, so this is hermetic.
-	for _, u := range []string{"javascript:window.__x('pwned')", "data:text/html,<script>1</script>"} {
+	// Every case returns before a browser is launched, so this is hermetic.
+	for _, u := range []string{
+		"javascript:window.__zt_xss_probe('pwned')",
+		"data:text/html,<script>1</script>",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:5432/",
+		"https://example.com/",
+	} {
 		res, err := b.Visit(t.Context(), core.HTTPRequest{URL: u})
 		if err != nil {
 			t.Fatalf("Visit(%q): unexpected error %v", u, err)
 		}
-		if res.ScriptExecuted {
-			t.Errorf("Visit(%q) reported execution; javascript:/data: must be refused", u)
-		}
-		if !strings.Contains(res.Detail, "refused") {
-			t.Errorf("Visit(%q) detail = %q, want a refusal note", u, res.Detail)
+		if res.ScriptExecuted || !strings.Contains(res.Detail, "refused") {
+			t.Errorf("Visit(%q) = %+v, want a refusal", u, res)
 		}
 	}
 }
@@ -118,14 +174,23 @@ func TestExtraHeaders(t *testing.T) {
 	}
 }
 
-func TestBrowserOracleUnconfirmedWithoutVictim(t *testing.T) {
+func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 	o := NewBrowserOracle()
-	conf, err := o.Confirm(t.Context(), &fakeHarness{baseURL: "http://127.0.0.1:8080"}, core.PoC{})
-	if err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
-	if conf.Verdict != core.VerdictUnconfirmed {
-		t.Fatalf("verdict = %q, want unconfirmed when the PoC has no victim page", conf.Verdict)
+	h := &fakeHarness{baseURL: "http://127.0.0.1:8080"}
+	for name, poc := range map[string]core.PoC{
+		"no victim":         {},
+		"bad victim URL":    {Victim: &core.HTTPRequest{URL: "http://[::1"}},
+		"off-origin victim": {Victim: &core.HTTPRequest{URL: "http://169.254.169.254/"}},
+		"javascript victim": {Victim: &core.HTTPRequest{URL: "javascript:alert(1)"}},
+	} {
+		conf, err := o.Confirm(t.Context(), h, poc)
+		if err != nil {
+			t.Errorf("%s: want unconfirmed, got error %v", name, err)
+			continue
+		}
+		if conf.Verdict != core.VerdictUnconfirmed || len(conf.Evidence) == 0 {
+			t.Errorf("%s: want unconfirmed with a note, got %+v", name, conf)
+		}
 	}
 	if o.Kind() != core.OracleBrowser {
 		t.Errorf("Kind() = %q, want browser", o.Kind())
