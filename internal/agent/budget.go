@@ -18,6 +18,16 @@ import (
 // invocation (see BudgetConfig.MaxLLMCalls).
 var ErrBudgetExceeded = errors.New("agent: USD budget exceeded")
 
+// ErrUsageUnreported is returned (wrapped) when a priced model answers without
+// reporting its token usage. Spend is computed from that usage, so without it
+// the USD cap cannot be enforced: the engine stops rather than keep calling a
+// paid model blind. An unpriced model (local Ollama) is never metered, so it
+// never triggers this.
+var ErrUsageUnreported = errors.New("agent: priced model reported no token usage")
+
+// gapUsageUnreported is the attack gap recorded when ErrUsageUnreported fires.
+const gapUsageUnreported = "USD cap cannot be enforced: the model reported no token usage"
+
 // ModelPrice is the USD price of a model, per one million tokens, split by
 // direction. Prices are a caller input (there is no built-in table): a benchmark
 // run commits the exact prices it used alongside its results.
@@ -75,6 +85,9 @@ type budget struct {
 	price  ModelPrice
 	maxUSD float64
 	usage  Usage
+	// unmetered is set once a priced model answers without usage; from then
+	// on the running USD total is a lower bound, not the spend.
+	unmetered bool
 }
 
 // newBudget builds a budget for a resolved per-model price and a USD cap.
@@ -82,13 +95,30 @@ func newBudget(price ModelPrice, maxUSD float64) *budget {
 	return &budget{price: price, maxUSD: maxUSD}
 }
 
-// record folds one model response's usage into the running total. md may be nil
-// (some backends omit usage), in which case only the call count advances.
+// priced reports whether any token has a price, i.e. whether spend is metered.
+func (b *budget) priced() bool {
+	return b.price.InputPerMTok > 0 || b.price.OutputPerMTok > 0
+}
+
+// usageMissing reports whether a response carries no usage: no metadata at
+// all, or metadata whose counts are all zero (what some adapters emit when the
+// provider sent none). A real call always has prompt tokens.
+func usageMissing(md *genai.GenerateContentResponseUsageMetadata) bool {
+	return md == nil || (md.PromptTokenCount == 0 && md.CandidatesTokenCount == 0 &&
+		md.ThoughtsTokenCount == 0 && md.TotalTokenCount == 0)
+}
+
+// record folds one model response's usage into the running total. When the
+// response carries no usage only the call count advances, and a priced budget
+// is marked unmetered (see ErrUsageUnreported).
 func (b *budget) record(md *genai.GenerateContentResponseUsageMetadata) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.usage.LLMCalls++
-	if md == nil {
+	if usageMissing(md) {
+		if b.priced() {
+			b.unmetered = true
+		}
 		return
 	}
 	in := int64(md.PromptTokenCount)
@@ -112,6 +142,13 @@ func (b *budget) overCap() bool {
 	return b.usage.USD >= b.maxUSD
 }
 
+// isUnmetered reports whether a priced model has answered without usage.
+func (b *budget) isUnmetered() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.unmetered
+}
+
 // snapshot returns a copy of the running usage total.
 func (b *budget) snapshot() Usage {
 	b.mu.Lock()
@@ -120,13 +157,17 @@ func (b *budget) snapshot() Usage {
 }
 
 // plugin builds the ADK plugin that enforces the USD cap and accounts usage. The
-// before-model hook refuses the next call once the cap is reached (so, like
-// ADK's own MaxLLMCalls, the budget is spent and then the following call is
-// denied); the after-model hook folds each response's usage into the total.
+// before-model hook refuses the next call once the cap is reached, or once a
+// priced model has answered without usage (so, like ADK's own MaxLLMCalls, the
+// budget is spent and then the following call is denied); the after-model hook
+// folds each response's usage into the total.
 func (b *budget) plugin() (*plugin.Plugin, error) {
 	return plugin.New(plugin.Config{
 		Name: "zerotrust-budget",
 		BeforeModelCallback: func(_ agent.Context, _ *model.LLMRequest) (*model.LLMResponse, error) {
+			if b.isUnmetered() {
+				return nil, fmt.Errorf("%w: the USD cap cannot be enforced", ErrUsageUnreported)
+			}
 			if b.overCap() {
 				u := b.snapshot()
 				return nil, fmt.Errorf("%w: spent $%.4f, cap $%.4f", ErrBudgetExceeded, u.USD, b.maxUSD)

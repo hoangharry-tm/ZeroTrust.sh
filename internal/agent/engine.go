@@ -86,7 +86,8 @@ type Engine struct {
 // Result is the outcome of an Engine run. Findings are candidate findings the
 // agents submitted (unconfirmed — the pipeline's oracles confirm them before
 // anything is reported). Stopped names the cap that ended the run early, if any:
-// "budget", "max_llm_calls", or "" for a clean finish.
+// "budget", "max_llm_calls", "usage_unreported" (a priced model reported no
+// token usage, so the USD cap could not be enforced), or "" for a clean finish.
 type Result struct {
 	Findings []core.Finding
 	Plan     []core.AttackPlanItem
@@ -134,7 +135,10 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 
 // Attack runs the full loop: plan, then exploit each queued surface. It stops
 // and returns the wrapped cap error (and whatever was collected so far) the
-// moment the USD budget or a per-invocation MaxLLMCalls limit is hit.
+// moment the USD budget or a per-invocation MaxLLMCalls limit is hit, or a
+// priced model answers without usage. In that last case it also records a gap,
+// and returns ErrUsageUnreported even if the run otherwise finished, since the
+// recorded spend is then only a lower bound.
 func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, error) {
 	if err := pack.Validate(); err != nil {
 		return Result{}, fmt.Errorf("agent: invalid context pack: %w", err)
@@ -144,6 +148,9 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 	gaps := newGapSet()
 
 	finish := func(stopped string) Result {
+		if b.isUnmetered() {
+			gaps.add(gapUsageUnreported)
+		}
 		return Result{
 			Findings: findings.all(),
 			Plan:     nil, // set by caller below
@@ -195,6 +202,11 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		}
 	}
 
+	if b.isUnmetered() {
+		r := finish(stopUsageUnreported)
+		r.Plan = plan
+		return r, fmt.Errorf("%w: the USD cap cannot be enforced", ErrUsageUnreported)
+	}
 	r := finish("")
 	r.Plan = plan
 	return r, nil
@@ -250,11 +262,16 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 	return nil
 }
 
+// stopUsageUnreported is Result.Stopped when a priced model reported no usage.
+const stopUsageUnreported = "usage_unreported"
+
 // stopReason classifies a run-ending error as one of the caps, or "" otherwise.
 func stopReason(err error) string {
 	switch {
 	case errors.Is(err, ErrBudgetExceeded):
 		return "budget"
+	case errors.Is(err, ErrUsageUnreported):
+		return stopUsageUnreported
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return "max_llm_calls"
 	default:
