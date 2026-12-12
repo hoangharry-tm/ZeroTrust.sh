@@ -17,12 +17,12 @@ import (
 
 // astGrep extracts routes, handler definitions and sinks with the owned
 // structural rules (rules/astgrep).
-type astGrep struct{}
+type astGrep struct{ path string }
 
 func (astGrep) name() string { return "ast-grep" }
 
-func (astGrep) run(ctx context.Context, srcDir string) (findings, error) {
-	bin, err := toolASTGrep.locate(ctx)
+func (g astGrep) run(ctx context.Context, srcDir string) (findings, error) {
+	bin, err := toolASTGrep.resolve(ctx, g.path)
 	if err != nil {
 		return findings{}, err
 	}

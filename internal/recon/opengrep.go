@@ -13,13 +13,14 @@ import (
 )
 
 // openGrep runs the owned taint rules (rules/opengrep) with intra- and
-// inter-file taint analysis, which needs opengrep >= 2.0.
-type openGrep struct{}
+// inter-file taint analysis, which needs opengrep >= 2.0. An explicit path
+// (from the pipeline's preflight) is used as-is; empty means env-then-PATH.
+type openGrep struct{ path string }
 
 func (openGrep) name() string { return "opengrep" }
 
-func (openGrep) run(ctx context.Context, srcDir string) (findings, error) {
-	bin, err := toolOpenGrep.locate(ctx)
+func (g openGrep) run(ctx context.Context, srcDir string) (findings, error) {
+	bin, err := toolOpenGrep.resolve(ctx, g.path)
 	if err != nil {
 		return findings{}, err
 	}

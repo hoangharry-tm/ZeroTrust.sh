@@ -108,10 +108,15 @@ Contracts the slices left for wiring to honour:
   oracle confirms on it. The OOB oracle uses it only to find which
   listener-issued tokens to swap for a fresh one, so the agent should list the
   tokens it embedded there.
-- **Scanner paths.** `doctor` resolves scanners from `.tools/bin`, then `ZT_*`
-  env vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
-  must hand recon the paths `doctor` resolved, so a run cannot silently use an
-  older system install.
+- **Scanner paths.** `doctor` resolves scanners from the pinned tools
+  directory, located from the running binary (`<real executable
+  dir>/../.tools/bin`, where `make tools` installs them for
+  `build/zerotrust`) and never from the working directory, then `ZT_*` env
+  vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. A `ZT_*` value
+  must be an absolute path; both refuse anything else. The pipeline hands
+  recon the canonical path (symlinks resolved) that preflight vetted and
+  probed, and recon refuses a relative one, so a run cannot silently use a
+  different install.
 
 ## Wave 2: in-sandbox oracles, the run pipeline, the report
 
@@ -300,23 +305,70 @@ oracle is not wired and the oracle stage is partial.
 
 Stages, each recorded in the `RunManifest` with start/end times:
 
-1. preflight (before any stage): doctor-resolved tool paths; Docker required;
-   scanners required in the static modes.
+1. preflight (before any stage): the target and the output root are
+   validated first (the output root may not resolve into the source tree);
+   then the doctor-resolved tool paths, refusing before execution any tool
+   binary in the target source tree (a binary there, a link placed there, or
+   a link pointing there), whether it came from the pinned tools directory, a
+   `ZT_*` variable or `PATH`, docker included. Containment is decided by file
+   identity, not by comparing path strings: each component of the path is
+   resolved in turn (symlinks followed, `..` applied to the resolved
+   directory) and the path is inside if any directory on the way is the same
+   file as the tree root, so a case alias on a case-insensitive filesystem
+   or a directory symlink inside the tree does not get around it. What is
+   walked is exactly what is used. A tool path is walked as given, `..`
+   applied the kernel's way, because the kernel resolves it at exec. The
+   output root is first made absolute and cleaned (`..` removed as text, as
+   `filepath.Join` does), that cleaned path is walked up to its first
+   component that does not exist yet, and `CheckTarget` returns it: the run
+   is written under exactly that path. The vetted scanner path is
+   canonicalised once; that path is what the probe runs, `run.json` records
+   and recon executes.
+   Docker required; scanners required in the static modes. Any provider
+   other than ollama needs `--budget-usd`, `--price-input-per-mtok` and
+   `--price-output-per-mtok`, all > 0; there is no built-in price table.
 2. `sandbox`: boot (includes the egress self-test).
 3. `recon`: `ContextPack` for the chosen mode, from the doctor-resolved
    scanner paths; any gap makes it partial.
 4. `oracle`: build the canary / OOB / browser oracles from the harness spec,
-   each wrapped in `NewReplayOracle` with a reseed hook that re-seeds all of
-   them; seed.
+   each wrapped in `NewReplayOracle` whose reseed hook re-seeds the other
+   oracles (the wrapper re-seeds its own), so a confirmation resets once and
+   re-seeds each oracle once; seed. No canaries, or a victim without a
+   `check` request ("victim login unverified"), makes it partial.
 5. `attack`: the agent engine with the plain `Sandbox`, the sink-backed
    listener, the in-sandbox browser, the seed canaries and `oracle.ProbeJS()`.
-   A budget or call-cap stop makes it partial.
+   A budget or call-cap stop makes it partial. So does a priced model that
+   answers without token usage (no metadata, or all counts zero): spend is
+   computed from usage, so the engine refuses the next call, records the gap
+   "USD cap cannot be enforced: the model reported no token usage" and the
+   stop reason `usage_unreported`. An unpriced model (ollama) is not metered.
 6. `confirm`: stop the attacker, then for every candidate finding try the
    replay-wrapped oracles of its class's module in order until one confirms.
-7. `report`: write `runs/<id>/`.
+   If `StopAttacker` fails with `sandbox.ErrOOBSinkDown`, confirmation
+   continues without the OOB oracle and the stage is partial; any other
+   `StopAttacker` error confirms nothing (the oracle path would refuse with
+   `sandbox.ErrOracleNotReady` anyway), fails the stage and lists every
+   candidate with verdict `error` and that reason. A candidate whose oracle
+   or Reset failed during confirmation (including `ErrOracleNotReady` after a
+   failed Reset) gets verdict `error`, not `unconfirmed`, and makes the stage
+   partial (failed if every candidate errored); the next candidate's replay
+   Reset retries the sandbox. A candidate for which an applicable oracle
+   never ran (disabled, e.g. OOB after `ErrOOBSinkDown`; not wired; or no
+   module for its class) gets verdict `not_evaluated`, with a note saying
+   why. `unconfirmed` means every applicable oracle ran and none confirmed.
+   The candidate list is recorded (all `error`) before confirmation starts,
+   so a panic during it does not lose them.
+7. `teardown`: final proxy-log snapshot, then remove every container, network
+   and volume, each on a fresh bounded context so it runs even after a
+   cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
+   teardown fails the run. A panic in any stage is recovered: if teardown had
+   not yet called `Runtime.Teardown` (the panic came before it, or in the
+   snapshot), the sandbox is still removed, once, without retrying the step
+   that panicked.
+8. `report`: write `runs/<id>/`; `run.json` last.
 
 Exit status: 0 when every stage is complete, 2 when the worst stage is
-partial, 1 when any stage failed (or the run could not start).
+partial, 1 when any stage failed (or the run could not start, or panicked).
 
 ### Run output (`internal/report`)
 
@@ -325,8 +377,32 @@ partial, 1 when any stage failed (or the run could not start).
 - `run.json` — manifest (stage statuses and timings), zerotrust/tool/docker
   versions, provider and model, context mode, token usage and USD, stop
   reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
-  and each unconfirmed candidate with the oracle's note.
+  and each unconfirmed candidate with its verdict (`unconfirmed`: every
+  applicable oracle ran and none confirmed; `error`: confirmation could not
+  be completed; `not_evaluated`: an applicable oracle never ran) and the oracles' notes.
 - `findings.sarif` — SARIF 2.1.0, confirmed findings only.
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
 - `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
+
+Implementation refinements (Wave 2, E3):
+
+- A failed or aborted run still writes `runs/<id>/`, so there is always a
+  record of what happened; the stages that never ran stay `pending` and the
+  overall verdict in `run.json` reflects that (worst-of). The report stage is
+  marked `complete` only after the other files are written, and `run.json` is
+  written last, so its manifest is final; `report.md` shows the report stage
+  as in progress.
+- `run.json` additionally carries the overall verdict, the resolved scanner
+  paths (not just versions), the LLM call count, the engine's attack gaps,
+  the run settings (target and harness paths, budget, token prices, call cap,
+  attack timeout), and a one-line summary of each confirmed finding (its full
+  PoC and evidence live in `pocs/`).
+- `report.md` treats agent- and target-supplied text as untrusted: inline
+  values are escaped, and PoC requests sit in a fence longer than any
+  backtick run they contain.
+- `findings.sarif` locations are source-relative, percent-encoded URIs under
+  `uriBaseId: "SRCROOT"`; a file that is absolute, escapes the tree or is a
+  URI with a scheme goes into the result's `reportedFile` property instead.
+- `findings.sarif` is validated in a unit test against the committed SARIF
+  2.1.0 JSON schema (`internal/report/testdata/`).

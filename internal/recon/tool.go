@@ -19,7 +19,7 @@ import (
 var errUnavailable = errors.New("unavailable")
 
 // tool is one pinned external scanner. Each is located via its environment
-// variable first (an explicit path, which must exist — no silent fallback to
+// variable first (an absolute path, which must exist — no silent fallback to
 // PATH), then PATH, and its --version output is checked against min.
 type tool struct {
 	name        string   // binary looked up on PATH
@@ -43,11 +43,36 @@ var (
 // versionTimeout bounds the version probe on its own.
 const versionTimeout = 30 * time.Second
 
+// resolve returns the path of a usable binary. When explicit is non-empty it
+// is the caller-supplied path (the canonical path preflight vetted): it must
+// be absolute, exist and pass the version check, with no fallback to the env
+// override or PATH, so a run cannot silently use a different install than the
+// one preflight vetted. A relative path is refused rather than resolved
+// against the working directory. An empty explicit falls back to locate's
+// env-then-PATH discovery.
+func (t tool) resolve(ctx context.Context, explicit string) (string, error) {
+	if strings.TrimSpace(explicit) == "" {
+		return t.locate(ctx)
+	}
+	if !filepath.IsAbs(explicit) {
+		return "", fmt.Errorf("%w: %s path %q is not absolute", errUnavailable, t.name, explicit)
+	}
+	if _, err := exec.LookPath(explicit); err != nil {
+		return "", fmt.Errorf("%w: %s path %q is not an executable: %v", errUnavailable, t.name, explicit, err)
+	}
+	return t.verify(ctx, explicit)
+}
+
 // locate returns the path of a usable binary, or an error wrapping
-// errUnavailable that says why not and how to fix it.
+// errUnavailable that says why not and how to fix it. A ZT_* override must be
+// an absolute path, the same rule doctor applies: a relative one would name a
+// different file depending on the working directory.
 func (t tool) locate(ctx context.Context) (string, error) {
 	bin := os.Getenv(t.envVar)
 	if bin != "" {
+		if !filepath.IsAbs(bin) {
+			return "", fmt.Errorf("%w: %s=%q must be an absolute path to the %s binary", errUnavailable, t.envVar, bin, t.name)
+		}
 		if _, err := exec.LookPath(bin); err != nil {
 			return "", fmt.Errorf("%w: %s=%q is not an executable: %v", errUnavailable, t.envVar, bin, err)
 		}
@@ -56,17 +81,20 @@ func (t tool) locate(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: %s not found on PATH (install %s >= %s or set %s)", errUnavailable, t.name, t.name, t.min, t.envVar)
 		}
-		bin = p
+		// Scanners run with their working directory set to a private temp
+		// dir, so a relative PATH entry must be pinned to an absolute path.
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", fmt.Errorf("%w: resolve %s path %q: %v", errUnavailable, t.name, p, err)
+		}
+		bin = abs
 	}
-	// Scanners run with their working directory set to a private temp dir,
-	// so a relative path (e.g. ZT_OPENGREP=./bin/opengrep) must be pinned
-	// to an absolute one first.
-	abs, err := filepath.Abs(bin)
-	if err != nil {
-		return "", fmt.Errorf("%w: resolve %s path %q: %v", errUnavailable, t.name, bin, err)
-	}
-	bin = abs
+	return t.verify(ctx, bin)
+}
 
+// verify runs bin's version command and checks it against the pin. bin must
+// already be an absolute path.
+func (t tool) verify(ctx context.Context, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	out, err := runTool(ctx, "", bin, []int{0}, t.versionArgs...)

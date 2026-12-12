@@ -8,16 +8,19 @@ type Stage string
 
 // The pipeline stages, in execution order.
 const (
-	StageSandbox Stage = "sandbox" // boot + egress self-test
-	StageRecon   Stage = "recon"   // static context pack
-	StageOracle  Stage = "oracle"  // seed canaries / listeners
-	StageAttack  Stage = "attack"  // agent team
-	StageConfirm Stage = "confirm" // oracle replay of every candidate finding
-	StageReport  Stage = "report"  // SARIF/Markdown/run.json
+	StageSandbox  Stage = "sandbox"  // boot + egress self-test
+	StageRecon    Stage = "recon"    // static context pack
+	StageOracle   Stage = "oracle"   // seed canaries / listeners
+	StageAttack   Stage = "attack"   // agent team
+	StageConfirm  Stage = "confirm"  // oracle replay of every candidate finding
+	StageTeardown Stage = "teardown" // remove every container, network and volume
+	StageReport   Stage = "report"   // SARIF/Markdown/run.json
 )
 
-// stageOrder is the canonical stage order.
-var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageConfirm, StageReport}
+// stageOrder is the canonical stage order. Teardown precedes the report so a
+// failed teardown is recorded in the run's own output rather than lost after
+// it was written.
+var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageConfirm, StageTeardown, StageReport}
 
 // StageStatus is the outcome of a stage. The three terminal values are the
 // project's "fail loudly" contract: a run that silently skipped a stage must
@@ -89,6 +92,33 @@ func (m *RunManifest) SetStage(stage Stage, status StageStatus, detail string) {
 		}
 	}
 	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: status, Detail: detail})
+}
+
+// StartStage records when a stage began, leaving its status Pending. The time
+// is passed in (rather than read from the clock) so a run's timings come from
+// one source and tests stay deterministic.
+func (m *RunManifest) StartStage(stage Stage, at time.Time) {
+	for i := range m.Stages {
+		if m.Stages[i].Stage == stage {
+			m.Stages[i].Started = at
+			return
+		}
+	}
+	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: StatusPending, Started: at})
+}
+
+// EndStage records a stage's final status, detail and end time in one call. It
+// preserves any Started time set by StartStage.
+func (m *RunManifest) EndStage(stage Stage, status StageStatus, detail string, at time.Time) {
+	for i := range m.Stages {
+		if m.Stages[i].Stage == stage {
+			m.Stages[i].Status = status
+			m.Stages[i].Detail = detail
+			m.Stages[i].Ended = at
+			return
+		}
+	}
+	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: status, Detail: detail, Ended: at})
 }
 
 // Overall collapses the per-stage statuses into one run verdict, worst wins:

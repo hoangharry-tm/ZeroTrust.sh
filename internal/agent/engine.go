@@ -24,9 +24,12 @@ const (
 
 // defaultRunTools is the attacker toolbox the run_tool tool exposes when a
 // caller names none. It is an allow-list: run_tool refuses anything outside it.
-var defaultRunTools = []string{
-	"curl", "wget", "sqlmap", "nmap", "nikto", "ffuf", "nuclei", "httpx", "dig", "nslookup",
-}
+//
+// It must name exactly the tools the attacker image installs
+// (internal/sandbox/toolbox/Dockerfile): offering a tool the image lacks only
+// wastes agent calls on "executable not found". Change the two together. The
+// image also carries python3 and chromium, deliberately not offered here.
+var defaultRunTools = []string{"curl", "sqlmap", "ffuf", "nuclei"}
 
 // EngineConfig configures an Engine. Model and Sandbox are required; the rest
 // default (a nil Registry uses DefaultRegistry, nil RunTools uses
@@ -44,6 +47,19 @@ type EngineConfig struct {
 	Budget   BudgetConfig
 	RunTools []string
 	Logger   *slog.Logger
+
+	// Canaries are the per-run secrets the oracle layer seeded before the
+	// attack. They are rendered, fenced, into every exploit agent's input as
+	// what to exfiltrate and where, so a payload aims at an unforgeable value
+	// the oracle can confirm rather than guessing at target data. Empty when no
+	// canary oracle is wired.
+	Canaries []core.Canary
+
+	// XSSProbe is the JavaScript the victim browser oracle recognises
+	// (oracle.ProbeJS()); the XSS exploit agent is told to embed it verbatim in
+	// any XSS payload so a confirmed injection actually fires the probe. Empty
+	// disables the hint (the generic xss_check guidance still applies).
+	XSSProbe string
 }
 
 // Engine drives one attack run: it plans an attack queue from the context pack,
@@ -59,6 +75,8 @@ type Engine struct {
 	mode        core.ContextMode
 	registry    *Registry
 	runTools    []string
+	canaries    []core.Canary
+	xssProbe    string
 	maxLLMCalls int
 	budgetCfg   BudgetConfig
 	logger      *slog.Logger
@@ -68,7 +86,8 @@ type Engine struct {
 // Result is the outcome of an Engine run. Findings are candidate findings the
 // agents submitted (unconfirmed — the pipeline's oracles confirm them before
 // anything is reported). Stopped names the cap that ended the run early, if any:
-// "budget", "max_llm_calls", or "" for a clean finish.
+// "budget", "max_llm_calls", "usage_unreported" (a priced model reported no
+// token usage, so the USD cap could not be enforced), or "" for a clean finish.
 type Result struct {
 	Findings []core.Finding
 	Plan     []core.AttackPlanItem
@@ -106,6 +125,8 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		mode:        cfg.Mode,
 		registry:    reg,
 		runTools:    runTools,
+		canaries:    cfg.Canaries,
+		xssProbe:    cfg.XSSProbe,
 		maxLLMCalls: cfg.Budget.MaxLLMCalls,
 		budgetCfg:   cfg.Budget,
 		logger:      logger,
@@ -114,7 +135,10 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 
 // Attack runs the full loop: plan, then exploit each queued surface. It stops
 // and returns the wrapped cap error (and whatever was collected so far) the
-// moment the USD budget or a per-invocation MaxLLMCalls limit is hit.
+// moment the USD budget or a per-invocation MaxLLMCalls limit is hit, or a
+// priced model answers without usage. In that last case it also records a gap,
+// and returns ErrUsageUnreported even if the run otherwise finished, since the
+// recorded spend is then only a lower bound.
 func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, error) {
 	if err := pack.Validate(); err != nil {
 		return Result{}, fmt.Errorf("agent: invalid context pack: %w", err)
@@ -124,6 +148,9 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 	gaps := newGapSet()
 
 	finish := func(stopped string) Result {
+		if b.isUnmetered() {
+			gaps.add(gapUsageUnreported)
+		}
 		return Result{
 			Findings: findings.all(),
 			Plan:     nil, // set by caller below
@@ -166,7 +193,8 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		for _, g := range agaps {
 			gaps.add(g)
 		}
-		if runErr := e.runAgent(ctx, a, exploitInput(item, e.sandbox.BaseURL(), pack), b); runErr != nil {
+		input := exploitInput(item, e.sandbox.BaseURL(), pack, e.canaries, e.xssProbe)
+		if runErr := e.runAgent(ctx, a, input, b); runErr != nil {
 			e.logger.DebugContext(ctx, "agent: exploit run stopped", slog.String("class", string(item.Class)), slog.Any("err", runErr))
 			r := finish(stopReason(runErr))
 			r.Plan = plan
@@ -174,6 +202,11 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		}
 	}
 
+	if b.isUnmetered() {
+		r := finish(stopUsageUnreported)
+		r.Plan = plan
+		return r, fmt.Errorf("%w: the USD cap cannot be enforced", ErrUsageUnreported)
+	}
 	r := finish("")
 	r.Plan = plan
 	return r, nil
@@ -229,11 +262,16 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 	return nil
 }
 
+// stopUsageUnreported is Result.Stopped when a priced model reported no usage.
+const stopUsageUnreported = "usage_unreported"
+
 // stopReason classifies a run-ending error as one of the caps, or "" otherwise.
 func stopReason(err error) string {
 	switch {
 	case errors.Is(err, ErrBudgetExceeded):
 		return "budget"
+	case errors.Is(err, ErrUsageUnreported):
+		return stopUsageUnreported
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return "max_llm_calls"
 	default:

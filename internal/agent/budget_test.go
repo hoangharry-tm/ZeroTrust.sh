@@ -1,0 +1,132 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"slices"
+	"testing"
+
+	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+)
+
+// noUsageModel wraps a FakeModel and drops the usage metadata from every
+// response, standing in for a backend that never reports token counts.
+type noUsageModel struct{ *FakeModel }
+
+func (m noUsageModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		for resp, err := range m.FakeModel.GenerateContent(ctx, req, stream) {
+			if resp != nil {
+				stripped := *resp
+				stripped.UsageMetadata = nil
+				resp = &stripped
+			}
+			if !yield(resp, err) {
+				return
+			}
+		}
+	}
+}
+
+// loopingPlanner never finishes: it submits a plan on every turn.
+func loopingPlanner(promptTokens, outputTokens int32) *FakeModel {
+	return NewFakeModel("looping",
+		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+		}}}, PromptTokens: promptTokens, OutputTokens: outputTokens},
+	).RepeatLast(true)
+}
+
+func TestEngineStopsWhenPricedUsageIsUnreported(t *testing.T) {
+	priced := BudgetConfig{MaxUSD: 5, MaxLLMCalls: 5, DefaultPrice: ModelPrice{InputPerMTok: 3, OutputPerMTok: 15}}
+
+	cases := []struct {
+		name  string
+		model func() (model.LLM, *FakeModel)
+	}{
+		{"no usage metadata", func() (model.LLM, *FakeModel) {
+			f := loopingPlanner(100, 100)
+			return noUsageModel{f}, f
+		}},
+		{"all-zero usage metadata", func() (model.LLM, *FakeModel) {
+			f := loopingPlanner(0, 0)
+			return f, f
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			llm, fake := c.model()
+			e, err := NewEngine(EngineConfig{
+				Model:   llm,
+				Sandbox: &fakeSandbox{base: "http://target.internal:8080"},
+				Mode:    core.ContextBlackbox,
+				Budget:  priced,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := e.Attack(context.Background(), core.ContextPack{Mode: core.ContextBlackbox})
+			if !errors.Is(err, ErrUsageUnreported) {
+				t.Fatalf("Attack err = %v, want ErrUsageUnreported", err)
+			}
+			if res.Stopped != "usage_unreported" {
+				t.Errorf("Stopped = %q, want usage_unreported", res.Stopped)
+			}
+			if !slices.Contains(res.Gaps, gapUsageUnreported) {
+				t.Errorf("gaps = %q, want %q", res.Gaps, gapUsageUnreported)
+			}
+			if got := fake.Calls(); got != 1 {
+				t.Errorf("model calls = %d, want 1: the next call must be refused", got)
+			}
+		})
+	}
+
+	t.Run("a clean finish still reports it", func(t *testing.T) {
+		fake := NewFakeModel("quiet", FakeStep{Text: "nothing to attack"})
+		e, err := NewEngine(EngineConfig{
+			Model:   noUsageModel{fake},
+			Sandbox: &fakeSandbox{base: "http://target.internal:8080"},
+			Mode:    core.ContextBlackbox,
+			Budget:  priced,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := e.Attack(context.Background(), core.ContextPack{Mode: core.ContextBlackbox})
+		if !errors.Is(err, ErrUsageUnreported) || res.Stopped != "usage_unreported" {
+			t.Fatalf("Attack = (stopped %q, %v), want usage_unreported", res.Stopped, err)
+		}
+		if !slices.Contains(res.Gaps, gapUsageUnreported) {
+			t.Errorf("gaps = %q, want %q", res.Gaps, gapUsageUnreported)
+		}
+	})
+}
+
+// An unpriced model (local Ollama) is not metered, so missing usage changes
+// nothing: only the call cap ends the loop.
+func TestEngineUnpricedModelIgnoresMissingUsage(t *testing.T) {
+	fake := loopingPlanner(100, 100)
+	e, err := NewEngine(EngineConfig{
+		Model:   noUsageModel{fake},
+		Sandbox: &fakeSandbox{base: "http://target.internal:8080"},
+		Mode:    core.ContextBlackbox,
+		Budget:  BudgetConfig{MaxLLMCalls: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Attack(context.Background(), core.ContextPack{Mode: core.ContextBlackbox})
+	if !errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
+		t.Fatalf("Attack err = %v, want ErrLLMCallsLimitExceeded", err)
+	}
+	if slices.Contains(res.Gaps, gapUsageUnreported) || res.Stopped != "max_llm_calls" {
+		t.Errorf("stopped=%q gaps=%q; an unpriced model must not be flagged", res.Stopped, res.Gaps)
+	}
+	if got := fake.Calls(); got != 3 {
+		t.Errorf("model calls = %d, want 3", got)
+	}
+}
