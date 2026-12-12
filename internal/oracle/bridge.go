@@ -48,15 +48,15 @@ import (
 // finish before it accepts again. What the code guarantees:
 //
 //   - A connection whose request head http.ReadRequest has returned in full is
-//     never evicted. It is spliced if it is the upgrade for wsPath and nothing
-//     was spliced first, and closed otherwise, whether or not it was evicted
-//     meanwhile. The deadline it may have been given is cleared under the
-//     same lock eviction takes, once it is off the list.
+//     never dropped by eviction. It is spliced if it is the upgrade for wsPath
+//     and nothing was spliced first, and closed otherwise, even if eviction
+//     picked it meanwhile. The deadline it may have been given is cleared
+//     under the same lock eviction takes, once it is off the list.
 //   - Eviction fails a head that is still incomplete, including one whose
 //     bytes have reached the socket but have not been read yet.
 //
-// So chromedp's connection can still be evicted between its connect and the
-// read of its head, if a local process opens maxPendingConns connections in
+// So chromedp's connection can still be dropped by eviction between its
+// connect and the read of its head, if a local process opens maxPendingConns connections in
 // that moment. The visit then fails as an infrastructure error, never a
 // hijack or a wrong verdict.
 //
@@ -70,10 +70,11 @@ type devtoolsBridge struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	// afterHead, if set, runs when a connection's reader is done with its
-	// request head, before the bridge acts on it. Tests use it to hold a
-	// connection there; it must be set before start.
-	afterHead func()
+	// beforeHead and afterHead, if set, run in a connection's reader before
+	// it reads the request head and once it is done with it, before the
+	// bridge acts on it. Tests use them to hold a reader there; they must be
+	// set before start.
+	beforeHead, afterHead func()
 
 	mu      sync.Mutex
 	conns   map[net.Conn]struct{}
@@ -196,8 +197,10 @@ func (b *devtoolsBridge) accept() {
 		}
 		if evicted != nil {
 			// Its read fails at once unless the head is already in hand, so
-			// this is short; waiting keeps the readers at maxPendingConns
-			// however fast connections arrive.
+			// this is short. But its reader may not have run yet, and until
+			// it has, it holds a goroutine and a descriptor: without the wait,
+			// a flood could keep this loop accepting ahead of such readers,
+			// past maxPendingConns.
 			<-evicted.headDone
 		}
 		b.wg.Add(1)
@@ -235,6 +238,9 @@ func (b *devtoolsBridge) serve(p *pendingConn) {
 	defer b.wg.Done()
 	client := p.c
 	defer b.untrack(client)
+	if b.beforeHead != nil {
+		b.beforeHead()
+	}
 	head, ok := b.readUpgrade(client)
 	close(p.headDone)
 	if b.afterHead != nil {

@@ -323,6 +323,84 @@ func TestDevtoolsBridgeSplicesDuringAFlood(t *testing.T) {
 	}
 }
 
+// TestDevtoolsBridgeWaitsForAnEvictedReader holds the oldest connection's
+// reader before it reads, so its eviction cannot complete, and requires the
+// bridge to start no more readers and accept no more connections until it
+// does. Otherwise a flood could run ahead of evicted readers that have not
+// run yet, each holding a goroutine and a descriptor.
+func TestDevtoolsBridgeWaitsForAnEvictedReader(t *testing.T) {
+	host := newEchoHost(t)
+	b, err := listenDevtoolsBridge(t.Context(), host, testWSPath)
+	if err != nil {
+		t.Fatalf("listenDevtoolsBridge: %v", err)
+	}
+	defer b.close()
+	release := make(chan struct{})
+	var held atomic.Bool
+	var readers atomic.Int64
+	b.beforeHead = func() {
+		readers.Add(1)
+		if held.CompareAndSwap(false, true) {
+			<-release
+		}
+	}
+	b.start()
+	releaseHeld := sync.OnceFunc(func() { close(release) })
+	defer releaseHeld()
+	addr := b.ln.Addr().String()
+	var d net.Dialer
+	dial := func() net.Conn {
+		t.Helper()
+		c, err := d.DialContext(t.Context(), "tcp", addr)
+		if err != nil {
+			t.Fatalf("dial bridge: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	waitReaders := func(n int64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for readers.Load() != n && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if got := readers.Load(); got != n {
+			t.Fatalf("%d reader(s) started, want %d", got, n)
+		}
+	}
+
+	// The oldest connection's reader is held before it reads; the rest of the
+	// list fills behind it.
+	oldest := dial()
+	waitReaders(1)
+	next := dial()
+	for range maxPendingConns - 2 {
+		dial()
+	}
+	waitReaders(maxPendingConns)
+
+	// One more evicts the held connection, whose reader cannot finish, and a
+	// second waits behind it. Neither gets a reader, and the next oldest is
+	// not evicted.
+	dial()
+	dial()
+	time.Sleep(200 * time.Millisecond)
+	if got := readers.Load(); got != maxPendingConns {
+		t.Errorf("%d reader(s) started while an evicted reader had not finished, want %d", got, maxPendingConns)
+	}
+	_ = next.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	var ne net.Error
+	if _, err := next.Read(make([]byte, 1)); !errors.As(err, &ne) || !ne.Timeout() {
+		t.Errorf("the next oldest connection: read err %v, want a timeout (still waiting)", err)
+	}
+
+	// Once the held reader gives up, the bridge catches up.
+	releaseHeld()
+	expectClosed(t, oldest, "the evicted connection")
+	expectClosed(t, next, "the next oldest connection, evicted once accepting resumed")
+	waitReaders(maxPendingConns + 2)
+}
+
 func TestDevtoolsBridgeRecordsDialError(t *testing.T) {
 	host := &echoHost{dialErr: errors.New("container gone")}
 	b, err := startDevtoolsBridge(t.Context(), host, testWSPath)
