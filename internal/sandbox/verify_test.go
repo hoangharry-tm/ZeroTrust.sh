@@ -145,6 +145,12 @@ func TestVerifyRejects(t *testing.T) {
 		{"target joins attacker ipc", "web", func(c *container.InspectResponse) { c.HostConfig.IpcMode = "container:attacker-id" }, "ipc mode joins harness container attacker-id"},
 		{"target mounts proxy volumes", "web", func(c *container.InspectResponse) { c.HostConfig.VolumesFrom = []string{"proxy-id:ro"} }, "volumes_from joins harness container proxy-id"},
 		{"volumes_from outside project", "web", func(c *container.InspectResponse) { c.HostConfig.VolumesFrom = []string{"someone-else"} }, "volumes_from joins container someone-else outside the project"},
+		{"injected proxy env", "web", func(c *container.InspectResponse) {
+			c.Config.Env = []string{"PATH=/bin", "https_proxy=http://user:hunter2@corp:3128"}
+		}, "environment sets https_proxy to a value the compose file does not declare"},
+		{"injected proxy env on the attacker", svcAttacker, func(c *container.InspectResponse) {
+			c.Config.Env = []string{"HTTP_PROXY=http://corp:3128"}
+		}, "environment sets HTTP_PROXY"},
 		{"foreign project", "web", func(c *container.InspectResponse) { c.Config.Labels[labelProject] = "other" }, "not in project"},
 	}
 	for _, c := range cases {
@@ -194,6 +200,24 @@ func TestVerifyAcceptsDaemonDefaults(t *testing.T) {
 func TestVerifyRejectsEmptyProject(t *testing.T) {
 	if err := verifyContainers(nil, testPolicy()); err == nil {
 		t.Fatal("no containers must be an error")
+	}
+}
+
+func TestVerifyProxyEnv(t *testing.T) {
+	p := testPolicy()
+	p.proxyEnv = map[string]map[string]string{"web": {"HTTP_PROXY": "http://squid:3128"}}
+	cs := compliantSet()
+	cs[0].Config.Env = []string{"HTTP_PROXY=http://squid:3128", "http_proxy=", "NO_PROXY="}
+	if err := verifyContainers(cs, p); err != nil {
+		t.Fatalf("declared or empty proxy variables rejected: %v", err)
+	}
+	cs[0].Config.Env = []string{"HTTP_PROXY=http://user:hunter2@corp:3128"}
+	err := verifyContainers(cs, p)
+	if err == nil {
+		t.Fatal("a proxy value the compose file does not declare must be refused")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("error leaks the injected value: %v", err)
 	}
 }
 

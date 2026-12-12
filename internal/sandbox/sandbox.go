@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/docker/api/types/container"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
@@ -308,7 +309,7 @@ func (s *Sandbox) composeArgs(cmd, services []string) []string {
 }
 
 func (s *Sandbox) verify(ctx context.Context) error {
-	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: upper(s.cfg.AddCaps), roots: s.roots}
+	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: upper(s.cfg.AddCaps), roots: s.roots, proxyEnv: declaredProxyEnv(s.rw.Project)}
 	for _, key := range []string{netAttack, netTarget} {
 		n, err := s.eng.network(ctx, p.net(key))
 		if err != nil {
@@ -330,6 +331,29 @@ func (s *Sandbox) verify(ctx context.Context) error {
 		return err
 	}
 	return verifyContainers(cs, p)
+}
+
+// declaredProxyEnv collects the non-empty proxy variables each service and
+// job of the rewritten project declares (see runtimePolicy.proxyEnv).
+func declaredProxyEnv(p *types.Project) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	add := func(name string, env types.MappingWithEquals) {
+		for _, k := range proxyEnvKeys {
+			if v := env[k]; v != nil && *v != "" {
+				if out[name] == nil {
+					out[name] = map[string]string{}
+				}
+				out[name][k] = *v
+			}
+		}
+	}
+	for name, svc := range p.Services {
+		add(name, svc.Environment)
+	}
+	for name, job := range p.Jobs {
+		add(name, job.Environment)
+	}
+	return out
 }
 
 func (s *Sandbox) findHarness(ctx context.Context) error {

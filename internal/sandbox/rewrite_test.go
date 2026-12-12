@@ -273,6 +273,11 @@ func assertContainerHardened(t *testing.T, where string, c types.ContainerSpec, 
 			t.Errorf("%s: environment %s has no value (would come from the host)", where, k)
 		}
 	}
+	for _, k := range proxyEnvKeys {
+		if _, ok := c.Environment[k]; !ok {
+			t.Errorf("%s: proxy variable %s not pinned (the docker CLI would inject the operator's)", where, k)
+		}
+	}
 	if len(c.EnvFiles) > 0 || len(c.LabelFiles) > 0 {
 		t.Errorf("%s: env_file/label_file still referenced", where)
 	}
@@ -517,6 +522,30 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	assertContainerHardened(t, "job", j.ContainerSpec, nil, defaultTargetLimits, []string{netTarget})
 	if len(j.Ports) > 0 {
 		t.Error("job keeps published ports")
+	}
+}
+
+func TestRewriteKeepsDeclaredProxyEnv(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "compose.yaml"),
+		"services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\n    environment:\n      HTTP_PROXY: http://squid:3128\n  squid:\n    image: squid\n")
+	rw := mustRewrite(t, dir, nil)
+	web, squid := rw.Project.Services["web"].Environment, rw.Project.Services["squid"].Environment
+	if v := web["HTTP_PROXY"]; v == nil || *v != "http://squid:3128" {
+		t.Errorf("declared HTTP_PROXY = %v, want it kept", v)
+	}
+	if v := web["http_proxy"]; v == nil || *v != "" {
+		t.Errorf("undeclared http_proxy = %v, want pinned empty", v)
+	}
+	if v := squid["HTTP_PROXY"]; v == nil || *v != "" {
+		t.Errorf("other service HTTP_PROXY = %v, want pinned empty", v)
+	}
+	p, _ := reload(t, rw)
+	if v := p.Services["zt-attacker"].Environment["https_proxy"]; v == nil || *v != "" {
+		t.Errorf("attacker https_proxy = %v after reload, want pinned empty", v)
+	}
+	if got := declaredProxyEnv(rw.Project); len(got) != 1 || got["web"]["HTTP_PROXY"] != "http://squid:3128" {
+		t.Errorf("declaredProxyEnv = %v", got)
 	}
 }
 

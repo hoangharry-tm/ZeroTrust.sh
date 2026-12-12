@@ -20,6 +20,11 @@ type runtimePolicy struct {
 	internal map[string]bool // network name -> Internal flag, as inspected
 	addCaps  []string        // capabilities target services may hold
 	roots    []string        // read-only bind sources (compose file secrets) must be inside these
+	// proxyEnv holds, per compose service, the non-empty proxy variables
+	// (proxyEnvKeys) the rewritten compose file declares. Any other
+	// non-empty value was injected by the docker CLI from the operator's
+	// config.
+	proxyEnv map[string]map[string]string
 }
 
 func (p runtimePolicy) net(key string) string { return p.project + "_" + key }
@@ -105,6 +110,13 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 	for _, f := range h.VolumesFrom {
 		ref, _, _ := strings.Cut(f, ":")
 		joins("volumes_from", ref)
+	}
+	for _, kv := range c.Config.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		if v != "" && slices.Contains(proxyEnvKeys, k) && p.proxyEnv[svc][k] != v {
+			// The value is not printed: it may carry proxy credentials.
+			fail("environment sets %s to a value the compose file does not declare", k)
+		}
 	}
 	if h.UTSMode == "host" || h.UsernsMode == "host" || h.CgroupnsMode == "host" {
 		fail("host uts/userns/cgroup namespace")

@@ -439,14 +439,7 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 	}
 	c.PidsLimit = capValue(lim.Pids, c.PidsLimit)
 
-	// A variable with no value (`environment: [FOO]`) is filled from the
-	// environment of the docker compose process at `up` time, i.e. the host.
-	for _, k := range sortedKeys(c.Environment) {
-		if c.Environment[k] == nil {
-			r.changef(where, "removed unset environment variable %s (would be read from the host environment)", k)
-			delete(c.Environment, k)
-		}
-	}
+	c.Environment = r.environment(where, c.Environment)
 
 	// loadProject already checked and resolved services' env_file and
 	// label_file into environment/labels. Anything left (jobs) is checked
@@ -459,6 +452,38 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 	}
 	c.EnvFiles, c.LabelFiles = nil, nil
 	return nil
+}
+
+// proxyEnvKeys are the variables the docker CLI injects into every container
+// it creates from the operator's ~/.docker/config.json `proxies` setting
+// (values can embed proxy credentials). Service environment wins over that
+// setting, so pinning them here keeps the operator's values out.
+var proxyEnvKeys = []string{
+	"HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY",
+	"http_proxy", "https_proxy", "ftp_proxy", "no_proxy", "all_proxy",
+}
+
+// environment drops variables with no value (`environment: [FOO]`), which
+// docker compose would fill from its own process environment at `up` time,
+// i.e. the host, and pins every proxy variable the compose file does not set
+// itself to the empty string.
+func (r *rewriter) environment(where string, env types.MappingWithEquals) types.MappingWithEquals {
+	for _, k := range sortedKeys(env) {
+		if env[k] == nil {
+			r.changef(where, "removed unset environment variable %s (would be read from the host environment)", k)
+			delete(env, k)
+		}
+	}
+	if env == nil {
+		env = types.MappingWithEquals{}
+	}
+	for _, k := range proxyEnvKeys {
+		if _, ok := env[k]; !ok {
+			empty := ""
+			env[k] = &empty
+		}
+	}
+	return env
 }
 
 // keepMode returns mode if it is empty, service-scoped ("service:x", already

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,18 @@ func TestIntegrationSandbox(t *testing.T) {
 	}
 	if r := svc("python3", "-c", "import socket; socket.create_connection(('1.1.1.1', 443), timeout=3)"); r.ExitCode == 0 {
 		t.Error("target reached the internet")
+	}
+
+	// No container carries the operator's docker CLI proxy settings. Run
+	// with DOCKER_CONFIG pointing at a config.json that sets `proxies` to
+	// exercise this; with no proxies configured it passes trivially.
+	for who, out := range map[string][]byte{"attacker": exec("env").Stdout, "web": svc("env").Stdout} {
+		for _, line := range strings.Split(string(out), "\n") {
+			k, v, _ := strings.Cut(line, "=")
+			if v != "" && slices.Contains(proxyEnvKeys, k) {
+				t.Errorf("%s environment sets %s (value withheld)", who, k)
+			}
+		}
 	}
 
 	// Reset discards target state (container and named volume).
