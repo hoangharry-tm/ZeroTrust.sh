@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,19 @@ func TestEveryProxySourceIsEmbedded(t *testing.T) {
 		if _, err := fs.Stat(buildFiles, path.Join("ztproxy", name)); err != nil {
 			t.Errorf("ztproxy/%s is not in the embedded build context", name)
 		}
+	}
+}
+
+// TestPipeReadyLineMatchesHelper pins the host's copy of the pipe's ready
+// line to the helper's (the helper is built outside this module and cannot
+// be imported).
+func TestPipeReadyLineMatchesHelper(t *testing.T) {
+	src, err := buildFiles.ReadFile("ztproxy/pipe.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "const pipeReady = " + strconv.Quote(pipeReadyLine); !bytes.Contains(src, []byte(want)) {
+		t.Errorf("ztproxy/pipe.go does not declare %s", want)
 	}
 }
 

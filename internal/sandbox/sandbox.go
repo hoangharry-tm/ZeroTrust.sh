@@ -42,6 +42,10 @@ const (
 // ErrNotRunning is returned by operations that need a booted sandbox.
 var ErrNotRunning = errors.New("sandbox: not running (call Boot first)")
 
+// ErrAttackerStopped is returned by Exec and Send once StopAttacker has been
+// called: the agent's container is gone for the rest of the run.
+var ErrAttackerStopped = errors.New("sandbox: the attacker container has been stopped; the agent can no longer act")
+
 type state int
 
 const (
@@ -51,7 +55,8 @@ const (
 )
 
 // Sandbox runs a target app from its compose file inside an isolated Docker
-// environment and implements core.Harness.
+// environment. It implements core.Harness (the agent sees it as core.Sandbox),
+// core.OOBSink and core.BrowserHost.
 //
 // Topology: three `internal: true` networks, attack, target and oracle.
 // Target services join only target; the attacker toolbox joins only attack;
@@ -63,9 +68,11 @@ const (
 // Desktop the host cannot route into an internal network at all, and any
 // network path that let it would also be an egress path out of the sandbox.
 // Host-side callers reach the target by exec'ing the ztproxy helper inside
-// the attacker container, so that traffic too crosses the proxy and is
-// logged. The proxy log is read through the Docker archive API: no published
-// ports, no bind mounts, and nothing gets the Docker socket.
+// the attacker container (Send) or the oracle container (OracleHarness), so
+// that traffic too crosses the proxy and is logged. The proxy log and the OOB
+// records are read through the Docker archive API, and the browser's
+// DevTools port through an exec'd pipe: no published ports, no bind mounts,
+// and nothing gets the Docker socket.
 type Sandbox struct {
 	cfg       Config
 	project   string
@@ -87,9 +94,18 @@ type Sandbox struct {
 	// address on their one network, for the cross-network egress probes.
 	harnessIPs map[string]string
 	baseURL    string
+	// agentClosed is set by the first StopAttacker call: from then on Exec
+	// and Send refuse, whether or not stopping the container succeeded.
+	// attackerStopped records that the daemon confirmed it stopped.
+	agentClosed     bool
+	attackerStopped bool
 }
 
-var _ core.Harness = (*Sandbox)(nil)
+var (
+	_ core.Harness     = (*Sandbox)(nil)
+	_ core.OOBSink     = (*Sandbox)(nil)
+	_ core.BrowserHost = (*Sandbox)(nil)
+)
 
 // New validates cfg and returns an idle Sandbox. It does not contact Docker.
 func New(cfg Config) (*Sandbox, error) {
@@ -109,6 +125,19 @@ func (s *Sandbox) StateDir() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.stateDir
+}
+
+// Entry returns the target entrypoint the proxy forwards to: the compose
+// service and its container port, as set in Config or detected from the
+// compose file. Zero values before the first Boot; still valid after
+// Teardown, for the run record.
+func (s *Sandbox) Entry() (service string, port int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.rw == nil {
+		return "", 0
+	}
+	return s.rw.Entry.Service, s.rw.Entry.Port
 }
 
 // Changes lists every setting the safety rewrite removed from the target's
@@ -533,13 +562,33 @@ type sendOutput struct {
 // proxy to the target. req.URL may be relative to BaseURL or absolute on
 // BaseURL's host; it is passed on byte-for-byte (no path normalisation), so it
 // must still parse as a URL for Go's HTTP client. Raw, unparseable request
-// lines are a job for Exec (curl, etc.).
+// lines are a job for Exec (curl, etc.). After StopAttacker it returns
+// ErrAttackerStopped.
 func (s *Sandbox) Send(ctx context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.state != stateRunning {
-		return core.HTTPResponse{}, ErrNotRunning
+	if err := s.agentUsable(); err != nil {
+		return core.HTTPResponse{}, err
 	}
+	return s.sendFrom(ctx, s.attackerID, req)
+}
+
+// agentUsable reports whether the agent-facing Exec/Send may run. Callers
+// hold mu.
+func (s *Sandbox) agentUsable() error {
+	switch {
+	case s.state != stateRunning:
+		return ErrNotRunning
+	case s.agentClosed:
+		return ErrAttackerStopped
+	}
+	return nil
+}
+
+// sendFrom runs `ztproxy send` in a toolbox-image container (the attacker or
+// zt-oracle), which reaches the target as zt-target:8080 through the proxy.
+// Callers hold mu and have checked the state.
+func (s *Sandbox) sendFrom(ctx context.Context, containerID string, req core.HTTPRequest) (core.HTTPResponse, error) {
 	u, err := targetURL(s.baseURL, req.URL)
 	if err != nil {
 		return core.HTTPResponse{}, err
@@ -553,7 +602,7 @@ func (s *Sandbox) Send(ctx context.Context, req core.HTTPRequest) (core.HTTPResp
 	if err != nil {
 		return core.HTTPResponse{}, fmt.Errorf("sandbox: encode request: %w", err)
 	}
-	out, err := s.eng.exec(ctx, s.attackerID, execSpec{Cmd: []string{toolboxBin, "send"}, Stdin: stdin, Limit: maxSendOutput})
+	out, err := s.eng.exec(ctx, containerID, execSpec{Cmd: []string{toolboxBin, "send"}, Stdin: stdin, Limit: maxSendOutput})
 	if err != nil {
 		return core.HTTPResponse{}, err
 	}
@@ -604,12 +653,13 @@ func targetURL(base, ref string) (string, error) {
 
 // Exec runs a command in the attacker container. The command is wrapped in
 // coreutils `timeout` inside the container so a runaway tool is actually
-// killed, not just abandoned.
+// killed, not just abandoned. After StopAttacker it returns
+// ErrAttackerStopped.
 func (s *Sandbox) Exec(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.state != stateRunning {
-		return core.ExecResult{}, ErrNotRunning
+	if err := s.agentUsable(); err != nil {
+		return core.ExecResult{}, err
 	}
 	cmd, err := commandLine(req)
 	if err != nil {
@@ -735,8 +785,9 @@ func upper(ss []string) []string {
 
 // Reset recreates every target service container and its volumes from the
 // already-built images, leaving the networks and every harness container in
-// place (the OOB sink keeps its records). The recreated containers go through
-// the same create, check and start sequence as Boot.
+// place (a stopped attacker stays stopped; the OOB sink keeps its records).
+// The recreated containers go through the same create, check and start
+// sequence as Boot.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -806,6 +857,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.eng = nil
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
+	s.agentClosed, s.attackerStopped = false, false
 	s.state = stateIdle
 	return snapErr
 }

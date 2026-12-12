@@ -1,9 +1,611 @@
 package sandbox
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/pkg/stdcopy"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
+
+// recordingStream is an execStream over a loopback TCP connection whose far
+// end plays the Docker daemon relaying an exec'd process. TCP gives the test
+// real half-close and deadline behaviour.
+type recordingStream struct {
+	*net.TCPConn
+	mux   bool
+	mu    sync.Mutex
+	calls []string
+}
+
+func (r *recordingStream) log(call string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, call)
+}
+
+func (r *recordingStream) Multiplexed() bool { return r.mux }
+func (r *recordingStream) CloseWrite() error { r.log("closeWrite"); return r.TCPConn.CloseWrite() }
+func (r *recordingStream) Close() error      { r.log("close"); return r.TCPConn.Close() }
+
+func (r *recordingStream) recorded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.calls)
+}
+
+// fakeDaemon returns a stream whose far end runs daemon, then closes.
+func fakeDaemon(t *testing.T, mux bool, daemon func(c *net.TCPConn)) *recordingStream {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		daemon(c.(*net.TCPConn))
+	}()
+	c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return &recordingStream{TCPConn: c.(*net.TCPConn), mux: mux}
+}
+
+func frame(w io.Writer, stream stdcopy.StdType, s string) {
+	_, _ = stdcopy.NewStdWriter(w, stream).Write([]byte(s))
+}
+
+func TestExecConnDemultiplexes(t *testing.T) {
+	st := fakeDaemon(t, true, func(c *net.TCPConn) {
+		frame(c, stdcopy.Stderr, "warning: noisy\n")
+		frame(c, stdcopy.Stdout, "hel")
+		_, _ = c.Write([]byte{1, 0, 0, 0, 0, 0, 0, 0}) // an empty stdout frame
+		frame(c, stdcopy.Stdout, "lo")
+	})
+	c := newExecConn(st, "x")
+	got, err := io.ReadAll(c)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("read %q, %v; want only the stdout payload", got, err)
+	}
+	if c.stderr() != "warning: noisy\n" {
+		t.Errorf("stderr = %q", c.stderr())
+	}
+}
+
+func TestExecConnStdinAndHalfClose(t *testing.T) {
+	got := make(chan string, 1)
+	st := fakeDaemon(t, true, func(c *net.TCPConn) {
+		b, _ := io.ReadAll(c) // until the client half-closes
+		got <- string(b)
+		frame(c, stdcopy.Stdout, strings.ToUpper(string(b)))
+	})
+	c := newExecConn(st, "x")
+	if _, err := c.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if s := <-got; s != "ping" {
+		t.Errorf("process stdin = %q", s)
+	}
+	if b, err := io.ReadAll(c); err != nil || string(b) != "PING" {
+		t.Errorf("read after half-close = %q, %v", b, err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.recorded(); !slices.Equal(got, []string{"closeWrite", "closeWrite", "close"}) {
+		t.Errorf("stream calls = %v, want Close to half-close before closing", got)
+	}
+	if err := c.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("second Close = %v, want net.ErrClosed", err)
+	}
+	if _, err := c.Write([]byte("x")); err == nil {
+		t.Error("Write after Close must fail")
+	}
+}
+
+// TestExecConnReadDeadlineKeepsPosition: a read deadline that fires inside a
+// frame header or payload does not lose the bytes already read.
+func TestExecConnReadDeadlineKeepsPosition(t *testing.T) {
+	step := make(chan struct{})
+	st := fakeDaemon(t, true, func(c *net.TCPConn) {
+		var b bytes.Buffer
+		frame(&b, stdcopy.Stdout, "abcdefgh")
+		raw := b.Bytes()
+		_, _ = c.Write(raw[:3]) // part of the header
+		<-step
+		_, _ = c.Write(raw[3:12]) // the rest of the header and "abcd"
+		<-step
+		_, _ = c.Write(raw[12:]) // "efgh"
+	})
+	c := newExecConn(st, "x")
+	buf := make([]byte, 64)
+
+	_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	n, err := c.Read(buf)
+	var ne net.Error
+	if n != 0 || !errors.As(err, &ne) || !ne.Timeout() {
+		t.Fatalf("read inside the header = %d, %v; want a timeout", n, err)
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	step <- struct{}{}
+	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "abcd" {
+		t.Fatalf("read after the header resumed = %q, %v", buf[:n], err)
+	}
+
+	_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, err := c.Read(buf); n != 0 || !errors.As(err, &ne) || !ne.Timeout() {
+		t.Fatalf("read inside the payload = %d, %v; want a timeout", n, err)
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	step <- struct{}{}
+	if b, err := io.ReadAll(c); err != nil || string(b) != "efgh" {
+		t.Fatalf("rest = %q, %v", b, err)
+	}
+}
+
+func TestExecConnWriteDeadline(t *testing.T) {
+	st := fakeDaemon(t, true, func(c *net.TCPConn) { _, _ = io.Copy(io.Discard, c) })
+	c := newExecConn(st, "x")
+	_ = c.SetWriteDeadline(time.Now().Add(-time.Second))
+	var ne net.Error
+	if _, err := c.Write([]byte("x")); !errors.As(err, &ne) || !ne.Timeout() {
+		t.Errorf("write past the deadline = %v, want a timeout", err)
+	}
+	_ = c.SetDeadline(time.Time{})
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Errorf("write after clearing the deadline = %v", err)
+	}
+}
+
+func TestExecConnStreamErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		mux    bool
+		daemon func(c *net.TCPConn)
+		check  func(t *testing.T, got []byte, err error)
+	}{
+		{"raw stream passes through", false, func(c *net.TCPConn) { _, _ = c.Write([]byte("\x01raw bytes")) },
+			func(t *testing.T, got []byte, err error) {
+				if err != nil || string(got) != "\x01raw bytes" {
+					t.Errorf("got %q, %v", got, err)
+				}
+			}},
+		{"daemon error frame", true, func(c *net.TCPConn) { frame(c, stdcopy.Systemerr, "exec failed: no such container") },
+			func(t *testing.T, _ []byte, err error) {
+				if err == nil || !strings.Contains(err.Error(), "exec failed: no such container") {
+					t.Errorf("err = %v", err)
+				}
+			}},
+		{"stream cut inside a header", true, func(c *net.TCPConn) { _, _ = c.Write([]byte{1, 0, 0}) },
+			func(t *testing.T, _ []byte, err error) {
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Errorf("err = %v, want io.ErrUnexpectedEOF", err)
+				}
+			}},
+		{"stream cut inside a payload", true, func(c *net.TCPConn) { _, _ = c.Write([]byte{1, 0, 0, 0, 0, 0, 0, 9, 'a'}) },
+			func(t *testing.T, got []byte, err error) {
+				if string(got) != "a" || !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Errorf("got %q, %v; want the partial payload then io.ErrUnexpectedEOF", got, err)
+				}
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			conn := newExecConn(fakeDaemon(t, c.mux, c.daemon), "x")
+			got, err := io.ReadAll(conn)
+			c.check(t, got, err)
+		})
+	}
+}
+
+// pipeDaemon plays `ztproxy pipe -announce` connected to a tiny DevTools-like
+// HTTP server: it announces readiness, then answers one request.
+func pipeDaemon(c *net.TCPConn) {
+	frame(c, stdcopy.Stdout, pipeReadyLine)
+	req, err := http.ReadRequest(bufio.NewReader(c))
+	if err != nil {
+		frame(c, stdcopy.Stderr, err.Error())
+		return
+	}
+	body := `{"Browser":"HeadlessChrome/test","path":"` + req.URL.Path + `","host":"` + req.Host + `"}`
+	frame(c, stdcopy.Stdout, fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body))
+}
+
+func getVersion(t *testing.T, c net.Conn) string {
+	t.Helper()
+	if _, err := io.WriteString(c, "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+func TestDialBrowser(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if _, err := sb.DialBrowser(ctx); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("DialBrowser before Boot = %v", err)
+	}
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }
+
+	c, err := sb.DialBrowser(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if want := []string{"attach oracle-id " + toolboxBin + " pipe -announce 127.0.0.1:9222"}; !slices.Equal(fe.callsMatching("attach"), want) {
+		t.Errorf("attach calls = %v, want %v", fe.callsMatching("attach"), want)
+	}
+	if body := getVersion(t, c); !strings.Contains(body, `"path":"/json/version"`) || !strings.Contains(body, "HeadlessChrome") {
+		t.Errorf("body = %s", body)
+	}
+	if c.RemoteAddr().Network() != "docker-exec" || c.RemoteAddr().String() != "zt-oracle/127.0.0.1:9222" {
+		t.Errorf("remote addr = %s %s", c.RemoteAddr().Network(), c.RemoteAddr())
+	}
+
+	// A second connection is independent of the first.
+	c2, err := sb.DialBrowser(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if body := getVersion(t, c2); !strings.Contains(body, "HeadlessChrome") {
+		t.Errorf("second connection body = %s", body)
+	}
+	_ = c2.Close()
+}
+
+func TestDialBrowserRetriesUntilChromeListens(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(c *net.TCPConn) {
+		frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
+	}
+	var mu sync.Mutex
+	attempts := 0
+	fe.attachFn = func(string, []string) (execStream, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		if attempts < 3 {
+			return fakeDaemon(t, true, refused), nil
+		}
+		return fakeDaemon(t, true, pipeDaemon), nil
+	}
+	c, err := sb.DialBrowser(ctx)
+	if err != nil {
+		t.Fatalf("DialBrowser = %v", err)
+	}
+	_ = c.Close()
+	if attempts != 3 {
+		t.Errorf("attempts = %d, want 3", attempts)
+	}
+
+	// Chrome never comes up: the caller's deadline bounds the retries.
+	fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, refused), nil }
+	dctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := sb.DialBrowser(dctx); !errors.Is(err, errBrowserNotListening) || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("DialBrowser = %v, want errBrowserNotListening with the pipe's stderr", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("retries ran %s past a 600ms deadline", d)
+	}
+
+	// Any other pipe failure is reported at once, not retried.
+	attempts = 0
+	fe.attachFn = func(string, []string) (execStream, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		return fakeDaemon(t, true, func(c *net.TCPConn) { frame(c, stdcopy.Stderr, "exec: ztproxy: not found\n") }), nil
+	}
+	if _, err := sb.DialBrowser(ctx); err == nil || !strings.Contains(err.Error(), "not found") || attempts != 1 {
+		t.Errorf("DialBrowser = %v after %d attempts, want one attempt reporting stderr", err, attempts)
+	}
+
+	// The engine itself failing is returned as is.
+	fe.attachFn = func(string, []string) (execStream, error) { return nil, errors.New("daemon gone") }
+	if _, err := sb.DialBrowser(ctx); err == nil || !strings.Contains(err.Error(), "daemon gone") {
+		t.Errorf("DialBrowser = %v", err)
+	}
+}
+
+func TestDialBrowserHonoursCancellation(t *testing.T) {
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	defer close(release)
+	fe.attachFn = func(string, []string) (execStream, error) {
+		return fakeDaemon(t, true, func(*net.TCPConn) { <-release }), nil // never announces
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	if _, err := sb.DialBrowser(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("DialBrowser = %v, want context.Canceled", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("cancellation took %s", d)
+	}
+}
+
+func oobLine(seq int, uri string) string {
+	return fmt.Sprintf(`{"seq":%d,"time":"2026-01-01T00:00:00Z","protocol":"http","method":"GET","uri":%q,"host":"zt-oob:8081","src_ip":"172.31.0.2"}`+"\n", seq, uri)
+}
+
+func TestOOBSink(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	var logBuf bytes.Buffer
+	sb.cfg.Logger = slog.New(slog.NewTextHandler(&logBuf, nil))
+	if sb.OOBCallbackBase() != "" {
+		t.Error("OOBCallbackBase before Boot should be empty")
+	}
+	if _, err := sb.OOBRecords(ctx); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("OOBRecords before Boot = %v", err)
+	}
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := sb.OOBCallbackBase(); got != "http://zt-oob:8081" {
+		t.Errorf("OOBCallbackBase = %q", got)
+	}
+
+	fe.files["oob-id:"+oobLogPath] = []byte{}
+	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != 0 || recs == nil {
+		t.Errorf("empty sink = %#v, %v; want an empty, non-nil list", recs, err)
+	}
+
+	fe.files["oob-id:"+oobLogPath] = []byte(oobLine(1, "/cb/a") + oobLine(2, "/cb/b") + `{"seq":3,"ti`)
+	recs, err := sb.OOBRecords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []core.OOBRecord{
+		{Seq: 1, Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Protocol: "http", Method: "GET", URI: "/cb/a", Host: "zt-oob:8081", SrcIP: "172.31.0.2"},
+		{Seq: 2, Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Protocol: "http", Method: "GET", URI: "/cb/b", Host: "zt-oob:8081", SrcIP: "172.31.0.2"},
+	}
+	if !slices.Equal(recs, want) {
+		t.Errorf("records = %+v\nwant %+v (the trailing partial line is left for the next read)", recs, want)
+	}
+
+	for name, raw := range map[string]string{
+		"gap":           oobLine(1, "/a") + oobLine(3, "/c"),
+		"not from 1":    oobLine(2, "/b"),
+		"corrupt line":  oobLine(1, "/a") + "not json\n",
+		"repeated seq":  oobLine(1, "/a") + oobLine(1, "/a"),
+		"wrong id type": `{"seq":"1"}` + "\n",
+	} {
+		fe.files["oob-id:"+oobLogPath] = []byte(raw)
+		if _, err := sb.OOBRecords(ctx); err == nil {
+			t.Errorf("%s: want an error, not a silently shorter list", name)
+		}
+	}
+
+	// At the cap the records are returned and the gap is logged.
+	var full strings.Builder
+	for i := 1; i <= oobMaxRecords; i++ {
+		full.WriteString(oobLine(i, "/x"))
+	}
+	fe.files["oob-id:"+oobLogPath] = []byte(full.String())
+	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != oobMaxRecords {
+		t.Fatalf("full sink = %d records, %v", len(recs), err)
+	}
+	if !strings.Contains(logBuf.String(), "record cap") {
+		t.Errorf("no warning logged at the record cap: %s", logBuf.String())
+	}
+
+	if err := sb.Teardown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sb.OOBCallbackBase() != "" {
+		t.Error("OOBCallbackBase after Teardown should be empty")
+	}
+}
+
+func TestOracleHarness(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	h := sb.OracleHarness()
+	if _, err := h.Send(ctx, core.HTTPRequest{URL: "/"}); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("Send before Boot = %v", err)
+	}
+	if err := h.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.BaseURL() != "http://zt-target:8080" || h.BaseURL() != sb.BaseURL() {
+		t.Errorf("BaseURL = %q", h.BaseURL())
+	}
+
+	// Send runs the helper in zt-oracle, never in the attacker.
+	resp, err := h.Send(ctx, core.HTTPRequest{Method: "POST", URL: "/login"})
+	if err != nil || string(resp.Body) != "echo POST http://zt-target:8080/login" {
+		t.Fatalf("Send = %q, %v", resp.Body, err)
+	}
+	if ex := fe.lastExec(); ex.id != "oracle-id" || !slices.Equal(ex.spec.Cmd, []string{toolboxBin, "send"}) {
+		t.Errorf("Send exec = %s %v, want the helper in zt-oracle", ex.id, ex.spec.Cmd)
+	}
+	if _, err := h.Send(ctx, core.HTTPRequest{URL: "http://169.254.169.254/"}); err == nil {
+		t.Error("the oracle's Send must stay on the target too")
+	}
+
+	before := len(fe.execs)
+	if _, err := h.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrOracleExec) {
+		t.Errorf("Exec = %v, want ErrOracleExec", err)
+	}
+	if len(fe.execs) != before {
+		t.Error("a refused Exec must not reach any container")
+	}
+
+	if _, err := h.ExecService(ctx, "db", core.ExecRequest{Argv: []string{"psql"}}); err != nil || fe.lastExec().id != "db-id" {
+		t.Errorf("ExecService = %v on %s", err, fe.lastExec().id)
+	}
+	fe.files["proxy-id:"+proxyLogPath] = []byte(`{"id":"px-a-000001","time":"2026-01-01T00:00:00Z","src":"172.32.0.3:4242","request":{"method":"GET","url":"/"}}` + "\n")
+	if entries, err := h.ProxyLog(ctx); err != nil || len(entries) != 1 {
+		t.Errorf("ProxyLog = %v, %v", entries, err)
+	}
+	if err := h.Reset(ctx); err != nil || len(fe.callsMatching("rm --stop --force --volumes -- db web")) != 1 {
+		t.Errorf("Reset = %v, calls %v", err, fe.calls)
+	}
+	if err := h.Teardown(ctx); err != nil || sb.BaseURL() != "" {
+		t.Errorf("Teardown = %v", err)
+	}
+}
+
+func TestStopAttacker(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.StopAttacker(ctx); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("StopAttacker before Boot = %v", err)
+	}
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+	stopWorks := func(args []string) error {
+		if slices.Contains(args, "stop") {
+			fe.cs[attacker].State.Running = false
+		}
+		return nil
+	}
+
+	// The stop fails: the agent is locked out anyway, and a retry stops it.
+	fe.composeFn = func(args []string) error {
+		if slices.Contains(args, "stop") {
+			return errors.New("daemon hiccup")
+		}
+		return nil
+	}
+	if err := sb.StopAttacker(ctx); err == nil {
+		t.Fatal("want the stop error")
+	}
+	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+		t.Errorf("Exec after a failed stop = %v, want ErrAttackerStopped", err)
+	}
+	// The daemon still reports it running: not stopped, whatever compose said.
+	fe.composeFn = nil
+	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("StopAttacker with the container still running = %v", err)
+	}
+	fe.composeFn = stopWorks
+	if err := sb.StopAttacker(ctx); err != nil {
+		t.Fatalf("StopAttacker = %v", err)
+	}
+	file := sb.composeFile
+	if got := fe.callsMatching("compose -f " + file + " stop --timeout 5 -- zt-attacker"); len(got) != 3 {
+		t.Errorf("stop calls = %v", got)
+	}
+
+	// The agent's API is closed; the oracle's keeps working.
+	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+		t.Errorf("Exec = %v", err)
+	}
+	if _, err := sb.Send(ctx, core.HTTPRequest{URL: "/"}); !errors.Is(err, ErrAttackerStopped) {
+		t.Errorf("Send = %v", err)
+	}
+	if _, err := sb.OracleHarness().Send(ctx, core.HTTPRequest{URL: "/"}); err != nil {
+		t.Errorf("oracle Send after StopAttacker = %v", err)
+	}
+	fe.files["oob-id:"+oobLogPath] = []byte(oobLine(1, "/cb"))
+	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != 1 {
+		t.Errorf("OOBRecords after StopAttacker = %v, %v", recs, err)
+	}
+
+	// Idempotent, and Reset leaves the attacker alone.
+	n := len(fe.calls)
+	if err := sb.StopAttacker(ctx); err != nil || len(fe.calls) != n {
+		t.Errorf("second StopAttacker = %v, calls %v", err, fe.calls[n:])
+	}
+	if err := sb.Reset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range fe.calls[n:] {
+		if strings.Contains(call, svcAttacker) {
+			t.Errorf("Reset touched the stopped attacker: %s", call)
+		}
+	}
+	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+		t.Errorf("Exec after Reset = %v", err)
+	}
+
+	// Teardown still removes everything, and a fresh Boot has an attacker.
+	if err := sb.Teardown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh := newFakeEngine()
+	sb.newEngine = func(context.Context, string, string, *slog.Logger) (engine, error) { return fresh, nil }
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); err != nil {
+		t.Errorf("Exec after a fresh Boot = %v", err)
+	}
+}
+
+func TestEntry(t *testing.T) {
+	ctx := context.Background()
+	sb, _ := newTestSandbox(t, newFakeEngine())
+	if svc, port := sb.Entry(); svc != "" || port != 0 {
+		t.Errorf("Entry before Boot = %q %d", svc, port)
+	}
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc, port := sb.Entry(); svc != "web" || port != 3000 {
+		t.Errorf("Entry = %q %d, want the detected web:3000", svc, port)
+	}
+	if err := sb.Teardown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc, port := sb.Entry(); svc != "web" || port != 3000 {
+		t.Errorf("Entry after Teardown = %q %d, want it kept for the run record", svc, port)
+	}
+}
 
 func TestEgressPlan(t *testing.T) {
 	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}

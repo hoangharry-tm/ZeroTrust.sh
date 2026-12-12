@@ -31,6 +31,7 @@ type fakeEngine struct {
 	nets      map[string]network.Inspect
 	files     map[string][]byte
 	execFn    func(id string, s execSpec) (execOutput, error)
+	attachFn  func(id string, cmd []string) (execStream, error)
 	composeFn func(args []string) error
 	closed    bool
 }
@@ -122,6 +123,14 @@ func (fe *fakeEngine) exec(_ context.Context, id string, s execSpec) (execOutput
 	fn := fe.execFn
 	fe.mu.Unlock()
 	return fn(id, s)
+}
+
+func (fe *fakeEngine) attach(_ context.Context, id string, cmd []string) (execStream, error) {
+	fe.record("attach " + id + " " + strings.Join(cmd, " "))
+	if fe.attachFn == nil {
+		return nil, errors.New("attach not expected")
+	}
+	return fe.attachFn(id, cmd)
 }
 
 func (fe *fakeEngine) readFile(_ context.Context, id, path string) ([]byte, error) {
