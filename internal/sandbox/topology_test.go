@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -945,5 +947,66 @@ func TestEgressPlan(t *testing.T) {
 				t.Errorf("%s does not probe gateway %s", c.svc, gw)
 			}
 		}
+	}
+}
+
+// TestOracleEgressPlan: a replaced zt-oracle is checked again in full, on
+// its new address, and against the attacker only while the attacker runs.
+func TestOracleEgressPlan(t *testing.T) {
+	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
+	negative := egressTargets(gateways)
+	const newOracleIP = "172.32.0.9"
+	type row struct {
+		bin            string
+		targets, reach []string
+	}
+	for _, tc := range []struct {
+		name    string
+		running bool
+		ips     map[string]string
+		want    map[string]row
+	}{
+		{
+			name:    "attacker running",
+			running: true,
+			ips:     map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP},
+			want: map[string]row{
+				svcOracle:   {toolboxBin, append(slices.Clone(negative), "zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "zt-target:8080"), []string{"zt-target:8080"}},
+				svcOOB:      {proxyBin, []string{newOracleIP + ":9222"}, nil},
+				svcAttacker: {toolboxBin, []string{"zt-oracle:9222", newOracleIP + ":9222"}, nil},
+			},
+		},
+		{
+			name: "attacker stopped",
+			ips:  map[string]string{svcOOB: testOOBIP, svcOracle: newOracleIP},
+			want: map[string]row{
+				svcOracle: {toolboxBin, append(slices.Clone(negative), "zt-oob:8081", "172.31.0.4:8081", "zt-target:8080"), []string{"zt-target:8080"}},
+				svcOOB:    {proxyBin, []string{newOracleIP + ":9222"}, nil},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := oracleEgressPlan(gateways, tc.ips, tc.running)
+			if len(plan) != len(tc.want) {
+				t.Fatalf("plan = %+v, want rows for %v", plan, slices.Collect(maps.Keys(tc.want)))
+			}
+			for _, c := range plan {
+				w, ok := tc.want[c.svc]
+				if !ok {
+					t.Errorf("unexpected row for %s: %+v", c.svc, c)
+					continue
+				}
+				if c.bin != w.bin || !slices.Equal(c.targets, w.targets) || !slices.Equal(c.mustConnect, w.reach) {
+					t.Errorf("%s row = %s %v (must connect %v)\nwant %s %v (must connect %v)", c.svc, c.bin, c.targets, c.mustConnect, w.bin, w.targets, w.reach)
+				}
+			}
+		})
+	}
+	// The full plan is left as it was.
+	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP}
+	before := egressPlan(gateways, ips)
+	_ = oracleEgressPlan(gateways, ips, false)
+	if after := egressPlan(gateways, ips); !reflect.DeepEqual(before, after) {
+		t.Error("oracleEgressPlan changed egressPlan's result")
 	}
 }

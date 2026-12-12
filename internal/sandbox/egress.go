@@ -130,15 +130,54 @@ func (s *Sandbox) checkDevtoolsLoopback(ctx context.Context) error {
 	return nil
 }
 
-// egressSelfTest runs egressPlan from every harness container, concurrently
-// (each probe waits out its timeout on every unreachable target), and fails
-// on any leak or failed positive control.
+// oracleEgressPlan is the part of egressPlan a replaced zt-oracle must pass
+// again before it is used (see replaceOracle): the oracle container's own
+// checks (no internet, public DNS, metadata or host; the proxy as zt-target;
+// neither zt-oob, by name or address, nor the attacker), the OOB sink's
+// probe of the oracle's address, and the attacker's probes of the oracle by
+// name and address. The new container may have a new address, so every
+// probe of it is repeated. A stopped attacker is left out on both sides: it
+// runs nothing, so it cannot probe, and it holds no address, so there is
+// nothing to probe it on.
+func oracleEgressPlan(gateways []string, ips map[string]string, attackerRunning bool) []egressCheck {
+	oracleName := net.JoinHostPort(svcOracle, devtoolsPort())
+	oracleIP := net.JoinHostPort(ips[svcOracle], devtoolsPort())
+	attackerIP := net.JoinHostPort(ips[svcAttacker], strconv.Itoa(closedProbePort))
+	var plan []egressCheck
+	for _, c := range egressPlan(gateways, ips) {
+		switch c.svc {
+		case svcOracle:
+			if !attackerRunning {
+				c.targets = slices.DeleteFunc(c.targets, func(t string) bool { return t == attackerIP })
+			}
+			plan = append(plan, c)
+		case svcOOB:
+			plan = append(plan, egressCheck{svc: svcOOB, bin: c.bin, targets: []string{oracleIP}})
+		case svcAttacker:
+			if attackerRunning {
+				plan = append(plan, egressCheck{svc: svcAttacker, bin: c.bin, targets: []string{oracleName, oracleIP}})
+			}
+		}
+	}
+	return plan
+}
+
+// egressSelfTest runs egressPlan from every harness container.
 func (s *Sandbox) egressSelfTest(ctx context.Context) error {
+	gateways, err := s.gateways(ctx)
+	if err != nil {
+		return err
+	}
+	return s.runEgress(ctx, egressPlan(gateways, s.harnessIPs))
+}
+
+// gateways returns the gateway address of each sandbox network.
+func (s *Sandbox) gateways(ctx context.Context) ([]string, error) {
 	var gateways []string
 	for _, key := range sandboxNetworks {
 		n, err := s.eng.network(ctx, s.project+"_"+key)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, cfg := range n.IPAM.Config {
 			if cfg.Gateway != "" {
@@ -146,8 +185,14 @@ func (s *Sandbox) egressSelfTest(ctx context.Context) error {
 			}
 		}
 	}
+	return gateways, nil
+}
+
+// runEgress runs the checks of plan concurrently (each probe waits out its
+// timeout on every unreachable target) and fails on any leak or failed
+// positive control.
+func (s *Sandbox) runEgress(ctx context.Context, plan []egressCheck) error {
 	ids := map[string]string{svcAttacker: s.attackerID, svcProxy: s.proxyID, svcOOB: s.oobID, svcOracle: s.oracleID}
-	plan := egressPlan(gateways, s.harnessIPs)
 	errs := make([]error, len(plan))
 	var wg sync.WaitGroup
 	for i, c := range plan {
