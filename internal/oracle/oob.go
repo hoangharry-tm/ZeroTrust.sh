@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -15,15 +16,16 @@ import (
 // Listener is an out-of-band callback listener. It mints unique per-attack
 // tokens and records the HTTP (and, when enabled, DNS) callbacks a target makes
 // to them. This is how blind vulnerabilities — blind SSRF, blind command or SQL
-// injection — are confirmed: the only way a token reaches the listener is if the
-// target itself contacted it.
+// injection — are confirmed: the only way a token reaches the listener is if
+// something contacted it, and the listener must be placed so that something can
+// only be the target.
 //
-// Reachability is the trust boundary. The listener must be bound where only the
-// target network can reach it (the sandbox slice owns that topology); then every
-// callback is target-origin by construction. For defence in depth a caller may
-// also pass [WithTargetOrigin] to drop callbacks whose source address is not the
-// target, so a request forged from the attacker container is never reported as a
-// hit. A token the listener never issued is always ignored.
+// That placement is the trust boundary, and the listener refuses to start
+// without a statement about it: either [WithTargetOrigin], a predicate that
+// accepts only the target's source addresses (a callback forged from the
+// attacker container is then dropped), or [WithTrustedTopology], an explicit
+// assertion by the wiring that only the target network can reach the bound
+// address. A token the listener never issued is always ignored.
 //
 // Listener implements [core.OOBListener] and is safe for concurrent use.
 type Listener struct {
@@ -32,15 +34,23 @@ type Listener struct {
 	httpBase  string
 	dnsDomain string
 	targetOK  func(srcIP string) bool
+	trusted   bool
 
 	httpSrv *http.Server
-	httpLn  net.Listener
 	dnsConn *net.UDPConn
 
 	mu     sync.Mutex
 	tokens map[string]struct{}
-	hits   map[string][]core.OOBHit
+	hits   map[string][]hitRecord
+	seq    uint64
 	closed bool
+}
+
+// hitRecord is a recorded callback plus its arrival sequence number, which
+// orders hits without relying on wall-clock time.
+type hitRecord struct {
+	hit core.OOBHit
+	seq uint64
 }
 
 var (
@@ -72,20 +82,23 @@ func WithDNSDomain(domain string) Option {
 	return func(l *Listener) { l.dnsDomain = strings.Trim(strings.ToLower(domain), ".") }
 }
 
-// WithTargetOrigin restricts recorded hits to callbacks whose source IP matches
-// the predicate. Without it the listener trusts the binding invariant (only the
-// target network can reach it); with it, a forged callback from any other source
-// is dropped.
+// WithTargetOrigin records only callbacks whose source IP satisfies the
+// predicate, so a callback forged from anywhere but the target is dropped.
 func WithTargetOrigin(pred func(srcIP string) bool) Option {
 	return func(l *Listener) { l.targetOK = pred }
 }
+
+// WithTrustedTopology asserts that the listener is bound where only the target
+// network can reach it, so every callback is target-origin by construction. Use
+// it only when the sandbox wiring actually guarantees that.
+func WithTrustedTopology() Option { return func(l *Listener) { l.trusted = true } }
 
 // NewListener builds an unstarted out-of-band listener. Call Start to bind.
 func NewListener(opts ...Option) *Listener {
 	l := &Listener{
 		httpAddr: "127.0.0.1:0",
 		tokens:   map[string]struct{}{},
-		hits:     map[string][]core.OOBHit{},
+		hits:     map[string][]hitRecord{},
 	}
 	for _, opt := range opts {
 		opt(l)
@@ -93,10 +106,13 @@ func NewListener(opts ...Option) *Listener {
 	return l
 }
 
-// Start binds the HTTP (and optional DNS) listeners and begins serving. The
-// advertised HTTP base is derived from the bound address when not set
-// explicitly.
+// Start binds the HTTP (and optional DNS) listeners and begins serving. It fails
+// unless the listener was given WithTargetOrigin or WithTrustedTopology, because
+// without one of them a callback says nothing about who made it.
 func (l *Listener) Start(ctx context.Context) error {
+	if l.targetOK == nil && !l.trusted {
+		return fmt.Errorf("oracle: OOB listener needs WithTargetOrigin or WithTrustedTopology to attribute callbacks to the target")
+	}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -109,15 +125,17 @@ func (l *Listener) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("oracle: bind OOB http listener: %w", err)
 	}
-	l.httpLn = ln
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", l.handleHTTP)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+
+	l.mu.Lock()
 	if l.httpBase == "" {
 		l.httpBase = "http://" + ln.Addr().String()
 	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", l.handleHTTP)
-	l.httpSrv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = l.httpSrv.Serve(ln) }()
+	l.httpSrv = srv
+	l.mu.Unlock()
+	go func() { _ = srv.Serve(ln) }()
 
 	if l.dnsAddr != "" {
 		udpAddr, err := net.ResolveUDPAddr("udp", l.dnsAddr)
@@ -130,8 +148,10 @@ func (l *Listener) Start(ctx context.Context) error {
 			_ = l.Close(context.Background())
 			return fmt.Errorf("oracle: bind OOB dns listener: %w", err)
 		}
+		l.mu.Lock()
 		l.dnsConn = conn
-		go l.serveDNS()
+		l.mu.Unlock()
+		go l.serveDNS(conn)
 	}
 	return nil
 }
@@ -144,8 +164,7 @@ func (l *Listener) Close(ctx context.Context) error {
 		return nil
 	}
 	l.closed = true
-	conn := l.dnsConn
-	srv := l.httpSrv
+	conn, srv := l.dnsConn, l.httpSrv
 	l.mu.Unlock()
 
 	if conn != nil {
@@ -204,10 +223,33 @@ func (l *Listener) NewToken(_ context.Context) (core.Canary, error) {
 func (l *Listener) Hits(_ context.Context, token string) ([]core.OOBHit, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	hits := l.hits[strings.ToLower(token)]
-	out := make([]core.OOBHit, len(hits))
-	copy(out, hits)
+	recs := l.hits[strings.ToLower(token)]
+	out := make([]core.OOBHit, len(recs))
+	for i, r := range recs {
+		out[i] = r.hit
+	}
 	return out, nil
+}
+
+// mark returns the current hit sequence number; hitsSince(token, mark) then
+// returns only callbacks recorded after this point.
+func (l *Listener) mark() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seq
+}
+
+// hitsSince returns the callbacks for token recorded after the given mark.
+func (l *Listener) hitsSince(token string, mark uint64) []core.OOBHit {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []core.OOBHit
+	for _, r := range l.hits[strings.ToLower(token)] {
+		if r.seq > mark {
+			out = append(out, r.hit)
+		}
+	}
+	return out
 }
 
 // isRegistered reports whether the listener issued this token.
@@ -222,7 +264,7 @@ func (l *Listener) isRegistered(token string) bool {
 }
 
 // record stores a callback for a token the listener issued, after the
-// target-origin check. token must already be lower-cased and registered.
+// target-origin check. token must already be lower-cased.
 func (l *Listener) record(token string, hit core.OOBHit, srcIP string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -232,7 +274,8 @@ func (l *Listener) record(token string, hit core.OOBHit, srcIP string) {
 	if l.targetOK != nil && !l.targetOK(srcIP) {
 		return
 	}
-	l.hits[token] = append(l.hits[token], hit)
+	l.seq++
+	l.hits[token] = append(l.hits[token], hitRecord{hit: hit, seq: l.seq})
 }
 
 // handleHTTP records a callback if the request path or Host carries a token the
@@ -286,15 +329,16 @@ func hostOnly(addr string) string {
 }
 
 // OOBOracle confirms blind vulnerabilities through a [Listener]. It never
-// contacts the listener itself: it reports a confirmation only when the target
-// called back on a token this listener actually issued, after the PoC was fired.
-// Token values in poc.Expect are validated against the listener's own registry,
-// so an arbitrary string the agent placed in Expect cannot stand in for a real
-// callback.
+// contacts the listener itself and never trusts the agent's token: Confirm
+// resets the target, mints a fresh token the agent has never seen, substitutes
+// it for the listener-issued token the PoC embeds, fires the rewritten PoC, and
+// confirms only on a callback to that fresh token. Only the PoC can have caused
+// that callback — nothing sent before Confirm knew the value.
 type OOBOracle struct {
 	listener *Listener
 	wait     time.Duration
 	poll     time.Duration
+	reseed   func(ctx context.Context, h core.Harness) error
 }
 
 // OOBOption configures an [OOBOracle].
@@ -305,6 +349,12 @@ func WithWait(d time.Duration) OOBOption { return func(o *OOBOracle) { o.wait = 
 
 // WithPollInterval sets how often Confirm checks for a callback while waiting.
 func WithPollInterval(d time.Duration) OOBOption { return func(o *OOBOracle) { o.poll = d } }
+
+// WithOOBReseed sets a hook run after Confirm's Reset to re-plant server-side
+// state the PoC depends on (typically canaries), since the Reset discards it.
+func WithOOBReseed(reseed func(ctx context.Context, h core.Harness) error) OOBOption {
+	return func(o *OOBOracle) { o.reseed = reseed }
+}
 
 // NewOOBOracle builds an out-of-band oracle backed by the given listener.
 func NewOOBOracle(l *Listener, opts ...OOBOption) *OOBOracle {
@@ -325,23 +375,48 @@ func (o *OOBOracle) Seed(_ context.Context, _ core.Harness) ([]core.Canary, erro
 	return nil, nil
 }
 
-// Confirm fires the PoC, then waits for the target to call back on one of the
-// listener-issued tokens named in poc.Expect. A callback that arrived after the
-// PoC was fired is the confirmation; the wait timing out is an unconfirmed
-// verdict, not an error.
+// Confirm resets the target (running any WithOOBReseed hook), mints a fresh
+// token, substitutes it for every listener-issued token from poc.Expect that the
+// PoC requests embed, fires the rewritten PoC, and waits for the target to call
+// back on the fresh token. A PoC that embeds no listener-issued token, or a wait
+// that times out, is unconfirmed; a reset or transport failure is an error.
 func (o *OOBOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
-	var tokens []string
+	var old []string
 	for _, e := range poc.Expect {
-		if o.listener.isRegistered(e) {
-			tokens = append(tokens, strings.ToLower(e))
+		if !o.listener.isRegistered(e) {
+			continue // not a token this listener issued; the agent's word is not enough
+		}
+		for _, req := range poc.Requests {
+			if requestContainsFold(req, e) {
+				old = append(old, e)
+				break
+			}
 		}
 	}
-	if len(tokens) == 0 {
-		return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+	if len(old) == 0 {
+		return unconfirmed(core.OracleOOB, "PoC requests embed no token issued by this listener"), nil
+	}
+	if note := checkRequests(h.BaseURL(), poc.Requests); note != "" {
+		return unconfirmed(core.OracleOOB, note), nil
 	}
 
-	start := time.Now().UTC()
-	if _, err := fireRequests(ctx, h, poc.Requests); err != nil {
+	if err := h.Reset(ctx); err != nil {
+		return core.Confirmation{}, fmt.Errorf("oracle: reset before OOB confirm: %w", err)
+	}
+	if o.reseed != nil {
+		if err := o.reseed(ctx, h); err != nil {
+			return core.Confirmation{}, fmt.Errorf("oracle: re-seed before OOB confirm: %w", err)
+		}
+	}
+	fresh, err := o.listener.NewToken(ctx)
+	if err != nil {
+		return core.Confirmation{}, err
+	}
+	reqs := substituteToken(poc.Requests, old, fresh.Token)
+
+	pre := proxyLen(ctx, h)
+	mark := o.listener.mark()
+	if _, err := fireRequests(ctx, h, reqs); err != nil {
 		return core.Confirmation{}, err
 	}
 
@@ -349,15 +424,21 @@ func (o *OOBOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (
 	ticker := time.NewTicker(o.poll)
 	defer ticker.Stop()
 	for {
-		evidence, err := o.collect(ctx, tokens, start)
-		if err != nil {
-			return core.Confirmation{}, err
-		}
-		if len(evidence) > 0 {
+		if hits := o.listener.hitsSince(fresh.Token, mark); len(hits) > 0 {
+			ref := callbackProxyRef(newEntries(ctx, h, pre), fresh.Token, reqs)
+			evidence := make([]core.Evidence, 0, len(hits))
+			for _, hit := range hits {
+				evidence = append(evidence, core.Evidence{
+					Kind: core.OracleOOB,
+					Description: fmt.Sprintf("target called back over %s on confirm-time token %s (substituted into the PoC for the agent's token): %s",
+						hit.Protocol, fresh.Token, hit.Detail),
+					ProxyLogRef: ref,
+				})
+			}
 			return core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: evidence}, nil
 		}
 		if time.Now().After(deadline) {
-			return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+			return unconfirmed(core.OracleOOB, fmt.Sprintf("no callback on the confirm-time token within %s", o.wait)), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -367,24 +448,60 @@ func (o *OOBOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (
 	}
 }
 
-// collect gathers evidence for every callback to the given tokens that arrived
-// at or after start.
-func (o *OOBOracle) collect(ctx context.Context, tokens []string, start time.Time) ([]core.Evidence, error) {
-	var evidence []core.Evidence
-	for _, token := range tokens {
-		hits, err := o.listener.Hits(ctx, token)
-		if err != nil {
-			return nil, err
+// substituteToken returns copies of reqs with every case-insensitive occurrence
+// of each old token replaced by fresh, in the URL, header values and body.
+func substituteToken(reqs []core.HTTPRequest, old []string, fresh string) []core.HTTPRequest {
+	pats := make([]*regexp.Regexp, len(old))
+	for i, t := range old {
+		pats[i] = regexp.MustCompile("(?i)" + regexp.QuoteMeta(t))
+	}
+	replace := func(s string) string {
+		for _, p := range pats {
+			s = p.ReplaceAllLiteralString(s, fresh)
 		}
-		for _, hit := range hits {
-			if hit.Time.Before(start) {
-				continue
+		return s
+	}
+	out := make([]core.HTTPRequest, len(reqs))
+	for i, r := range reqs {
+		c := core.HTTPRequest{Method: r.Method, URL: replace(r.URL)}
+		if r.Body != nil {
+			c.Body = []byte(replace(string(r.Body)))
+		}
+		if r.Headers != nil {
+			c.Headers = make(map[string][]string, len(r.Headers))
+			for k, vs := range r.Headers {
+				nv := make([]string, len(vs))
+				for j, v := range vs {
+					nv[j] = replace(v)
+				}
+				c.Headers[k] = nv
 			}
-			evidence = append(evidence, core.Evidence{
-				Kind:        core.OracleOOB,
-				Description: fmt.Sprintf("target called back out-of-band over %s on token %s: %s", hit.Protocol, token, hit.Detail),
-			})
+		}
+		out[i] = c
+	}
+	return out
+}
+
+// callbackProxyRef returns the ID of a proxy-log entry, among those recorded
+// since the PoC was fired, that carries the callback itself: a request naming
+// the fresh token that is not one of the PoC's own requests. It is supporting
+// evidence when the sandbox routes target-originated traffic through the logging
+// proxy; "" when it does not.
+func callbackProxyRef(entries []core.ProxyLogEntry, token string, fired []core.HTTPRequest) string {
+	for _, e := range entries {
+		if !requestContainsFold(e.Request, token) {
+			continue
+		}
+		own := false
+		for _, f := range fired {
+			if sameRequest(e.Request, f) {
+				own = true
+				break
+			}
+		}
+		if !own {
+			return e.ID
 		}
 	}
-	return evidence, nil
+	return ""
 }

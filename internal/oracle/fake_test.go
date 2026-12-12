@@ -97,6 +97,17 @@ func (f *fakeHarness) ExecService(ctx context.Context, service string, req core.
 	return core.ExecResult{ExitCode: 0}, nil
 }
 
+// logEntry appends a proxy-log entry the PoC did not send itself (e.g. a
+// target-originated callback the proxy observed) and returns its ID.
+func (f *fakeHarness) logEntry(src string, req core.HTTPRequest) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seq++
+	id := fmt.Sprintf("px-%d", f.seq)
+	f.proxy = append(f.proxy, core.ProxyLogEntry{ID: id, Time: time.Now().UTC(), Src: src, Dst: "oob", Request: req})
+	return id
+}
+
 func (f *fakeHarness) resetCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

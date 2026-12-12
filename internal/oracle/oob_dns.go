@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"encoding/binary"
+	"net"
 	"strings"
 	"time"
 
@@ -12,10 +13,10 @@ import (
 // token the listener issued. Observing the query is itself the out-of-band
 // signal (the target's resolver sent it), so a best-effort empty reply is enough
 // to satisfy the resolver. It returns when the socket is closed.
-func (l *Listener) serveDNS() {
+func (l *Listener) serveDNS(conn *net.UDPConn) {
 	buf := make([]byte, 512)
 	for {
-		n, addr, err := l.dnsConn.ReadFromUDP(buf)
+		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			return // socket closed
 		}
@@ -37,7 +38,7 @@ func (l *Listener) serveDNS() {
 		}
 
 		if reply := dnsEmptyReply(msg); reply != nil {
-			_, _ = l.dnsConn.WriteToUDP(reply, addr)
+			_, _ = conn.WriteToUDP(reply, addr)
 		}
 	}
 }
