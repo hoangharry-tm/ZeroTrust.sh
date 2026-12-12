@@ -34,6 +34,8 @@
 //     cloud metadata or the host; the attacker and the oracle container must
 //     reach the proxy, the proxy must reach the OOB sink, and no two of the
 //     attacker, the OOB sink and the oracle container may reach each other.
+//     The oracle container must not reach the proxy's attack- or
+//     target-network address either (the proxy listens on every network).
 //     Every cross-network probe goes by address (no answer means no route);
 //     the attacker also probes zt-oob and zt-oracle by name, and the oracle
 //     container zt-oob, while the OOB sink probes by address only. Then wait
@@ -99,15 +101,17 @@
 // processes did to hide, such as a thread-group leader that exited while
 // its other threads run) and drops its writable layer. The new container
 // goes through the boot-time steps again: create, runtime policy check,
-// start, the egress checks that involve zt-oracle (its own row, and the OOB
-// sink's and the attacker's probes of its address while each of them runs:
-// a stopped container cannot probe), the wait for DevTools and the loopback
-// check, and the browser must answer DevTools' /json/version (with at most
-// 64 KiB read). Nothing is read from the old container on the way: it may
-// be compromised, and a new container cannot hold its browser. Any failure
-// fails the call and removes the new container (even once the caller's
-// context has ended), and the oracle path stays closed until a call
-// succeeds: from the start of a StopAttacker or Reset call, the oracle
+// start, the egress checks that involve zt-oracle (its own row, whose probes
+// of the proxy's attack- and target-network addresses show there is no
+// route to either network even with the attacker and the OOB sink down; and
+// the OOB sink's and the attacker's probes of its address while each of
+// them runs: a stopped container cannot probe), the wait for DevTools and
+// the loopback check, and the browser must answer DevTools' /json/version
+// (with at most 64 KiB read). Nothing is read from the old container on the
+// way: it may be compromised, and a new container cannot hold its browser.
+// Any failure fails the call and removes the new container (even once the
+// caller's context has ended), and the oracle path stays closed until a
+// call succeeds: from the start of a StopAttacker or Reset call, the oracle
 // harness's Send and DialBrowser return ErrOracleNotReady, so nothing is
 // confirmed in a container that was not replaced or that failed a check.
 // zt-oracle's address may change at each reset, and connections

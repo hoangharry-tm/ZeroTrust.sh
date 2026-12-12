@@ -1022,6 +1022,8 @@ func TestReplaceOracle(t *testing.T) {
 		}, "zt-oracle was not replaced: container oracle-id is still there"},
 		{"the new oracle reaches the internet", probeAnswer("oracle-id-1", "1.1.1.1:443", answered), "zt-oracle can reach 1.1.1.1:443"},
 		{"the new oracle reaches the attacker", probeAnswer("oracle-id-1", testAttackerIP+":80", answered), "zt-oracle can reach " + testAttackerIP + ":80"},
+		{"the new oracle routes to the attack network", probeAnswer("oracle-id-1", testProxyAttackIP+":8080", connected), "zt-oracle can reach " + testProxyAttackIP + ":8080"},
+		{"the new oracle routes to the target network", probeAnswer("oracle-id-1", testProxyTargetIP+":8080", connected), "zt-oracle can reach " + testProxyTargetIP + ":8080"},
 		{"the new oracle cannot reach the target", probeAnswer("oracle-id-1", "zt-target:8080", silent), "inconclusive: zt-oracle cannot reach the expected zt-target:8080"},
 		{"the attacker reaches the new oracle", probeAnswer("attacker-id", testOracleIP+":9222", answered), "zt-attacker can reach " + testOracleIP + ":9222"},
 		{"the OOB sink reaches the new oracle", probeAnswer("oob-id", testOracleIP+":9222", answered), "zt-oob can reach " + testOracleIP + ":9222"},
@@ -1211,7 +1213,10 @@ func TestEntry(t *testing.T) {
 
 func TestEgressPlan(t *testing.T) {
 	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
-	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP}
+	ips := map[string]string{
+		svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP,
+		proxyOn(netAttack): testProxyAttackIP, proxyOn(netTarget): testProxyTargetIP,
+	}
 	plan := egressPlan(gateways, ips)
 	negative := egressTargets(gateways)
 	want := map[string]struct {
@@ -1221,7 +1226,7 @@ func TestEgressPlan(t *testing.T) {
 		svcAttacker: {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "zt-oracle:9222", "172.32.0.3:9222", "zt-target:8080"}, []string{"zt-target:8080"}},
 		svcProxy:    {proxyBin, []string{"zt-oob:8081"}, []string{"zt-oob:8081"}},
 		svcOOB:      {proxyBin, []string{"172.30.0.3:80", "172.32.0.3:9222"}, nil},
-		svcOracle:   {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "zt-target:8080"}, []string{"zt-target:8080"}},
+		svcOracle:   {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "172.30.0.2:8080", "172.31.0.2:8080", "zt-target:8080"}, []string{"zt-target:8080"}},
 	}
 	if len(plan) != len(want) {
 		t.Fatalf("plan covers %d containers, want %d", len(plan), len(want))
@@ -1256,7 +1261,10 @@ func TestOracleEgressPlan(t *testing.T) {
 	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
 	negative := egressTargets(gateways)
 	const newOracleIP = "172.32.0.9"
-	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP}
+	ips := map[string]string{
+		svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP,
+		proxyOn(netAttack): testProxyAttackIP, proxyOn(netTarget): testProxyTargetIP,
+	}
 	type row struct {
 		bin            string
 		targets, reach []string
@@ -1266,6 +1274,8 @@ func TestOracleEgressPlan(t *testing.T) {
 		if attacker {
 			extra = append(extra, "172.30.0.3:80")
 		}
+		// The proxy runs in every case, so these probes stay.
+		extra = append(extra, "172.30.0.2:8080", "172.31.0.2:8080")
 		return row{toolboxBin, append(append(slices.Clone(negative), extra...), "zt-target:8080"), []string{"zt-target:8080"}}
 	}
 	oobRow := row{proxyBin, []string{newOracleIP + ":9222"}, nil}

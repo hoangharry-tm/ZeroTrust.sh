@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,7 +92,9 @@ type Sandbox struct {
 	oobID       string
 	oracleID    string
 	// harnessIPs maps the attacker, OOB sink and oracle container to their
-	// address on their one network, for the cross-network egress probes.
+	// address on their one network, and proxyOn(netAttack) and
+	// proxyOn(netTarget) to the proxy's address on those two networks, for
+	// the cross-network egress probes.
 	harnessIPs map[string]string
 	baseURL    string
 	// agentClosed is set by the first StopAttacker call: from then on Exec
@@ -428,6 +431,25 @@ func declaredProxyEnv(p *types.Project) map[string]map[string]string {
 	return out
 }
 
+// proxyOn is the harnessIPs key of the proxy's address on network key.
+func proxyOn(key string) string { return svcProxy + "@" + key }
+
+// harnessAddr is one address the egress self-test probes a harness
+// container on.
+type harnessAddr struct{ svc, network string }
+
+// harnessAddrs are the addresses findHarness records, by harnessIPs key:
+// each one-network harness container on its network, and the proxy on the
+// attack and target networks (zt-oracle must reach it on the oracle network
+// only).
+var harnessAddrs = map[string]harnessAddr{
+	svcAttacker:        {svcAttacker, netAttack},
+	svcOOB:             {svcOOB, netTarget},
+	svcOracle:          {svcOracle, netOracle},
+	proxyOn(netAttack): {svcProxy, netAttack},
+	proxyOn(netTarget): {svcProxy, netTarget},
+}
+
 // findHarness records the harness containers' IDs and the addresses the
 // egress self-test probes them on (at Boot, when all of them run).
 func (s *Sandbox) findHarness(ctx context.Context) error {
@@ -437,16 +459,18 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 	}
 	ids := map[string]string{}
 	s.harnessIPs = map[string]string{}
-	home := map[string]string{svcAttacker: netAttack, svcOOB: netTarget, svcOracle: netOracle}
 	for _, c := range cs {
 		svc := c.Config.Labels[labelService]
 		if !isHarnessService(svc) {
 			continue
 		}
 		ids[svc] = c.ID
-		if key, ok := home[svc]; ok && c.NetworkSettings != nil {
-			if ep := c.NetworkSettings.Networks[s.project+"_"+key]; ep != nil {
-				s.harnessIPs[svc] = ep.IPAddress
+		for key, a := range harnessAddrs {
+			if a.svc != svc || c.NetworkSettings == nil {
+				continue
+			}
+			if ep := c.NetworkSettings.Networks[s.project+"_"+a.network]; ep != nil {
+				s.harnessIPs[key] = ep.IPAddress
 			}
 		}
 	}
@@ -454,8 +478,10 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 		if ids[svc] == "" {
 			return fmt.Errorf("sandbox: harness container %s not found after start", svc)
 		}
-		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" {
-			return fmt.Errorf("sandbox: harness container %s has no address on its network", svc)
+	}
+	for _, key := range slices.Sorted(maps.Keys(harnessAddrs)) {
+		if a := harnessAddrs[key]; s.harnessIPs[key] == "" {
+			return fmt.Errorf("sandbox: harness container %s has no address on the %s network", a.svc, a.network)
 		}
 	}
 	s.proxyID, s.attackerID, s.oobID, s.oracleID = ids[svcProxy], ids[svcAttacker], ids[svcOOB], ids[svcOracle]

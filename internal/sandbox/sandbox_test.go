@@ -821,6 +821,8 @@ func TestBootFailsClosed(t *testing.T) {
 		{name: "attacker routes to the oracle", setup: probeAnswer("attacker-id", testOracleIP+":9222", answered), want: "zt-attacker can reach " + testOracleIP + ":9222", started: true},
 		{name: "oracle reaches the OOB sink", setup: probeAnswer("oracle-id", "zt-oob:8081", answered), want: "zt-oracle can reach zt-oob:8081", started: true},
 		{name: "oracle routes to the attacker", setup: probeAnswer("oracle-id", testAttackerIP+":80", answered), want: "zt-oracle can reach " + testAttackerIP + ":80", started: true},
+		{name: "oracle routes to the attack network", setup: probeAnswer("oracle-id", testProxyAttackIP+":8080", connected), want: "zt-oracle can reach " + testProxyAttackIP + ":8080", started: true},
+		{name: "oracle routes to the target network", setup: probeAnswer("oracle-id", testProxyTargetIP+":8080", answered), want: "zt-oracle can reach " + testProxyTargetIP + ":8080", started: true},
 		{name: "OOB sink routes to the oracle", setup: probeAnswer("oob-id", testOracleIP+":9222", answered), want: "zt-oob can reach " + testOracleIP + ":9222", started: true},
 		{name: "oracle cannot reach the target", setup: probeAnswer("oracle-id", "zt-target:8080", silent), want: "inconclusive: zt-oracle cannot reach the expected zt-target:8080", started: true},
 		{name: "proxy cannot reach the OOB sink", setup: probeAnswer("proxy-id", "zt-oob:8081", silent), want: "inconclusive: zt-proxy cannot reach the expected zt-oob:8081", started: true},
@@ -853,6 +855,14 @@ func TestBootFailsClosed(t *testing.T) {
 				}
 			},
 			want:    "harness container zt-oob not found",
+			started: true,
+		},
+		{
+			name: "proxy without an address on the target network",
+			setup: func(fe *fakeEngine) {
+				fe.cs[2].NetworkSettings.Networks[netName(netTarget)].IPAddress = ""
+			},
+			want:    "harness container zt-proxy has no address on the target network",
 			started: true,
 		},
 	}
