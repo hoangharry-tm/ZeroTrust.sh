@@ -1,6 +1,7 @@
 # Binaries
 /bin/
 /dist/
+/build/
 *.exe
 *.exe~
 *.dll
