@@ -209,6 +209,18 @@ func (m *ScriptedModel) Requests() []*model.LLMRequest {
 	return out
 }
 
+// errNilNext is yielded when a ScriptedModel built with a nil next function is
+// asked for a turn, instead of panicking on the nil call.
+var errNilNext = errors.New("fakemodel: ScriptedModel has a nil next function")
+
+// isEmpty reports whether a step carries nothing to say: no final text, no tool
+// calls, and no error. stepResponse would render it as a response with no
+// parts, which stalls the agent runtime (no tool call to dispatch, no text to
+// end the run), so GenerateContent rejects it as a scripting bug.
+func (s FakeStep) isEmpty() bool {
+	return s.Text == "" && len(s.Calls) == 0 && s.Err == nil
+}
+
 // GenerateContent computes the next turn from the request via next.
 func (m *ScriptedModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
@@ -216,11 +228,20 @@ func (m *ScriptedModel) GenerateContent(_ context.Context, req *model.LLMRequest
 		m.requests = append(m.requests, req)
 		i := m.calls
 		m.calls++
+		next := m.next
 		m.mu.Unlock()
 
-		step := m.next(req)
+		if next == nil {
+			yield(nil, errNilNext)
+			return
+		}
+		step := next(req)
 		if step.Err != nil {
 			yield(nil, step.Err)
+			return
+		}
+		if step.isEmpty() {
+			yield(nil, fmt.Errorf("fakemodel: scripted model %q returned an empty step for request %d (no text, no tool calls, no error)", m.name, i))
 			return
 		}
 		yield(stepResponse(step, i), nil)

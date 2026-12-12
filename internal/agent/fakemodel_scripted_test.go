@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -173,5 +174,47 @@ func TestScriptedModelYieldsError(t *testing.T) {
 	}
 	if mdl.Calls() != 1 {
 		t.Errorf("Calls = %d, want 1", mdl.Calls())
+	}
+}
+
+// stepOf drains GenerateContent's single-element sequence into a response/error.
+func stepOf(t *testing.T, mdl *ScriptedModel) (*model.LLMResponse, error) {
+	t.Helper()
+	var (
+		gotResp *model.LLMResponse
+		gotErr  error
+	)
+	for resp, err := range mdl.GenerateContent(context.Background(), &model.LLMRequest{}, false) {
+		gotResp, gotErr = resp, err
+	}
+	return gotResp, gotErr
+}
+
+// TestScriptedModelNilNext checks a model built with a nil next function errors
+// instead of panicking when asked for a turn.
+func TestScriptedModelNilNext(t *testing.T) {
+	mdl := NewScriptedModel("nil", nil)
+	resp, err := stepOf(t, mdl)
+	if !errors.Is(err, errNilNext) {
+		t.Fatalf("GenerateContent err = %v, want errNilNext", err)
+	}
+	if resp != nil {
+		t.Errorf("response = %+v, want nil on error", resp)
+	}
+}
+
+// TestScriptedModelEmptyStep checks an empty step (no text, no calls, no error)
+// becomes an error rather than a silent empty response that stalls the runtime.
+func TestScriptedModelEmptyStep(t *testing.T) {
+	mdl := NewScriptedModel("empty", func(*model.LLMRequest) FakeStep { return FakeStep{} })
+	resp, err := stepOf(t, mdl)
+	if err == nil {
+		t.Fatalf("GenerateContent err = nil, want an empty-step error; resp = %+v", resp)
+	}
+	if !strings.Contains(err.Error(), "empty step") {
+		t.Errorf("err = %v, want it to mention an empty step", err)
+	}
+	if resp != nil {
+		t.Errorf("response = %+v, want nil on error", resp)
 	}
 }
