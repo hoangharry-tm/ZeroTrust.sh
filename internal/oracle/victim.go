@@ -221,19 +221,25 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 }
 
 // verify sends the check request with the session cookies that apply to its
-// URL and requires an exact 2xx answer. It returns the cookies to install in
-// the victim's browser: exactly the ones a check answered 2xx for.
+// URL, in browser order, and requires an exact 2xx answer. It returns the
+// cookies to install in the victim's browser, and notes for the visit's
+// description of the victim. Of the installed cookies, those that apply to
+// the check URL are exactly the ones the last check was sent and answered 2xx
+// for. Login cookies on other paths are installed as the login set them,
+// unverified, since no check is sent them; a cookie the check response sets
+// on such a path is not installed at all.
 //
 // If the check response changes the cookies the check is sent (it rotates,
 // deletes, empties or adds one), the check is sent again with the cookies as
 // changed, and that answer must be 2xx too. So a rotated session is followed,
 // a deleted flash cookie is dropped, and a Set-Cookie the browser would read
 // differently from this parser (an Expires format Go does not parse, a
-// foreign Domain) still ends in a jar the app has accepted, or in an error.
-// The second response may not delete a cookie it was sent without setting a
-// replacement; any other change it makes is not applied, so the browser gets
-// the cookies the second check vouched for. An app that retires a session
-// value on every request it accepts is therefore left with a retired value.
+// foreign Domain) ends in a jar the app has accepted once more, or in an
+// error. The second response may not delete a cookie it was sent without
+// setting a replacement; any other change it makes is not applied. If it
+// rotates a cookie it was sent, the browser still gets the value it was sent,
+// which an app that retires a value on every request has already retired; a
+// note says so.
 func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, []string, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
@@ -282,6 +288,18 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 			return nil, nil, fmt.Errorf("oracle: the re-sent victim check's response deleted the cookie %q it was sent and set no replacement, so the session is not verified (use a check whose response keeps the session's cookies)",
 				truncateStr(c.Name, 64))
 		}
+	}
+	var rotated []string
+	for _, c := range resent {
+		if slices.ContainsFunc(after, func(m *network.CookieParam) bool {
+			return m.Name == c.Name && cookiePath(m) == cookiePath(c) && m.Value != c.Value
+		}) {
+			rotated = append(rotated, c.Name)
+		}
+	}
+	if len(rotated) > 0 {
+		notes = append(notes, "the re-sent check's response rotated "+quotedNames(rotated)+
+			" again; the visit carries the value that check accepted, which an app that retires a value on every request has already retired")
 	}
 	return merged, notes, nil
 }

@@ -515,6 +515,7 @@ func TestNewVictimSessionChecksTheJarItInstalls(t *testing.T) {
 			second: []string{"session=r2; Path=/"},
 			valid:  []string{"r1"},
 			checks: 2, want: with("session", "r1"),
+			note: `the re-sent check's response rotated cookie "session" again`,
 		},
 	}
 	for _, tc := range cases {
