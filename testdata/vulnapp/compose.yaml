@@ -6,4 +6,7 @@ services:
   web:
     build: ./app
     ports:
-      - "5000:5000"
+      # Bound to the loopback interface only: direct fixture development never
+      # exposes the deliberately vulnerable app beyond the host. The sandbox
+      # strips published ports entirely before it runs the target.
+      - "127.0.0.1:5000:5000"

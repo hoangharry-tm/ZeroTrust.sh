@@ -29,5 +29,5 @@ victim:
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
   # Must answer 2xx once logged in. Wired into the browser oracle once the
-  # pipeline passes victim.check to oracle.NewVictim (see E2E report).
+  # pipeline passes victim.check to oracle.NewVictim.
   check: {method: GET, path: /inbox}

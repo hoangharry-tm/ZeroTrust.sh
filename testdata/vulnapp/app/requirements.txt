@@ -1,2 +1,17 @@
+# Direct and transitive dependencies pinned to exact versions so the fixture
+# image is reproducible: a build resolves these exact wheels, not whatever is
+# latest on PyPI at build time.
 Flask==3.0.3
+# Flask's transitive dependencies.
+Werkzeug==3.0.3
+Jinja2==3.1.4
+MarkupSafe==2.1.5
+itsdangerous==2.2.0
+click==8.1.7
+blinker==1.8.2
 requests==2.32.3
+# requests' transitive dependencies.
+certifi==2024.7.4
+charset-normalizer==3.3.2
+idna==3.7
+urllib3==2.2.2
