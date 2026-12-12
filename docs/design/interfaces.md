@@ -175,7 +175,8 @@ err := l.Start(ctx)                // after Boot; checks the sink answers
 oob := oracle.NewOOBOracle(l, oracle.WithOOBReseed(reseed))
 
 // Victim account (optional): password minted here, never shown to the agent.
-v, err := oracle.NewVictim(username, &oracle.VictimSeed{Service: s, Argv: argv}, loginTemplate)
+v, err := oracle.NewVictim(username, &oracle.VictimSeed{Service: s, Argv: argv}, loginTemplate,
+    oracle.VictimCheck(checkRequest)) // optional
 
 // Agent-facing browser (xss_check): logs in through the oracle harness.
 b, err := oracle.NewBrowser(oh.BaseURL(),
@@ -191,12 +192,19 @@ bo, err := oracle.NewBrowserOracle(oracle.WithBrowserHost(host), oracle.WithVict
   in-sandbox browser reaches it (the oracle harness's `BaseURL`).
 - A victim login that cannot be sent, answers outside 2xx/3xx, or sets no
   cookie is a Go error from `Visit`/`Confirm` (harness misconfiguration), not
-  an unconfirmed verdict. `Confirm` logs in before firing the PoC's planting
-  requests.
+  an unconfirmed verdict. With `VictimCheck`, the oracle then sends the check
+  request with the login's cookies through the same harness and requires an
+  exact 2xx (a redirect fails), so a failed login that still redirects and
+  sets a flash cookie is caught; a failed check is also a Go error. Without a
+  check the visit's Detail says the login is unverified. `Confirm` logs in
+  before firing the PoC's planting requests.
 - The seed command gets the password on stdin as its exact bytes (no trailing
   newline); `{{username}}` in its argv is replaced; `{{password}}` there is
   rejected. Login template placeholders are substituted literally, so the
-  username is restricted to letters, digits and `._@-`.
+  username is restricted to letters, digits and `._@-`. `{{password}}` may
+  appear only in the login's body or header values (never its URL, which
+  transport errors repeat), and never in the check; every login and seed
+  error is redacted before it can reach the agent.
 - The login request, and its response with the session cookie, cross the
   logging proxy, so the proxy log holds the victim's credentials: it must not
   be shown to the agent.
@@ -227,6 +235,7 @@ victim:                # the browser oracle's victim account
     path: /login
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
+  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
 ```
 
 Seed and plant commands re-run after every Reset and at confirmation time with

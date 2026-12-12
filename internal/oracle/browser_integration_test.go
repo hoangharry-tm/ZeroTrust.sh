@@ -265,6 +265,12 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			sessions.Store(id, r.PostForm.Get("username"))
 			http.SetCookie(w, &http.Cookie{Name: "session", Value: id, Path: "/", HttpOnly: true})
 			http.Redirect(w, r, "/", http.StatusFound)
+		case "/inbox": // the victim check: 200 only for a logged-in user
+			if !loggedIn(r) {
+				http.Redirect(w, r, "/login", http.StatusFound)
+				return
+			}
+			page(w, "inbox")
 		case "/account": // renders the payload only for a logged-in user
 			if !loggedIn(r) {
 				page(w, "please log in")
@@ -306,7 +312,8 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 	baseline := host.pageTargets(t, ctx)
 	h := httpHarness(srv.URL, &users)
 
-	victim, err := NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "{{username}}"}}, formLogin)
+	victim, err := NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "{{username}}"}}, formLogin,
+		VictimCheck(core.HTTPRequest{Method: "GET", URL: "/inbox"}))
 	if err != nil {
 		t.Fatalf("NewVictim: %v", err)
 	}
@@ -384,8 +391,8 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		if !res.ScriptExecuted || !res.CanaryObserved {
 			t.Fatalf("want executed+observed as the logged-in victim, got %+v", res)
 		}
-		if !strings.Contains(res.Detail, `victim "alice"`) {
-			t.Errorf("Detail should say who the victim was: %q", res.Detail)
+		if !strings.Contains(res.Detail, `victim "alice"`) || !strings.Contains(res.Detail, "verified by GET /inbox") {
+			t.Errorf("Detail should say who the victim was and how the session was verified: %q", res.Detail)
 		}
 		got := seen("/account")
 		if last := got[len(got)-1]; !strings.Contains(last, "session=sess-") {
@@ -496,7 +503,7 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 	})
 
 	t.Run("a failed victim login is an error", func(t *testing.T) {
-		bad, err := NewVictim("mallory", nil, formLogin) // never seeded
+		bad, err := NewVictim("mallory", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"})) // never seeded
 		if err != nil {
 			t.Fatalf("NewVictim: %v", err)
 		}

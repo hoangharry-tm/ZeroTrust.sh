@@ -59,6 +59,18 @@ func TestNewVictimValidates(t *testing.T) {
 			return NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "--pw={{password}}"}}, formLogin)
 		},
 		"login without URL": func() (*Victim, error) { return NewVictim("alice", nil, core.HTTPRequest{Method: "POST"}) },
+		"check without URL": func() (*Victim, error) {
+			return NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{Method: "GET"}))
+		},
+		"password in the check": func() (*Victim, error) {
+			return NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox", Body: []byte("p={{password}}")}))
+		},
+		"Cookie on the check": func() (*Victim, error) {
+			return NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox", Headers: map[string][]string{"cookie": {"a=1"}}}))
+		},
+		"check with a bad header": func() (*Victim, error) {
+			return NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox", Headers: map[string][]string{"Bad Header": {"v"}}}))
+		},
 		"password in the login URL": func() (*Victim, error) {
 			return NewVictim("alice", nil, core.HTTPRequest{Method: "POST", URL: "/login?p={{password}}"})
 		},
@@ -264,6 +276,130 @@ func TestNewVictimSessionLogsIn(t *testing.T) {
 	again, err := newVictimSession(t.Context(), v, h, h.baseURL)
 	if err != nil || again.canary == sess.canary {
 		t.Errorf("each visit needs a fresh canary: %q then %q (err %v)", sess.canary, again.canary, err)
+	}
+}
+
+func TestNewVictimSessionWithoutCheckIsUnverified(t *testing.T) {
+	v := mustVictim(t, nil)
+	sess, err := newVictimSession(t.Context(), v, loginTarget(v, "flash=welcome"), "http://zt-target:5000")
+	if err != nil {
+		t.Fatalf("newVictimSession: %v", err)
+	}
+	if !strings.Contains(sess.who, "login unverified") {
+		t.Errorf("without a check the visit must say the login is unverified: %q", sess.who)
+	}
+}
+
+// inboxTarget accepts v's login (302 with a session cookie, plus a flash
+// cookie) at /login and answers its check routes: /inbox only for a valid
+// session, /bounce always with a redirect, /u/<name> for the session's user.
+func inboxTarget(v *Victim) *fakeHarness {
+	return &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		switch {
+		case req.URL == "/login" && string(req.Body) == "username="+v.username+"&password="+v.password:
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{
+				"Set-Cookie": {"session=good; Path=/; HttpOnly", "flash=hi", "api=1; Path=/api"},
+			}}, nil
+		case req.URL == "/login":
+			// A failed login that still redirects and sets a flash cookie.
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Set-Cookie": {"flash=bad credentials"}}}, nil
+		case req.URL == "/inbox" || req.URL == "/u/"+v.username:
+			for _, c := range req.Headers["Cookie"] {
+				if strings.Contains(c, "session=good") {
+					return core.HTTPResponse{Status: 200}, nil
+				}
+			}
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Location": {"/login"}}}, nil
+		case req.URL == "/bounce":
+			return core.HTTPResponse{Status: 302}, nil
+		}
+		return core.HTTPResponse{Status: 404}, nil
+	}}
+}
+
+func TestNewVictimSessionVerifiesWithCheck(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{Method: "GET", URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	h := inboxTarget(v)
+	sess, err := newVictimSession(t.Context(), v, h, h.baseURL)
+	if err != nil {
+		t.Fatalf("newVictimSession: %v", err)
+	}
+	if !strings.Contains(sess.who, "verified by GET /inbox") {
+		t.Errorf("who = %q, want the check named", sess.who)
+	}
+	entries, _ := h.ProxyLog(t.Context())
+	if len(entries) != 2 || entries[1].Request.URL != "/inbox" {
+		t.Fatalf("traffic = %+v, want the login then the check", entries)
+	}
+	jar := strings.Join(entries[1].Request.Headers["Cookie"], ";")
+	if !strings.Contains(jar, "session=good") || !strings.Contains(jar, "flash=hi") {
+		t.Errorf("the check should carry the login's cookies: %q", jar)
+	}
+	if strings.Contains(jar, "api=1") || strings.Contains(jar, CanaryCookie) {
+		t.Errorf("the check should carry only the cookies a browser would send there: %q", jar)
+	}
+
+	byName, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/u/{{username}}"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	if _, err := newVictimSession(t.Context(), byName, inboxTarget(byName), "http://zt-target:5000"); err != nil {
+		t.Errorf("{{username}} should be substituted in the check: %v", err)
+	}
+}
+
+func TestNewVictimSessionCheckFailures(t *testing.T) {
+	good, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	// A wrong password: the login still answers 302 and sets a flash
+	// cookie, so only the check can tell.
+	wrong := inboxTarget(mustVictim(t, nil))
+	if _, err := newVictimSession(t.Context(), good, wrong, wrong.baseURL); err == nil {
+		t.Error("a failed login that redirects with a flash cookie must not pass the check")
+	}
+	bounce, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/bounce"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	if _, err := newVictimSession(t.Context(), bounce, inboxTarget(bounce), "http://zt-target:5000"); err == nil {
+		t.Error("a check answered by a redirect must fail")
+	}
+	scoped, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	onlyAPI := loginTarget(scoped, "api=1; Path=/api")
+	if _, err := newVictimSession(t.Context(), scoped, onlyAPI, onlyAPI.baseURL); err == nil {
+		t.Error("a check no session cookie applies to must fail")
+	}
+}
+
+func TestCookieHeaderPathMatching(t *testing.T) {
+	cookies := []*network.CookieParam{
+		{Name: "root", Value: "1", URL: "http://t/login", Path: "/"},
+		{Name: "dflt", Value: "2", URL: "http://t/auth/login"}, // default path /auth
+		{Name: "api", Value: "3", URL: "http://t/login", Path: "/api"},
+		{Name: "slash", Value: "4", URL: "http://t/login", Path: "/app/"},
+	}
+	cases := map[string]string{
+		"http://t/":            "root=1",
+		"http://t/auth":        "root=1; dflt=2",
+		"http://t/auth/me":     "root=1; dflt=2",
+		"http://t/authx":       "root=1",
+		"http://t/api/v1?x=1":  "root=1; api=3",
+		"http://t/apix":        "root=1",
+		"http://t/app/inbox":   "root=1; slash=4",
+		"http://t/application": "root=1",
+	}
+	for target, want := range cases {
+		if got := cookieHeader(cookies, target); got != want {
+			t.Errorf("cookieHeader(%s) = %q, want %q", target, got, want)
+		}
 	}
 }
 

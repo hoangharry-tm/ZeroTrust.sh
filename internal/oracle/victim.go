@@ -48,6 +48,26 @@ type Victim struct {
 	password string
 	seed     *VictimSeed
 	login    core.HTTPRequest
+	check    *core.HTTPRequest
+}
+
+// VictimOption configures a [Victim].
+type VictimOption func(*Victim)
+
+// VictimCheck sets a request that only a logged-in victim can make
+// successfully, such as GET /inbox. After every login the oracle sends it
+// through the same harness, with the session cookies the login set, and
+// requires an exact 2xx answer (a redirect, typically back to the login page,
+// fails). A check that fails is a Go error: the login did not produce a usable
+// session. "{{username}}" is substituted as in the login; "{{password}}" and a
+// Cookie header are not allowed. Without a check, a login that answers 2xx or
+// 3xx and sets a cookie is accepted unverified, and the visit's Detail says
+// so.
+func VictimCheck(req core.HTTPRequest) VictimOption {
+	return func(v *Victim) {
+		c := cloneRequest(req)
+		v.check = &c
+	}
 }
 
 // VictimSeed is a command that creates or updates the victim account inside a
@@ -68,7 +88,7 @@ type VictimSeed struct {
 // are substituted. "{{password}}" may not appear in the URL, which transport
 // errors and logs repeat. The login must answer 2xx or 3xx and set at least
 // one cookie.
-func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest) (*Victim, error) {
+func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest, opts ...VictimOption) (*Victim, error) {
 	if !victimUsername.MatchString(username) {
 		return nil, fmt.Errorf("oracle: victim username %q must be non-empty and use only letters, digits and ._@-", username)
 	}
@@ -96,7 +116,7 @@ func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest) (*Vict
 	if err != nil {
 		return nil, err
 	}
-	return &Victim{
+	v := &Victim{
 		username: username,
 		// The prefix gives the password an upper-case letter, a digit and a
 		// symbol, so a seed that goes through the app's own password policy
@@ -104,7 +124,36 @@ func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest) (*Vict
 		password: "Zt9-" + token,
 		seed:     seed,
 		login:    cloneRequest(login),
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(v)
+	}
+	if err := validCheck(v.check); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// validCheck validates a VictimCheck request template (nil is valid).
+func validCheck(c *core.HTTPRequest) error {
+	if c == nil {
+		return nil
+	}
+	if strings.TrimSpace(c.URL) == "" {
+		return fmt.Errorf("oracle: victim check request needs a URL")
+	}
+	if note := checkRequest("", "victim check request", withoutURL(*c)); note != "" {
+		return fmt.Errorf("oracle: %s", note)
+	}
+	if requestContainsFold(*c, passwordPlaceholder) {
+		return fmt.Errorf("oracle: victim check request must not use %s", passwordPlaceholder)
+	}
+	for name := range c.Headers {
+		if http.CanonicalHeaderKey(name) == "Cookie" {
+			return fmt.Errorf("oracle: victim check request must not set Cookie; the oracle sends the login's session cookies")
+		}
+	}
+	return nil
 }
 
 // Username returns the victim's username (not a secret).
@@ -154,6 +203,113 @@ func (v *Victim) loginRequest() core.HTTPRequest {
 	return r
 }
 
+// checkRequest is the check template with "{{username}}" substituted.
+func (v *Victim) checkRequest() core.HTTPRequest {
+	r := cloneRequest(*v.check)
+	r.URL = strings.ReplaceAll(r.URL, usernamePlaceholder, v.username)
+	for name, values := range r.Headers {
+		for i, val := range values {
+			r.Headers[name][i] = strings.ReplaceAll(val, usernamePlaceholder, v.username)
+		}
+	}
+	if r.Body != nil {
+		r.Body = []byte(strings.ReplaceAll(string(r.Body), usernamePlaceholder, v.username))
+	}
+	return r
+}
+
+// verify sends the check request with the session cookies that apply to its
+// URL and requires an exact 2xx answer.
+func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) error {
+	req := v.checkRequest()
+	checkURL, err := resolveOnOrigin(baseURL, req.URL)
+	if err != nil {
+		return v.redact(fmt.Errorf("oracle: victim check request: %w", err))
+	}
+	if note := checkRequest(baseURL, "victim check request", req); note != "" {
+		return v.redact(fmt.Errorf("oracle: %s", note))
+	}
+	jar := cookieHeader(cookies, checkURL)
+	if jar == "" {
+		return fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
+	}
+	if req.Headers == nil {
+		req.Headers = map[string][]string{}
+	}
+	req.Headers["Cookie"] = []string{jar}
+	resp, err := h.Send(ctx, req)
+	if err != nil {
+		return v.redact(fmt.Errorf("oracle: send victim check: %w", err))
+	}
+	if resp.Status < 200 || resp.Status > 299 {
+		return fmt.Errorf("oracle: victim check %s %s answered status %d, want 2xx without a redirect: the login did not produce a usable session (check the harness spec's victim login, seed and check)",
+			methodOr(req.Method), checkURL, resp.Status)
+	}
+	return nil
+}
+
+// cookieHeader renders the cookies a browser would send to target as a
+// Cookie header value: those whose path (explicit, or the default path of the
+// URL that set them) path-matches target's path.
+func cookieHeader(cookies []*network.CookieParam, target string) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return ""
+	}
+	reqPath := u.EscapedPath()
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	var parts []string
+	for _, c := range cookies {
+		p := c.Path
+		if p == "" {
+			p = defaultCookiePath(c.URL)
+		}
+		if pathMatch(reqPath, p) {
+			parts = append(parts, c.Name+"="+c.Value)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// defaultCookiePath is the RFC 6265 default-path of a cookie set by rawURL.
+func defaultCookiePath(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "/"
+	}
+	p := u.EscapedPath()
+	if !strings.HasPrefix(p, "/") {
+		return "/"
+	}
+	i := strings.LastIndex(p, "/")
+	if i == 0 {
+		return "/"
+	}
+	return p[:i]
+}
+
+// pathMatch reports whether reqPath path-matches cookiePath (RFC 6265,
+// section 5.1.4).
+func pathMatch(reqPath, cookiePath string) bool {
+	if reqPath == cookiePath {
+		return true
+	}
+	if !strings.HasPrefix(reqPath, cookiePath) {
+		return false
+	}
+	return strings.HasSuffix(cookiePath, "/") || reqPath[len(cookiePath)] == '/'
+}
+
+// methodOr returns m, or GET when it is empty.
+func methodOr(m string) string {
+	if m == "" {
+		return http.MethodGet
+	}
+	return m
+}
+
 // redactedPassword stands in for the victim password in error messages.
 const redactedPassword = "<password>"
 
@@ -188,12 +344,13 @@ type victimSession struct {
 	who     string // human note on who the victim is, for Detail
 }
 
-// newVictimSession logs v in through h (when v is not nil) and returns its
-// session cookies plus a fresh CanaryCookie. Without a victim the visit is
-// anonymous and carries only the canary cookie. A login that cannot be sent,
-// answers an unexpected status, or sets no cookie is a harness
-// misconfiguration and is returned as an error, never as an unconfirmed
-// verdict. The error never carries the password.
+// newVictimSession logs v in through h (when v is not nil), verifies the
+// session with v's check request if it has one, and returns the session
+// cookies plus a fresh CanaryCookie. Without a victim the visit is anonymous
+// and carries only the canary cookie. A login that cannot be sent, answers an
+// unexpected status, or sets no cookie, and a check that does not answer 2xx,
+// are a harness misconfiguration and are returned as an error, never as an
+// unconfirmed verdict. The error never carries the password.
 func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL string) (victimSession, error) {
 	token, err := randomToken()
 	if err != nil {
@@ -223,8 +380,16 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 		if len(cookies) == 0 {
 			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)"))
 		}
+		if v.check != nil {
+			if err := v.verify(ctx, h, baseURL, cookies); err != nil {
+				return victimSession{}, err
+			}
+			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s)",
+				v.username, methodOr(v.check.Method), truncateStr(v.checkRequest().URL, 100))
+		} else {
+			s.who = fmt.Sprintf("victim %q (logged in by the oracle; login unverified: no victim check configured)", v.username)
+		}
 		s.cookies = cookies
-		s.who = fmt.Sprintf("victim %q (logged in by the oracle)", v.username)
 	}
 	s.cookies = append(s.cookies, canaryCookieParam(baseURL, token))
 	return s, nil
