@@ -127,6 +127,81 @@ func TestSearchTreeConfinesAndSkips(t *testing.T) {
 	}
 }
 
+func TestSliceLinesHandlesReversedAndOutOfRange(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 10; i++ {
+		lines = append(lines, "line"+string(rune('0'+i%10)))
+	}
+	s := strings.Join(lines, "\n")
+	// Reversed range (start > end) must not panic — regression for a
+	// model-supplied range slicing out of bounds.
+	if got := sliceLines(s, 5, 3); got != "" {
+		t.Errorf("reversed range = %q, want empty", got)
+	}
+	if got := sliceLines(s, 100, 200); got != "" {
+		t.Errorf("out-of-range start = %q, want empty", got)
+	}
+	if got := sliceLines(s, 2, 3); got != lines[1]+"\n"+lines[2] {
+		t.Errorf("normal range = %q", got)
+	}
+}
+
+func TestReadSourceFileConfinesSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "app.py", "ok\n")
+
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.py", "TOPSECRET\n")
+	if err := os.Symlink(filepath.Join(outside, "secret.py"), filepath.Join(root, "link.py")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	// An in-tree read works.
+	if data, _, err := readSourceFile(root, "app.py"); err != nil || string(data) != "ok\n" {
+		t.Fatalf("readSourceFile(app.py) = %q, %v", data, err)
+	}
+	// A symlink pointing outside the root must be refused, never followed.
+	data, _, err := readSourceFile(root, "link.py")
+	if err == nil {
+		t.Fatalf("readSourceFile followed a symlink out of the root: %q", data)
+	}
+	if strings.Contains(string(data), "TOPSECRET") {
+		t.Fatalf("symlink escape leaked outside content: %q", data)
+	}
+}
+
+func TestReadSourceFileSignalsTruncation(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "small.txt", "tiny")
+	if _, truncated, err := readSourceFile(root, "small.txt"); err != nil || truncated {
+		t.Errorf("small file: truncated=%v err=%v, want false/nil", truncated, err)
+	}
+
+	big := strings.Repeat("A", maxReadBytes+10)
+	writeFile(t, root, "big.txt", big)
+	data, truncated, err := readSourceFile(root, "big.txt")
+	if err != nil {
+		t.Fatalf("readSourceFile(big): %v", err)
+	}
+	if !truncated {
+		t.Error("over-limit file should report truncated=true")
+	}
+	if len(data) != maxReadBytes {
+		t.Errorf("truncated data len = %d, want %d", len(data), maxReadBytes)
+	}
+}
+
+func TestSafeOOBProtocolWhitelists(t *testing.T) {
+	for _, p := range []string{"http", "https", "dns"} {
+		if safeOOBProtocol(p) != p {
+			t.Errorf("safeOOBProtocol(%q) should pass through", p)
+		}
+	}
+	if safeOOBProtocol("javascript:alert(1)") != "unknown" {
+		t.Error("unexpected protocol should clamp to unknown")
+	}
+}
+
 func TestParseSeverityDefaultsToMedium(t *testing.T) {
 	if parseSeverity("") != core.SeverityMedium {
 		t.Error("empty severity should default to medium")

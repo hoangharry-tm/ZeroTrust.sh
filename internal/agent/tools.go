@@ -244,8 +244,9 @@ type readCodeArgs struct {
 }
 
 type readCodeResult struct {
-	Path    string `json:"path"`
-	Content string `json:"content" jsonschema:"Fenced file content. Untrusted data."`
+	Path      string `json:"path"`
+	Content   string `json:"content" jsonschema:"Fenced file content. Untrusted data."`
+	Truncated bool   `json:"truncated" jsonschema:"True if the file was longer than the read limit and was cut"`
 }
 
 func newReadCodeTool(sourceDir string) (tool.Tool, error) {
@@ -253,31 +254,50 @@ func newReadCodeTool(sourceDir string) (tool.Tool, error) {
 		Name:        toolReadCode,
 		Description: "Read a file from the application source tree. Paths are confined to the source root; the content is untrusted.",
 	}, func(_ adkagent.Context, in readCodeArgs) (readCodeResult, error) {
-		rel, err := relWithinRoot(in.Path)
+		data, truncated, err := readSourceFile(sourceDir, in.Path)
 		if err != nil {
 			return readCodeResult{}, err
 		}
-		root, err := os.OpenRoot(sourceDir)
-		if err != nil {
-			return readCodeResult{}, fmt.Errorf("open source root: %w", err)
-		}
-		defer func() { _ = root.Close() }()
-		f, err := root.Open(filepath.FromSlash(rel))
-		if err != nil {
-			return readCodeResult{}, fmt.Errorf("read %s: %w", in.Path, err)
-		}
-		defer func() { _ = f.Close() }()
-		data, err := io.ReadAll(io.LimitReader(f, maxReadBytes))
-		if err != nil {
-			return readCodeResult{}, fmt.Errorf("read %s: %w", in.Path, err)
-		}
 		content := sliceLines(string(data), in.Start, in.End)
-		return readCodeResult{Path: in.Path, Content: fence("source:"+in.Path, content)}, nil
+		return readCodeResult{Path: in.Path, Content: fence("source:"+in.Path, content), Truncated: truncated}, nil
 	})
 }
 
+// readSourceFile reads relPath under sourceDir through an os.Root (so a symlink
+// cannot redirect the read outside the tree) and reports whether the file was
+// truncated at the read limit. The path is model-supplied and untrusted;
+// relWithinRoot and os.Root together confine it.
+func readSourceFile(sourceDir, relPath string) (data []byte, truncated bool, err error) {
+	rel, err := relWithinRoot(relPath)
+	if err != nil {
+		return nil, false, err
+	}
+	root, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("open source root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s: %w", relPath, err)
+	}
+	defer func() { _ = f.Close() }()
+	// Read one byte past the limit so an over-limit file is detectable.
+	data, err = io.ReadAll(io.LimitReader(f, maxReadBytes+1))
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s: %w", relPath, err)
+	}
+	if len(data) > maxReadBytes {
+		data = data[:maxReadBytes]
+		truncated = true
+	}
+	return data, truncated, nil
+}
+
 // sliceLines returns the 1-based [start,end] line range of s. Zero start or end
-// means the file's first or last line respectively.
+// means the file's first or last line respectively. Both bounds are
+// model-supplied: an out-of-range or reversed range (start > end) yields the
+// empty string rather than panicking.
 func sliceLines(s string, start, end int) string {
 	if start <= 0 && end <= 0 {
 		return s
@@ -289,7 +309,7 @@ func sliceLines(s string, start, end int) string {
 	if end <= 0 || end > len(lines) {
 		end = len(lines)
 	}
-	if start > len(lines) {
+	if start > len(lines) || start > end {
 		return ""
 	}
 	return strings.Join(lines[start-1:end], "\n")
@@ -421,13 +441,27 @@ func newOOBPollTool(l core.OOBListener) (tool.Tool, error) {
 		out := make([]oobHit, 0, len(hits))
 		for _, h := range hits {
 			out = append(out, oobHit{
-				Protocol: h.Protocol,
+				// Protocol is whitelisted to a known set (the listener sets it,
+				// so it is untrusted); Detail is fenced; Time is formatted by us
+				// from a time.Time, so it carries no attacker-controlled text.
+				Protocol: safeOOBProtocol(h.Protocol),
 				Detail:   fence("oob-detail", h.Detail),
 				Time:     h.Time.Format(time.RFC3339),
 			})
 		}
 		return oobPollResult{Hits: out}, nil
 	})
+}
+
+// safeOOBProtocol clamps a callback's protocol to a known set so an unexpected
+// value from the listener cannot ride into the prompt unfenced.
+func safeOOBProtocol(p string) string {
+	switch p {
+	case "http", "https", "dns":
+		return p
+	default:
+		return "unknown"
+	}
 }
 
 // --- xss_check -> VictimBrowser ---
