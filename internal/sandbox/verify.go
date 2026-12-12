@@ -1,0 +1,199 @@
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
+)
+
+// runtimePolicy is what verifyContainers checks the daemon's actual state
+// against. It is deliberately independent of the rewrite: the rewrite decides
+// what to ask compose for, and this checks what Docker actually created, so a
+// rewrite bug or a compose behaviour change fails closed instead of booting an
+// unsafe sandbox.
+type runtimePolicy struct {
+	project  string
+	internal map[string]bool // network name -> Internal flag, as inspected
+	addCaps  []string        // capabilities target services may hold
+	roots    []string        // read-only bind sources (compose file secrets) must be inside these
+}
+
+func (p runtimePolicy) net(key string) string { return p.project + "_" + key }
+
+// localLogDrivers write container output on the Docker host only. Anything
+// else (syslog, gelf, fluentd, awslogs, ...) sends it from the daemon over the
+// host network, which would be an egress channel.
+var localLogDrivers = map[string]bool{"": true, "json-file": true, "local": true, "journald": true, "none": true}
+
+// verifyContainers checks every project container. It runs on created, not yet
+// started, containers so that nothing the target ships executes before the
+// check passes.
+func verifyContainers(cs []container.InspectResponse, p runtimePolicy) error {
+	if len(cs) == 0 {
+		return errors.New("sandbox: no containers were created")
+	}
+	ids := map[string]bool{}
+	for _, c := range cs {
+		ids[c.ID] = true
+		ids[strings.TrimPrefix(c.Name, "/")] = true
+	}
+	var errs []error
+	for _, c := range cs {
+		if err := verifyContainer(c, ids, p); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p runtimePolicy) error {
+	if c.ContainerJSONBase == nil || c.HostConfig == nil || c.Config == nil {
+		return fmt.Errorf("sandbox: container %s: incomplete inspect data", c.ID)
+	}
+	svc := c.Config.Labels[labelService]
+	name := fmt.Sprintf("container %s (service %s)", strings.TrimPrefix(c.Name, "/"), svc)
+	if c.Config.Labels[labelProject] != p.project {
+		return fmt.Errorf("sandbox: %s: not in project %s", name, p.project)
+	}
+	h := c.HostConfig
+	var bad []string
+	fail := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
+
+	if h.Privileged {
+		fail("privileged")
+	}
+	if len(h.PortBindings) > 0 || h.PublishAllPorts {
+		fail("publishes ports")
+	}
+	for field, mode := range map[string]string{
+		"network mode": string(h.NetworkMode), "pid mode": string(h.PidMode), "ipc mode": string(h.IpcMode),
+	} {
+		if mode == "host" {
+			fail("%s host", field)
+		}
+		if ref, ok := strings.CutPrefix(mode, "container:"); ok && !projectIDs[ref] {
+			fail("%s joins container %s outside the project", field, ref)
+		}
+	}
+	if h.UTSMode == "host" || h.UsernsMode == "host" || h.CgroupnsMode == "host" {
+		fail("host uts/userns/cgroup namespace")
+	}
+	if h.CgroupParent != "" {
+		fail("custom cgroup parent %q", h.CgroupParent)
+	}
+	if len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.DeviceCgroupRules) > 0 {
+		fail("has device access")
+	}
+	if !slices.ContainsFunc(h.CapDrop, func(s string) bool { return strings.EqualFold(s, "ALL") }) {
+		fail("does not drop all capabilities")
+	}
+	allowedCaps := p.addCaps
+	if svc == svcProxy || svc == svcAttacker {
+		allowedCaps = nil
+	}
+	for _, cp := range h.CapAdd {
+		if !slices.Contains(allowedCaps, strings.TrimPrefix(strings.ToUpper(cp), "CAP_")) {
+			fail("adds capability %s", cp)
+		}
+	}
+	if !slices.ContainsFunc(h.SecurityOpt, func(s string) bool { return strings.HasPrefix(s, "no-new-privileges") }) {
+		fail("missing no-new-privileges")
+	}
+	if h.Memory <= 0 || h.PidsLimit == nil || *h.PidsLimit <= 0 {
+		fail("missing memory or pids limit")
+	}
+	// The daemon fills in its default driver; what matters is that container
+	// output is written locally, not shipped over the host network.
+	if !localLogDrivers[h.LogConfig.Type] {
+		fail("network logging driver %q", h.LogConfig.Type)
+	}
+	for _, eh := range h.ExtraHosts {
+		if strings.HasSuffix(eh, "host-gateway") {
+			fail("extra host %q", eh)
+		}
+	}
+	// compose passes named volumes through Binds too ("project_data:/data:rw");
+	// only an absolute-path source is a host bind.
+	for _, b := range h.Binds {
+		src, rest, _ := strings.Cut(b, ":")
+		_, opts, _ := strings.Cut(rest, ":")
+		if strings.HasPrefix(src, "/") && !p.allowedBind(mount.TypeBind, src, slices.Contains(strings.Split(opts, ","), "ro")) {
+			fail("binds host path %s", src)
+		}
+	}
+	for _, m := range h.Mounts {
+		if m.Type != mount.TypeVolume && m.Type != mount.TypeTmpfs && m.Type != mount.TypeImage && !p.allowedBind(m.Type, m.Source, m.ReadOnly) {
+			fail("mounts %s %s", m.Type, m.Source)
+		}
+	}
+	for _, m := range c.Mounts {
+		if m.Type != mount.TypeVolume && m.Type != mount.TypeTmpfs && m.Type != mount.TypeImage && !p.allowedBind(m.Type, m.Source, !m.RW) {
+			fail("mounts %s %s", m.Type, m.Source)
+		}
+	}
+	bad = append(bad, p.checkNetworks(c, svc)...)
+
+	if len(bad) > 0 {
+		slices.Sort(bad)
+		return fmt.Errorf("sandbox: %s violates the sandbox policy: %s", name, strings.Join(bad, "; "))
+	}
+	return nil
+}
+
+// allowedBind permits only the read-only bind mounts compose uses for
+// file-backed secrets and configs, and only from inside the source tree (the
+// rewrite already rejected anything else).
+func (p runtimePolicy) allowedBind(t mount.Type, source string, readOnly bool) bool {
+	if t != mount.TypeBind || !readOnly || source == "" {
+		return false
+	}
+	real := realPath(source)
+	for _, root := range p.roots {
+		if rel, err := filepath.Rel(realPath(root), real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkNetworks enforces the topology: the attacker only on attack, the proxy
+// on both, target containers only on target (or sharing a project
+// container's namespace, or with networking disabled). Every network must be
+// internal.
+func (p runtimePolicy) checkNetworks(c container.InspectResponse, svc string) []string {
+	var bad []string
+	var got []string
+	if c.NetworkSettings != nil {
+		for n := range c.NetworkSettings.Networks {
+			got = append(got, n)
+		}
+	}
+	slices.Sort(got)
+	for _, n := range got {
+		if internal, known := p.internal[n]; !known || !internal {
+			bad = append(bad, fmt.Sprintf("attached to non-sandbox or non-internal network %s", n))
+		}
+	}
+	mode := string(c.HostConfig.NetworkMode)
+	var want []string
+	switch {
+	case svc == svcProxy:
+		want = []string{p.net(netAttack), p.net(netTarget)}
+	case svc == svcAttacker:
+		want = []string{p.net(netAttack)}
+	case mode == "none" || strings.HasPrefix(mode, "container:"):
+		want = nil
+	default:
+		want = []string{p.net(netTarget)}
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		bad = append(bad, fmt.Sprintf("networks %v, want %v", got, want))
+	}
+	return bad
+}

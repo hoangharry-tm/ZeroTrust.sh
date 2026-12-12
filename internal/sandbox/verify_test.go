@@ -1,0 +1,186 @@
+package sandbox
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/go-connections/nat"
+)
+
+func netName(key string) string { return testProject + "_" + key }
+
+// compliantContainer is what a correctly rewritten service looks like to the
+// daemon.
+func compliantContainer(id, svc string, nets ...string) container.InspectResponse {
+	pids := int64(512)
+	mode := container.NetworkMode("none")
+	endpoints := map[string]*network.EndpointSettings{}
+	for i, n := range nets {
+		if i == 0 {
+			mode = container.NetworkMode(n)
+		}
+		endpoints[n] = &network.EndpointSettings{}
+	}
+	return container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{
+			ID:   id,
+			Name: "/" + testProject + "-" + svc + "-1",
+			HostConfig: &container.HostConfig{
+				CapDrop:     []string{"ALL"},
+				SecurityOpt: []string{"no-new-privileges:true"},
+				NetworkMode: mode,
+				Resources:   container.Resources{Memory: 1 << 30, PidsLimit: &pids},
+			},
+			State: &container.State{Running: true, Status: "running"},
+		},
+		Config:          &container.Config{Labels: map[string]string{labelProject: testProject, labelService: svc}},
+		NetworkSettings: &container.NetworkSettings{Networks: endpoints},
+	}
+}
+
+func testPolicy(roots ...string) runtimePolicy {
+	return runtimePolicy{
+		project:  testProject,
+		internal: map[string]bool{netName(netAttack): true, netName(netTarget): true},
+		addCaps:  []string{"CHOWN"},
+		roots:    roots,
+	}
+}
+
+func compliantSet() []container.InspectResponse {
+	return []container.InspectResponse{
+		compliantContainer("web-id", "web", netName(netTarget)),
+		compliantContainer("db-id", "db", netName(netTarget)),
+		compliantContainer("proxy-id", svcProxy, netName(netAttack), netName(netTarget)),
+		compliantContainer("attacker-id", svcAttacker, netName(netAttack)),
+	}
+}
+
+func TestVerifyAcceptsCompliantProject(t *testing.T) {
+	cs := compliantSet()
+	side := compliantContainer("side-id", "sidecar")
+	side.HostConfig.NetworkMode = "container:web-id" // network_mode: service:web
+	side.HostConfig.PidMode = "container:web-id"
+	cs = append(cs, side)
+	if err := verifyContainers(cs, testPolicy()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyRejects(t *testing.T) {
+	secrets := t.TempDir()
+	cases := []struct {
+		name string
+		svc  string // which container to mutate
+		mut  func(c *container.InspectResponse)
+		want string
+	}{
+		{"privileged", "web", func(c *container.InspectResponse) { c.HostConfig.Privileged = true }, "privileged"},
+		{"published port", "web", func(c *container.InspectResponse) {
+			c.HostConfig.PortBindings = nat.PortMap{"3000/tcp": {{HostPort: "3000"}}}
+		}, "publishes ports"},
+		{"publish all", "web", func(c *container.InspectResponse) { c.HostConfig.PublishAllPorts = true }, "publishes ports"},
+		{"host network", "web", func(c *container.InspectResponse) {
+			c.HostConfig.NetworkMode = "host"
+			c.NetworkSettings.Networks = map[string]*network.EndpointSettings{"host": {}}
+		}, "network mode host"},
+		{"foreign container namespace", "web", func(c *container.InspectResponse) {
+			c.HostConfig.NetworkMode = "container:some-other-project"
+			c.NetworkSettings.Networks = nil
+		}, "outside the project"},
+		{"host pid", "web", func(c *container.InspectResponse) { c.HostConfig.PidMode = "host" }, "pid mode host"},
+		{"host ipc", "web", func(c *container.InspectResponse) { c.HostConfig.IpcMode = "host" }, "ipc mode host"},
+		{"host userns", "web", func(c *container.InspectResponse) { c.HostConfig.UsernsMode = "host" }, "host uts/userns/cgroup"},
+		{"host cgroupns", "web", func(c *container.InspectResponse) { c.HostConfig.CgroupnsMode = "host" }, "host uts/userns/cgroup"},
+		{"devices", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Devices = []container.DeviceMapping{{PathOnHost: "/dev/kvm"}}
+		}, "device access"},
+		{"no cap drop", "web", func(c *container.InspectResponse) { c.HostConfig.CapDrop = nil }, "does not drop all"},
+		{"unsafe cap", "web", func(c *container.InspectResponse) { c.HostConfig.CapAdd = []string{"SYS_ADMIN"} }, "adds capability SYS_ADMIN"},
+		{"allowed cap on harness", svcAttacker, func(c *container.InspectResponse) { c.HostConfig.CapAdd = []string{"CHOWN"} }, "adds capability CHOWN"},
+		{"no nnp", "web", func(c *container.InspectResponse) { c.HostConfig.SecurityOpt = []string{"seccomp=unconfined"} }, "no-new-privileges"},
+		{"no memory limit", "web", func(c *container.InspectResponse) { c.HostConfig.Memory = 0 }, "memory or pids"},
+		{"no pids limit", "web", func(c *container.InspectResponse) { c.HostConfig.PidsLimit = nil }, "memory or pids"},
+		{"network log driver", "web", func(c *container.InspectResponse) { c.HostConfig.LogConfig.Type = "syslog" }, `network logging driver "syslog"`},
+		{"gelf log driver", "web", func(c *container.InspectResponse) { c.HostConfig.LogConfig.Type = "gelf" }, "network logging driver"},
+		{"host-gateway", "web", func(c *container.InspectResponse) {
+			c.HostConfig.ExtraHosts = []string{"host.docker.internal:host-gateway"}
+		}, "extra host"},
+		{"host bind", "web", func(c *container.InspectResponse) { c.HostConfig.Binds = []string{"/:/host"} }, "binds host path /"},
+		{"read-only host bind outside roots", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Binds = []string{"/etc/passwd:/x:ro"}
+		}, "binds host path /etc/passwd"},
+		{"bind mount", "web", func(c *container.InspectResponse) {
+			c.Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: "/etc", RW: false}}
+		}, "mounts bind /etc"},
+		{"writable bind in roots", "web", func(c *container.InspectResponse) {
+			c.Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: filepath.Join(secrets, "s"), RW: true}}
+		}, "mounts bind"},
+		{"api mount", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: "/var/run", ReadOnly: true}}
+		}, "mounts bind /var/run"},
+		{"non-internal network", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks["bridge"] = &network.EndpointSettings{}
+		}, "non-sandbox or non-internal network bridge"},
+		{"target on attack net", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netAttack)] = &network.EndpointSettings{}
+		}, "want [run-test_target]"},
+		{"attacker on target net", svcAttacker, func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)] = &network.EndpointSettings{}
+		}, "want [run-test_attack]"},
+		{"proxy missing a net", svcProxy, func(c *container.InspectResponse) {
+			delete(c.NetworkSettings.Networks, netName(netTarget))
+		}, "want [run-test_attack run-test_target]"},
+		{"foreign project", "web", func(c *container.InspectResponse) { c.Config.Labels[labelProject] = "other" }, "not in project"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cs := compliantSet()
+			for i := range cs {
+				if cs[i].Config.Labels[labelService] == c.svc {
+					c.mut(&cs[i])
+				}
+			}
+			err := verifyContainers(cs, testPolicy(secrets))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %v, want it to mention %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestVerifyAllowsReadOnlySecretBinds(t *testing.T) {
+	secrets := t.TempDir()
+	cs := compliantSet()
+	cs[0].Mounts = []container.MountPoint{{Type: mount.TypeBind, Source: filepath.Join(secrets, "api_token"), RW: false}}
+	if err := verifyContainers(cs, testPolicy(secrets)); err != nil {
+		t.Fatalf("read-only secret bind from an allowed root rejected: %v", err)
+	}
+}
+
+// TestVerifyAcceptsDaemonDefaults covers what a real daemon reports for a
+// correctly rewritten service: its default (local) log driver filled in, and
+// named volumes passed through Binds.
+func TestVerifyAcceptsDaemonDefaults(t *testing.T) {
+	secrets := t.TempDir()
+	for _, driver := range []string{"local", "json-file", "journald", "none"} {
+		cs := compliantSet()
+		for i := range cs {
+			cs[i].HostConfig.LogConfig.Type = driver
+		}
+		cs[0].HostConfig.Binds = []string{testProject + "_data:/data:rw", filepath.Join(secrets, "s") + ":/run/secrets/s:ro"}
+		if err := verifyContainers(cs, testPolicy(secrets)); err != nil {
+			t.Errorf("log driver %s / named volume bind rejected: %v", driver, err)
+		}
+	}
+}
+
+func TestVerifyRejectsEmptyProject(t *testing.T) {
+	if err := verifyContainers(nil, testPolicy()); err == nil {
+		t.Fatal("no containers must be an error")
+	}
+}

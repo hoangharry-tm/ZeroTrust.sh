@@ -1,0 +1,754 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+)
+
+// Paths of the ztproxy helper inside the two harness images.
+const (
+	proxyBin   = "/ztproxy"
+	toolboxBin = "/usr/local/bin/ztproxy"
+)
+
+const (
+	teardownTimeout = 2 * time.Minute
+	probeTimeout    = 3 * time.Second
+	defaultSendWait = 30 * time.Second
+	// maxSendOutput caps the helper's stdout: a 16 MiB body, base64-encoded,
+	// plus headers.
+	maxSendOutput = 24 << 20
+	// timeoutKillGrace is how long the in-container `timeout` waits after
+	// SIGTERM before SIGKILL; the host waits a little longer still.
+	timeoutKillGrace = 5 * time.Second
+)
+
+// ErrNotRunning is returned by operations that need a booted sandbox.
+var ErrNotRunning = errors.New("sandbox: not running (call Boot first)")
+
+type state int
+
+const (
+	stateIdle    state = iota // nothing exists in Docker
+	stateRunning              // booted
+	stateDirty                // a Boot or Teardown failed part-way; Teardown must be retried
+)
+
+// Sandbox runs a target app from its compose file inside an isolated Docker
+// environment and implements core.Harness.
+//
+// Topology: two `internal: true` networks, attack and target. Target services
+// join only target; the attacker toolbox joins only attack; the logging proxy
+// is the single container on both and forwards to the one target entrypoint.
+// The proxy is a container (not a host process) because on Docker Desktop the
+// host cannot route into an internal network at all, and any network path
+// that let it would also be an egress path out of the sandbox. Host-side
+// callers reach the target by exec'ing the ztproxy helper inside the attacker
+// container, so even Send traffic crosses attack -> proxy -> target and is
+// logged. The proxy log is read through the Docker archive API: no published
+// ports, no bind mounts, and nothing gets the Docker socket.
+type Sandbox struct {
+	cfg       Config
+	project   string
+	newEngine func(ctx context.Context, project, workDir string, log *slog.Logger) (engine, error)
+
+	mu          sync.RWMutex
+	state       state
+	eng         engine
+	stateDir    string
+	composeFile string
+	rw          *rewriteResult
+	roots       []string
+	attackerID  string
+	proxyID     string
+	baseURL     string
+}
+
+var _ core.Harness = (*Sandbox)(nil)
+
+// New validates cfg and returns an idle Sandbox. It does not contact Docker.
+func New(cfg Config) (*Sandbox, error) {
+	cfg, err := cfg.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	return &Sandbox{cfg: cfg, project: "run-" + cfg.RunID, newEngine: newDockerEngine}, nil
+}
+
+// Project is the docker compose project name ("run-<RunID>").
+func (s *Sandbox) Project() string { return s.project }
+
+// StateDir is the directory holding the rewritten compose file and the proxy
+// log snapshot. Empty before the first Boot.
+func (s *Sandbox) StateDir() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.stateDir
+}
+
+// Changes lists every setting the safety rewrite removed from the target's
+// compose file, for the run record. Empty before Boot.
+func (s *Sandbox) Changes() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.rw == nil {
+		return nil
+	}
+	return slices.Clone(s.rw.Changes)
+}
+
+// Boot loads and safety-rewrites the target's compose file, builds images
+// (with network access), creates every container without starting it, checks
+// the created containers and networks against the sandbox policy, starts
+// them, runs the egress self-test from the attacker and proxy containers, and
+// waits for the target entrypoint to accept connections. Any failure tears
+// down everything created so far and is returned.
+func (s *Sandbox) Boot(ctx context.Context) (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.state {
+	case stateRunning:
+		return errors.New("sandbox: Boot called twice without Teardown")
+	case stateDirty:
+		return errors.New("sandbox: a previous teardown failed; call Teardown before Boot")
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.BootTimeout)
+	defer cancel()
+	defer func() {
+		if err == nil {
+			s.state = stateRunning
+			return
+		}
+		s.state = stateDirty
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTimeout)
+		defer cancel()
+		if terr := s.teardownLocked(cleanup); terr != nil {
+			err = errors.Join(err, fmt.Errorf("sandbox: teardown after failed boot: %w", terr))
+		}
+	}()
+	return s.boot(ctx)
+}
+
+func (s *Sandbox) boot(ctx context.Context) error {
+	log := s.cfg.Logger.With("project", s.project)
+	target, err := s.cfg.Target.Resolve()
+	if err != nil {
+		return err
+	}
+	if err := s.prepareStateDir(); err != nil {
+		return err
+	}
+	buildDir := filepath.Join(s.stateDir, "build")
+	if err := writeBuildContext(buildDir); err != nil {
+		return fmt.Errorf("sandbox: write build context: %w", err)
+	}
+	hash, err := buildContextHash()
+	if err != nil {
+		return err
+	}
+
+	proj, err := loadProject(ctx, target, s.project)
+	if err != nil {
+		return err
+	}
+	roots := []string{target.SourceDir, filepath.Dir(target.ComposeFile)}
+	secretsDir := filepath.Join(s.stateDir, "secrets")
+	rw, err := rewrite(proj, rewriteOptions{
+		ProjectName:  s.project,
+		Roots:        roots,
+		Limits:       s.cfg.TargetLimits,
+		AddCaps:      s.cfg.AddCaps,
+		EntryService: s.cfg.EntryService,
+		EntryPort:    s.cfg.EntryPort,
+		SecretsDir:   secretsDir,
+		Harness: harnessSpec{
+			BuildDir:       buildDir,
+			ProxyImage:     "zerotrust-proxy:" + hash,
+			ToolboxImage:   "zerotrust-toolbox:" + hash,
+			ProxyLimits:    proxyLimits,
+			AttackerLimits: s.cfg.AttackerLimits,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	s.rw = rw
+	// Compose bind-mounts file secrets read-only; the runtime check accepts
+	// such mounts only from the source tree and our own secrets directory.
+	s.roots = append(roots, secretsDir)
+	for _, c := range rw.Changes {
+		log.Info("sandbox: removed unsafe compose setting", "change", c)
+	}
+	if err := writeSecretFiles(secretsDir, rw.SecretFiles); err != nil {
+		return err
+	}
+	s.composeFile = filepath.Join(s.stateDir, "compose.yaml")
+	if err := writeProject(s.composeFile, rw.Project); err != nil {
+		return err
+	}
+
+	eng, err := s.newEngine(ctx, s.project, s.stateDir, s.cfg.Logger)
+	if err != nil {
+		return err
+	}
+	s.eng = eng
+
+	log.Info("sandbox: building images")
+	if err := eng.compose(ctx, "-f", s.composeFile, "build"); err != nil {
+		return err
+	}
+	if err := s.createVerifyStart(ctx); err != nil {
+		return err
+	}
+	if err := s.findHarness(ctx); err != nil {
+		return err
+	}
+	s.baseURL = "http://" + proxyAlias + ":" + strconv.Itoa(proxyPort)
+
+	log.Info("sandbox: running egress self-test")
+	if err := s.egressSelfTest(ctx); err != nil {
+		return err
+	}
+	if err := s.waitReady(ctx); err != nil {
+		return err
+	}
+	log.Info("sandbox: ready", "entry", rw.Entry.upstreamURL(), "base_url", s.baseURL)
+	return nil
+}
+
+func writeSecretFiles(dir string, files map[string][]byte) error {
+	if len(files) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("sandbox: create secrets dir: %w", err)
+	}
+	for _, path := range sortedKeys(files) {
+		if err := os.WriteFile(path, files[path], 0o600); err != nil {
+			return fmt.Errorf("sandbox: write secret: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Sandbox) prepareStateDir() error {
+	if s.stateDir != "" {
+		return nil
+	}
+	if s.cfg.StateDir == "" {
+		dir, err := os.MkdirTemp("", "zerotrust-"+s.project+"-")
+		if err != nil {
+			return fmt.Errorf("sandbox: create state dir: %w", err)
+		}
+		s.stateDir = dir
+		return nil
+	}
+	dir, err := filepath.Abs(s.cfg.StateDir)
+	if err != nil {
+		return fmt.Errorf("sandbox: state dir: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("sandbox: create state dir: %w", err)
+	}
+	s.stateDir = dir
+	return nil
+}
+
+// createVerifyStart creates containers (and networks) for services without
+// starting them, checks the result against the runtime policy, then starts
+// exactly the containers that were checked. No services means all of them.
+func (s *Sandbox) createVerifyStart(ctx context.Context, services ...string) error {
+	create := append([]string{"-f", s.composeFile, "up", "--no-start", "--no-build"}, services...)
+	if err := s.eng.compose(ctx, create...); err != nil {
+		return err
+	}
+	if err := s.verify(ctx); err != nil {
+		return err
+	}
+	start := append([]string{"-f", s.composeFile, "up", "--detach", "--no-build", "--no-recreate"}, services...)
+	return s.eng.compose(ctx, start...)
+}
+
+func (s *Sandbox) verify(ctx context.Context) error {
+	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: upper(s.cfg.AddCaps), roots: s.roots}
+	for _, key := range []string{netAttack, netTarget} {
+		n, err := s.eng.network(ctx, p.net(key))
+		if err != nil {
+			return err
+		}
+		if !n.Internal {
+			return fmt.Errorf("sandbox: network %s is not internal", n.Name)
+		}
+		p.internal[n.Name] = true
+	}
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return err
+	}
+	return verifyContainers(cs, p)
+}
+
+func (s *Sandbox) findHarness(ctx context.Context) error {
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return err
+	}
+	s.attackerID, s.proxyID = "", ""
+	for _, c := range cs {
+		switch c.Config.Labels[labelService] {
+		case svcAttacker:
+			s.attackerID = c.ID
+		case svcProxy:
+			s.proxyID = c.ID
+		}
+	}
+	if s.attackerID == "" || s.proxyID == "" {
+		return errors.New("sandbox: attacker or proxy container not found after start")
+	}
+	return nil
+}
+
+// egressSelfTest probes from the attacker and the proxy (the only containers
+// carrying the probe helper; the proxy is also the one container on both
+// networks). The attacker must reach the proxy and nothing else.
+func (s *Sandbox) egressSelfTest(ctx context.Context) error {
+	var gateways []string
+	for _, key := range []string{netAttack, netTarget} {
+		n, err := s.eng.network(ctx, s.project+"_"+key)
+		if err != nil {
+			return err
+		}
+		for _, cfg := range n.IPAM.Config {
+			if cfg.Gateway != "" {
+				gateways = append(gateways, cfg.Gateway)
+			}
+		}
+	}
+	negative := egressTargets(gateways)
+	positive := hostPort(proxyAlias, proxyPort)
+
+	attackerTargets := append(slices.Clone(negative), positive)
+	res, err := s.probe(ctx, s.attackerID, toolboxBin, attackerTargets)
+	if err != nil {
+		return err
+	}
+	if err := evaluateEgress(svcAttacker, res, []string{positive}); err != nil {
+		return err
+	}
+	res, err = s.probe(ctx, s.proxyID, proxyBin, negative)
+	if err != nil {
+		return err
+	}
+	return evaluateEgress(svcProxy, res, nil)
+}
+
+func hostPort(host string, port int) string { return host + ":" + strconv.Itoa(port) }
+
+func (s *Sandbox) probe(ctx context.Context, id, bin string, targets []string) ([]probeResult, error) {
+	cmd := append([]string{bin, "probe", "-timeout", probeTimeout.String()}, targets...)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout+30*time.Second)
+	defer cancel()
+	out, err := s.eng.exec(ctx, id, execSpec{Cmd: cmd, Limit: 1 << 20})
+	if err != nil {
+		return nil, err
+	}
+	if out.Interrupted || out.ExitCode != 0 {
+		return nil, fmt.Errorf("sandbox: probe helper failed (exit %d): %s", out.ExitCode, out.Stderr)
+	}
+	return parseProbe(out.Stdout, targets)
+}
+
+// waitReady polls from the proxy until the entrypoint completes a TCP
+// handshake.
+func (s *Sandbox) waitReady(ctx context.Context) error {
+	upstream := hostPort(s.rw.Entry.Host, s.rw.Entry.Port)
+	ctx, cancel := context.WithTimeout(ctx, defaultReadyWait)
+	defer cancel()
+	last := "no probe ran"
+	for {
+		res, err := s.probe(ctx, s.proxyID, proxyBin, []string{upstream})
+		if err == nil && res[0].Connected {
+			return nil
+		}
+		if err != nil {
+			last = err.Error()
+		} else {
+			last = res[0].Detail
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("sandbox: target entrypoint %s never accepted connections (last: %s; service %s: %s)",
+				upstream, last, s.rw.Entry.Service, s.entryState(context.WithoutCancel(ctx)))
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// entryState describes the entry service's container(s) for error messages.
+func (s *Sandbox) entryState(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return "unknown"
+	}
+	var states []string
+	for _, c := range cs {
+		if c.Config.Labels[labelService] == s.rw.Entry.Service {
+			states = append(states, containerState(c))
+		}
+	}
+	if len(states) == 0 {
+		return "no container"
+	}
+	return strings.Join(states, ", ")
+}
+
+// BaseURL returns the target entrypoint as seen from the attack network: the
+// proxy's address there. Empty unless running.
+func (s *Sandbox) BaseURL() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return ""
+	}
+	return s.baseURL
+}
+
+// sendInput/sendOutput are the JSON contract with `ztproxy send`.
+type sendInput struct {
+	Request   core.HTTPRequest `json:"request"`
+	TimeoutMS int64            `json:"timeout_ms,omitempty"`
+}
+
+type sendOutput struct {
+	Response *core.HTTPResponse `json:"response,omitempty"`
+	Error    string             `json:"error,omitempty"`
+}
+
+// Send carries one request from the attacker container through the logging
+// proxy to the target. req.URL may be relative to BaseURL or absolute on
+// BaseURL's host; it is passed on byte-for-byte (no path normalisation), so it
+// must still parse as a URL for Go's HTTP client. Raw, unparseable request
+// lines are a job for Exec (curl, etc.).
+func (s *Sandbox) Send(ctx context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return core.HTTPResponse{}, ErrNotRunning
+	}
+	u, err := targetURL(s.baseURL, req.URL)
+	if err != nil {
+		return core.HTTPResponse{}, err
+	}
+	wait := defaultSendWait
+	if dl, ok := ctx.Deadline(); ok {
+		wait = time.Until(dl)
+	}
+	req.URL = u
+	stdin, err := json.Marshal(sendInput{Request: req, TimeoutMS: wait.Milliseconds()})
+	if err != nil {
+		return core.HTTPResponse{}, fmt.Errorf("sandbox: encode request: %w", err)
+	}
+	out, err := s.eng.exec(ctx, s.attackerID, execSpec{Cmd: []string{toolboxBin, "send"}, Stdin: stdin, Limit: maxSendOutput})
+	if err != nil {
+		return core.HTTPResponse{}, err
+	}
+	switch {
+	case out.Interrupted:
+		return core.HTTPResponse{}, fmt.Errorf("sandbox: send interrupted: %w", context.Cause(ctx))
+	case out.ExitCode != 0:
+		return core.HTTPResponse{}, fmt.Errorf("sandbox: send helper failed (exit %d): %s", out.ExitCode, out.Stderr)
+	case out.Truncated:
+		return core.HTTPResponse{}, errors.New("sandbox: send helper output exceeded its limit")
+	}
+	var so sendOutput
+	if err := json.Unmarshal(out.Stdout, &so); err != nil {
+		return core.HTTPResponse{}, fmt.Errorf("sandbox: decode send output: %w", err)
+	}
+	if so.Error != "" || so.Response == nil {
+		return core.HTTPResponse{}, fmt.Errorf("sandbox: send: no response from the target: %s", so.Error)
+	}
+	return *so.Response, nil
+}
+
+// targetURL resolves ref against base without normalising it: an exploit's
+// "/../" or "%2e%2e" must reach the target unchanged. An absolute ref must be
+// on base's scheme and host, since the proxy is the only thing reachable.
+func targetURL(base, ref string) (string, error) {
+	lower := strings.ToLower(ref)
+	switch {
+	case ref == "":
+		return base + "/", nil
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"), strings.HasPrefix(ref, "//"):
+		full := ref
+		if strings.HasPrefix(ref, "//") {
+			full = base[:strings.Index(base, "//")] + ref
+		}
+		if !strings.HasPrefix(strings.ToLower(full), strings.ToLower(base)) {
+			return "", fmt.Errorf("sandbox: URL %q is not on the sandboxed target %s", ref, base)
+		}
+		if rest := full[len(base):]; rest != "" && !strings.ContainsAny(rest[:1], "/?#") {
+			return "", fmt.Errorf("sandbox: URL %q is not on the sandboxed target %s", ref, base)
+		}
+		return full, nil
+	case strings.HasPrefix(ref, "/"):
+		return base + ref, nil
+	default:
+		return base + "/" + ref, nil
+	}
+}
+
+// Exec runs a command in the attacker container. The command is wrapped in
+// coreutils `timeout` inside the container so a runaway tool is actually
+// killed, not just abandoned.
+func (s *Sandbox) Exec(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return core.ExecResult{}, ErrNotRunning
+	}
+	cmd, err := commandLine(req)
+	if err != nil {
+		return core.ExecResult{}, err
+	}
+	timeout := s.timeout(req)
+	wrapped := append([]string{"timeout", "-k", timeoutKillGrace.String(), strconv.FormatFloat(timeout.Seconds(), 'f', 3, 64) + "s"}, cmd...)
+	return s.run(ctx, s.attackerID, wrapped, req, timeout, true)
+}
+
+// ExecService runs a command in a target service container (for oracle
+// seeding and server-side checks). Target images may lack `timeout`, so the
+// deadline is enforced only on the host side: on timeout the result is
+// returned with TimedOut set, but the process may keep running in the
+// container until the next Reset or Teardown.
+func (s *Sandbox) ExecService(ctx context.Context, service string, req core.ExecRequest) (core.ExecResult, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return core.ExecResult{}, ErrNotRunning
+	}
+	if !slices.Contains(s.rw.TargetServices, service) {
+		return core.ExecResult{}, fmt.Errorf("sandbox: %q is not a target service (have %s)", service, strings.Join(s.rw.TargetServices, ", "))
+	}
+	cmd, err := commandLine(req)
+	if err != nil {
+		return core.ExecResult{}, err
+	}
+	id, err := s.serviceContainer(ctx, service)
+	if err != nil {
+		return core.ExecResult{}, err
+	}
+	return s.run(ctx, id, cmd, req, s.timeout(req), false)
+}
+
+func (s *Sandbox) timeout(req core.ExecRequest) time.Duration {
+	if req.Timeout > 0 {
+		return req.Timeout
+	}
+	return s.cfg.ExecTimeout
+}
+
+func (s *Sandbox) serviceContainer(ctx context.Context, service string) (string, error) {
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, c := range cs {
+		if c.Config.Labels[labelService] == service && c.State != nil && c.State.Running {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return "", fmt.Errorf("sandbox: service %q has no running container", service)
+	}
+	slices.Sort(ids)
+	return ids[0], nil
+}
+
+// run executes cmd and maps the outcome to core.ExecResult. inContainerTimeout
+// says cmd is wrapped in `timeout`, whose 124/137 exit codes then mean "timed
+// out" if the deadline had actually passed.
+func (s *Sandbox) run(ctx context.Context, id string, cmd []string, req core.ExecRequest, timeout time.Duration, inContainerTimeout bool) (core.ExecResult, error) {
+	hostDeadline := timeout
+	if inContainerTimeout {
+		// Give the in-container timeout room to fire and report first.
+		hostDeadline += timeoutKillGrace + 5*time.Second
+	}
+	runCtx, cancel := context.WithTimeout(ctx, hostDeadline)
+	defer cancel()
+	start := time.Now()
+	out, err := s.eng.exec(runCtx, id, execSpec{
+		Cmd: cmd, Env: envList(req.Env), Stdin: req.Stdin, WorkDir: req.WorkDir, Limit: s.cfg.OutputLimit,
+	})
+	if err != nil {
+		return core.ExecResult{}, err
+	}
+	if out.Interrupted && ctx.Err() != nil {
+		return core.ExecResult{}, fmt.Errorf("sandbox: exec cancelled: %w", context.Cause(ctx))
+	}
+	res := core.ExecResult{
+		ExitCode: out.ExitCode, Stdout: out.Stdout, Stderr: out.Stderr, Truncated: out.Truncated,
+		TimedOut: out.Interrupted,
+	}
+	if inContainerTimeout && (out.ExitCode == 124 || out.ExitCode == 137) && time.Since(start) >= timeout {
+		res.TimedOut = true
+	}
+	return res, nil
+}
+
+// commandLine validates an ExecRequest and returns the argv to run.
+func commandLine(req core.ExecRequest) ([]string, error) {
+	if req.Shell {
+		if len(req.Argv) != 1 {
+			return nil, fmt.Errorf("sandbox: shell exec needs exactly one argv element, got %d", len(req.Argv))
+		}
+		return []string{"/bin/sh", "-c", req.Argv[0]}, nil
+	}
+	if len(req.Argv) == 0 || req.Argv[0] == "" {
+		return nil, errors.New("sandbox: exec needs a program")
+	}
+	return slices.Clone(req.Argv), nil
+}
+
+// envList renders env as sorted KEY=VALUE pairs (sorted for deterministic
+// tests and logs).
+func envList(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for _, k := range sortedKeys(env) {
+		out = append(out, k+"="+env[k])
+	}
+	return out
+}
+
+func upper(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = strings.ToUpper(s)
+	}
+	return out
+}
+
+// Reset recreates every target service container and its volumes from the
+// already-built images, leaving the networks, proxy and attacker in place. The
+// recreated containers go through the same create, check and start sequence
+// as Boot.
+func (s *Sandbox) Reset(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != stateRunning {
+		return ErrNotRunning
+	}
+	svcs := s.rw.TargetServices
+	rm := append([]string{"-f", s.composeFile, "rm", "--stop", "--force", "--volumes"}, svcs...)
+	if err := s.eng.compose(ctx, rm...); err != nil {
+		return err
+	}
+	// Named volumes outlive `rm --volumes`; the harness containers have none,
+	// so every project volume belongs to the target.
+	if err := s.eng.removeVolumes(ctx); err != nil {
+		return err
+	}
+	if err := s.createVerifyStart(ctx, svcs...); err != nil {
+		return err
+	}
+	return s.waitReady(ctx)
+}
+
+// Teardown removes every container, network, volume and locally built image of
+// the project. It is idempotent and safe after a failed Boot. The rewritten
+// compose file and the final proxy log snapshot stay in StateDir.
+func (s *Sandbox) Teardown(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.teardownLocked(ctx)
+}
+
+func (s *Sandbox) teardownLocked(ctx context.Context) error {
+	if s.eng == nil {
+		// Nothing was ever created in Docker (or a previous Teardown
+		// finished).
+		s.state = stateIdle
+		return nil
+	}
+	if s.proxyID != "" {
+		if raw, err := s.eng.readFile(ctx, s.proxyID, proxyLogPath); err == nil {
+			if _, n, perr := parseProxyLog(raw); perr == nil {
+				_ = s.writeSnapshot(raw[:n])
+			}
+		}
+	}
+	args := []string{"down", "--volumes", "--remove-orphans", "--rmi", "local", "--timeout", "5"}
+	if _, err := os.Stat(s.composeFile); s.composeFile != "" && err == nil {
+		args = append([]string{"-f", s.composeFile}, args...)
+	}
+	var errs []error
+	if err := s.eng.compose(ctx, args...); err != nil {
+		errs = append(errs, err)
+	}
+	// Belt and braces: whatever compose missed, remove by project label.
+	if err := s.eng.removeLeftovers(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		s.state = stateDirty
+		return errors.Join(errs...)
+	}
+	_ = s.eng.close()
+	s.eng = nil
+	s.attackerID, s.proxyID, s.baseURL = "", "", ""
+	s.state = stateIdle
+	return nil
+}
+
+// ProxyLog returns a snapshot of every exchange the proxy has recorded and
+// writes the same snapshot to StateDir/proxy.jsonl.
+func (s *Sandbox) ProxyLog(ctx context.Context) ([]core.ProxyLogEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state != stateRunning {
+		return nil, ErrNotRunning
+	}
+	raw, err := s.eng.readFile(ctx, s.proxyID, proxyLogPath)
+	if err != nil {
+		return nil, err
+	}
+	entries, n, err := parseProxyLog(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.writeSnapshot(raw[:n]); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func (s *Sandbox) writeSnapshot(b []byte) error {
+	if err := os.WriteFile(filepath.Join(s.stateDir, "proxy.jsonl"), b, 0o600); err != nil {
+		return fmt.Errorf("sandbox: write proxy log snapshot: %w", err)
+	}
+	return nil
+}
+
+// containerState is a short description for error messages.
+func containerState(c container.InspectResponse) string {
+	if c.State == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%s (exit %d)", c.State.Status, c.State.ExitCode)
+}
