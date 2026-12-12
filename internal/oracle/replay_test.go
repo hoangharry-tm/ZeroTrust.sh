@@ -114,20 +114,18 @@ func TestReplayAroundCanaryResetsOnceAndKeepsReseed(t *testing.T) {
 }
 
 func TestReplayAroundOOBResetsOnce(t *testing.T) {
-	l := startListener(t, WithTrustedTopology())
-	inner := NewOOBOracle(l, WithWait(2*time.Second), WithPollInterval(10*time.Millisecond))
-	agentTok, err := l.NewToken(t.Context())
-	if err != nil {
-		t.Fatalf("NewToken: %v", err)
-	}
-	h, _ := ssrfTarget(t, false)
+	sink := newFakeSink()
+	l := startListener(t, sink, WithTrustedTopology())
+	inner := NewOOBOracle(l, WithWait(2*time.Second), WithPollInterval(5*time.Millisecond))
+	agentTok := newToken(t, l)
+	h := ssrfTarget(t, sink)
 	var hookAt []int
 	o, err := NewReplayOracle(inner, WithReseed(hookRecorder(h, &hookAt)))
 	if err != nil {
 		t.Fatalf("NewReplayOracle: %v", err)
 	}
 	poc := core.PoC{
-		Requests: []core.HTTPRequest{{Method: "GET", URL: "/fetch?u=" + url.QueryEscape(l.HTTPBase()+"/"+agentTok.Token)}},
+		Requests: []core.HTTPRequest{{Method: "GET", URL: "/fetch?u=" + url.QueryEscape(agentTok.Where)}},
 		Expect:   []string{agentTok.Token},
 	}
 	conf, err := o.Confirm(t.Context(), h, poc)
