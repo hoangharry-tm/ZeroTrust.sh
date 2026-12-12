@@ -1,12 +1,16 @@
 package pipeline
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/oracle"
 )
 
 func writeSpec(t *testing.T, body string) string {
@@ -122,6 +126,26 @@ victim:
     path: /me
 `
 
+// loginHarness answers the victim login with a session cookie and every
+// other request (the check) with a redirect back to the login page, the way a
+// target answers a session it does not recognise. It records what it was
+// sent.
+type loginHarness struct {
+	*fakeHarness
+	mu   sync.Mutex
+	sent []core.HTTPRequest
+}
+
+func (h *loginHarness) Send(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent = append(h.sent, req)
+	if strings.HasSuffix(req.URL, "/login") {
+		return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": {"sid=victim-session; Path=/"}}}, nil
+	}
+	return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Location": {"/login"}}}, nil
+}
+
 func TestLoadHarnessSpecVictimCheckWired(t *testing.T) {
 	dir := writeSpec(t, victimWithCheck)
 	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
@@ -136,6 +160,31 @@ func TestLoadHarnessSpecVictimCheckWired(t *testing.T) {
 	}
 	if ph.path != filepath.Join(dir, "zerotrust.yaml") {
 		t.Errorf("spec path = %q, want the loaded file", ph.path)
+	}
+
+	// The check must actually run: log the victim in through a browser whose
+	// target redirects the check. With the check wired the visit fails on it
+	// (before any browser is dialled) after sending GET /me with the session
+	// cookie; without it the login would be accepted unverified.
+	h := &loginHarness{fakeHarness: newFakeHarness()}
+	b, err := oracle.NewBrowser(h.BaseURL(), oracle.WithBrowserHost(h), oracle.WithVictim(ph.victim), oracle.WithLoginHarness(h))
+	if err != nil {
+		t.Fatalf("NewBrowser: %v", err)
+	}
+	_, err = b.Visit(context.Background(), core.HTTPRequest{Method: "GET", URL: "/"})
+	if err == nil || !strings.Contains(err.Error(), "victim check") {
+		t.Errorf("Visit err = %v, want the victim check to fail the login", err)
+	}
+	checked := false
+	var sent []string // method and URL only: the login body holds the password
+	for _, r := range h.sent {
+		sent = append(sent, r.Method+" "+r.URL)
+		if r.Method == "GET" && strings.HasSuffix(r.URL, "/me") && slices.Contains(r.Headers["Cookie"], "sid=victim-session") {
+			checked = true
+		}
+	}
+	if !checked {
+		t.Errorf("requests sent = %q, want GET /me with the login's session cookie", sent)
 	}
 }
 
