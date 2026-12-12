@@ -159,6 +159,35 @@ func TestVictimPlantPutsPasswordOnStdin(t *testing.T) {
 	}
 }
 
+func TestBrowserOracleSeedsVictim(t *testing.T) {
+	v := mustVictim(t, &VictimSeed{Service: "web", Argv: []string{"seed"}})
+	o, err := NewBrowserOracle(WithBrowserHost(&unusedBrowserHost{t: t}), WithVictim(v))
+	if err != nil {
+		t.Fatalf("NewBrowserOracle: %v", err)
+	}
+	h := &fakeHarness{}
+	canaries, err := o.Seed(t.Context(), h)
+	if err != nil || len(canaries) != 0 {
+		t.Fatalf("Seed = %v, %v; want no canaries (the password is never shown to the agent)", canaries, err)
+	}
+	if h.serviceCallCount() != 1 || string(h.serviceCalls[0].req.Stdin) != v.password {
+		t.Fatalf("Seed should plant the victim once with its password, got %+v", h.serviceCalls)
+	}
+	failing := &fakeHarness{execService: func(context.Context, string, core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{ExitCode: 1}, nil
+	}}
+	if _, err := o.Seed(t.Context(), failing); err == nil {
+		t.Error("a failed victim seed must fail Seed")
+	}
+	anon, err := NewBrowserOracle(WithBrowserHost(&unusedBrowserHost{t: t}))
+	if err != nil {
+		t.Fatalf("NewBrowserOracle: %v", err)
+	}
+	if _, err := anon.Seed(t.Context(), h); err != nil || h.serviceCallCount() != 1 {
+		t.Errorf("an oracle without a victim should seed nothing: err=%v", err)
+	}
+}
+
 func TestSessionCookiesParsesSetCookie(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	headers := map[string][]string{
