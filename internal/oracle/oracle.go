@@ -61,28 +61,65 @@ func fireRequests(ctx context.Context, h core.Harness, reqs []core.HTTPRequest) 
 }
 
 // checkRequests validates a PoC's requests before anything is fired. A request
-// whose URL does not parse, or that names an absolute URL outside the target
-// origin, makes the PoC malformed: the caller reports it unconfirmed with this
-// note rather than letting Send fail and masquerade as an infrastructure error.
-// It returns "" when every request is acceptable.
+// with an invalid method or header name, a URL that does not parse, or a URL
+// that resolves outside the target origin — absolute, or scheme-relative like
+// "//evil/x" — makes the PoC malformed: the caller reports it unconfirmed with
+// this note rather than letting Send fail and masquerade as an infrastructure
+// error, or reach somewhere other than the target. It returns "" when every
+// request is acceptable.
 func checkRequests(baseURL string, reqs []core.HTTPRequest) string {
 	for i, req := range reqs {
+		if req.Method != "" && !isToken(req.Method) {
+			return fmt.Sprintf("PoC request %d has an invalid method %q", i, req.Method)
+		}
+		for name, values := range req.Headers {
+			if !isToken(name) {
+				return fmt.Sprintf("PoC request %d has an invalid header name %q", i, name)
+			}
+			for _, v := range values {
+				if strings.ContainsAny(v, "\r\n\x00") {
+					return fmt.Sprintf("PoC request %d has a control character in header %q", i, name)
+				}
+			}
+		}
 		u, err := url.Parse(strings.TrimSpace(req.URL))
 		if err != nil {
 			return fmt.Sprintf("PoC request %d has an unparseable URL: %v", i, err)
 		}
-		if !u.IsAbs() {
-			continue
+		if u.Scheme == "" && u.Host == "" {
+			continue // a path-only reference always resolves onto the target origin
 		}
 		want, err := originOf(baseURL)
 		if err != nil {
-			return fmt.Sprintf("PoC request %d is absolute but the target base URL is unknown", i)
+			return fmt.Sprintf("PoC request %d names a host but the target base URL is unknown", i)
 		}
-		if got, err := originOf(req.URL); err != nil || got != want {
-			return fmt.Sprintf("PoC request %d targets %q, outside the target origin %s", i, req.URL, want)
+		base, err := url.Parse(baseURL)
+		if err != nil {
+			return fmt.Sprintf("PoC request %d cannot be resolved: target base URL is unparseable", i)
+		}
+		if resolved := base.ResolveReference(u).String(); !sameOrigin(resolved, want) {
+			return fmt.Sprintf("PoC request %d resolves to %q, outside the target origin %s", i, resolved, want)
 		}
 	}
 	return ""
+}
+
+// isToken reports whether s is a non-empty RFC 9110 token, the syntax of an
+// HTTP method and header field name.
+func isToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // unconfirmed is an Unconfirmed verdict carrying a note on why, for logs. The
