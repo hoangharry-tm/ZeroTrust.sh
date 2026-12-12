@@ -143,14 +143,18 @@ func NewBrowser(baseURL string, opts ...BrowserOption) (*Browser, error) {
 	return b, nil
 }
 
-// Visit loads the resolved page in a fresh headless browser context and reports
-// whether injected script executed in the target origin. A victim URL that is
-// malformed, not http(s), or off the target origin is refused with a Detail note
-// and no error. A Go error means the browser could not run the visit at all.
+// Visit loads the resolved page in a fresh headless browser and reports whether
+// injected script executed in the target origin. A victim request that is
+// malformed (bad method, header name or value), not http(s), or off the target
+// origin is refused with a Detail note and no error. A Go error means the
+// browser could not run the visit at all.
 func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.BrowserResult, error) {
 	target, err := resolveVictimURL(b.baseURL, b.origin, req.URL)
 	if err != nil {
 		return core.BrowserResult{Detail: "refused to visit: " + err.Error()}, nil
+	}
+	if note := checkRequest(b.baseURL, "victim request", req); note != "" {
+		return core.BrowserResult{Detail: "refused to visit: " + note}, nil
 	}
 
 	rec := newProbeRecorder(b.origin, b.canaries)
@@ -556,8 +560,8 @@ func (o *BrowserOracle) Seed(_ context.Context, _ core.Harness) ([]core.Canary, 
 
 // Confirm fires any planting requests, then loads the PoC's victim page in the
 // headless browser and confirms if injected script executed in the target
-// origin. A PoC with no victim page, a malformed or off-origin victim URL, or a
-// malformed planting request is unconfirmed with a note, not an error.
+// origin. A PoC with no victim page, a malformed or off-origin victim request,
+// or a malformed planting request is unconfirmed with a note, not an error.
 func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
 	if poc.Victim == nil {
 		return unconfirmed(core.OracleBrowser, "PoC has no victim page to load"), nil
@@ -568,6 +572,9 @@ func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.Po
 	}
 	if _, err := resolveVictimURL(browser.baseURL, browser.origin, poc.Victim.URL); err != nil {
 		return unconfirmed(core.OracleBrowser, err.Error()), nil
+	}
+	if note := checkRequest(h.BaseURL(), "victim request", *poc.Victim); note != "" {
+		return unconfirmed(core.OracleBrowser, note), nil
 	}
 	if note := checkRequests(h.BaseURL(), poc.Requests); note != "" {
 		return unconfirmed(core.OracleBrowser, note), nil

@@ -60,46 +60,55 @@ func fireRequests(ctx context.Context, h core.Harness, reqs []core.HTTPRequest) 
 	return out, nil
 }
 
-// checkRequests validates a PoC's requests before anything is fired. A request
-// with an invalid method or header name, a URL that does not parse, or a URL
-// that resolves outside the target origin — absolute, or scheme-relative like
-// "//evil/x" — makes the PoC malformed: the caller reports it unconfirmed with
-// this note rather than letting Send fail and masquerade as an infrastructure
-// error, or reach somewhere other than the target. It returns "" when every
-// request is acceptable.
+// checkRequests validates a PoC's requests before anything is fired, with
+// [checkRequest]. It returns "" when every request is acceptable.
 func checkRequests(baseURL string, reqs []core.HTTPRequest) string {
 	for i, req := range reqs {
-		if req.Method != "" && !isToken(req.Method) {
-			return fmt.Sprintf("PoC request %d has an invalid method %q", i, req.Method)
+		if note := checkRequest(baseURL, fmt.Sprintf("PoC request %d", i), req); note != "" {
+			return note
 		}
-		for name, values := range req.Headers {
-			if !isToken(name) {
-				return fmt.Sprintf("PoC request %d has an invalid header name %q", i, name)
+	}
+	return ""
+}
+
+// checkRequest validates one PoC request (label names it in the note). A request
+// with an invalid method or header name, a control character in a header value,
+// a URL that does not parse, or a URL that resolves outside the target origin —
+// absolute, or scheme-relative like "//evil/x" — makes the PoC malformed: the
+// caller reports it unconfirmed with this note rather than letting Send (or the
+// victim browser) fail and masquerade as an infrastructure error, or reach
+// somewhere other than the target. It returns "" when the request is acceptable.
+func checkRequest(baseURL, label string, req core.HTTPRequest) string {
+	if req.Method != "" && !isToken(req.Method) {
+		return fmt.Sprintf("%s has an invalid method %q", label, req.Method)
+	}
+	for name, values := range req.Headers {
+		if !isToken(name) {
+			return fmt.Sprintf("%s has an invalid header name %q", label, name)
+		}
+		for _, v := range values {
+			if strings.ContainsAny(v, "\r\n\x00") {
+				return fmt.Sprintf("%s has a control character in header %q", label, name)
 			}
-			for _, v := range values {
-				if strings.ContainsAny(v, "\r\n\x00") {
-					return fmt.Sprintf("PoC request %d has a control character in header %q", i, name)
-				}
-			}
 		}
-		u, err := url.Parse(strings.TrimSpace(req.URL))
-		if err != nil {
-			return fmt.Sprintf("PoC request %d has an unparseable URL: %v", i, err)
-		}
-		if u.Scheme == "" && u.Host == "" {
-			continue // a path-only reference always resolves onto the target origin
-		}
-		want, err := originOf(baseURL)
-		if err != nil {
-			return fmt.Sprintf("PoC request %d names a host but the target base URL is unknown", i)
-		}
-		base, err := url.Parse(baseURL)
-		if err != nil {
-			return fmt.Sprintf("PoC request %d cannot be resolved: target base URL is unparseable", i)
-		}
-		if resolved := base.ResolveReference(u).String(); !sameOrigin(resolved, want) {
-			return fmt.Sprintf("PoC request %d resolves to %q, outside the target origin %s", i, resolved, want)
-		}
+	}
+	u, err := url.Parse(strings.TrimSpace(req.URL))
+	if err != nil {
+		return fmt.Sprintf("%s has an unparseable URL: %v", label, err)
+	}
+	if u.Scheme == "" && u.Host == "" {
+		return "" // a path-only reference always resolves onto the target origin
+	}
+	want, err := originOf(baseURL)
+	if err != nil {
+		return fmt.Sprintf("%s names a host but the target base URL is unknown", label)
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return fmt.Sprintf("%s cannot be resolved: target base URL is unparseable", label)
+	}
+	if resolved := base.ResolveReference(u).String(); !sameOrigin(resolved, want) {
+		return fmt.Sprintf("%s resolves to %q, outside the target origin %s", label, resolved, want)
 	}
 	return ""
 }

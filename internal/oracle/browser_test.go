@@ -165,6 +165,21 @@ func TestVisitRefusesWithoutLaunchingBrowser(t *testing.T) {
 			t.Errorf("Visit(%q) = %+v, want a refusal", u, res)
 		}
 	}
+	// A header value CDP would reject is refused, not turned into an error.
+	for name, req := range map[string]core.HTTPRequest{
+		"CRLF in Cookie":      {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX-Injected: 1"}}},
+		"NUL in Cookie":       {URL: "/", Headers: map[string][]string{"Cookie": {"a=1\x00"}}},
+		"invalid header name": {URL: "/", Headers: map[string][]string{"Bad Header": {"v"}}},
+		"invalid method":      {Method: "GET /", URL: "/"},
+	} {
+		res, err := b.Visit(t.Context(), req)
+		if err != nil {
+			t.Fatalf("Visit(%s): unexpected error %v", name, err)
+		}
+		if res.ScriptExecuted || !strings.Contains(res.Detail, "refused") {
+			t.Errorf("Visit(%s) = %+v, want a refusal", name, res)
+		}
+	}
 }
 
 func TestVictimProfileDisablesNonProxiedWebRTC(t *testing.T) {
@@ -264,13 +279,23 @@ func TestOriginOfNormalisesDefaultPorts(t *testing.T) {
 }
 
 func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
-	o := NewBrowserOracle()
+	// A missing executable: any case that wrongly reached the browser would
+	// fail with an error instead of passing.
+	o := NewBrowserOracle(WithChromePath(filepath.Join(t.TempDir(), "no-such-chrome")))
 	h := &fakeHarness{baseURL: "http://127.0.0.1:8080"}
+	plant := []core.HTTPRequest{{Method: "POST", URL: "/comment"}}
+	victim := func(r core.HTTPRequest) core.PoC { return core.PoC{Requests: plant, Victim: &r} }
 	for name, poc := range map[string]core.PoC{
-		"no victim":         {},
-		"bad victim URL":    {Victim: &core.HTTPRequest{URL: "http://[::1"}},
-		"off-origin victim": {Victim: &core.HTTPRequest{URL: "http://169.254.169.254/"}},
-		"javascript victim": {Victim: &core.HTTPRequest{URL: "javascript:alert(1)"}},
+		"no victim":              {Requests: plant},
+		"bad victim URL":         victim(core.HTTPRequest{URL: "http://[::1"}),
+		"off-origin victim":      victim(core.HTTPRequest{URL: "http://169.254.169.254/"}),
+		"scheme-relative victim": victim(core.HTTPRequest{URL: "//evil.example/x"}),
+		"javascript victim":      victim(core.HTTPRequest{URL: "javascript:alert(1)"}),
+		"CRLF in victim Cookie":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=1\r\nX: 1"}}}),
+		"NUL in victim Cookie":   victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=\x00"}}}),
+		"invalid victim header":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Bad Header": {"v"}}}),
+		"invalid victim method":  victim(core.HTTPRequest{Method: "GET /", URL: "/"}),
+		"bad planting request":   {Requests: []core.HTTPRequest{{URL: "//evil.example/x"}}, Victim: &core.HTTPRequest{URL: "/"}},
 	} {
 		conf, err := o.Confirm(t.Context(), h, poc)
 		if err != nil {
@@ -280,6 +305,9 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 		if conf.Verdict != core.VerdictUnconfirmed || len(conf.Evidence) == 0 {
 			t.Errorf("%s: want unconfirmed with a note, got %+v", name, conf)
 		}
+	}
+	if n := proxyLen(t.Context(), h); n != 0 {
+		t.Errorf("a malformed PoC fired %d planting request(s)", n)
 	}
 	if o.Kind() != core.OracleBrowser {
 		t.Errorf("Kind() = %q, want browser", o.Kind())
