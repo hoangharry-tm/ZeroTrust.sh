@@ -38,7 +38,7 @@ func dockerOrSkip(t *testing.T, project string) *dockerEngine {
 // Teardown leaves nothing behind. The first run builds the toolbox image
 // (compiling nuclei), which takes several minutes.
 func TestIntegrationSandbox(t *testing.T) {
-	runID := fmt.Sprintf("it%d", time.Now().UnixNano()%1_000_000)
+	runID := fmt.Sprintf("e1it%d", time.Now().UnixNano()%1_000_000)
 	probe := dockerOrSkip(t, "run-"+runID)
 	defer func() { _ = probe.close() }()
 
@@ -205,7 +205,7 @@ func TestIntegrationSandbox(t *testing.T) {
 // TestIntegrationTeardownAfterFailedBoot checks a Boot that fails after
 // containers exist (the entrypoint never comes up) leaves nothing behind.
 func TestIntegrationTeardownAfterFailedBoot(t *testing.T) {
-	runID := fmt.Sprintf("itf%d", time.Now().UnixNano()%1_000_000)
+	runID := fmt.Sprintf("e1itf%d", time.Now().UnixNano()%1_000_000)
 	probe := dockerOrSkip(t, "run-"+runID)
 	defer func() { _ = probe.close() }()
 

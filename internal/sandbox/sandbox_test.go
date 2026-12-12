@@ -31,6 +31,7 @@ type fakeEngine struct {
 	nets      map[string]network.Inspect
 	files     map[string][]byte
 	execFn    func(id string, s execSpec) (execOutput, error)
+	attachFn  func(id string, cmd []string) (execStream, error)
 	composeFn func(args []string) error
 	closed    bool
 }
@@ -46,22 +47,32 @@ func newFakeEngine() *fakeEngine {
 		nets: map[string]network.Inspect{
 			netName(netAttack): {Name: netName(netAttack), Internal: true, Options: map[string]string{inhibitIPv4: "true"}, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.30.0.1"}}}},
 			netName(netTarget): {Name: netName(netTarget), Internal: true, Options: map[string]string{inhibitIPv4: "true"}, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.31.0.1"}}}},
+			netName(netOracle): {Name: netName(netOracle), Internal: true, Options: map[string]string{inhibitIPv4: "true"}, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.32.0.1"}}}},
 		},
-		files: map[string][]byte{},
+		// The proxy and the OOB sink create their (empty) files at start.
+		files: map[string][]byte{"proxy-id:" + proxyLogPath: {}, "oob-id:" + oobLogPath: {}},
 	}
 	fe.execFn = fe.isolated
 	return fe
 }
 
-// isolated answers like a correct sandbox: only the proxy (from the attacker)
-// and the entrypoint (from the proxy) are reachable.
+// isolatedReach is what each container reaches in a correct sandbox: the
+// attacker and the oracle reach the proxy, the proxy reaches the entrypoint
+// and the OOB sink, and Chrome listens on the oracle's loopback.
+var isolatedReach = map[string][]string{
+	"attacker-id": {"zt-target:8080"},
+	"proxy-id":    {"web:3000", "zt-oob:8081"},
+	"oracle-id":   {"zt-target:8080", devtoolsAddr},
+}
+
+// isolated answers like a correct sandbox (see isolatedReach).
 func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 	switch {
 	case len(s.Cmd) > 1 && s.Cmd[1] == "probe":
 		var res []probeResult
 		for _, target := range s.Cmd[4:] {
 			r := probeResult{Target: target, Detail: "i/o timeout"}
-			if (id == "attacker-id" && target == "zt-target:8080") || (id == "proxy-id" && target == "web:3000") {
+			if slices.Contains(isolatedReach[id], target) {
 				r = probeResult{Target: target, Reachable: true, Connected: true, Detail: "connected"}
 			}
 			res = append(res, r)
@@ -112,6 +123,14 @@ func (fe *fakeEngine) exec(_ context.Context, id string, s execSpec) (execOutput
 	fn := fe.execFn
 	fe.mu.Unlock()
 	return fn(id, s)
+}
+
+func (fe *fakeEngine) attach(_ context.Context, id string, cmd []string) (execStream, error) {
+	fe.record("attach " + id + " " + strings.Join(cmd, " "))
+	if fe.attachFn == nil {
+		return nil, errors.New("attach not expected")
+	}
+	return fe.attachFn(id, cmd)
 }
 
 func (fe *fakeEngine) readFile(_ context.Context, id, path string) ([]byte, error) {
@@ -197,7 +216,7 @@ func TestBootRunAndTeardown(t *testing.T) {
 	want := []string{
 		"compose -f " + file + " build",
 		"compose -f " + file + " up --no-start --no-build",
-		"compose -f " + file + " up --detach --no-build --no-recreate -- zt-proxy zt-attacker",
+		"compose -f " + file + " up --detach --no-build --no-recreate -- zt-proxy zt-attacker zt-oob zt-oracle",
 		"compose -f " + file + " up --detach --no-build --no-recreate",
 	}
 	if got := fe.callsMatching("compose"); !slices.Equal(got, want) {
@@ -497,9 +516,38 @@ func TestProxyLogLossIsAnError(t *testing.T) {
 	}
 }
 
+// probeAnswer makes the probe of target from container id report r (on top of
+// a correctly isolated sandbox).
+func probeAnswer(id, target string, r probeResult) func(fe *fakeEngine) {
+	return func(fe *fakeEngine) {
+		fe.execFn = func(cid string, s execSpec) (execOutput, error) {
+			out, err := fe.isolated(cid, s)
+			if cid == id && s.Cmd[1] == "probe" {
+				var res []probeResult
+				_ = json.Unmarshal(out.Stdout, &res)
+				for i := range res {
+					if res[i].Target == target {
+						r.Target = target
+						res[i] = r
+					}
+				}
+				out.Stdout, _ = json.Marshal(res)
+			}
+			return out, err
+		}
+	}
+}
+
+var (
+	answered = probeResult{Reachable: true, Detail: "refused (destination answered)"}
+	silent   = probeResult{Detail: "i/o timeout"}
+)
+
 // TestBootFailsClosed covers every way Boot must refuse to hand out a sandbox,
 // and that each one leaves nothing behind and permits a clean retry.
 func TestBootFailsClosed(t *testing.T) {
+	defer func(d time.Duration) { browserReadyWait = d }(browserReadyWait)
+	browserReadyWait = 200 * time.Millisecond
 	cases := []struct {
 		name    string
 		setup   func(fe *fakeEngine)
@@ -602,6 +650,45 @@ func TestBootFailsClosed(t *testing.T) {
 			},
 			want: "build exploded",
 		},
+		{name: "OOB sink reaches the internet", setup: probeAnswer("oob-id", "1.1.1.1:443", answered), want: "zt-oob can reach 1.1.1.1:443", started: true},
+		{name: "oracle resolves public DNS", setup: probeAnswer("oracle-id", "dns:one.one.one.one", answered), want: "zt-oracle can reach dns:one.one.one.one", started: true},
+		{name: "oracle reaches the host", setup: probeAnswer("oracle-id", "host.docker.internal:443", answered), want: "zt-oracle can reach host.docker.internal:443", started: true},
+		{name: "attacker reaches the OOB sink", setup: probeAnswer("attacker-id", "zt-oob:8081", answered), want: "zt-attacker can reach zt-oob:8081", started: true},
+		{name: "attacker routes to the OOB sink", setup: probeAnswer("attacker-id", testOOBIP+":8081", answered), want: "zt-attacker can reach " + testOOBIP + ":8081", started: true},
+		{name: "attacker routes to the oracle", setup: probeAnswer("attacker-id", testOracleIP+":9222", answered), want: "zt-attacker can reach " + testOracleIP + ":9222", started: true},
+		{name: "oracle reaches the OOB sink", setup: probeAnswer("oracle-id", "zt-oob:8081", answered), want: "zt-oracle can reach zt-oob:8081", started: true},
+		{name: "oracle routes to the attacker", setup: probeAnswer("oracle-id", testAttackerIP+":80", answered), want: "zt-oracle can reach " + testAttackerIP + ":80", started: true},
+		{name: "OOB sink routes to the oracle", setup: probeAnswer("oob-id", testOracleIP+":9222", answered), want: "zt-oob can reach " + testOracleIP + ":9222", started: true},
+		{name: "oracle cannot reach the target", setup: probeAnswer("oracle-id", "zt-target:8080", silent), want: "inconclusive: zt-oracle cannot reach the expected zt-target:8080", started: true},
+		{name: "proxy cannot reach the OOB sink", setup: probeAnswer("proxy-id", "zt-oob:8081", silent), want: "inconclusive: zt-proxy cannot reach the expected zt-oob:8081", started: true},
+		{name: "browser never listens", setup: probeAnswer("oracle-id", devtoolsAddr, silent), want: "never opened its DevTools port", started: true},
+		{
+			name: "oracle network not internal",
+			setup: func(fe *fakeEngine) {
+				n := fe.nets[netName(netOracle)]
+				n.Internal = false
+				fe.nets[netName(netOracle)] = n
+			},
+			want: "is not internal",
+		},
+		{
+			name:  "oracle container on the target network",
+			setup: func(fe *fakeEngine) { fe.cs[5] = compliantContainer("oracle-id", svcOracle, netName(netTarget)) },
+			want:  "violates the sandbox policy: networks [run-test_target], want [run-test_oracle]",
+		},
+		{
+			name: "OOB sink missing after start",
+			setup: func(fe *fakeEngine) {
+				fe.composeFn = func(args []string) error {
+					if slices.Contains(args, "--detach") {
+						fe.cs = slices.DeleteFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+					}
+					return nil
+				}
+			},
+			want:    "harness container zt-oob not found",
+			started: true,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -620,7 +707,7 @@ func TestBootFailsClosed(t *testing.T) {
 			// Every case fails at or before the egress self-test, so the
 			// target's own containers must never have started.
 			for _, call := range fe.callsMatching("up --detach") {
-				if !strings.HasSuffix(call, " -- "+svcProxy+" "+svcAttacker) {
+				if !strings.HasSuffix(call, " -- "+strings.Join(harnessServices, " ")) {
 					t.Errorf("target services started on a failed Boot: %s", call)
 				}
 			}
@@ -826,7 +913,7 @@ func TestBuildContextIsEmbedded(t *testing.T) {
 	if err := writeBuildContext(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"toolbox/Dockerfile", "ztproxy/Dockerfile", "ztproxy/main.go", "ztproxy/serve.go", "ztproxy/send.go", "ztproxy/probe.go"} {
+	for _, f := range []string{"toolbox/Dockerfile", "ztproxy/Dockerfile", "ztproxy/main.go", "ztproxy/serve.go", "ztproxy/send.go", "ztproxy/probe.go", "ztproxy/oob.go", "ztproxy/pipe.go"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("build context missing %s", f)
 		}
