@@ -72,9 +72,6 @@ Known gaps:
   compromised Chrome can disturb the in-container supervisor loop.
 - Unconfirmed candidates carry a verdict: `unconfirmed` (every applicable
   oracle ran), `error` or `not_evaluated`; only the first is a refutation.
-- The sandbox, oracle (host Chrome) and pipeline integration tests still
-  skip, rather than fail, when their dependency is missing, even under
-  ZT_REQUIRE_INTEGRATION=1; the e2e and recon tests fail loudly.
 - The CI integration job has not yet been proven on a GitHub runner (first
   run of the sandbox on rootful Linux Docker).
 
