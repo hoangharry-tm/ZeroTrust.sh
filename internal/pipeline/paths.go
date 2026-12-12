@@ -17,44 +17,62 @@ import (
 // component at a time with every symlink followed, and it counts as inside
 // the tree if any directory visited on the way is the tree's root
 // (os.SameFile: same device and inode).
+//
+// What is walked must be exactly what is later used. A tool path is handed to
+// the kernel as given, so InsideTree walks it as given, ".." included. The
+// output root is joined with the run ID by filepath.Join, which cleans ".."
+// as text, so CheckTarget cleans it first, walks the cleaned path and returns
+// it for the writer to use unchanged.
 
 // maxSymlinks bounds symlink expansion during a walk, as the kernel does.
 const maxSymlinks = 255
 
 // CheckTarget validates the target source tree and the output root before
-// anything else runs, and returns the source tree's real path (absolute, every
-// symlink resolved). The source must be an existing directory. The output root
-// must not lie inside it: a scan must not write its results into the code it
-// scans (recon would read them back, and a reset could wipe them). The output
-// root is walked up to its nearest existing ancestor; the components below that
-// do not exist yet and will be created as plain directories under it.
-func CheckTarget(sourceDir, outputRoot string) (string, error) {
+// anything else runs. It returns the source tree's real path (absolute, every
+// symlink resolved) and the output root to write under: outputRoot made
+// absolute and cleaned, the exact path that was checked, so the caller must
+// write there and nowhere else. The source must be an existing directory. The
+// output root must not lie inside it: a scan must not write its results into
+// the code it scans (recon would read them back, and a reset could wipe
+// them). The cleaned output root is walked up to its nearest existing
+// ancestor; the components below that do not exist yet and will be created as
+// plain directories under it.
+func CheckTarget(sourceDir, outputRoot string) (src, outRoot string, err error) {
 	if strings.TrimSpace(sourceDir) == "" {
-		return "", errors.New("pipeline: target source directory is required")
+		return "", "", errors.New("pipeline: target source directory is required")
+	}
+	if strings.TrimSpace(outputRoot) == "" {
+		return "", "", errors.New("pipeline: output root is required")
 	}
 	abs, err := filepath.Abs(sourceDir)
 	if err != nil {
-		return "", fmt.Errorf("pipeline: target source directory: %w", err)
+		return "", "", fmt.Errorf("pipeline: target source directory: %w", err)
 	}
-	src, err := filepath.EvalSymlinks(abs)
+	src, err = filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("pipeline: target source directory: %w", err)
+		return "", "", fmt.Errorf("pipeline: target source directory: %w", err)
 	}
 	info, err := os.Stat(src)
 	if err != nil {
-		return "", fmt.Errorf("pipeline: target source directory: %w", err)
+		return "", "", fmt.Errorf("pipeline: target source directory: %w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("pipeline: target source %q is not a directory", sourceDir)
+		return "", "", fmt.Errorf("pipeline: target source %q is not a directory", sourceDir)
 	}
-	inside, err := passesThrough(info, outputRoot)
+	// filepath.Abs cleans: ".." is removed as text here, exactly as the
+	// writer's filepath.Join(outRoot, runID) would remove it.
+	outRoot, err = filepath.Abs(outputRoot)
 	if err != nil {
-		return "", fmt.Errorf("pipeline: resolve output root: %w", err)
+		return "", "", fmt.Errorf("pipeline: output root: %w", err)
+	}
+	inside, err := passesThrough(info, outRoot)
+	if err != nil {
+		return "", "", fmt.Errorf("pipeline: resolve output root: %w", err)
 	}
 	if inside {
-		return "", fmt.Errorf("pipeline: output root %q is inside the target source tree %q; choose a root outside it", outputRoot, src)
+		return "", "", fmt.Errorf("pipeline: output root %q (%s) is inside the target source tree %q; choose a root outside it", outputRoot, outRoot, src)
 	}
-	return src, nil
+	return src, outRoot, nil
 }
 
 // InsideTree reports whether path is reached through the directory root (as
@@ -75,9 +93,10 @@ func InsideTree(root, path string) (bool, error) {
 // passesThrough walks path the way the kernel resolves it and reports whether
 // any directory it visits is root. A relative path is taken from the working
 // directory, without cleaning it first: ".." is applied to the directory
-// actually reached, as the kernel applies it, not lexically. The walk stops
-// at the first component that does not exist, since nothing below it can be
-// resolved yet.
+// actually reached, as the kernel applies it, not lexically (a caller that
+// will use the path cleaned must clean it before the walk, as CheckTarget
+// does). The walk stops at the first component that does not exist, since
+// nothing below it can be resolved yet.
 func passesThrough(root os.FileInfo, path string) (bool, error) {
 	if !filepath.IsAbs(path) {
 		wd, err := os.Getwd()

@@ -245,9 +245,12 @@ func (cfg Config) prepare() (Config, error) {
 	if !runIDPattern.MatchString(cfg.RunID) {
 		return cfg, fmt.Errorf("pipeline: run ID %q must match %s", cfg.RunID, runIDPattern)
 	}
-	if _, err := CheckTarget(cfg.Target.SourceDir, cfg.OutputRoot); err != nil {
+	// Write under exactly the root CheckTarget checked (absolute, cleaned).
+	_, outRoot, err := CheckTarget(cfg.Target.SourceDir, cfg.OutputRoot)
+	if err != nil {
 		return cfg, err
 	}
+	cfg.OutputRoot = outRoot
 	if err := cfg.checkPricing(); err != nil {
 		return cfg, err
 	}

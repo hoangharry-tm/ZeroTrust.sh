@@ -712,6 +712,68 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 	}
 }
 
+// TestRunWritesUnderTheCheckedOutputRoot: an output root with ".." that the
+// kernel and filepath.Join resolve differently is refused when its cleaned
+// form is in the tree, and otherwise written under exactly that cleaned form.
+func TestRunWritesUnderTheCheckedOutputRoot(t *testing.T) {
+	sep := string(filepath.Separator)
+
+	t.Run("cleaned root inside the tree is refused", func(t *testing.T) {
+		parent := t.TempDir()
+		src := filepath.Join(parent, "tgt")
+		outside := filepath.Join(parent, "outside")
+		for _, d := range []string{src, outside} {
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := baseCfg(t)
+		cfg.Target.SourceDir = src
+		cfg.OutputRoot = outside + sep + "missing" + sep + ".." + sep + ".." + sep + "tgt" + sep + "runs"
+		rt := &fakeRuntime{}
+		if _, err := runWith(context.Background(), cfg, rt); err == nil {
+			t.Fatal("runWith accepted an output root that cleans into the source tree")
+		}
+		if rt.bootCalls != 0 {
+			t.Error("nothing may run before the output root is refused")
+		}
+		if _, err := os.Stat(filepath.Join(src, "runs")); !os.IsNotExist(err) {
+			t.Errorf("output was written into the source tree (stat err %v)", err)
+		}
+	})
+
+	t.Run("accepted root is written exactly where it was checked", func(t *testing.T) {
+		src := t.TempDir()
+		if err := os.Mkdir(filepath.Join(src, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		outside := t.TempDir()
+		if err := os.Symlink(filepath.Join(src, "sub"), filepath.Join(outside, "link")); err != nil {
+			t.Fatal(err)
+		}
+		cfg := baseCfg(t)
+		cfg.Target.SourceDir = src
+		cfg.OutputRoot = filepath.Join(outside, "link") + sep + ".." + sep + "runs"
+		rt := &fakeRuntime{
+			recon:   core.ContextPack{Mode: cfg.ContextMode},
+			oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if want := filepath.Join(outside, "runs", cfg.RunID); res.Dir != want {
+			t.Errorf("run dir = %q, want %q", res.Dir, want)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "runs", cfg.RunID, "run.json")); err != nil {
+			t.Errorf("run.json not under the checked root: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(src, "runs")); !os.IsNotExist(err) {
+			t.Errorf("output was written into the source tree (stat err %v)", err)
+		}
+	})
+}
+
 func TestRunOutputRootSymlinkIntoSourceRefused(t *testing.T) {
 	src := t.TempDir()
 	if err := os.Mkdir(filepath.Join(src, "results"), 0o700); err != nil {
@@ -745,10 +807,10 @@ func TestRunOutputRootSymlinkIntoSourceRefused(t *testing.T) {
 	if err := os.Symlink(realSrc, srcLink); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckTarget(srcLink, filepath.Join(realSrc, "runs")); err == nil {
+	if _, _, err := CheckTarget(srcLink, filepath.Join(realSrc, "runs")); err == nil {
 		t.Error("a source given through a symlink must still contain its real subdirectories")
 	}
-	if _, err := CheckTarget(srcLink, t.TempDir()); err != nil {
+	if _, _, err := CheckTarget(srcLink, t.TempDir()); err != nil {
 		t.Errorf("an output root outside the source must be accepted: %v", err)
 	}
 }

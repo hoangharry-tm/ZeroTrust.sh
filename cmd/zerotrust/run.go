@@ -184,10 +184,11 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 // tool binary that resolves into the target's source tree, so running
 // zerotrust from inside an untrusted checkout cannot execute code it ships.
 func runPipeline(ctx context.Context, out io.Writer, cfg runConfig, verbose bool) error {
-	sourceRoot, err := pipeline.CheckTarget(cfg.target.SourceDir, cfg.out)
+	sourceRoot, outRoot, err := pipeline.CheckTarget(cfg.target.SourceDir, cfg.out)
 	if err != nil {
 		return exitCode(1, fmt.Errorf("run: %w", err))
 	}
+	cfg.out = outRoot // the cleaned root that was checked is the one written to
 
 	// Docker and compose are always required; the scanners only in static modes.
 	needScanners := cfg.contextMode.IncludesStatic()

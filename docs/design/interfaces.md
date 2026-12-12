@@ -268,10 +268,15 @@ Stages, each recorded in the `RunManifest` with start/end times:
    resolved in turn (symlinks followed, `..` applied to the resolved
    directory) and the path is inside if any directory on the way is the same
    file as the tree root, so a case alias on a case-insensitive filesystem
-   or a directory symlink inside the tree does not get around it. For the
-   output root, the walk stops at the first component that does not exist
-   yet. The vetted scanner path is canonicalised once; that path is what the
-   probe runs, `run.json` records and recon executes.
+   or a directory symlink inside the tree does not get around it. What is
+   walked is exactly what is used. A tool path is walked as given, `..`
+   applied the kernel's way, because the kernel resolves it at exec. The
+   output root is first made absolute and cleaned (`..` removed as text, as
+   `filepath.Join` does), that cleaned path is walked up to its first
+   component that does not exist yet, and `CheckTarget` returns it: the run
+   is written under exactly that path. The vetted scanner path is
+   canonicalised once; that path is what the probe runs, `run.json` records
+   and recon executes.
    Docker required; scanners required in the static modes. Any provider
    other than ollama needs `--budget-usd`, `--price-input-per-mtok` and
    `--price-output-per-mtok`, all > 0; there is no built-in price table.

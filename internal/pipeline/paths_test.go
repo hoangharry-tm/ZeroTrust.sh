@@ -8,7 +8,7 @@ import (
 
 func TestInsideTree(t *testing.T) {
 	srcGiven := t.TempDir()
-	root, err := CheckTarget(srcGiven, t.TempDir())
+	root, _, err := CheckTarget(srcGiven, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,17 +59,17 @@ func TestInsideTree(t *testing.T) {
 }
 
 func TestCheckTargetRejectsMissingOrFileSource(t *testing.T) {
-	if _, err := CheckTarget(filepath.Join(t.TempDir(), "nope"), t.TempDir()); err == nil {
+	if _, _, err := CheckTarget(filepath.Join(t.TempDir(), "nope"), t.TempDir()); err == nil {
 		t.Error("a missing source directory must be refused")
 	}
 	f := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(f, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckTarget(f, t.TempDir()); err == nil {
+	if _, _, err := CheckTarget(f, t.TempDir()); err == nil {
 		t.Error("a source that is a file must be refused")
 	}
-	if _, err := CheckTarget("", t.TempDir()); err == nil {
+	if _, _, err := CheckTarget("", t.TempDir()); err == nil {
 		t.Error("an empty source must be refused")
 	}
 }
@@ -98,7 +98,7 @@ func TestContainmentSeesThroughCaseAliases(t *testing.T) {
 	if err := os.WriteFile(tool, nil, 0o700); err != nil { //nolint:gosec // test fixture
 		t.Fatal(err)
 	}
-	root, err := CheckTarget(src, t.TempDir())
+	root, _, err := CheckTarget(src, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,10 +110,10 @@ func TestContainmentSeesThroughCaseAliases(t *testing.T) {
 	if !inside {
 		t.Error("a case-variant path to a tool in the tree must count as inside it")
 	}
-	if _, err := CheckTarget(src, filepath.Join(alias, "runs")); err == nil {
+	if _, _, err := CheckTarget(src, filepath.Join(alias, "runs")); err == nil {
 		t.Error("an output root spelled with a case variant of the tree must be refused")
 	}
-	if _, err := CheckTarget(alias, filepath.Join(src, "runs")); err == nil {
+	if _, _, err := CheckTarget(alias, filepath.Join(src, "runs")); err == nil {
 		t.Error("a target spelled with a case variant must still contain its own runs dir")
 	}
 }
@@ -131,7 +131,7 @@ func TestContainmentFollowsDirectorySymlinksInTree(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(src, ".tools")); err != nil {
 		t.Fatal(err)
 	}
-	root, err := CheckTarget(src, t.TempDir())
+	root, _, err := CheckTarget(src, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,14 +142,14 @@ func TestContainmentFollowsDirectorySymlinksInTree(t *testing.T) {
 	if !inside {
 		t.Error("a tool reached through a directory symlink placed in the tree must count as inside it")
 	}
-	if _, err := CheckTarget(src, filepath.Join(src, ".tools", "runs")); err == nil {
+	if _, _, err := CheckTarget(src, filepath.Join(src, ".tools", "runs")); err == nil {
 		t.Error("an output root reached through a directory symlink in the tree must be refused")
 	}
 }
 
 func TestContainmentAppliesDotDotAfterSymlinks(t *testing.T) {
-	// outside/link -> src/sub, so outside/link/../runs is src/runs to the
-	// kernel even though it cleans lexically to outside/runs.
+	// outside/link -> src/sub, so outside/link/../x is src/x to the kernel
+	// even though it cleans lexically to outside/x.
 	src := t.TempDir()
 	if err := os.Mkdir(filepath.Join(src, "sub"), 0o700); err != nil {
 		t.Fatal(err)
@@ -158,11 +158,86 @@ func TestContainmentAppliesDotDotAfterSymlinks(t *testing.T) {
 	if err := os.Symlink(filepath.Join(src, "sub"), filepath.Join(outside, "link")); err != nil {
 		t.Fatal(err)
 	}
-	sneaky := filepath.Join(outside, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "runs"
-	if _, err := CheckTarget(src, sneaky); err == nil {
-		t.Errorf("output root %q resolves into the tree and must be refused", sneaky)
+	sep := string(filepath.Separator)
+	viaLink := func(name string) string { return filepath.Join(outside, "link") + sep + ".." + sep + name }
+
+	// A tool path goes to the kernel as given, so it is judged the kernel's way.
+	inside, err := InsideTree(src, viaLink("tool"))
+	if err != nil || !inside {
+		t.Errorf("InsideTree(%q) = %v, %v; the kernel resolves it into the tree", viaLink("tool"), inside, err)
 	}
-	if _, err := CheckTarget(src, filepath.Join(outside, "runs")); err != nil {
-		t.Errorf("a plain outside output root must be accepted: %v", err)
+
+	// The output root is written under its cleaned form (outside/runs), so
+	// that is what is checked and what is returned to write to.
+	_, out, err := CheckTarget(src, viaLink("runs"))
+	if err != nil {
+		t.Fatalf("CheckTarget(%q): %v; it is written to outside/runs, which is outside the tree", viaLink("runs"), err)
 	}
+	if want := filepath.Join(outside, "runs"); out != want {
+		t.Errorf("output root = %q, want the cleaned %q", out, want)
+	}
+}
+
+// TestCheckTargetJudgesTheOutputRootItReturns covers output roots whose ".."
+// the kernel and filepath.Join resolve differently. The writer joins, so the
+// joined (cleaned) path is the one that must be refused.
+func TestCheckTargetJudgesTheOutputRootItReturns(t *testing.T) {
+	sep := string(filepath.Separator)
+
+	t.Run("dot-dot past a missing component", func(t *testing.T) {
+		// parent/outside/missing/../../tgt/runs: the kernel walk stops at
+		// "missing", but the cleaned path is parent/tgt/runs, inside the tree.
+		parent := t.TempDir()
+		src := filepath.Join(parent, "tgt")
+		outside := filepath.Join(parent, "outside")
+		for _, d := range []string{src, outside} {
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := outside + sep + "missing" + sep + ".." + sep + ".." + sep + "tgt" + sep + "runs"
+		if _, _, err := CheckTarget(src, out); err == nil {
+			t.Errorf("output root %q is written under %s and must be refused", out, filepath.Join(src, "runs"))
+		}
+	})
+
+	t.Run("dot-dot after a symlink to elsewhere", func(t *testing.T) {
+		// dir/L -> elsewhere/deep, so the kernel takes dir/L/../tgt/runs to
+		// elsewhere/tgt/runs, but the cleaned path is dir/tgt/runs.
+		dir := t.TempDir()
+		src := filepath.Join(dir, "tgt")
+		if err := os.Mkdir(src, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		deep := filepath.Join(t.TempDir(), "deep")
+		if err := os.Mkdir(deep, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(deep, filepath.Join(dir, "L")); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "L") + sep + ".." + sep + "tgt" + sep + "runs"
+		if _, _, err := CheckTarget(src, out); err == nil {
+			t.Errorf("output root %q is written under %s and must be refused", out, filepath.Join(src, "runs"))
+		}
+	})
+
+	t.Run("relative root is returned absolute", func(t *testing.T) {
+		src := t.TempDir()
+		wd := t.TempDir()
+		t.Chdir(wd)
+		_, out, err := CheckTarget(src, "runs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(wd, "runs"); out != want {
+			// macOS temp dirs sit behind /var -> /private/var; Getwd may
+			// report either spelling, so compare by identity of the parent.
+			a, aerr := os.Stat(filepath.Dir(out))
+			b, berr := os.Stat(wd)
+			if aerr != nil || berr != nil || !os.SameFile(a, b) || filepath.Base(out) != "runs" || !filepath.IsAbs(out) {
+				t.Errorf("output root = %q, want %q", out, want)
+			}
+		}
+	})
 }
