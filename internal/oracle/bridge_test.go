@@ -18,6 +18,7 @@ import (
 type echoHost struct {
 	addr    string
 	open    atomic.Int64
+	dials   atomic.Int64
 	dialErr error
 }
 
@@ -48,6 +49,7 @@ func newEchoHost(t *testing.T) *echoHost {
 }
 
 func (h *echoHost) DialBrowser(ctx context.Context) (net.Conn, error) {
+	h.dials.Add(1)
 	if h.dialErr != nil {
 		return nil, h.dialErr
 	}
@@ -57,7 +59,7 @@ func (h *echoHost) DialBrowser(ctx context.Context) (net.Conn, error) {
 
 func TestDevtoolsBridgeSplicesAndCloses(t *testing.T) {
 	host := newEchoHost(t)
-	b, err := startDevtoolsBridge(t.Context(), host)
+	b, err := startDevtoolsBridge(t.Context(), host, visitConns)
 	if err != nil {
 		t.Fatalf("startDevtoolsBridge: %v", err)
 	}
@@ -80,6 +82,18 @@ func TestDevtoolsBridgeSplicesAndCloses(t *testing.T) {
 	}
 	if b.url() != "http://"+addr {
 		t.Errorf("url() = %q", b.url())
+	}
+	// Both of the visit's connections are in, so the listener is closed: a
+	// third local client is refused (or reset) and never reaches the browser.
+	if extra, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
+		_ = extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := extra.Read(make([]byte, 1)); err == nil {
+			t.Error("a connection beyond the visit's own was accepted")
+		}
+		_ = extra.Close()
+	}
+	if n := host.dials.Load(); n != visitConns {
+		t.Errorf("the browser was dialled %d time(s), want %d", n, visitConns)
 	}
 
 	b.close()
@@ -107,7 +121,7 @@ func TestDevtoolsBridgeSplicesAndCloses(t *testing.T) {
 
 func TestDevtoolsBridgeRecordsDialError(t *testing.T) {
 	host := &echoHost{dialErr: errors.New("container gone")}
-	b, err := startDevtoolsBridge(t.Context(), host)
+	b, err := startDevtoolsBridge(t.Context(), host, visitConns)
 	if err != nil {
 		t.Fatalf("startDevtoolsBridge: %v", err)
 	}

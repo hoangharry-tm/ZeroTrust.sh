@@ -201,7 +201,7 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 	rec.droppedHeaders(droppedHeaderNames(req.Headers))
 	rec.ignoredParts(ignoredParts(req))
 
-	bridge, err := startDevtoolsBridge(ctx, b.host)
+	bridge, err := startDevtoolsBridge(ctx, b.host, visitConns)
 	if err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser bridge: %w", err)
 	}
