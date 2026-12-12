@@ -575,6 +575,8 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
 		t.Errorf("Exec after a failed stop = %v, want ErrAttackerStopped", err)
 	}
+	// So is the oracle: zt-oracle is still the attack stage's.
+	oracleDown(t, sb, fe)
 	// The daemon still reports it running: not stopped, whatever compose said.
 	fe.composeFn = nil
 	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "still running") {
@@ -601,6 +603,7 @@ func TestStopAttacker(t *testing.T) {
 	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") || errors.Is(err, ErrOOBSinkDown) {
 		t.Fatalf("StopAttacker with the rotation failing = %v", err)
 	}
+	oracleDown(t, sb, fe)
 	if err := sb.StopAttacker(ctx); err != nil {
 		t.Fatalf("StopAttacker = %v", err)
 	}
@@ -748,6 +751,7 @@ func TestStopAttackerSinkDown(t *testing.T) {
 		if err == nil || errors.Is(err, ErrOOBSinkDown) {
 			t.Fatalf("StopAttacker with the sink's state unknown = %v, want a plain error", err)
 		}
+		oracleDown(t, sb, fe)
 		fe.inspectErr = nil
 		if err := sb.StopAttacker(ctx); err != nil {
 			t.Fatalf("retried StopAttacker = %v", err)
@@ -759,6 +763,47 @@ func TestStopAttackerSinkDown(t *testing.T) {
 			t.Error("the attacker still runs")
 		}
 	})
+}
+
+// oracleDown checks that the oracle path refuses without reaching any
+// container: the oracle harness's Send and DialBrowser return
+// ErrOracleNotReady.
+func oracleDown(t *testing.T, sb *Sandbox, fe *fakeEngine) {
+	t.Helper()
+	n := len(fe.events)
+	if _, err := sb.OracleHarness().Send(context.Background(), core.HTTPRequest{URL: "/"}); !errors.Is(err, ErrOracleNotReady) {
+		t.Errorf("oracle Send = %v, want ErrOracleNotReady", err)
+	}
+	if c, err := sb.DialBrowser(context.Background()); !errors.Is(err, ErrOracleNotReady) {
+		t.Errorf("DialBrowser = %v, want ErrOracleNotReady", err)
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+	if ev := fe.events[n:]; len(ev) != 0 {
+		t.Errorf("the refused oracle path reached the engine: %v", ev)
+	}
+}
+
+// oracleUp checks that the oracle path works and runs in zt-oracle's
+// current container.
+func oracleUp(t *testing.T, sb *Sandbox, fe *fakeEngine) {
+	t.Helper()
+	cur := fe.currentOracle()
+	if _, err := sb.OracleHarness().Send(context.Background(), core.HTTPRequest{URL: "/"}); err != nil {
+		t.Errorf("oracle Send = %v", err)
+	} else if ex := fe.lastExec(); ex.id != cur {
+		t.Errorf("oracle Send ran in %s, want the current oracle %s", ex.id, cur)
+	}
+	c, err := sb.DialBrowser(context.Background())
+	if err != nil {
+		t.Errorf("DialBrowser = %v", err)
+		return
+	}
+	_ = c.Close()
+	if ev := fe.events[len(fe.events)-1]; !strings.HasPrefix(ev, "attach "+cur+" ") {
+		t.Errorf("DialBrowser attached with %q, want the current oracle %s", ev, cur)
+	}
 }
 
 func countExecs(fe *fakeEngine, id string, cmd []string) int {
@@ -799,11 +844,7 @@ func TestReplaceOracle(t *testing.T) {
 		if cur := fe.currentOracle(); cur == old || sb.oracleID != cur {
 			t.Errorf("oracle = %s (sandbox uses %s), want a new container replacing %s", cur, sb.oracleID, old)
 		}
-		if _, err := sb.OracleHarness().Send(ctx, core.HTTPRequest{URL: "/"}); err != nil {
-			t.Errorf("oracle Send = %v", err)
-		} else if ex := fe.lastExec(); ex.id != fe.currentOracle() {
-			t.Errorf("oracle Send ran in %s, want the new oracle %s", ex.id, fe.currentOracle())
-		}
+		oracleUp(t, sb, fe)
 	}
 
 	t.Run("order", func(t *testing.T) {
@@ -1019,6 +1060,8 @@ func TestReplaceOracle(t *testing.T) {
 			if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Reset = %v, want it to mention %q", err, tc.want)
 			}
+			// The failed container is not used.
+			oracleDown(t, sb, fe)
 			// Once the fault is gone, a retry replaces the oracle.
 			fe.composeFn, fe.oracleMut, fe.execFn = nil, nil, fe.isolated
 			old := fe.currentOracle()
@@ -1028,6 +1071,47 @@ func TestReplaceOracle(t *testing.T) {
 			replaced(t, sb, fe, old)
 		})
 	}
+
+	// A call that fails before it reaches the replacement leaves the
+	// previous phase's zt-oracle in place, and the oracle path closed.
+	t.Run("failure before the replacement", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			call func(sb *Sandbox) error
+			sub  string
+		}{
+			{"Reset: the target removal fails", func(sb *Sandbox) error { return sb.Reset(ctx) }, "rm --stop --force --volumes -- db web"},
+			{"Reset: the target restart fails", func(sb *Sandbox) error { return sb.Reset(ctx) }, "up --detach --no-build --no-recreate -- db web"},
+			{"StopAttacker: the attacker stop fails", func(sb *Sandbox) error { return sb.StopAttacker(ctx) }, "stop --timeout 5 -- " + svcAttacker},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sb, fe := boot(t)
+				attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+				fault := true
+				fe.composeFn = func(args []string) error {
+					if fault && strings.Contains(strings.Join(args, " "), tc.sub) {
+						return errors.New("daemon hiccup")
+					}
+					if slices.Contains(args, "stop") {
+						fe.cs[attacker].State.Running = false
+					}
+					return nil
+				}
+				if err := tc.call(sb); err == nil || !strings.Contains(err.Error(), "daemon hiccup") {
+					t.Fatalf("call = %v, want the fault", err)
+				}
+				if cur := fe.currentOracle(); cur != "oracle-id" {
+					t.Fatalf("oracle = %s, want the untouched oracle-id", cur)
+				}
+				oracleDown(t, sb, fe)
+				fault = false
+				if err := tc.call(sb); err != nil {
+					t.Fatalf("retry = %v", err)
+				}
+				replaced(t, sb, fe, "oracle-id")
+			})
+		}
+	})
 }
 
 func TestEntry(t *testing.T) {

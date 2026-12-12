@@ -13,11 +13,19 @@ import (
 // victim browser and the request helper.
 var ErrOracleExec = errors.New("sandbox: the oracle harness does not run commands in the attacker container; use ExecService for target services")
 
+// ErrOracleNotReady is returned by the oracle harness's Send and by
+// DialBrowser from the start of a StopAttacker or Reset call until a call
+// succeeds. After a failed call, zt-oracle may still be the previous phase's
+// container, or a new one that failed its checks; retrying the call that
+// failed replaces it.
+var ErrOracleNotReady = errors.New("sandbox: " + svcOracle + " is not ready: the last StopAttacker or Reset failed; retry it")
+
 // OracleHarness returns the core.Harness the oracle layer confirms through.
 // Its Send runs `ztproxy send` inside zt-oracle, so oracle traffic reaches the
 // target through the proxy (and is logged, with zt-oracle's address as the
 // source) without ever crossing the agent-controlled attacker container, and
-// keeps working after StopAttacker. BaseURL is the same
+// keeps working after StopAttacker. After a failed StopAttacker or Reset it
+// returns ErrOracleNotReady until a retry succeeds. BaseURL is the same
 // http://zt-target:8080, the proxy's alias on the oracle network. Exec
 // refuses with ErrOracleExec. Everything else (Boot, Reset, Teardown,
 // ProxyLog, ExecService) is the Sandbox's own.
@@ -51,6 +59,9 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 	if s.state != stateRunning {
 		return core.HTTPResponse{}, ErrNotRunning
 	}
+	if !s.oracleReady {
+		return core.HTTPResponse{}, ErrOracleNotReady
+	}
 	return s.sendFrom(ctx, s.oracleID, req)
 }
 
@@ -69,13 +80,17 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 //     stay readable through OOBRecords.
 //
 // From the first call on, the agent-facing Exec and Send return
-// ErrAttackerStopped, even if a later step fails. OracleHarness,
-// ExecService, ProxyLog, the OOB sink and the browser keep working; Reset
-// does not restart the attacker, and Teardown still removes it. A failed call
-// can be retried and does not repeat the attacker stop or the rotation once
-// they are done (the replacement of zt-oracle is repeated); once a call has
-// succeeded, later calls do nothing. It is exclusive like Reset (it waits
-// for in-flight calls).
+// ErrAttackerStopped, even if a later step fails. Each call also takes the
+// oracle path down until it succeeds: the oracle harness's Send and
+// DialBrowser return ErrOracleNotReady meanwhile, and keep doing so after a
+// failure, since zt-oracle may then still be the attack stage's container.
+// Once a call has succeeded, OracleHarness, ExecService, ProxyLog, the OOB
+// sink and the browser work; Reset does not restart the attacker, and
+// Teardown still removes it. A failed call can be retried and does not
+// repeat the attacker stop or the rotation once they are done (the
+// replacement of zt-oracle is repeated); once a call has succeeded, later
+// calls do nothing. It is exclusive like Reset (it waits for in-flight
+// calls).
 //
 // A dead OOB sink does not hold up the other oracles. If zt-oob is not
 // running, StopAttacker still stops the attacker and replaces zt-oracle,
@@ -94,6 +109,7 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 	if s.influenceEnded {
 		return s.oobDown
 	}
+	s.oracleReady = false
 	if !s.attackerStopped {
 		if err := s.stopAttacker(ctx); err != nil {
 			return err
@@ -113,7 +129,7 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 			s.oobRotated = true
 		}
 	}
-	s.influenceEnded = true
+	s.influenceEnded, s.oracleReady = true, true
 	return s.oobDown
 }
 

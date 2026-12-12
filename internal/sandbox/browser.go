@@ -46,11 +46,17 @@ var errBrowserNotListening = errors.New("sandbox: the victim browser is not list
 // retries for a bounded time. Chrome's DevTools HTTP endpoint accepts only a
 // Host header that is an IP address or "localhost", for example
 // "127.0.0.1:9222".
+//
+// From the start of a StopAttacker or Reset call until a call succeeds,
+// DialBrowser returns ErrOracleNotReady.
 func (s *Sandbox) DialBrowser(ctx context.Context) (net.Conn, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.state != stateRunning {
 		return nil, ErrNotRunning
+	}
+	if !s.oracleReady {
+		return nil, ErrOracleNotReady
 	}
 	deadline := clipDeadline(ctx, browserDialWait)
 	for {

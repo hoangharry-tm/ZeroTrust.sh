@@ -105,6 +105,12 @@ type Sandbox struct {
 	oobRotated      bool
 	influenceEnded  bool
 	oobDown         error
+	// oracleReady is set when Boot succeeds and when a StopAttacker or
+	// Reset call does, and cleared when one of those calls starts. While it
+	// is clear, zt-oracle may be the previous phase's container or a new
+	// one that failed its checks, so the oracle's Send and DialBrowser
+	// refuse with ErrOracleNotReady.
+	oracleReady bool
 }
 
 var (
@@ -178,7 +184,7 @@ func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	defer cancel()
 	defer func() {
 		if err == nil {
-			s.state = stateRunning
+			s.state, s.oracleReady = stateRunning, true
 			return
 		}
 		s.state = stateDirty
@@ -837,13 +843,16 @@ func upper(ss []string) []string {
 // create, check and start sequence as Boot. Then zt-oracle is replaced as
 // well (see replaceOracle), so every replay against the clean target also
 // starts on a new victim browser in a new container, whose address may
-// differ from the old one's.
+// differ from the old one's. From the start of the call until a call
+// succeeds, the oracle harness's Send and DialBrowser return
+// ErrOracleNotReady: after a failure, zt-oracle may not have been replaced.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state != stateRunning {
 		return ErrNotRunning
 	}
+	s.oracleReady = false
 	svcs := s.rw.TargetServices
 	if err := s.eng.compose(ctx, s.composeArgs([]string{"rm", "--stop", "--force", "--volumes"}, svcs)...); err != nil {
 		return err
@@ -862,7 +871,11 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
-	return s.replaceOracle(ctx)
+	if err := s.replaceOracle(ctx); err != nil {
+		return err
+	}
+	s.oracleReady = true
+	return nil
 }
 
 // Teardown removes every container, network, volume and locally built image of
@@ -911,7 +924,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
 	s.agentClosed, s.attackerStopped, s.oobRotated, s.influenceEnded = false, false, false, false
-	s.oobDown = nil
+	s.oobDown, s.oracleReady = nil, false
 	s.state = stateIdle
 	return snapErr
 }

@@ -102,10 +102,14 @@
 // start, the egress checks that involve zt-oracle (its own row, and the OOB
 // sink's and the attacker's probes of its address while each of them runs:
 // a stopped container cannot probe), the wait for DevTools and the loopback
-// check, and the browser that answers must have a new identity. Any failure fails the call. zt-oracle's address
-// may change at each reset, and connections DialBrowser returned earlier
-// break. The second half is the oracle's: each visit opens its own browser
-// context and disposes of it afterwards.
+// check, and the browser that answers must have a new identity. Any failure
+// fails the call, and the oracle path stays closed until a call succeeds:
+// from the start of a StopAttacker or Reset call, the oracle harness's Send
+// and DialBrowser return ErrOracleNotReady, so nothing is confirmed in a
+// container that was not replaced or that failed a check. zt-oracle's
+// address may change at each reset, and connections DialBrowser returned
+// earlier break. The second half is the oracle's: each visit opens its own
+// browser context and disposes of it afterwards.
 //
 // After the attack stage the pipeline calls StopAttacker, the one step that
 // ends the agent's influence: the attacker container stops, so nothing the

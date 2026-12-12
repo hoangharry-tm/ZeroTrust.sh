@@ -156,6 +156,13 @@ Consequences the oracle layer relies on:
   loopback only. Consequences for callers: connections `DialBrowser`
   returned earlier break at each reset, and `zt-oracle`'s address can change,
   so nothing may cache it. If any step fails, the call fails.
+- The oracle path is closed while a browser reset is not done: from the
+  start of a `StopAttacker` or `Reset` call until a call succeeds,
+  `OracleHarness().Send` and `DialBrowser` return
+  `sandbox.ErrOracleNotReady` without reaching any container. After a
+  failure `zt-oracle` may still be the previous phase's container, or a new
+  one that failed a check, so nothing is confirmed until the failed call has
+  been retried successfully.
 - `StopAttacker` returns nil once the agent's influence has ended: the
   attacker is stopped, `zt-oracle` replaced and the OOB sink in its second
   epoch. An error wrapping `sandbox.ErrOOBSinkDown` means the influence has
