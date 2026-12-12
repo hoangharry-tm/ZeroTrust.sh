@@ -1032,10 +1032,20 @@ func TestReplaceOracle(t *testing.T) {
 		{"the new browser answers garbage", func(fe *fakeEngine) {
 			fe.attachFn = devtoolsAnswer(func(w io.Writer) { _, _ = io.WriteString(w, "SSH-2.0-OpenSSH_9.6\r\n") })
 		}, "does not answer /json/version (last: sandbox: read the browser's version: malformed HTTP"},
-		{"the new browser has no identity", func(fe *fakeEngine) {
-			fe.attachFn = devtoolsAnswer(func(w io.Writer) {
+		// The error names what the browser answered, not the later attempt
+		// that the deadline cut short.
+		{"the new browser has no identity, then hangs", func(fe *fakeEngine) {
+			noIdentity := devtoolsAnswer(func(w io.Writer) {
 				_, _ = io.WriteString(w, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
 			})
+			attached := 0
+			fe.attachFn = func(id string, cmd []string) (execStream, error) {
+				if attached++; attached == 1 {
+					return noIdentity(id, cmd)
+				}
+				client, _ := net.Pipe() // never announces readiness
+				return pipeStream{client}, nil
+			}
 		}, "does not answer /json/version (last: sandbox: the browser's version has no webSocketDebuggerUrl)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

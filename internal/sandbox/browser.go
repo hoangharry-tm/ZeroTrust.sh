@@ -176,14 +176,20 @@ func (s *Sandbox) replaceOracle(ctx context.Context) (err error) {
 func (s *Sandbox) awaitBrowserVersion(ctx context.Context) error {
 	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
 	defer cancel()
+	var last error
 	for {
 		_, err := s.browserIdentity(wctx)
 		if err == nil {
 			return nil
 		}
+		// An attempt the deadline cut short says less about the browser
+		// than an earlier one that finished.
+		if last == nil || wctx.Err() == nil {
+			last = err
+		}
 		select {
 		case <-wctx.Done():
-			return fmt.Errorf("sandbox: the victim browser in the new %s does not answer /json/version (last: %w)", svcOracle, err)
+			return fmt.Errorf("sandbox: the victim browser in the new %s does not answer /json/version (last: %w)", svcOracle, last)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
