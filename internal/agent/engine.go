@@ -44,6 +44,19 @@ type EngineConfig struct {
 	Budget   BudgetConfig
 	RunTools []string
 	Logger   *slog.Logger
+
+	// Canaries are the per-run secrets the oracle layer seeded before the
+	// attack. They are rendered, fenced, into every exploit agent's input as
+	// what to exfiltrate and where, so a payload aims at an unforgeable value
+	// the oracle can confirm rather than guessing at target data. Empty when no
+	// canary oracle is wired.
+	Canaries []core.Canary
+
+	// XSSProbe is the JavaScript the victim browser oracle recognises
+	// (oracle.ProbeJS()); the XSS exploit agent is told to embed it verbatim in
+	// any XSS payload so a confirmed injection actually fires the probe. Empty
+	// disables the hint (the generic xss_check guidance still applies).
+	XSSProbe string
 }
 
 // Engine drives one attack run: it plans an attack queue from the context pack,
@@ -59,6 +72,8 @@ type Engine struct {
 	mode        core.ContextMode
 	registry    *Registry
 	runTools    []string
+	canaries    []core.Canary
+	xssProbe    string
 	maxLLMCalls int
 	budgetCfg   BudgetConfig
 	logger      *slog.Logger
@@ -106,6 +121,8 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		mode:        cfg.Mode,
 		registry:    reg,
 		runTools:    runTools,
+		canaries:    cfg.Canaries,
+		xssProbe:    cfg.XSSProbe,
 		maxLLMCalls: cfg.Budget.MaxLLMCalls,
 		budgetCfg:   cfg.Budget,
 		logger:      logger,
@@ -166,7 +183,8 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		for _, g := range agaps {
 			gaps.add(g)
 		}
-		if runErr := e.runAgent(ctx, a, exploitInput(item, e.sandbox.BaseURL(), pack), b); runErr != nil {
+		input := exploitInput(item, e.sandbox.BaseURL(), pack, e.canaries, e.xssProbe)
+		if runErr := e.runAgent(ctx, a, input, b); runErr != nil {
 			e.logger.DebugContext(ctx, "agent: exploit run stopped", slog.String("class", string(item.Class)), slog.Any("err", runErr))
 			r := finish(stopReason(runErr))
 			r.Plan = plan
