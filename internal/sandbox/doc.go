@@ -5,7 +5,9 @@
 // # Boot sequence
 //
 //  1. Load the compose file with compose-go, interpolating only from the
-//     project's own .env (never the host environment).
+//     project's own .env (never the host environment). Every file the load
+//     reads (the compose file, .env, env_file, label_file) must be a regular
+//     file inside the source tree; include and extends.file are refused.
 //  2. Safety-rewrite it (rewrite.go): strip published ports, privilege,
 //     capabilities, host namespaces, host and device mounts, logging drivers,
 //     host-gateway entries and unsafe build options; add cap_drop: ALL,
