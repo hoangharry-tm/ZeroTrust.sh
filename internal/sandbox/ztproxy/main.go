@@ -2,14 +2,24 @@
 // images by internal/sandbox and never runs on the host:
 //
 //   - ztproxy serve: the logging reverse proxy. It is the only container
-//     attached to both the attack and target networks, forwards every request
-//     to the one target entrypoint, and appends each exchange as a JSON line in
-//     the shape of core.ProxyLogEntry.
-//   - ztproxy send: run (via docker exec) in the attacker container to carry
-//     one Sandbox.Send request through the proxy. Request and response travel
-//     as JSON on stdin/stdout so binary bodies survive intact.
+//     attached to more than one network (attack, target and oracle),
+//     forwards every request to the one target entrypoint, and appends each
+//     exchange as a JSON line in the shape of core.ProxyLogEntry.
+//   - ztproxy send: run (via docker exec) in the attacker container, or in
+//     the oracle container for the oracle's requests, to carry one Send
+//     request through the proxy. Request and response travel as JSON on
+//     stdin/stdout so binary bodies survive intact.
 //   - ztproxy probe: TCP/DNS reachability probes for the boot-time egress
 //     self-test and the target readiness check.
+//   - ztproxy oob: the out-of-band sink. It sits alone on the target network,
+//     answers every HTTP request with 200 "ok" and appends a bounded record
+//     of it as a JSON line in the shape of core.OOBRecord.
+//   - ztproxy oob-rotate: run (via docker exec) in the sink's container to
+//     start a new epoch over the sink's Unix control socket, so its record
+//     cap starts over while seq keeps counting.
+//   - ztproxy pipe: relays stdin/stdout to one TCP address. The host runs it
+//     (via docker exec) in the oracle container to reach the victim browser's
+//     DevTools port, which listens only on that container's loopback.
 //
 // It must stay standard-library only: the image build compiles this directory
 // on its own (go mod init + go build), without the main module's go.mod.
@@ -30,7 +40,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ztproxy serve|send|probe [flags]")
+		return fmt.Errorf("usage: ztproxy serve|send|probe|oob|oob-rotate|pipe [flags]")
 	}
 	switch args[0] {
 	case "serve":
@@ -39,8 +49,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runSend(args[1:], stdin, stdout)
 	case "probe":
 		return runProbe(args[1:], stdout)
+	case "oob":
+		return runOOB(args[1:])
+	case "oob-rotate":
+		return runOOBRotate(args[1:], stdout)
+	case "pipe":
+		return runPipe(args[1:], stdin, stdout)
 	default:
-		return fmt.Errorf("unknown subcommand %q (want serve, send or probe)", args[0])
+		return fmt.Errorf("unknown subcommand %q (want serve, send, probe, oob, oob-rotate or pipe)", args[0])
 	}
 }
 

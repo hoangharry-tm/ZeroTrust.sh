@@ -11,9 +11,10 @@ import (
 
 // buildFiles is the image build context for the proxy and toolbox images. It
 // is embedded so an installed zerotrust binary can build them without the
-// source tree. Only the non-test ztproxy sources are listed.
+// source tree. Only the non-test ztproxy sources are listed (a test checks
+// that none is missing).
 //
-//go:embed toolbox/Dockerfile ztproxy/Dockerfile ztproxy/main.go ztproxy/serve.go ztproxy/send.go ztproxy/probe.go
+//go:embed toolbox/Dockerfile ztproxy/Dockerfile ztproxy/main.go ztproxy/serve.go ztproxy/send.go ztproxy/probe.go ztproxy/oob.go ztproxy/pipe.go
 var buildFiles embed.FS
 
 // buildContextHash is a short content hash of the embedded build context. It

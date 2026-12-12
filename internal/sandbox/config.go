@@ -17,11 +17,13 @@ type Limits struct {
 }
 
 // Default limits. They are sized for a typical web app and its database, not
-// measured; raise them through Config when a target needs more.
+// measured; raise the target and attacker limits through Config when a target
+// needs more. The harness limits (proxy, OOB sink, victim browser) are fixed.
 var (
 	defaultTargetLimits   = Limits{MemoryBytes: 2 << 30, Pids: 1024}
 	defaultAttackerLimits = Limits{MemoryBytes: 2 << 30, Pids: 1024}
-	proxyLimits           = Limits{MemoryBytes: 256 << 20, Pids: 128}
+	proxyLimits           = Limits{MemoryBytes: 256 << 20, Pids: 128} // also the OOB sink
+	oracleLimits          = Limits{MemoryBytes: 1 << 30, Pids: 512}   // headless Chrome + exec'd helpers
 )
 
 const (

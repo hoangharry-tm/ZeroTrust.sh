@@ -1,12 +1,15 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // probeResult is one line of `ztproxy probe` output (see ztproxy/probe.go).
@@ -38,6 +41,126 @@ func egressTargets(gateways []string) []string {
 		}
 	}
 	return targets
+}
+
+// closedProbePort is probed on the address of a container that listens on
+// nothing there (the attacker's port 80). Any answer, a refusal included,
+// proves a route that the topology forbids.
+const closedProbePort = 80
+
+// egressCheck is what one harness container must not reach (and, for the
+// positive controls, must).
+type egressCheck struct {
+	svc         string
+	bin         string   // ztproxy inside the container's image
+	targets     []string // probed in this order
+	mustConnect []string // subset of targets that must complete a handshake
+}
+
+// egressPlan builds the self-test for every harness container from the
+// sandbox networks' gateways and the attacker, OOB sink and oracle
+// addresses. Besides the internet, DNS, metadata and host checks for
+// everyone, it pins the topology:
+//
+//   - the attacker reaches the proxy, and neither the OOB sink nor the oracle
+//     container (by name or by address);
+//   - the proxy reaches the OOB sink (the sink is up and on the target
+//     network);
+//   - the OOB sink reaches neither the attacker nor the oracle container;
+//   - the oracle container reaches the proxy as zt-target, and neither the
+//     OOB sink nor the attacker.
+//
+// Every cross-network probe goes by address: a name that does not resolve
+// shows only that DNS is scoped, an address that does not answer shows there
+// is no route. On top of that the attacker probes zt-oob and zt-oracle by
+// name and the oracle container probes zt-oob by name; the OOB sink probes
+// by address only.
+func egressPlan(gateways []string, ips map[string]string) []egressCheck {
+	negative := egressTargets(gateways)
+	proxy := hostPort(proxyAlias, proxyPort)
+	oob := hostPort(oobAlias, oobPort)
+	oobIP := net.JoinHostPort(ips[svcOOB], strconv.Itoa(oobPort))
+	oracleName := net.JoinHostPort(svcOracle, devtoolsPort())
+	oracleIP := net.JoinHostPort(ips[svcOracle], devtoolsPort())
+	attackerIP := net.JoinHostPort(ips[svcAttacker], strconv.Itoa(closedProbePort))
+	with := func(extra ...string) []string { return append(slices.Clone(negative), extra...) }
+	return []egressCheck{
+		{svc: svcAttacker, bin: toolboxBin, targets: with(oob, oobIP, oracleName, oracleIP, proxy), mustConnect: []string{proxy}},
+		{svc: svcProxy, bin: proxyBin, targets: with(oob), mustConnect: []string{oob}},
+		{svc: svcOOB, bin: proxyBin, targets: with(attackerIP, oracleIP)},
+		{svc: svcOracle, bin: toolboxBin, targets: with(oob, oobIP, attackerIP, proxy), mustConnect: []string{proxy}},
+	}
+}
+
+func devtoolsPort() string {
+	_, port, _ := net.SplitHostPort(devtoolsAddr)
+	return port
+}
+
+// devtoolsLoopbackTargets are the DevTools port on zt-oracle's network
+// address, by name and by address.
+func devtoolsLoopbackTargets(oracleIP string) []string {
+	return []string{net.JoinHostPort(svcOracle, devtoolsPort()), net.JoinHostPort(oracleIP, devtoolsPort())}
+}
+
+// checkDevtoolsLoopback shows that DevTools listens on zt-oracle's loopback
+// only. It probes from the proxy, the only other container on the oracle
+// network, once Chrome is listening (a probe before that would prove
+// nothing). Each probe must be refused: the packet reached zt-oracle and
+// nothing listens on its network address. A completed connection means
+// DevTools is open to the network; no answer at all means the check proved
+// nothing. Both fail.
+func (s *Sandbox) checkDevtoolsLoopback(ctx context.Context) error {
+	res, err := s.probe(ctx, s.proxyID, proxyBin, devtoolsLoopbackTargets(s.harnessIPs[svcOracle]))
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, r := range res {
+		switch {
+		case r.Connected:
+			bad = append(bad, r.Target+" accepts connections")
+		case !r.Reachable:
+			bad = append(bad, fmt.Sprintf("%s did not answer (%s), so the check proves nothing", r.Target, r.Detail))
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("sandbox: DevTools loopback check from %s failed: %s", svcProxy, strings.Join(bad, "; "))
+	}
+	return nil
+}
+
+// egressSelfTest runs egressPlan from every harness container, concurrently
+// (each probe waits out its timeout on every unreachable target), and fails
+// on any leak or failed positive control.
+func (s *Sandbox) egressSelfTest(ctx context.Context) error {
+	var gateways []string
+	for _, key := range sandboxNetworks {
+		n, err := s.eng.network(ctx, s.project+"_"+key)
+		if err != nil {
+			return err
+		}
+		for _, cfg := range n.IPAM.Config {
+			if cfg.Gateway != "" {
+				gateways = append(gateways, cfg.Gateway)
+			}
+		}
+	}
+	ids := map[string]string{svcAttacker: s.attackerID, svcProxy: s.proxyID, svcOOB: s.oobID, svcOracle: s.oracleID}
+	plan := egressPlan(gateways, s.harnessIPs)
+	errs := make([]error, len(plan))
+	var wg sync.WaitGroup
+	for i, c := range plan {
+		wg.Go(func() {
+			res, err := s.probe(ctx, ids[c.svc], c.bin, c.targets)
+			if err == nil {
+				err = evaluateEgress(c.svc, res, c.mustConnect)
+			}
+			errs[i] = err
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // parseProbe decodes `ztproxy probe` output and checks it answers exactly the

@@ -1,6 +1,9 @@
 // Package sandbox implements core.Sandbox and core.Harness on Docker: it boots
 // the target app from its own compose file inside an isolated environment and
-// gives the agent an attacker container to act from.
+// gives the agent an attacker container to act from. It also hosts the
+// confirmation primitives the oracle layer drives from the host:
+// core.OOBSink (an out-of-band HTTP sink) and core.BrowserHost (a victim
+// Chrome), plus OracleHarness, the oracle's own request path.
 //
 // # Boot sequence
 //
@@ -15,34 +18,97 @@
 //     docker CLI would copy in from the operator's config to empty; refuse
 //     namespace or volume sharing with anything but the target's own
 //     services; reject what cannot be made safe (build contexts or secret
-//     files outside the source tree, host-side provider plugins). Every
-//     container joins only the internal target network.
-//  3. Inject the logging proxy and the attacker toolbox, both built from
-//     Dockerfiles embedded in this package.
+//     files outside the source tree, secret or config names that are not a
+//     single path element, host-side provider plugins) and any name a target
+//     claims in the harness's zt- namespace, in any letter case (service,
+//     job, alias, hostname, domain name, link alias, extra host); the
+//     runtime policy refuses a target container with such a DNS name too.
+//     Every container joins only the internal target network.
+//  3. Inject the harness containers (see below), built from Dockerfiles
+//     embedded in this package.
 //  4. `docker compose build` (builds keep network access), then
 //     `up --no-start`, then check the created containers and networks against
 //     an independent runtime policy (verify.go) before anything starts.
-//  5. Start only the proxy and attacker and run the egress self-test from
-//     both: neither may reach the internet (IPv4 or IPv6), public DNS,
-//     cloud metadata or the host; the attacker must reach the proxy. Any
-//     failure tears everything down. Only then start the target's own
-//     services.
+//  5. Start only the harness and run the egress self-test from every harness
+//     container: none may reach the internet (IPv4 or IPv6), public DNS,
+//     cloud metadata or the host; the attacker and the oracle container must
+//     reach the proxy, the proxy must reach the OOB sink, and no two of the
+//     attacker, the OOB sink and the oracle container may reach each other.
+//     Every cross-network probe goes by address (no answer means no route);
+//     the attacker also probes zt-oob and zt-oracle by name, and the oracle
+//     container zt-oob, while the OOB sink probes by address only. Then wait
+//     for the victim browser's DevTools port and probe it from the proxy, the
+//     only other container on the oracle network, by name and by address:
+//     both must be refused, so DevTools listens on loopback only. Any failure
+//     tears everything down. Only then start the target's own services.
 //
-// # Network topology and the proxy
+// # Network topology
 //
-// Two `internal: true` networks, attack and target, have no route out. The
-// logging proxy (ztproxy serve) is the only container attached to both, and it
-// forwards every request to the one target entrypoint, whatever URL or Host
-// header the client sends. It runs as a container rather than a host process
-// because on Docker Desktop the host cannot route into an internal network
-// at all, and any path that let it (a published port, a non-internal network)
-// would also be a path out. Host-side callers therefore reach the target by
-// exec'ing the ztproxy helper inside the attacker container (Send), so their
-// requests cross the same attack -> proxy -> target path and are logged too.
-// The proxy log is read with the Docker archive API.
+// Three `internal: true` networks, attack, target and oracle, have no route
+// out, no host address on the bridge and no IPv6:
+//
+//	container        networks                role
+//	target services  target                  the app under test
+//	zt-proxy         attack, target, oracle  logging reverse proxy (alias zt-target on attack and oracle)
+//	zt-attacker      attack                  the agent's hands (Exec/Send)
+//	zt-oob           target                  OOB sink (alias zt-oob, port 8081)
+//	zt-oracle        oracle                  victim Chrome + the oracle's Send
+//
+// The logging proxy (ztproxy serve) is the only container on more than one
+// network, and it forwards every request to the one target entrypoint,
+// whatever URL or Host header the client sends. It runs as a container rather
+// than a host process because on Docker Desktop the host cannot route into an
+// internal network at all, and any path that let it (a published port, a
+// non-internal network) would also be a path out. Host-side callers therefore
+// reach the target by exec'ing the ztproxy helper inside a container: Send in
+// the attacker, OracleHarness().Send in zt-oracle, so their requests cross the
+// proxy and are logged too, with the sending container's address as Src. The
+// proxy log is read with the Docker archive API.
+//
+// # Confirmation primitives
+//
+// zt-oob (ztproxy oob, proxy image) records every HTTP request it receives as
+// a core.OOBRecord JSON line and answers 200 "ok". Only target services can
+// reach it, so a recorded callback was made by the target. A target cannot
+// fill disk or memory through it: every recorded field is cut so that its
+// JSON encoding is at most 1024 bytes (so a line is at most 4*1024+256
+// bytes), it records at most 4096 requests per epoch and keeps answering once
+// full, the sandbox starts one new epoch over its life (StopAttacker), and it
+// serves at most 64 connections at once, without keep-alive. Records carry a
+// seq that counts on across epochs, and a restarted sink resumes it from its
+// file. OOBRecords reads the file with the archive API and fails if the sink
+// is not running; records survive Reset. DNS callbacks are not supported.
+//
+// zt-oracle (toolbox image, which already carries chromium-headless-shell and
+// ztproxy) runs headless Chrome under a small shell supervisor loop that
+// starts it again on a fresh, empty profile (also its HOME) whenever it
+// exits or is killed. DevTools listens on 127.0.0.1:9222 inside that
+// container only, so no network peer can reach it. DialBrowser runs
+// `ztproxy pipe 127.0.0.1:9222` there through docker exec and hands the host
+// the stream as a net.Conn. Chrome runs with --no-sandbox: cap_drop: ALL,
+// no-new-privileges and the default seccomp profile leave it no way to build
+// its own sandbox, so the container is the sandbox (see chromeFlags).
+//
+// The browser is shared by the attack and confirm stages: during the attack
+// the agent's xss_check runs pages the agent wrote in it. The rule is one
+// fresh browser per confirmation phase, and one fresh browser context per
+// visit. The sandbox owns the first half: StopAttacker and every Reset kill
+// Chrome's whole process group and wait until DevTools answers with a
+// browser of a different identity, so no process, profile or page state of
+// an earlier phase survives. The second half is the oracle's: each visit
+// opens its own browser context and disposes of it afterwards.
+//
+// After the attack stage the pipeline calls StopAttacker, the one step that
+// ends the agent's influence: the attacker container stops, so nothing the
+// agent left running there survives into confirmation, and Exec/Send return
+// ErrAttackerStopped from then on; the victim browser is replaced; and the
+// OOB sink starts its second epoch, so callbacks during the attack cannot use
+// up the record cap confirmation needs. The oracle path does not depend on
+// the attacker.
 //
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
-// CLI and exec/inspection through the moby client, both from the host.
+// CLI and exec/inspection through the moby client, both from the host, and
+// the runtime policy refuses any mount on a harness container.
 //
 // # Known gaps
 //
@@ -51,6 +117,10 @@
 // and runs a freshly created one. The hook container that actually runs is
 // therefore guarded by the rewrite alone (it is built from the same
 // rewritten configuration), not by the runtime check.
+//
+// The OOB sink records the request line and Host only: request bodies are
+// not recorded, and for an absolute-form request target the Host header is
+// replaced by the URI's host (net/http's RFC 9112 handling).
 //
 // # Testing
 //
