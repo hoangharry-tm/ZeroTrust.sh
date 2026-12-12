@@ -26,7 +26,10 @@ type CanaryOracle struct {
 	reset    bool
 }
 
-var _ core.Oracle = (*CanaryOracle)(nil)
+var (
+	_ core.Oracle   = (*CanaryOracle)(nil)
+	_ selfResetting = (*CanaryOracle)(nil)
+)
 
 type seededCanary struct {
 	canary core.Canary
@@ -51,6 +54,9 @@ type CanaryOption func(*CanaryOracle)
 // should upsert) or a PoC may read the stale Seed token and go unconfirmed. Use
 // it when a Reset would be more disruptive than the determinism it buys.
 func WithoutReset() CanaryOption { return func(o *CanaryOracle) { o.reset = false } }
+
+// resetsTarget reports whether Confirm resets the target itself.
+func (o *CanaryOracle) resetsTarget() bool { return o.reset }
 
 // NewCanaryOracle builds a canary oracle that plants the given canaries. Each
 // plant is assigned a fresh random token once, here, so Seed is idempotent (the

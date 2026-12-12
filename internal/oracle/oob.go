@@ -56,6 +56,7 @@ type hitRecord struct {
 var (
 	_ core.OOBListener = (*Listener)(nil)
 	_ core.Oracle      = (*OOBOracle)(nil)
+	_ selfResetting    = (*OOBOracle)(nil)
 )
 
 // Option configures a [Listener].
@@ -367,6 +368,9 @@ func NewOOBOracle(l *Listener, opts ...OOBOption) *OOBOracle {
 
 // Kind identifies this as the out-of-band oracle.
 func (o *OOBOracle) Kind() core.OracleKind { return core.OracleOOB }
+
+// resetsTarget reports that Confirm resets the target itself.
+func (o *OOBOracle) resetsTarget() bool { return true }
 
 // Seed plants nothing: out-of-band tokens are minted on demand through the
 // listener's NewToken (bound to the agent's oob_token tool), not seeded ahead of
