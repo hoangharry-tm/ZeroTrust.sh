@@ -236,6 +236,8 @@ internal/agent/    provider factory (ADK Go), planner and specialist agents, typ
 internal/oracle/   canary, out-of-band, browser and replay oracles; the victim session
 internal/report/   SARIF, Markdown, run.json
 internal/core/     the types and interfaces the packages share
+internal/e2e/      integration-tagged end-to-end tests with a scripted model
+internal/itest/    shared skip-or-fail helper for the integration suites
 testdata/vulnapp/  a small vulnerable Flask app with decoys, and its patched twin
 ```
 
