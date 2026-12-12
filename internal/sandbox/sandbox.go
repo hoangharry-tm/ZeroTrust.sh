@@ -109,11 +109,17 @@ type Sandbox struct {
 	influenceEnded  bool
 	oobDown         error
 	// oracleReady is set when Boot succeeds and when a StopAttacker or
-	// Reset call does, and cleared when one of those calls starts. While it
-	// is clear, zt-oracle may be the previous phase's container or a new
-	// one that failed its checks, so the oracle's Send and DialBrowser
-	// refuse with ErrOracleNotReady.
+	// Reset call that replaces zt-oracle succeeds, and cleared when such a
+	// call starts. (A StopAttacker after one has succeeded does nothing and
+	// leaves it as it is.) While it is clear, zt-oracle may be the previous
+	// phase's container or a new one that failed its checks, so the
+	// oracle's Send and DialBrowser refuse with ErrOracleNotReady.
 	oracleReady bool
+	// browserConns are the connections DialBrowser handed out that are
+	// still open (see revokeBrowserConns); connMu guards it, since
+	// DialBrowser runs under a shared mu.
+	connMu       sync.Mutex
+	browserConns map[*execConn]struct{}
 }
 
 var (
@@ -869,9 +875,11 @@ func upper(ss []string) []string {
 // create, check and start sequence as Boot. Then zt-oracle is replaced as
 // well (see replaceOracle), so every replay against the clean target also
 // starts on a new victim browser in a new container, whose address may
-// differ from the old one's. From the start of the call until a call
-// succeeds, the oracle harness's Send and DialBrowser return
-// ErrOracleNotReady: after a failure, zt-oracle may not have been replaced.
+// differ from the old one's. When the call starts, it closes every
+// connection DialBrowser returned, and from then until a StopAttacker or
+// Reset that replaces zt-oracle succeeds, the oracle harness's Send and
+// DialBrowser return ErrOracleNotReady: after a failure, zt-oracle may not
+// have been replaced.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -879,6 +887,7 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 		return ErrNotRunning
 	}
 	s.oracleReady = false
+	s.revokeBrowserConns()
 	svcs := s.rw.TargetServices
 	if err := s.eng.compose(ctx, s.composeArgs([]string{"rm", "--stop", "--force", "--volumes"}, svcs)...); err != nil {
 		return err
@@ -914,6 +923,7 @@ func (s *Sandbox) Teardown(ctx context.Context) error {
 }
 
 func (s *Sandbox) teardownLocked(ctx context.Context) error {
+	s.revokeBrowserConns()
 	if s.eng == nil {
 		// Nothing was ever created in Docker (or a previous Teardown
 		// finished).

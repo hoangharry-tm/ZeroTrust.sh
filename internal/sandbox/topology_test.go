@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -1101,6 +1102,40 @@ func TestReplaceOracle(t *testing.T) {
 		replaced(t, sb, fe, "")
 	})
 
+	// Once StopAttacker has succeeded, calling it again does nothing: after
+	// a failed Reset it returns nil and leaves the oracle path closed until
+	// a Reset succeeds.
+	t.Run("StopAttacker after a failed Reset", func(t *testing.T) {
+		sb, fe := boot(t)
+		attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+		fault := false
+		fe.composeFn = func(args []string) error {
+			if slices.Contains(args, "stop") {
+				fe.cs[attacker].State.Running = false
+			}
+			if fault && strings.Contains(strings.Join(args, " "), "rm --stop --force --volumes") {
+				return errors.New("daemon hiccup")
+			}
+			return nil
+		}
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fault = true
+		if err := sb.Reset(ctx); err == nil {
+			t.Fatal("want the Reset fault")
+		}
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Errorf("StopAttacker = %v, want nil (it has nothing left to do)", err)
+		}
+		oracleDown(t, sb, fe)
+		fault = false
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatal(err)
+		}
+		oracleUp(t, sb, fe)
+	})
+
 	// A call that fails before it reaches the replacement leaves the
 	// previous phase's zt-oracle in place, and the oracle path closed.
 	t.Run("failure before the replacement", func(t *testing.T) {
@@ -1126,11 +1161,37 @@ func TestReplaceOracle(t *testing.T) {
 					}
 					return nil
 				}
+				// A connection to the old browser, held from before the call
+				// (the fake browser answers nothing until asked), and one the
+				// caller has already closed.
+				held, err := sb.DialBrowser(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				done, err := sb.DialBrowser(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = done.Close()
+				if n := len(sb.browserConns); n != 1 {
+					t.Errorf("%d connections tracked, want only the open one", n)
+				}
 				if err := tc.call(sb); err == nil || !strings.Contains(err.Error(), "daemon hiccup") {
 					t.Fatalf("call = %v, want the fault", err)
 				}
 				if cur := fe.currentOracle(); cur != "oracle-id" {
 					t.Fatalf("oracle = %s, want the untouched oracle-id", cur)
+				}
+				// The old browser is still there, but the held connection
+				// no longer reaches it.
+				_ = held.SetDeadline(time.Now().Add(5 * time.Second))
+				if _, err := held.Write([]byte("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n")); err == nil {
+					if _, err := held.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Errorf("held connection still works after the failed call (read err %v)", err)
+					}
+				}
+				if n := len(sb.browserConns); n != 0 {
+					t.Errorf("%d connections still tracked after the call", n)
 				}
 				oracleDown(t, sb, fe)
 				fault = false

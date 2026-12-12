@@ -53,8 +53,10 @@ var errBrowserNotListening = errors.New("sandbox: the victim browser is not list
 // Host header that is an IP address or "localhost", for example
 // "127.0.0.1:9222".
 //
-// From the start of a StopAttacker or Reset call until a call succeeds,
-// DialBrowser returns ErrOracleNotReady.
+// From the start of a StopAttacker or Reset call until a call that replaces
+// zt-oracle succeeds, DialBrowser returns ErrOracleNotReady. Connections it
+// returned earlier are closed when such a call starts, whether or not it
+// gets as far as the replacement, and by Teardown.
 func (s *Sandbox) DialBrowser(ctx context.Context) (net.Conn, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -68,6 +70,7 @@ func (s *Sandbox) DialBrowser(ctx context.Context) (net.Conn, error) {
 	for {
 		c, err := s.dialBrowserOnce(ctx, deadline)
 		if err == nil {
+			s.trackBrowserConn(c)
 			return c, nil
 		}
 		if !errors.Is(err, errBrowserNotListening) || time.Now().Add(250*time.Millisecond).After(deadline) {
@@ -253,6 +256,7 @@ type execConn struct {
 	demux  *demuxReader
 
 	closeOnce sync.Once
+	onClose   func() // if set, runs once, on the first Close
 }
 
 var _ net.Conn = (*execConn)(nil)
@@ -333,8 +337,43 @@ func (c *execConn) Close() error {
 	c.closeOnce.Do(func() {
 		_ = c.st.CloseWrite()
 		err = c.st.Close()
+		if c.onClose != nil {
+			c.onClose()
+		}
 	})
 	return err
+}
+
+// trackBrowserConn records a connection DialBrowser hands out, until it is
+// closed, so that revokeBrowserConns can close it. Callers hold mu (shared
+// is enough).
+func (s *Sandbox) trackBrowserConn(c *execConn) {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if s.browserConns == nil {
+		s.browserConns = map[*execConn]struct{}{}
+	}
+	s.browserConns[c] = struct{}{}
+	c.onClose = func() {
+		s.connMu.Lock()
+		defer s.connMu.Unlock()
+		delete(s.browserConns, c)
+	}
+}
+
+// revokeBrowserConns closes every connection DialBrowser handed out that is
+// still open, so none keeps driving a browser the caller is about to
+// replace. Callers hold mu exclusively, so no new one appears meanwhile.
+func (s *Sandbox) revokeBrowserConns() {
+	s.connMu.Lock()
+	conns := make([]*execConn, 0, len(s.browserConns))
+	for c := range s.browserConns {
+		conns = append(conns, c)
+	}
+	s.connMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 func (c *execConn) LocalAddr() net.Addr                { return execAddr("host") }

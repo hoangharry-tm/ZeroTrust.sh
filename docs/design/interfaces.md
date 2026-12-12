@@ -154,11 +154,13 @@ Consequences the oracle layer relies on:
   writable layer), and the new one passes the boot-time checks before it is
   used: runtime policy, the egress checks that involve it, and DevTools on
   loopback only. Consequences for callers: connections `DialBrowser`
-  returned earlier break at each reset, and `zt-oracle`'s address can change,
+  returned earlier are closed when a reset starts (even one that then fails
+  before the replacement), and `zt-oracle`'s address can change,
   so nothing may cache it. If any step fails, the call fails and the new
   container is removed.
 - The oracle path is closed while a browser reset is not done: from the
-  start of a `StopAttacker` or `Reset` call until a call succeeds,
+  start of a `StopAttacker` or `Reset` call until a `StopAttacker` or
+  `Reset` that replaces `zt-oracle` succeeds,
   `OracleHarness().Send` and `DialBrowser` return
   `sandbox.ErrOracleNotReady` without reaching any container. After a
   failure `zt-oracle` may still be the previous phase's container, or a new

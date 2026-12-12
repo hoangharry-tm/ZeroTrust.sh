@@ -14,8 +14,8 @@ import (
 var ErrOracleExec = errors.New("sandbox: the oracle harness does not run commands in the attacker container; use ExecService for target services")
 
 // ErrOracleNotReady is returned by the oracle harness's Send and by
-// DialBrowser from the start of a StopAttacker or Reset call until a call
-// succeeds. After a failed call, zt-oracle may still be the previous phase's
+// DialBrowser from the start of a StopAttacker or Reset call until a
+// StopAttacker or Reset that replaces zt-oracle succeeds. After a failed call, zt-oracle may still be the previous phase's
 // container, or a new one that failed its checks; retrying the call that
 // failed replaces it.
 var ErrOracleNotReady = errors.New("sandbox: " + svcOracle + " is not ready: the last StopAttacker or Reset failed; retry it")
@@ -80,10 +80,12 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 //     stay readable through OOBRecords.
 //
 // From the first call on, the agent-facing Exec and Send return
-// ErrAttackerStopped, even if a later step fails. Each call also closes the
-// oracle path until a call succeeds: after a failure the oracle harness's
-// Send and DialBrowser return ErrOracleNotReady, since zt-oracle may still
-// be the attack stage's container. ExecService, ProxyLog and the OOB sink
+// ErrAttackerStopped, even if a later step fails. Each call that has work
+// to do also closes the connections DialBrowser returned, and the oracle
+// path until a StopAttacker or Reset that replaces zt-oracle succeeds:
+// after a failure the oracle harness's Send and DialBrowser return
+// ErrOracleNotReady, since zt-oracle may still be the attack stage's
+// container. ExecService, ProxyLog and the OOB sink
 // keep working either way. Reset does not restart the attacker, and
 // Teardown still removes it. A failed call can be retried and does not
 // repeat the attacker stop or the rotation once they are done (the
@@ -109,6 +111,7 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 		return s.oobDown
 	}
 	s.oracleReady = false
+	s.revokeBrowserConns()
 	if !s.attackerStopped {
 		if err := s.stopAttacker(ctx); err != nil {
 			return err
