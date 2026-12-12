@@ -245,17 +245,38 @@ func writeSecretFiles(dir string, files map[string][]byte) error {
 	if len(files) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("sandbox: create secrets dir: %w", err)
+	if err := privateDir(dir); err != nil {
+		return fmt.Errorf("sandbox: secrets dir: %w", err)
 	}
 	// 0644 so a non-root container user can read the bind-mounted file; the
-	// 0700 secrets and state directories keep other host users out.
+	// 0700 secrets and state directories keep other host users out. Chmod
+	// covers a file left by an earlier run, whose mode WriteFile keeps.
 	for _, path := range sortedKeys(files) {
 		if err := os.WriteFile(path, files[path], 0o644); err != nil { //nolint:gosec // G306: must be readable by the container's uid; the 0700 dir guards it
 			return fmt.Errorf("sandbox: write secret: %w", err)
 		}
+		if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // G302: as above
+			return fmt.Errorf("sandbox: write secret: %w", err)
+		}
 	}
 	return nil
+}
+
+// privateDir creates dir if needed and makes it owner-only even when it
+// already existed with a wider mode (MkdirAll leaves an existing directory
+// alone). Chmod fails unless the caller owns dir.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory needs the x bit; 0700 is owner-only
 }
 
 func (s *Sandbox) prepareStateDir() error {
@@ -274,8 +295,8 @@ func (s *Sandbox) prepareStateDir() error {
 	if err != nil {
 		return fmt.Errorf("sandbox: state dir: %w", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("sandbox: create state dir: %w", err)
+	if err := privateDir(dir); err != nil {
+		return fmt.Errorf("sandbox: state dir: %w", err)
 	}
 	s.stateDir = dir
 	return nil

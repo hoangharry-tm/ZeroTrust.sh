@@ -316,6 +316,33 @@ func TestBootRunAndTeardown(t *testing.T) {
 	}
 }
 
+// TestStateDirsArePrivate: a StateDir and secrets dir that already exist
+// with wider modes (say, from an earlier run or a careless mkdir) are made
+// owner-only, and a leftover secret file gets the intended mode.
+func TestStateDirsArePrivate(t *testing.T) {
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	secrets := filepath.Join(sb.cfg.StateDir, "secrets")
+	writeFile(t, filepath.Join(secrets, "api_token"), "stale")
+	for path, mode := range map[string]os.FileMode{sb.cfg.StateDir: 0o755, secrets: 0o777, filepath.Join(secrets, "api_token"): 0o600} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sb.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{sb.cfg.StateDir: 0o700, secrets: 0o700, filepath.Join(secrets, "api_token"): 0o644} {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, want %v", path, fi.Mode().Perm(), want)
+		}
+	}
+}
+
 // TestConcurrentProxyLog: concurrent callers each get the full log and the
 // snapshot on disk is never torn. Run with -race.
 func TestConcurrentProxyLog(t *testing.T) {
