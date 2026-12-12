@@ -90,13 +90,34 @@ func TestIntegrationOpenGrep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Interfile analysis may find more than the 1.x-generated fixture, never less.
+	// The fixture is 2.1.0 output; a newer opengrep may find more, never less.
 	for _, w := range want.signals {
 		if !slices.ContainsFunc(got.signals, func(g signal) bool {
 			return g.RuleID == w.RuleID && g.Location == w.Location
 		}) {
 			t.Errorf("live run missed %s at %s", w.RuleID, fmtLoc(w.Location))
 		}
+	}
+}
+
+// TestIntegrationOpenGrepInterfile checks the rules' interfile option and the
+// --enable-interfile flag really follow a flow across files, and that the
+// trace's source anchor survives the live JSON.
+func TestIntegrationOpenGrepInterfile(t *testing.T) {
+	requireTool(t, toolOpenGrep)
+	src, err := filepath.Abs(filepath.Join("testdata", "interfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openGrep{}.run(itContext(t), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(got.signals, func(s signal) bool {
+		return s.RuleID == "zt-js-sqli" && s.Location == (core.Location{File: "users.js", Line: 4}) &&
+			s.source != nil && *s.source == (core.Location{File: "server.js", Line: 9})
+	}) {
+		t.Errorf("cross-file flow server.js:9 -> users.js:4 not reported: %+v", got.signals)
 	}
 }
 

@@ -68,9 +68,10 @@ type ogOutput struct {
 				Class string `json:"zt_class"`
 				CWE   string `json:"cwe"`
 			} `json:"metadata"`
-			DataflowTrace *struct {
-				TaintSource json.RawMessage `json:"taint_source"`
-			} `json:"dataflow_trace"`
+			// Kept raw and decoded best-effort by taintSource: the trace's
+			// shape has changed across releases, and a change there must
+			// cost the source anchor, not the whole report.
+			DataflowTrace json.RawMessage `json:"dataflow_trace"`
 		} `json:"extra"`
 	} `json:"results"`
 	Errors []struct {
@@ -104,10 +105,8 @@ func parseOpenGrep(out []byte, srcDir string) (findings, error) {
 		if c, err := core.ParseVulnClass(r.Extra.Metadata.Class); err == nil {
 			s.class = c
 		}
-		if r.Extra.DataflowTrace != nil {
-			if file, line, ok := firstTraceLoc(r.Extra.DataflowTrace.TaintSource); ok {
-				s.source = &core.Location{File: relPath(srcDir, file), Line: line}
-			}
+		if file, line, ok := taintSource(r.Extra.DataflowTrace); ok {
+			s.source = &core.Location{File: relPath(srcDir, file), Line: line}
 		}
 		f.signals = append(f.signals, s)
 	}
@@ -148,43 +147,43 @@ func ruleName(checkID string) string {
 	return checkID[strings.LastIndex(checkID, ".")+1:]
 }
 
-// firstTraceLoc finds the first {"path": ..., "start": {"line": ...}} object
-// in a dataflow-trace node. The node's outer shape varies by trace kind
-// ("CliLoc" vs nested "CliCall") and has changed across opengrep releases, so
-// it is searched rather than decoded into a fixed type.
-func firstTraceLoc(raw json.RawMessage) (file string, line int, ok bool) {
-	if len(raw) == 0 {
+// traceNode is one node of an opengrep 2.x dataflow trace. The trace is a
+// tree: a top-level list such as [source, through..., sink], where an
+// interfile step (e.g. "sink_in_call") nests the callee's nodes in Children.
+type traceNode struct {
+	Kind     string `json:"kind"` // "source", "through", "sink", "sink_in_call", "parameter", ...
+	Location struct {
+		Path  string `json:"path"`
+		Start struct {
+			Line int `json:"line"`
+		} `json:"start"`
+	} `json:"location"`
+	Children []traceNode `json:"children"`
+}
+
+// taintSource returns where tainted data entered, from a result's
+// dataflow_trace: the first "source" node, depth-first. ok is false when the
+// trace is absent, has no source node, or is not in the 2.x tree shape.
+func taintSource(raw json.RawMessage) (file string, line int, ok bool) {
+	var nodes []traceNode
+	if len(raw) == 0 || json.Unmarshal(raw, &nodes) != nil {
 		return "", 0, false
 	}
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return "", 0, false
-	}
-	var walk func(any) bool
-	walk = func(n any) bool {
-		switch n := n.(type) {
-		case map[string]any:
-			p, _ := n["path"].(string)
-			if start, isMap := n["start"].(map[string]any); isMap && p != "" {
-				if l, isNum := start["line"].(float64); isNum {
-					file, line = p, int(l)
-					return true
-				}
+	var find func([]traceNode) (traceNode, bool)
+	find = func(ns []traceNode) (traceNode, bool) {
+		for _, n := range ns {
+			if n.Kind == "source" {
+				return n, true
 			}
-			for _, k := range slices.Sorted(maps.Keys(n)) {
-				if walk(n[k]) {
-					return true
-				}
-			}
-		case []any:
-			for _, c := range n {
-				if walk(c) {
-					return true
-				}
+			if c, found := find(n.Children); found {
+				return c, true
 			}
 		}
-		return false
+		return traceNode{}, false
 	}
-	ok = walk(v)
-	return file, line, ok
+	n, found := find(nodes)
+	if !found || n.Location.Path == "" || n.Location.Start.Line == 0 {
+		return "", 0, false
+	}
+	return n.Location.Path, n.Location.Start.Line, true
 }
