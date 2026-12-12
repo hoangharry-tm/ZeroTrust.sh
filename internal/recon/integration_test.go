@@ -41,6 +41,16 @@ func fixtureApp(t *testing.T) string {
 	return dir
 }
 
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func itContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
@@ -92,14 +102,24 @@ func TestIntegrationOpenGrep(t *testing.T) {
 
 func TestIntegrationOSV(t *testing.T) {
 	requireTool(t, toolOSV)
-	got, err := osvScanner{}.run(itContext(t), fixtureApp(t))
+	// The target ships an osv-scanner.toml ignoring the advisory; recon's
+	// pinned --config must override it.
+	src := t.TempDir()
+	lock, err := os.ReadFile(filepath.Join(fixtureApp(t), "express", "package-lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(src, "package-lock.json"), string(lock))
+	writeFile(t, filepath.Join(src, "osv-scanner.toml"), "[[IgnoredVulns]]\nid = \"GHSA-35jh-r3h4-6jhm\"\n")
+
+	got, err := osvScanner{}.run(itContext(t), src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(got.signals, func(s signal) bool {
-		return s.RuleID == "GHSA-35jh-r3h4-6jhm" && s.Location.File == "express/package-lock.json"
+		return s.RuleID == "GHSA-35jh-r3h4-6jhm" && s.Location.File == "package-lock.json"
 	}) {
-		t.Errorf("lodash 4.17.20 command-injection advisory not reported: %+v", got.signals)
+		t.Errorf("lodash 4.17.20 command-injection advisory not reported (target config honoured?): %+v", got.signals)
 	}
 }
 
@@ -114,12 +134,9 @@ func TestIntegrationGitleaks(t *testing.T) {
 	}
 	token := "ghp_" + string(tok)
 	src := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(src, "config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(src, "config", "settings.py"), []byte("DEBUG = True\nGITHUB_TOKEN = \""+token+"\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(src, "config", "settings.py"), "DEBUG = True\nGITHUB_TOKEN = \""+token+"\"\n")
+	// A target config allowlisting every path must not suppress the finding.
+	writeFile(t, filepath.Join(src, ".gitleaks.toml"), "[allowlist]\npaths = ['''.*''']\n")
 
 	got, err := gitleaks{}.run(itContext(t), src)
 	if err != nil {

@@ -5,12 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
 // gitleaks reports hard-coded secrets in the working tree (not git history).
 type gitleaks struct{}
+
+// gitleaksConfig is passed with --config so gitleaks uses its built-in rules
+// and never a .gitleaks.toml from the scanned tree, whose allowlist could
+// hide findings. A .gitleaksignore in the tree is still honoured: gitleaks
+// offers no way to disable it (--gitleaks-ignore-path adds a location, it
+// does not replace the target's).
+const gitleaksConfig = "[extend]\nuseDefault = true\n"
 
 func (gitleaks) name() string { return "gitleaks" }
 
@@ -24,6 +32,10 @@ func (gitleaks) run(ctx context.Context, srcDir string) (findings, error) {
 		return findings{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+	cfg := filepath.Join(work, "gitleaks.toml")
+	if err := os.WriteFile(cfg, []byte(gitleaksConfig), 0o600); err != nil {
+		return findings{}, err
+	}
 
 	// --redact keeps secret values out of the report entirely, so they never
 	// enter this process, the pack, or logs; only rule and location are kept.
@@ -31,6 +43,7 @@ func (gitleaks) run(ctx context.Context, srcDir string) (findings, error) {
 	// real error. `dir` scans files and never runs git.
 	out, err := runTool(ctx, work, bin, []int{0},
 		"dir",
+		"--config", cfg,
 		"--no-banner", "--no-color",
 		"--redact",
 		"--log-level", "error",

@@ -5,10 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
+
+// osvConfig is passed with --config so osv-scanner ignores any
+// osv-scanner.toml in the scanned tree, whose IgnoredVulns could hide
+// findings.
+const osvConfig = "# ZeroTrust.sh: overrides any osv-scanner.toml in the scanned tree.\n"
 
 // osvScanner reports known-vulnerable dependencies from the tree's lockfiles
 // and manifests. It queries the OSV and deps.dev APIs, so it needs network
@@ -27,6 +33,10 @@ func (osvScanner) run(ctx context.Context, srcDir string) (findings, error) {
 		return findings{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+	cfg := filepath.Join(work, "osv-scanner.toml")
+	if err := os.WriteFile(cfg, []byte(osvConfig), 0o600); err != nil {
+		return findings{}, err
+	}
 
 	// Exit 0 = nothing found, 1 = vulnerabilities found; anything else is an
 	// error. --no-call-analysis=all because call analysis builds the target
@@ -36,6 +46,7 @@ func (osvScanner) run(ctx context.Context, srcDir string) (findings, error) {
 		"scan", "source",
 		"--recursive",
 		"--format", "json",
+		"--config", cfg,
 		"--no-call-analysis=all",
 		"--allow-no-lockfiles",
 		"--verbosity", "error",
