@@ -100,7 +100,7 @@ func newDoctorCmd() *cobra.Command {
 			"and gitleaks) and reports each one's version. Scanners are resolved from the\n" +
 			"pinned tools directory next to the binary (<binary dir>/../.tools/bin, which\n" +
 			"is where `make tools` installs them for build/zerotrust), then the ZT_* env\n" +
-			"override, then PATH; never from the working directory.\n" +
+			"override (an absolute path), then PATH; never from the working directory.\n" +
 			"It exits non-zero if any required dependency is missing, unusable, or older\n" +
 			"than the pinned minimum, so a broken environment fails loudly instead of at\n" +
 			"scan time.",
@@ -175,7 +175,9 @@ func outsideTree(root string) toolGuard {
 
 // resolveTool finds a tool binary, preferring the checksum-verified copy in
 // pinnedDir (see pinnedToolsDir; "" skips it), then the ZT_* override, then
-// PATH.
+// PATH. A ZT_* value must be an absolute path: a bare name would be stat'ed
+// relative to the working directory but looked up on PATH when executed, so
+// the check and the run could name different files.
 func resolveTool(t externalTool, pinnedDir string) (string, error) {
 	if pinnedDir != "" {
 		pinned := filepath.Join(pinnedDir, t.name)
@@ -183,7 +185,10 @@ func resolveTool(t externalTool, pinnedDir string) (string, error) {
 			return pinned, nil
 		}
 	}
-	if env := strings.TrimSpace(os.Getenv(t.envVar)); env != "" {
+	if env := os.Getenv(t.envVar); env != "" {
+		if !filepath.IsAbs(env) {
+			return "", fmt.Errorf("%s=%q must be an absolute path to the %s binary", t.envVar, env, t.name)
+		}
 		// env is an operator-set override naming their own tool binary.
 		if _, statErr := os.Stat(env); statErr != nil { //nolint:gosec // G703: operator-provided tool path
 			return "", fmt.Errorf("%s=%q does not exist", t.envVar, env)
@@ -197,15 +202,35 @@ func resolveTool(t externalTool, pinnedDir string) (string, error) {
 	return path, nil
 }
 
-// probeTool resolves a scanner, vets the path with guard, runs its version
-// command, and checks the pin.
+// vetTool checks a resolved binary with guard and returns its canonical path
+// (absolute, no symlinks, no ".."): the one path the probe executes, the
+// toolchain records and recon runs, so nothing downstream can reinterpret
+// the name the guard approved.
+func vetTool(bin string, guard toolGuard) (string, error) {
+	if err := guard.check(bin); err != nil {
+		return "", err
+	}
+	canonical, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q: %w", bin, err)
+	}
+	if err := guard.check(canonical); err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
+// probeTool resolves a scanner, vets it with guard, runs its version command
+// on the canonical path, and checks the pin. The result's path is that
+// canonical path.
 func probeTool(ctx context.Context, t externalTool, pinnedDir string, guard toolGuard) checkResult {
-	bin, err := resolveTool(t, pinnedDir)
+	resolved, err := resolveTool(t, pinnedDir)
 	if err != nil {
 		return checkResult{name: t.name, required: true, err: err}
 	}
-	if err := guard.check(bin); err != nil {
-		return checkResult{name: t.name, required: true, path: bin, err: err}
+	bin, err := vetTool(resolved, guard)
+	if err != nil {
+		return checkResult{name: t.name, required: true, path: resolved, err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()

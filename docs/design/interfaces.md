@@ -112,9 +112,11 @@ Contracts the slices left for wiring to honour:
   directory, located from the running binary (`<real executable
   dir>/../.tools/bin`, where `make tools` installs them for
   `build/zerotrust`) and never from the working directory, then `ZT_*` env
-  vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
-  must hand recon the paths `doctor` resolved, so a run cannot silently use an
-  older system install.
+  vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. A `ZT_*` value
+  must be an absolute path; both refuse anything else. The pipeline hands
+  recon the canonical path (symlinks resolved) that preflight vetted and
+  probed, and recon refuses a relative one, so a run cannot silently use a
+  different install.
 
 ## Wave 2: in-sandbox oracles, the run pipeline, the report
 
@@ -257,12 +259,19 @@ oracle is not wired and the oracle stage is partial.
 Stages, each recorded in the `RunManifest` with start/end times:
 
 1. preflight (before any stage): the target and the output root are
-   validated first (the output root may not resolve into the source tree,
-   symlinks followed on both sides); then the doctor-resolved tool paths,
-   refusing before execution any tool binary in the target source tree (a
-   binary there, a link placed there, or a link pointing there), whether it
-   came from the pinned tools directory, a `ZT_*` variable or `PATH`, docker
-   included.
+   validated first (the output root may not resolve into the source tree);
+   then the doctor-resolved tool paths, refusing before execution any tool
+   binary in the target source tree (a binary there, a link placed there, or
+   a link pointing there), whether it came from the pinned tools directory, a
+   `ZT_*` variable or `PATH`, docker included. Containment is decided by file
+   identity, not by comparing path strings: each component of the path is
+   resolved in turn (symlinks followed, `..` applied to the resolved
+   directory) and the path is inside if any directory on the way is the same
+   file as the tree root, so a case alias on a case-insensitive filesystem
+   or a directory symlink inside the tree does not get around it. For the
+   output root, the walk stops at the first component that does not exist
+   yet. The vetted scanner path is canonicalised once; that path is what the
+   probe runs, `run.json` records and recon executes.
    Docker required; scanners required in the static modes. Any provider
    other than ollama needs `--budget-usd`, `--price-input-per-mtok` and
    `--price-output-per-mtok`, all > 0; there is no built-in price table.

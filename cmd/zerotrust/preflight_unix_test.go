@@ -172,8 +172,14 @@ func TestResolvePreflightRecordsToolchain(t *testing.T) {
 	if tc.dockerVersion != "99.0.0" || tc.composeVersion != "99.0.0" {
 		t.Errorf("docker/compose versions = %q/%q", tc.dockerVersion, tc.composeVersion)
 	}
+	// The recorded path is the canonical one (symlinks resolved), which is
+	// what the probe ran and what recon will run.
+	realBin, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"opengrep", "ast-grep", "osv-scanner", "gitleaks"} {
-		if tc.scannerPaths[name] != filepath.Join(bin, name) || tc.scannerVersions[name] != "99.0.0" {
+		if tc.scannerPaths[name] != filepath.Join(realBin, name) || tc.scannerVersions[name] != "99.0.0" {
 			t.Errorf("%s: path=%q version=%q", name, tc.scannerPaths[name], tc.scannerVersions[name])
 		}
 	}
@@ -182,6 +188,42 @@ func TestResolvePreflightRecordsToolchain(t *testing.T) {
 	tc, results, err = resolvePreflight(context.Background(), false, root, t.TempDir())
 	if err != nil || len(results) != 2 || len(tc.scannerPaths) != 0 {
 		t.Errorf("no-scanner preflight = %d results, %v paths, err %v", len(results), tc.scannerPaths, err)
+	}
+}
+
+// TestPreflightUsesOneCanonicalPath checks that a ZT_* override reached
+// through a symlink is recorded (and so handed to recon) as the file the
+// probe actually ran, not as the name the operator typed.
+func TestPreflightUsesOneCanonicalPath(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"docker", "ast-grep", "osv-scanner", "gitleaks"} {
+		markerTool(t, filepath.Join(bin, name), marker)
+	}
+	real := filepath.Join(t.TempDir(), "opengrep-2.1.0")
+	markerTool(t, real, marker)
+	link := filepath.Join(t.TempDir(), "opengrep")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZT_OPENGREP", link)
+	t.Setenv("PATH", bin)
+	t.Chdir(t.TempDir())
+
+	tc, _, err := resolvePreflight(context.Background(), true, root, t.TempDir())
+	if err != nil {
+		t.Fatalf("resolvePreflight: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tc.scannerPaths["opengrep"]; got != want {
+		t.Errorf("opengrep path = %q, want the canonical %q", got, want)
 	}
 }
 

@@ -97,6 +97,18 @@ func TestResolveToolPrecedence(t *testing.T) {
 		}
 	})
 
+	t.Run("relative env value is refused", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBin(t, filepath.Join(dir, "opengrep"))
+		t.Chdir(dir)
+		for _, v := range []string{"opengrep", "./opengrep"} {
+			t.Setenv("ZT_OPENGREP", v)
+			_, err := resolveTool(tool, "")
+			if err == nil || !strings.Contains(err.Error(), "absolute path") {
+				t.Errorf("ZT_OPENGREP=%q: err = %v, want an absolute-path error", v, err)
+			}
+		}
+	})
 }
 
 func TestPinnedToolsDirIsBesideTheBinary(t *testing.T) {
