@@ -14,11 +14,13 @@ type runRecord struct {
 	Provider         string            `json:"provider,omitempty"`
 	Model            string            `json:"model,omitempty"`
 	ContextMode      core.ContextMode  `json:"context_mode"`
+	Settings         Settings          `json:"settings"`
 	Usage            TokenUsage        `json:"usage"`
 	StopReason       string            `json:"stop_reason,omitempty"`
 	Entry            entryRecord       `json:"entry"`
 	ReconGaps        []string          `json:"recon_gaps,omitempty"`
 	OracleNotes      []string          `json:"oracle_notes,omitempty"`
+	AttackGaps       []string          `json:"attack_gaps,omitempty"`
 	SafetyChanges    []string          `json:"safety_rewrite_changes,omitempty"`
 	CandidateCount   int               `json:"candidate_count"`
 	ConfirmedCount   int               `json:"confirmed_count"`
@@ -68,11 +70,13 @@ func buildRunJSON(in Input) runRecord {
 		Provider:       in.Provider,
 		Model:          in.Model,
 		ContextMode:    in.ContextMode,
+		Settings:       in.Settings,
 		Usage:          in.Usage,
 		StopReason:     in.StopReason,
 		Entry:          entryRecord{Service: in.EntryService, Port: in.EntryPort},
 		ReconGaps:      in.ReconGaps,
 		OracleNotes:    in.OracleNotes,
+		AttackGaps:     in.AttackGaps,
 		SafetyChanges:  in.SafetyChanges,
 		CandidateCount: in.CandidateCount,
 		ConfirmedCount: in.confirmedCount(),

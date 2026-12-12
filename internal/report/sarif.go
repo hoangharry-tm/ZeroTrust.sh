@@ -2,6 +2,8 @@ package report
 
 import (
 	"fmt"
+	"net/url"
+	"path"
 	"sort"
 	"strings"
 
@@ -25,9 +27,10 @@ type sarifLog struct {
 }
 
 type sarifRun struct {
-	Tool        sarifTool         `json:"tool"`
-	Results     []sarifResult     `json:"results"`
-	Invocations []sarifInvocation `json:"invocations,omitempty"`
+	Tool               sarifTool                        `json:"tool"`
+	OriginalURIBaseIDs map[string]sarifArtifactLocation `json:"originalUriBaseIds,omitempty"`
+	Results            []sarifResult                    `json:"results"`
+	Invocations        []sarifInvocation                `json:"invocations,omitempty"`
 }
 
 type sarifTool struct {
@@ -66,11 +69,16 @@ type sarifResult struct {
 }
 
 type sarifResultProps struct {
-	FindingID      string   `json:"findingId,omitempty"`
-	OracleEvidence string   `json:"oracleEvidence,omitempty"`
-	PoCPath        string   `json:"pocPath,omitempty"`
-	Specialist     string   `json:"specialist,omitempty"`
-	Tags           []string `json:"tags,omitempty"`
+	FindingID      string `json:"findingId,omitempty"`
+	OracleEvidence string `json:"oracleEvidence,omitempty"`
+	PoCPath        string `json:"pocPath,omitempty"`
+	Specialist     string `json:"specialist,omitempty"`
+	// ReportedFile carries a finding's file location verbatim when it cannot
+	// be expressed as a source-relative URI (absolute, escaping the source
+	// tree, or a scheme URI): kept for the reviewer, never presented to SARIF
+	// consumers as a location in the scanned tree.
+	ReportedFile string   `json:"reportedFile,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
 }
 
 type sarifLocation struct {
@@ -84,8 +92,16 @@ type sarifPhysicalLocation struct {
 }
 
 type sarifArtifactLocation struct {
-	URI string `json:"uri"`
+	URI         string     `json:"uri,omitempty"`
+	URIBaseID   string     `json:"uriBaseId,omitempty"`
+	Description *sarifText `json:"description,omitempty"`
 }
+
+// srcRoot is the uriBaseId every result's artifactLocation is relative to: the
+// scanned target's source root. Its absolute location is deliberately left
+// out of the log (a consumer resolves it against its own checkout), so the
+// file does not leak the scanning machine's directory layout.
+const srcRoot = "SRCROOT"
 
 type sarifRegion struct {
 	StartLine int `json:"startLine,omitempty"` // schema minimum 1; omit when unknown
@@ -104,7 +120,7 @@ type sarifInvocation struct {
 // buildSARIF renders the confirmed findings as a SARIF 2.1.0 log. Only confirmed
 // findings appear. The invocation's executionSuccessful mirrors the manifest:
 // true only when every stage completed.
-func buildSARIF(in Input) (sarifLog, error) {
+func buildSARIF(in Input) sarifLog {
 	driver := sarifDriver{
 		Name:           "ZeroTrust.sh",
 		Version:        in.ZeroTrustVersion,
@@ -119,11 +135,14 @@ func buildSARIF(in Input) (sarifLog, error) {
 		Schema:  schemaURI,
 		Version: "2.1.0",
 		Runs: []sarifRun{{
-			Tool:        sarifTool{Driver: driver},
+			Tool: sarifTool{Driver: driver},
+			OriginalURIBaseIDs: map[string]sarifArtifactLocation{
+				srcRoot: {Description: &sarifText{Text: "The scanned target's source root."}},
+			},
 			Results:     results,
 			Invocations: []sarifInvocation{{ExecutionSuccessful: in.Manifest.Succeeded()}},
 		}},
-	}, nil
+	}
 }
 
 // rulesFor builds one rule per vulnerability class present among the confirmed
@@ -183,28 +202,37 @@ func resultFor(f core.Finding) sarifResult {
 			Specialist:     f.Specialist,
 		},
 	}
-	if loc := locationFor(f.Location); loc != nil {
+	loc, reported := locationFor(f.Location)
+	if loc != nil {
 		res.Locations = []sarifLocation{*loc}
 	}
+	res.Properties.ReportedFile = reported
 	return res
 }
 
 // locationFor builds a SARIF location from a finding's location: a physical
-// location when a source file is known, plus a logical location naming the HTTP
-// route. Returns nil when neither is known.
-func locationFor(l core.Location) *sarifLocation {
-	var loc sarifLocation
+// location when the source file is a usable source-relative path, plus a
+// logical location naming the HTTP route. A file that is not usable is
+// returned as reported, for the result's property bag. The location is nil
+// when neither part is known.
+func locationFor(l core.Location) (loc *sarifLocation, reported string) {
+	var out sarifLocation
 	have := false
 	if l.File != "" {
-		phys := &sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: l.File}}
-		if l.Line > 0 {
-			phys.Region = &sarifRegion{StartLine: l.Line}
+		uri, ok := sourceRelativeURI(l.File)
+		if !ok {
+			reported = l.File
+		} else {
+			phys := &sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: uri, URIBaseID: srcRoot}}
+			if l.Line > 0 {
+				phys.Region = &sarifRegion{StartLine: l.Line}
+			}
+			out.PhysicalLocation = phys
+			have = true
 		}
-		loc.PhysicalLocation = phys
-		have = true
 	}
 	if l.Route != "" {
-		loc.LogicalLocations = []sarifLogicalLocation{{
+		out.LogicalLocations = []sarifLogicalLocation{{
 			Name:               l.Route,
 			FullyQualifiedName: l.Route,
 			Kind:               "route",
@@ -212,9 +240,35 @@ func locationFor(l core.Location) *sarifLocation {
 		have = true
 	}
 	if !have {
-		return nil
+		return nil, reported
 	}
-	return &loc
+	return &out, reported
+}
+
+// sourceRelativeURI turns a finding's file into a relative URI reference
+// under SRCROOT: slash-separated, cleaned, each segment percent-encoded. It
+// refuses (ok=false) anything that is not a path inside the source tree: an
+// absolute path (Unix or Windows drive), a path that climbs out with "..", a
+// URI with a scheme, or one with a query or fragment. The file comes from an
+// LLM-written candidate, so it is treated as untrusted text, not a path.
+func sourceRelativeURI(file string) (string, bool) {
+	p := strings.ReplaceAll(strings.TrimSpace(file), "\\", "/")
+	if p == "" || strings.ContainsAny(p, "?#\x00") {
+		return "", false
+	}
+	if strings.HasPrefix(p, "/") || strings.Contains(p, ":") {
+		// Absolute, a Windows drive ("C:/..."), or a scheme ("file:", "https:").
+		return "", false
+	}
+	p = path.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/"), true
 }
 
 // sarifLevel maps a coarse severity band to a SARIF result level.

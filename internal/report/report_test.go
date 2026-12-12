@@ -275,3 +275,140 @@ func TestCopyProxyLogMissingSourceIsNotError(t *testing.T) {
 		t.Error("no proxy.jsonl should be written when the source is missing")
 	}
 }
+
+func TestRunJSONRecordsSettingsAndAttackGaps(t *testing.T) {
+	dir := t.TempDir()
+	in := sampleInput(t)
+	in.Settings = Settings{
+		TargetDir:          "/src/app",
+		ComposeFile:        "/src/app/compose.yaml",
+		HarnessSpec:        "/src/app/zerotrust.yaml",
+		BudgetUSD:          2.5,
+		PriceInputPerMTok:  3,
+		PriceOutputPerMTok: 15,
+		MaxLLMCalls:        200,
+		AttackTimeout:      "30m0s",
+	}
+	in.AttackGaps = []string{"oob_token: no OOB listener configured"}
+	if err := Write(dir, in); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Settings   Settings `json:"settings"`
+		AttackGaps []string `json:"attack_gaps"`
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Settings != in.Settings {
+		t.Errorf("settings = %+v, want %+v", rec.Settings, in.Settings)
+	}
+	if len(rec.AttackGaps) != 1 {
+		t.Errorf("attack_gaps = %v", rec.AttackGaps)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(md), "- attack: oob\\_token: no OOB listener configured") {
+		t.Errorf("report.md does not list the attack gap:\n%s", md)
+	}
+}
+
+func TestWriteArtifactsLeavesRunJSONToLast(t *testing.T) {
+	dir := t.TempDir()
+	in := sampleInput(t)
+	in.Manifest.SetStage(core.StageReport, core.StatusPending, "")
+	if err := WriteArtifacts(dir, in); err != nil {
+		t.Fatalf("WriteArtifacts: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "run.json")); !os.IsNotExist(err) {
+		t.Fatalf("WriteArtifacts must not write run.json (err=%v)", err)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(md), "| report | in progress | final status recorded in run.json |") {
+		t.Errorf("pending report stage not annotated:\n%s", md)
+	}
+	if err := WriteRunJSON(dir, in); err != nil {
+		t.Fatalf("WriteRunJSON: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "run.json")); err != nil {
+		t.Fatalf("run.json not written: %v", err)
+	}
+}
+
+// TestReportMarkdownEscapesUntrustedText feeds agent-controlled fields that try
+// to break out of their slot: a title opening a new heading, backticks closing
+// a code span, and a body that tries to close the PoC code fence.
+func TestReportMarkdownEscapesUntrustedText(t *testing.T) {
+	dir := t.TempDir()
+	in := sampleInput(t)
+	f := in.Confirmed[0]
+	f.Title = "boom\n### Injected heading `code` [link](http://x) <img src=x>"
+	f.Location.Route = "GET /a`b`"
+	f.Location.File = "app/``evil``.py"
+	f.PoC.Expect = []string{"x`y"}
+	f.PoC.Requests = []core.HTTPRequest{{
+		Method: "POST",
+		URL:    "/api\n### URL heading",
+		Body:   []byte("line1\n```\n### Body heading\n````\nend"),
+	}}
+	in.Confirmed = []core.Finding{f}
+	in.Unconfirmed[0].Notes = []string{"note\n# Note heading"}
+	if err := Write(dir, in); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(b)
+
+	lines := strings.Split(md, "\n")
+	inFence, fence := false, ""
+	for _, l := range lines {
+		if inFence {
+			if l == fence {
+				inFence = false
+			}
+			continue
+		}
+		if strings.HasPrefix(l, "```") {
+			inFence, fence = true, strings.TrimRight(l, "abcdefghijklmnopqrstuvwxyz")
+			if len(fence) <= 4 {
+				t.Errorf("PoC fence %q is not longer than the body's 4-backtick run", fence)
+			}
+			continue
+		}
+		for _, injected := range []string{"### Injected", "# Note heading", "### URL heading"} {
+			if strings.HasPrefix(l, injected) {
+				t.Errorf("untrusted text opened a heading: %q", l)
+			}
+		}
+		if strings.HasPrefix(l, "### Body heading") {
+			t.Errorf("PoC body escaped its code fence: %q", l)
+		}
+	}
+	if inFence {
+		t.Error("report.md ends inside an unclosed code fence")
+	}
+	for _, want := range []string{
+		"boom \\#\\#\\# Injected heading \\`code\\` \\[link\\]\\(http://x\\) \\<img src=x\\>",
+		"- Route: GET /a\\`b\\`",
+		"``x`y``",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("report.md missing escaped %q", want)
+		}
+	}
+	if strings.Count(md, "<img") != strings.Count(md, "\\<img") {
+		t.Error("raw HTML from an untrusted field reached report.md unescaped")
+	}
+}

@@ -41,6 +41,20 @@ type Unconfirmed struct {
 	Notes []string       `json:"notes,omitempty"`
 }
 
+// Settings records how the run was configured, so a run.json can be read (and
+// re-run) without the command line that produced it. Prices are the caller's
+// input (USD per million tokens); zero for a local model.
+type Settings struct {
+	TargetDir          string  `json:"target_dir,omitempty"`
+	ComposeFile        string  `json:"compose_file,omitempty"`
+	HarnessSpec        string  `json:"harness_spec,omitempty"` // "" when the run had none
+	BudgetUSD          float64 `json:"budget_usd"`
+	PriceInputPerMTok  float64 `json:"price_input_per_mtok"`
+	PriceOutputPerMTok float64 `json:"price_output_per_mtok"`
+	MaxLLMCalls        int     `json:"max_llm_calls"`
+	AttackTimeout      string  `json:"attack_timeout,omitempty"` // Go duration, e.g. "30m0s"
+}
+
 // Input is everything the reporter needs to write runs/<id>/. The pipeline
 // assembles it from the manifest, the preflight versions, the agent usage and
 // the confirmed/unconfirmed findings.
@@ -59,12 +73,14 @@ type Input struct {
 	Provider    string
 	Model       string
 	ContextMode core.ContextMode
+	Settings    Settings
 
 	Usage      TokenUsage
 	StopReason string // "budget" | "max_llm_calls" | "attack_timeout" | ""
 
 	ReconGaps     []string
 	OracleNotes   []string
+	AttackGaps    []string // tools the agent engine could not wire (e.g. no OOB listener)
 	SafetyChanges []string // settings the compose safety rewrite removed
 
 	EntryService string
