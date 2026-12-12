@@ -224,7 +224,10 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 // URL and requires an exact 2xx answer. It returns the session cookies with
 // any Set-Cookie of the check response applied, as a browser's jar would
 // apply them, so an app that rotates the session on every request leaves the
-// visit holding the live session, not the one the check just retired.
+// visit holding the live session, not the one the check just retired. A
+// check response that deletes a cookie the check was sent, without setting a
+// replacement, is an error: the 2xx vouched for cookies the browser would no
+// longer hold, and which of them carried the session is unknown.
 func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
@@ -234,14 +237,14 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 	if note := checkRequest(baseURL, "victim check request", req); note != "" {
 		return nil, v.redact(fmt.Errorf("oracle: %s", note))
 	}
-	jar := cookieHeader(cookies, checkURL)
-	if jar == "" {
+	sent := cookiesFor(cookies, checkURL)
+	if len(sent) == 0 {
 		return nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
 	}
 	if req.Headers == nil {
 		req.Headers = map[string][]string{}
 	}
-	req.Headers["Cookie"] = []string{jar}
+	req.Headers["Cookie"] = []string{cookieHeader(sent, checkURL)}
 	resp, err := h.Send(ctx, req)
 	if err != nil {
 		return nil, v.redact(fmt.Errorf("oracle: send victim check: %w", err))
@@ -251,29 +254,46 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 			methodOr(req.Method), checkURL, resp.Status)
 	}
 	merged := mergeSetCookies(cookies, checkURL, resp.Headers, time.Now())
-	if len(merged) == 0 {
-		return nil, fmt.Errorf("oracle: the victim check response deleted every session cookie")
+	for _, c := range sent {
+		kept := slices.ContainsFunc(merged, func(m *network.CookieParam) bool {
+			return m.Name == c.Name && cookiePath(m) == cookiePath(c)
+		})
+		if !kept {
+			return nil, fmt.Errorf("oracle: the victim check response deleted the cookie %q it was sent and set no replacement, so the visit would run without it and the session is not verified (use a check whose response keeps the session's cookies)",
+				truncateStr(c.Name, 64))
+		}
 	}
 	return merged, nil
 }
 
-// cookieHeader renders the cookies a browser would send to target as a
-// Cookie header value: those whose path (explicit, or the default path of the
-// URL that set them) path-matches target's path.
-func cookieHeader(cookies []*network.CookieParam, target string) string {
+// cookiesFor returns the cookies a browser would send to target: those whose
+// path (explicit, or the default path of the URL that set them) path-matches
+// target's path.
+func cookiesFor(cookies []*network.CookieParam, target string) []*network.CookieParam {
 	u, err := url.Parse(target)
 	if err != nil {
-		return ""
+		return nil
 	}
 	reqPath := u.EscapedPath()
 	if reqPath == "" {
 		reqPath = "/"
 	}
-	var parts []string
+	var out []*network.CookieParam
 	for _, c := range cookies {
 		if pathMatch(reqPath, cookiePath(c)) {
-			parts = append(parts, c.Name+"="+c.Value)
+			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// cookieHeader renders the cookies a browser would send to target as a
+// Cookie header value.
+func cookieHeader(cookies []*network.CookieParam, target string) string {
+	sent := cookiesFor(cookies, target)
+	parts := make([]string, 0, len(sent))
+	for _, c := range sent {
+		parts = append(parts, c.Name+"="+c.Value)
 	}
 	return strings.Join(parts, "; ")
 }

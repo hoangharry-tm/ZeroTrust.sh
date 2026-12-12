@@ -242,7 +242,8 @@ victim:                # the browser oracle's victim account
     path: /login
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
-  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
+  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in,
+                                        # and may rotate but not delete a cookie it was sent
 ```
 
 Seed and plant commands re-run after every Reset and at confirmation time with
