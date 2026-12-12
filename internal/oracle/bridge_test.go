@@ -63,6 +63,47 @@ func (h *echoHost) DialBrowser(ctx context.Context) (net.Conn, error) {
 
 const testWSPath = "/devtools/browser/0f1e-ab23"
 
+// dialled records the connections a test made to a bridge, so its hooks can
+// tell them from a stray loopback connection another test made to the port.
+type dialled struct {
+	mu    sync.Mutex
+	addrs map[string]int // client address -> order dialled
+}
+
+// dial connects to addr and records the connection.
+func (d *dialled) dial(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	var nd net.Dialer
+	c, err := nd.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("dial bridge: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.addrs == nil {
+		d.addrs = map[string]int{}
+	}
+	d.addrs[c.LocalAddr().String()] = len(d.addrs)
+	return c
+}
+
+// order reports the order in which the test dialled the bridge's side of a
+// connection, server. The reader can run before dial has recorded it, so it
+// waits a moment; a connection still unknown then is not the test's.
+func (d *dialled) order(server net.Conn) (int, bool) {
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for {
+		d.mu.Lock()
+		i, ok := d.addrs[server.RemoteAddr().String()]
+		d.mu.Unlock()
+		if ok || time.Now().After(deadline) {
+			return i, ok
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func upgradeHead(path string) string {
 	return "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
@@ -254,10 +295,9 @@ func TestDevtoolsBridgeSplicesDuringAFlood(t *testing.T) {
 	}
 	defer b.close()
 	headRead, release := make(chan struct{}), make(chan struct{})
-	var held atomic.Bool
-	b.afterHead = func() {
-		// The upgrade connects before anything else, so its reader is first.
-		if held.CompareAndSwap(false, true) {
+	var conns dialled
+	b.afterHead = func(c net.Conn) {
+		if i, ok := conns.order(c); ok && i == 0 { // the upgrade
 			close(headRead)
 			<-release
 		}
@@ -266,13 +306,8 @@ func TestDevtoolsBridgeSplicesDuringAFlood(t *testing.T) {
 	releaseHeld := sync.OnceFunc(func() { close(release) })
 	defer releaseHeld()
 	addr := b.ln.Addr().String()
-	var d net.Dialer
 
-	up, err := d.DialContext(t.Context(), "tcp", addr)
-	if err != nil {
-		t.Fatalf("dial bridge: %v", err)
-	}
-	defer func() { _ = up.Close() }()
+	up := conns.dial(t, addr)
 	want := upgradeHead(testWSPath) + "hello\n"
 	if _, err := up.Write([]byte(want)); err != nil {
 		t.Fatalf("write: %v", err)
@@ -289,12 +324,7 @@ func TestDevtoolsBridgeSplicesDuringAFlood(t *testing.T) {
 	// newest maxPendingConns stay.
 	flood := make([]net.Conn, 3*maxPendingConns)
 	for i := range flood {
-		c, err := d.DialContext(t.Context(), "tcp", addr)
-		if err != nil {
-			t.Fatalf("dial bridge: %v", err)
-		}
-		t.Cleanup(func() { _ = c.Close() })
-		flood[i] = c
+		flood[i] = conns.dial(t, addr)
 	}
 	evicted := len(flood) - maxPendingConns
 	for i, c := range flood[:evicted] {
@@ -336,11 +366,18 @@ func TestDevtoolsBridgeWaitsForAnEvictedReader(t *testing.T) {
 	}
 	defer b.close()
 	release := make(chan struct{})
-	var held atomic.Bool
+	var conns dialled
 	var readers atomic.Int64
-	b.beforeHead = func() {
+	b.beforeHead = func(c net.Conn) {
+		i, ok := conns.order(c)
+		if !ok {
+			// A stray connection another test made to this port: close it, so
+			// it leaves the pending list instead of shifting the evictions.
+			_ = c.Close()
+			return
+		}
 		readers.Add(1)
-		if held.CompareAndSwap(false, true) {
+		if i == 0 {
 			<-release
 		}
 	}
@@ -348,15 +385,23 @@ func TestDevtoolsBridgeWaitsForAnEvictedReader(t *testing.T) {
 	releaseHeld := sync.OnceFunc(func() { close(release) })
 	defer releaseHeld()
 	addr := b.ln.Addr().String()
-	var d net.Dialer
-	dial := func() net.Conn {
+	dial := func() net.Conn { return conns.dial(t, addr) }
+	// waitPending waits until only n connections, all the test's, are pending.
+	waitPending := func(n int) {
 		t.Helper()
-		c, err := d.DialContext(t.Context(), "tcp", addr)
-		if err != nil {
-			t.Fatalf("dial bridge: %v", err)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			b.mu.Lock()
+			got := len(b.pending)
+			b.mu.Unlock()
+			if got == n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d connection(s) pending, want %d", got, n)
+			}
+			time.Sleep(time.Millisecond)
 		}
-		t.Cleanup(func() { _ = c.Close() })
-		return c
 	}
 	waitReaders := func(n int64) {
 		t.Helper()
@@ -373,9 +418,14 @@ func TestDevtoolsBridgeWaitsForAnEvictedReader(t *testing.T) {
 	// list fills behind it.
 	oldest := dial()
 	waitReaders(1)
+	// Each dial waits for the list to hold only the test's connections, so a
+	// stray connection cannot fill it and evict out of turn.
+	waitPending(1)
 	next := dial()
-	for range maxPendingConns - 2 {
+	waitPending(2)
+	for n := 3; n <= maxPendingConns; n++ {
 		dial()
+		waitPending(n)
 	}
 	waitReaders(maxPendingConns)
 

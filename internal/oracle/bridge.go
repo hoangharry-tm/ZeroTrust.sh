@@ -70,11 +70,11 @@ type devtoolsBridge struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	// beforeHead and afterHead, if set, run in a connection's reader before
-	// it reads the request head and once it is done with it, before the
-	// bridge acts on it. Tests use them to hold a reader there; they must be
-	// set before start.
-	beforeHead, afterHead func()
+	// beforeHead and afterHead, if set, run in a connection's reader, with
+	// the connection, before it reads the request head and once it is done
+	// with it, before the bridge acts on it. Tests use them to hold a reader
+	// there; they must be set before start.
+	beforeHead, afterHead func(net.Conn)
 
 	mu      sync.Mutex
 	conns   map[net.Conn]struct{}
@@ -239,12 +239,12 @@ func (b *devtoolsBridge) serve(p *pendingConn) {
 	client := p.c
 	defer b.untrack(client)
 	if b.beforeHead != nil {
-		b.beforeHead()
+		b.beforeHead(client)
 	}
 	head, ok := b.readUpgrade(client)
 	close(p.headDone)
 	if b.afterHead != nil {
-		b.afterHead()
+		b.afterHead(client)
 	}
 	if !b.settle(p, ok) {
 		return
