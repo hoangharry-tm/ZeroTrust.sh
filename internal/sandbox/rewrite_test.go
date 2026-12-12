@@ -125,8 +125,8 @@ func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 	}
 	for _, key := range []string{netAttack, netTarget} {
 		n, ok := p.Networks[key]
-		if !ok || !n.Internal || bool(n.External) || n.Driver != "" || len(n.DriverOpts) > 0 {
-			t.Errorf("network %s = %+v, want a plain internal network", key, n)
+		if !ok || !n.Internal || bool(n.External) || n.Driver != "" || len(n.DriverOpts) != 1 || n.DriverOpts[inhibitIPv4] != "true" {
+			t.Errorf("network %s = %+v, want an internal network with no host address on the bridge", key, n)
 		}
 	}
 	for name, v := range p.Volumes {

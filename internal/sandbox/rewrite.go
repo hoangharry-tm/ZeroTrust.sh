@@ -31,6 +31,18 @@ const (
 	proxyLogPath   = "/var/log/ztproxy/proxy.jsonl"
 )
 
+// inhibitIPv4 stops Docker from giving the bridge (the Docker host's side of
+// the network) an address. `internal: true` alone removes the route out but
+// still configures the gateway address on the host, and the host's TCP stack
+// answers there: observed on Docker Desktop 29.10 as RSTs from the gateway, and
+// on a Linux host it exposes every service listening on the host. Containers on
+// the same network still reach each other over the bridge.
+const inhibitIPv4 = "com.docker.network.bridge.inhibit_ipv4"
+
+func sandboxNetwork() types.NetworkConfig {
+	return types.NetworkConfig{Internal: true, DriverOpts: types.Options{inhibitIPv4: "true"}}
+}
+
 // safeAddCaps is the closed set of capabilities a caller may re-grant to
 // target services after cap_drop: ALL. These are the ones common images need
 // to start as root and drop to an app user (chown data dirs, setuid/setgid).
@@ -170,8 +182,8 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 
 	p.Name = o.ProjectName
 	p.Networks = types.Networks{
-		netAttack: {Internal: true},
-		netTarget: {Internal: true},
+		netAttack: sandboxNetwork(),
+		netTarget: sandboxNetwork(),
 	}
 	injectHarness(p, o.Harness, entry)
 

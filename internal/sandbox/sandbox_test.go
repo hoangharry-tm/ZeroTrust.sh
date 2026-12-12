@@ -43,8 +43,8 @@ func newFakeEngine() *fakeEngine {
 	fe := &fakeEngine{
 		cs: compliantSet(),
 		nets: map[string]network.Inspect{
-			netName(netAttack): {Name: netName(netAttack), Internal: true, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.30.0.1"}}}},
-			netName(netTarget): {Name: netName(netTarget), Internal: true, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.31.0.1"}}}},
+			netName(netAttack): {Name: netName(netAttack), Internal: true, Options: map[string]string{inhibitIPv4: "true"}, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.30.0.1"}}}},
+			netName(netTarget): {Name: netName(netTarget), Internal: true, Options: map[string]string{inhibitIPv4: "true"}, IPAM: network.IPAM{Config: []network.IPAMConfig{{Gateway: "172.31.0.1"}}}},
 		},
 		files: map[string][]byte{},
 	}
@@ -383,6 +383,15 @@ func TestBootFailsClosed(t *testing.T) {
 				fe.nets[netName(netTarget)] = n
 			},
 			want: "is not internal",
+		},
+		{
+			name: "bridge has a host address",
+			setup: func(fe *fakeEngine) {
+				n := fe.nets[netName(netAttack)]
+				n.Options = nil
+				fe.nets[netName(netAttack)] = n
+			},
+			want: "gives the host an address on the bridge",
 		},
 		{
 			name: "build fails",
