@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -341,17 +342,28 @@ func isNavigableScheme(raw string) bool {
 	}
 }
 
-// originOf returns the scheme://host[:port] origin of an absolute URL.
+// originOf returns the normalised scheme://host[:port] origin of an absolute
+// URL: scheme and host lower-cased, and a default port (80 for http, 443 for
+// https) dropped, so "http://t:80" and the "http://t" Chrome reports compare
+// equal.
 func originOf(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return "", err
 	}
-	if u.Scheme == "" || u.Host == "" {
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if scheme == "" || host == "" {
 		return "", fmt.Errorf("%q is not absolute", raw)
 	}
-	// u.Host already carries the port when present.
-	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]" // IPv6 literal
+	}
+	return scheme + "://" + host, nil
 }
 
 // sameOrigin reports whether a URL or browser-reported origin (e.g.

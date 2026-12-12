@@ -196,3 +196,33 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 		t.Errorf("Kind() = %q, want browser", o.Kind())
 	}
 }
+
+func TestOriginOfNormalisesDefaultPorts(t *testing.T) {
+	same := [][2]string{
+		{"http://t:80", "http://t"},
+		{"https://T:443/x", "https://t"},
+		{"http://[::1]:80/", "http://[::1]"},
+		{"http://t:8080", "http://t:8080"},
+	}
+	for _, c := range same {
+		a, errA := originOf(c[0])
+		b, errB := originOf(c[1])
+		if errA != nil || errB != nil || a != b {
+			t.Errorf("originOf(%q)=%q, originOf(%q)=%q; want equal", c[0], a, c[1], b)
+		}
+	}
+	if a, _ := originOf("http://t:443"); a == "http://t" {
+		t.Error("443 is only the default port for https")
+	}
+	// A target booted on http://t:80 must accept what Chrome reports for it.
+	origin, err := originOf("http://t:80")
+	if err != nil {
+		t.Fatalf("originOf: %v", err)
+	}
+	if _, err := resolveVictimURL("http://t:80", origin, "http://t/page"); err != nil {
+		t.Errorf("default-port victim URL refused: %v", err)
+	}
+	if !sameOrigin("http://t", origin) {
+		t.Error("Chrome's portless origin should match a :80 target")
+	}
+}
