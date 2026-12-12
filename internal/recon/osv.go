@@ -19,12 +19,12 @@ const osvConfig = "# ZeroTrust.sh: overrides any osv-scanner.toml in the scanned
 // osvScanner reports known-vulnerable dependencies from the tree's lockfiles
 // and manifests. It queries the OSV and deps.dev APIs, so it needs network
 // access from the host (never from the sandbox).
-type osvScanner struct{}
+type osvScanner struct{ path string }
 
 func (osvScanner) name() string { return "osv-scanner" }
 
-func (osvScanner) run(ctx context.Context, srcDir string) (findings, error) {
-	bin, err := toolOSV.locate(ctx)
+func (g osvScanner) run(ctx context.Context, srcDir string) (findings, error) {
+	bin, err := toolOSV.resolve(ctx, g.path)
 	if err != nil {
 		return findings{}, err
 	}

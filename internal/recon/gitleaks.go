@@ -11,7 +11,7 @@ import (
 )
 
 // gitleaks reports hard-coded secrets in the working tree (not git history).
-type gitleaks struct{}
+type gitleaks struct{ path string }
 
 // gitleaksConfig is passed with --config so gitleaks uses its built-in rules
 // and never a .gitleaks.toml from the scanned tree, whose allowlist could
@@ -22,8 +22,8 @@ const gitleaksConfig = "[extend]\nuseDefault = true\n"
 
 func (gitleaks) name() string { return "gitleaks" }
 
-func (gitleaks) run(ctx context.Context, srcDir string) (findings, error) {
-	bin, err := toolGitleaks.locate(ctx)
+func (g gitleaks) run(ctx context.Context, srcDir string) (findings, error) {
+	bin, err := toolGitleaks.resolve(ctx, g.path)
 	if err != nil {
 		return findings{}, err
 	}

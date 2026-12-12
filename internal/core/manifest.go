@@ -91,6 +91,33 @@ func (m *RunManifest) SetStage(stage Stage, status StageStatus, detail string) {
 	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: status, Detail: detail})
 }
 
+// StartStage records when a stage began, leaving its status Pending. The time
+// is passed in (rather than read from the clock) so a run's timings come from
+// one source and tests stay deterministic.
+func (m *RunManifest) StartStage(stage Stage, at time.Time) {
+	for i := range m.Stages {
+		if m.Stages[i].Stage == stage {
+			m.Stages[i].Started = at
+			return
+		}
+	}
+	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: StatusPending, Started: at})
+}
+
+// EndStage records a stage's final status, detail and end time in one call. It
+// preserves any Started time set by StartStage.
+func (m *RunManifest) EndStage(stage Stage, status StageStatus, detail string, at time.Time) {
+	for i := range m.Stages {
+		if m.Stages[i].Stage == stage {
+			m.Stages[i].Status = status
+			m.Stages[i].Detail = detail
+			m.Stages[i].Ended = at
+			return
+		}
+	}
+	m.Stages = append(m.Stages, StageResult{Stage: stage, Status: status, Detail: detail, Ended: at})
+}
+
 // Overall collapses the per-stage statuses into one run verdict, worst wins:
 //   - Failed if any stage failed;
 //   - else Partial if any stage is partial or still pending (a pending stage at

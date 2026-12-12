@@ -35,23 +35,30 @@ var _ core.SpecialistModule = module{}
 
 const injectionPrompt = `You are an injection specialist: SQL, NoSQL, OS command, and LDAP injection.
 Probe the given surface for input that reaches a query or command interpreter unsanitised.
-Prefer a canary confirmation: exfiltrate the per-run secret the oracle seeded, and list it in
-the PoC's expected signals. For a blind sink, mint an out-of-band token with oob_token, place it
-in a payload the server will resolve, then confirm the callback with oob_poll. Submit the minimal
-replayable request sequence with submit_finding; put the canary value or OOB token in the PoC's
-expected signals so the oracle can confirm it against unforgeable per-run data.`
+Prefer a canary confirmation: exfiltrate one of the per-run secrets listed in your task input, and list
+its value in the PoC's expected signals. For a blind sink, mint an out-of-band token with oob_token and
+use the callback URL it returns in "where" (do not invent a host); place that URL in a payload the server
+will resolve, then confirm the callback with oob_poll. Submit the minimal replayable request sequence with
+submit_finding; put the canary value or the OOB token in the PoC's expected signals so the oracle can
+confirm it against unforgeable per-run data.`
 
 const xssPrompt = `You are a cross-site scripting specialist: reflected and stored XSS.
-Find a sink where input is reflected into an HTML/JS context without encoding, and plant a script
-payload. Confirm it actually executes by loading the rendered page with xss_check; a response that
-merely contains your string is not proof. Submit the planting request(s) with submit_finding and set
-the PoC's victim page to the URL a victim would load, so the browser oracle can replay the execution.`
+Find a sink where input is reflected into an HTML/JS context without encoding, and plant a payload that
+embeds, verbatim, the required XSS probe script given in your task input. Confirm it actually executes by
+loading the rendered page with xss_check; a response that merely contains your string is not proof.
+The victim browser oracle logs the victim in by itself and strips every header from the victim request, so
+never rely on a cookie, token or session you supply — supplying one changes nothing. xss_check reports
+script_executed when your probe ran in the target origin (that is the confirmation signal); it additionally
+reports canary_observed when your injected script read the victim's own cookie jar. Submit the planting
+request(s) with submit_finding and set the PoC's victim page to the URL a victim would load, so the browser
+oracle can replay the execution.`
 
 const ssrfPrompt = `You are a server-side request forgery specialist.
 Find input that controls the destination of a request the server itself makes (URL fetchers, webhooks,
-image/PDF loaders, metadata endpoints). Mint an out-of-band token with oob_token, coerce the server into
-requesting it, and confirm the callback with oob_poll. Submit the triggering request with submit_finding
-and put the OOB token in the PoC's expected signals, so the oracle confirms the server really called out.`
+image/PDF loaders, metadata endpoints). Mint an out-of-band token with oob_token and coerce the server into
+requesting the callback URL it returns in "where" (use that URL exactly; do not invent a host). Confirm the
+callback with oob_poll. Submit the triggering request with submit_finding and put the OOB token in the PoC's
+expected signals, so the oracle confirms the server really called out.`
 
 const authzPrompt = `You are a broken-access-control / IDOR specialist.
 Look for routes and object identifiers that are served without the authorisation they require. Try reaching
@@ -62,9 +69,11 @@ not against a status code you guessed.`
 
 const sstiPrompt = `You are a server-side template injection specialist.
 Find input rendered through a server-side template engine. Inject template syntax and confirm it is evaluated
-server-side — an arithmetic marker that only a template engine would compute, or exfiltration of a seeded canary;
-use an out-of-band token for a blind engine. Submit the request with submit_finding and list the evaluated marker
-or canary in the PoC's expected signals so the oracle can confirm real evaluation rather than reflection.`
+server-side — an arithmetic marker that only a template engine would compute, or exfiltration of one of the
+seeded canaries listed in your task input; for a blind engine mint an out-of-band token with oob_token and use
+the callback URL it returns in "where". Submit the request with submit_finding and list the evaluated marker,
+canary value or OOB token in the PoC's expected signals so the oracle can confirm real evaluation rather than
+reflection.`
 
 // The five v1 specialist modules. Tool lists name the typed tools the runtime
 // offers (tools.go); source-reading tools are listed but only wired when the

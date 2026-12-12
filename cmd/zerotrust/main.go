@@ -2,10 +2,11 @@
 //
 // It boots a web application from its source and compose file in an isolated
 // sandbox, lets an agent team attack it, and reports only vulnerabilities whose
-// exploit a deterministic oracle confirmed. This Wave 0 skeleton wires the
-// command surface (run, doctor) and flag parsing; the pipeline itself lands in
-// later waves. `run` validates its inputs and then exits non-zero with a clear
-// "not implemented" error rather than pretending to scan.
+// exploit a deterministic oracle confirmed. The command surface is `run` (the
+// full pipeline) and `doctor` (the dependency preflight).
+//
+// Exit status mirrors the run's worst stage: 0 complete, 2 partial, 1 failed or
+// could-not-start.
 package main
 
 import (
@@ -18,9 +19,25 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// errNotImplemented is returned by stubs so a half-built pipeline can never be
-// mistaken for a successful scan (the "fail loudly" rule).
-var errNotImplemented = errors.New("not implemented yet (v2 rewrite in progress)")
+// exitCodeError carries the process exit status a command wants. main unwraps it
+// so a partial run (exit 2) is distinguishable from a hard failure (exit 1),
+// rather than collapsing every error to 1.
+type exitCodeError struct {
+	code int
+	err  error
+}
+
+func (e exitCodeError) Error() string {
+	if e.err == nil {
+		return fmt.Sprintf("exit status %d", e.code)
+	}
+	return e.err.Error()
+}
+
+func (e exitCodeError) Unwrap() error { return e.err }
+
+// exitCode wraps err with a desired process exit status.
+func exitCode(code int, err error) error { return exitCodeError{code: code, err: err} }
 
 func main() {
 	// Cancel the context on Ctrl-C/SIGTERM so later stages (sandbox boot) can
@@ -31,6 +48,10 @@ func main() {
 
 	if err := newRootCmd().ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "zerotrust: "+err.Error())
+		var ec exitCodeError
+		if errors.As(err, &ec) && ec.code != 0 {
+			os.Exit(ec.code)
+		}
 		os.Exit(1)
 	}
 }

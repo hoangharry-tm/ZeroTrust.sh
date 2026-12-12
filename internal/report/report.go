@@ -1,0 +1,87 @@
+// Package report writes a run's output tree, runs/<id>/: the machine-readable
+// run.json manifest, a SARIF 2.1.0 file of the confirmed findings, a
+// human-readable report.md, the sandbox proxy log, and one PoC file per
+// confirmed finding.
+//
+// The database-is-the-product stance of v1 is gone here: a v2 run's record is
+// this directory. Everything the reporter writes is derived from values the
+// pipeline hands it; the reporter owns the file formats and nothing else. Only
+// oracle-confirmed findings reach findings.sarif and pocs/ — a candidate the
+// oracles could not confirm is recorded in run.json with its notes, never as a
+// reported vulnerability.
+package report
+
+import (
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+)
+
+// TokenUsage is this run's LLM accounting, mirrored from the agent engine's
+// Usage but kept here so report does not depend on internal/agent.
+type TokenUsage struct {
+	PromptTokens int64   `json:"prompt_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	TotalTokens  int64   `json:"total_tokens"`
+	USD          float64 `json:"usd"`
+	LLMCalls     int     `json:"llm_calls"`
+}
+
+// ToolInfo is one resolved external tool: the path the run used and its version.
+type ToolInfo struct {
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+// Unconfirmed is a candidate finding the oracles did not confirm, with the
+// per-oracle notes that explain why. It is recorded in run.json so a reviewer
+// can see what was tried and dropped, not silently discarded.
+type Unconfirmed struct {
+	ID    string         `json:"id"`
+	Class core.VulnClass `json:"class"`
+	Title string         `json:"title,omitempty"`
+	Notes []string       `json:"notes,omitempty"`
+}
+
+// Input is everything the reporter needs to write runs/<id>/. The pipeline
+// assembles it from the manifest, the preflight versions, the agent usage and
+// the confirmed/unconfirmed findings.
+type Input struct {
+	RunID            string
+	ZeroTrustVersion string
+
+	// Manifest carries the per-stage status and timings. Required.
+	Manifest *core.RunManifest
+
+	// Environment (from preflight).
+	DockerVersion  string
+	ComposeVersion string
+	Scanners       map[string]ToolInfo // tool name -> path + version
+
+	Provider    string
+	Model       string
+	ContextMode core.ContextMode
+
+	Usage      TokenUsage
+	StopReason string // "budget" | "max_llm_calls" | "attack_timeout" | ""
+
+	ReconGaps     []string
+	OracleNotes   []string
+	SafetyChanges []string // settings the compose safety rewrite removed
+
+	EntryService string
+	EntryPort    int
+
+	// Confirmed holds the findings an oracle confirmed (the only ones reported).
+	Confirmed []core.Finding
+	// Unconfirmed records the candidates that were not confirmed, with notes.
+	Unconfirmed []Unconfirmed
+	// CandidateCount is the total number of candidate findings the agents
+	// submitted (confirmed + unconfirmed), for the run record.
+	CandidateCount int
+
+	// ProxyLogPath is the sandbox state-dir path of proxy.jsonl to copy into the
+	// run directory. Empty when no proxy log was captured.
+	ProxyLogPath string
+}
+
+// confirmedCount is the number of confirmed findings.
+func (in Input) confirmedCount() int { return len(in.Confirmed) }
