@@ -1,0 +1,319 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	adkagent "google.golang.org/adk/v2/agent"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+)
+
+// writeFile writes name under dir with the given content, failing the test on
+// error.
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+}
+
+// The whole agent loop is driven with no network: a scripted FakeModel plays the
+// planner's submit_plan turn and each exploit agent's tool calls, while fakes of
+// the sandbox/oracle/OOB/browser slices stand in for the neighbouring packages.
+
+const fakeOOBToken = "zt-oob-token-abc123"
+
+// --- fakes built from the core interfaces (no neighbouring slice imported) ---
+
+type fakeSandbox struct {
+	base string
+	sent []core.HTTPRequest
+	resp core.HTTPResponse
+}
+
+func (s *fakeSandbox) Boot(context.Context) error { return nil }
+func (s *fakeSandbox) BaseURL() string            { return s.base }
+func (s *fakeSandbox) Send(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+	s.sent = append(s.sent, req)
+	return s.resp, nil
+}
+func (s *fakeSandbox) Exec(context.Context, core.ExecRequest) (core.ExecResult, error) {
+	return core.ExecResult{ExitCode: 0, Stdout: []byte("fake tool output")}, nil
+}
+func (s *fakeSandbox) Reset(context.Context) error    { return nil }
+func (s *fakeSandbox) Teardown(context.Context) error { return nil }
+func (s *fakeSandbox) ProxyLog(context.Context) ([]core.ProxyLogEntry, error) {
+	return nil, nil
+}
+
+// ExecService makes the fake usable as a core.Harness, so the oracle fake can be
+// handed one the way the real pipeline would.
+func (s *fakeSandbox) ExecService(context.Context, string, core.ExecRequest) (core.ExecResult, error) {
+	return core.ExecResult{ExitCode: 0}, nil
+}
+
+var (
+	_ core.Sandbox = (*fakeSandbox)(nil)
+	_ core.Harness = (*fakeSandbox)(nil)
+)
+
+type fakeOOB struct {
+	token  string
+	minted bool
+}
+
+func (o *fakeOOB) NewToken(context.Context) (core.Canary, error) {
+	o.minted = true
+	return core.Canary{Kind: core.OracleOOB, Token: o.token, Where: "listener"}, nil
+}
+
+func (o *fakeOOB) Hits(_ context.Context, token string) ([]core.OOBHit, error) {
+	if token != o.token {
+		return nil, nil
+	}
+	return []core.OOBHit{{Token: token, Time: time.Unix(0, 0).UTC(), Protocol: "http", Detail: "GET / from target"}}, nil
+}
+
+var _ core.OOBListener = (*fakeOOB)(nil)
+
+type fakeBrowser struct{ executed bool }
+
+func (b *fakeBrowser) Visit(context.Context, core.HTTPRequest) (core.BrowserResult, error) {
+	return core.BrowserResult{ScriptExecuted: b.executed, CanaryObserved: b.executed, Detail: "alert() fired"}, nil
+}
+
+var _ core.VictimBrowser = (*fakeBrowser)(nil)
+
+// fakeOracle stands in for the pipeline's deterministic confirmer. The agent
+// slice never calls it (submit_finding records only a candidate); the test
+// invokes it the way the pipeline would, to show the trust boundary end to end.
+type fakeOracle struct{ token string }
+
+func (fakeOracle) Kind() core.OracleKind { return core.OracleOOB }
+func (fakeOracle) Seed(context.Context, core.Harness) ([]core.Canary, error) {
+	return nil, nil
+}
+func (o fakeOracle) Confirm(_ context.Context, _ core.Harness, poc core.PoC) (core.Confirmation, error) {
+	for _, e := range poc.Expect {
+		if e == o.token {
+			return core.Confirmation{
+				Verdict:  core.VerdictConfirmed,
+				Evidence: []core.Evidence{{Kind: core.OracleOOB, Description: "out-of-band callback observed"}},
+			}, nil
+		}
+	}
+	return core.Confirmation{Verdict: core.VerdictUnconfirmed}, nil
+}
+
+var _ core.Oracle = fakeOracle{}
+
+// --- scripts ---
+
+// ssrfScript plays the planner (one SSRF item, then done) and the SSRF exploit
+// agent: read the source to locate the sink, mint an OOB token, fire the
+// request, poll the callback, submit the finding, then done. Every turn reports
+// token usage so the budget accrues.
+func ssrfScript() []FakeStep {
+	payloadURL := "/fetch?url=http://" + fakeOOBToken + ".oob.test/"
+	return []FakeStep{
+		// planner
+		{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+			"items": []any{map[string]any{
+				"class": "ssrf", "method": "GET", "path": "/fetch",
+				"rationale": "url parameter reaches a server-side fetch",
+			}},
+		}}}, PromptTokens: 200, OutputTokens: 40},
+		{Text: "planned", PromptTokens: 200, OutputTokens: 5},
+		// exploit: investigate source first (source tools are wired in source mode)
+		{Calls: []FakeCall{{Name: toolSearchCode, Args: map[string]any{"query": "requests.get", "glob": ".py"}}}, PromptTokens: 260, OutputTokens: 10},
+		{Calls: []FakeCall{{Name: toolReadCode, Args: map[string]any{"path": "app.py"}}}, PromptTokens: 280, OutputTokens: 10},
+		{Calls: []FakeCall{{Name: toolOOBToken, Args: map[string]any{}}}, PromptTokens: 300, OutputTokens: 10},
+		{Calls: []FakeCall{{Name: toolHTTPRequest, Args: map[string]any{
+			"method": "GET", "url": payloadURL,
+		}}}, PromptTokens: 320, OutputTokens: 15},
+		{Calls: []FakeCall{{Name: toolOOBPoll, Args: map[string]any{"token": fakeOOBToken}}}, PromptTokens: 340, OutputTokens: 10},
+		{Calls: []FakeCall{{Name: toolSubmitFinding, Args: map[string]any{
+			"class":    "ssrf",
+			"title":    "SSRF via url parameter on /fetch",
+			"severity": "high",
+			"cwe":      "CWE-918",
+			"route":    "GET /fetch",
+			"poc": map[string]any{
+				"requests": []any{map[string]any{"method": "GET", "url": payloadURL}},
+				"expect":   []any{fakeOOBToken},
+				"notes":    "server fetched attacker-controlled URL; OOB callback observed",
+			},
+		}}}, PromptTokens: 360, OutputTokens: 60},
+		{Text: "done", PromptTokens: 360, OutputTokens: 5},
+	}
+}
+
+func newTestEngine(t *testing.T, model *FakeModel, budget BudgetConfig, oob core.OOBListener, mode core.ContextMode, sourceDir string) (*Engine, *fakeSandbox) {
+	t.Helper()
+	sb := &fakeSandbox{base: "http://target.internal:8080", resp: core.HTTPResponse{Status: 200, Body: []byte("ok")}}
+	e, err := NewEngine(EngineConfig{
+		Model:   model,
+		Sandbox: sb,
+		OOB:     oob,
+		Target:  core.Target{SourceDir: sourceDir},
+		Mode:    mode,
+		Budget:  budget,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	return e, sb
+}
+
+func TestEngineEndToEndProducesAConfirmableFinding(t *testing.T) {
+	ctx := context.Background()
+	model := NewFakeModel("scripted-ssrf", ssrfScript()...)
+	oob := &fakeOOB{token: fakeOOBToken}
+	// Price every token so the budget accrues a measurable, non-zero cost.
+	budget := BudgetConfig{DefaultPrice: ModelPrice{InputPerMTok: 1.0, OutputPerMTok: 2.0}}
+	src := t.TempDir()
+	writeFile(t, src, "app.py", "import requests\ndef fetch(u):\n    return requests.get(u).text\n")
+	e, sb := newTestEngine(t, model, budget, oob, core.ContextSource, src)
+
+	res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextSource})
+	if err != nil {
+		t.Fatalf("Attack: %v", err)
+	}
+	if res.Stopped != "" {
+		t.Errorf("Stopped = %q, want clean finish", res.Stopped)
+	}
+
+	// Planner produced the queue.
+	if len(res.Plan) != 1 || res.Plan[0].Class != core.ClassSSRF {
+		t.Fatalf("plan = %+v, want one ssrf item", res.Plan)
+	}
+
+	// Exploit agent submitted exactly one finding, attributed to the specialist.
+	if len(res.Findings) != 1 {
+		t.Fatalf("findings = %d, want 1", len(res.Findings))
+	}
+	f := res.Findings[0]
+	if f.Class != core.ClassSSRF {
+		t.Errorf("finding class = %q, want ssrf", f.Class)
+	}
+	if f.Specialist != "ssrf" {
+		t.Errorf("finding specialist = %q, want ssrf", f.Specialist)
+	}
+	if f.Severity != core.SeverityHigh {
+		t.Errorf("finding severity = %q, want high", f.Severity)
+	}
+	if len(f.PoC.Requests) != 1 {
+		t.Fatalf("poc requests = %d, want 1", len(f.PoC.Requests))
+	}
+	if f.Confirmed() {
+		t.Error("agent-submitted finding must not already be confirmed; the oracle confirms it")
+	}
+
+	// The exploit tools actually acted on the sandbox and the OOB listener.
+	if len(sb.sent) == 0 {
+		t.Error("http_request tool never reached the sandbox")
+	}
+	if !oob.minted {
+		t.Error("oob_token tool never reached the listener")
+	}
+
+	// The whole loop was one FakeModel: planner (2) + exploit (7) calls.
+	if got := model.Calls(); got != 9 {
+		t.Errorf("model calls = %d, want 9", got)
+	}
+	if res.Usage.LLMCalls != 9 {
+		t.Errorf("usage llm calls = %d, want 9", res.Usage.LLMCalls)
+	}
+	if res.Usage.USD <= 0 || res.Usage.PromptTokens == 0 {
+		t.Errorf("usage not accounted: %+v", res.Usage)
+	}
+
+	// Untrusted context reached the model fenced, never as raw instructions.
+	if !requestsContain(model, fenceMarker) {
+		t.Error("no fenced untrusted content found in any model request")
+	}
+
+	// Standing in for the pipeline, the oracle deterministically confirms the
+	// agent's PoC against the unforgeable per-run signal.
+	conf, cerr := fakeOracle{token: fakeOOBToken}.Confirm(ctx, sb, f.PoC)
+	if cerr != nil {
+		t.Fatalf("oracle confirm: %v", cerr)
+	}
+	if conf.Verdict != core.VerdictConfirmed {
+		t.Errorf("oracle verdict = %q, want confirmed", conf.Verdict)
+	}
+}
+
+func TestEngineBudgetCapStopsRun(t *testing.T) {
+	ctx := context.Background()
+	// A model that never finishes: it submits a plan forever. Each call costs
+	// 0.2 USD, so after the first call the 0.1 USD cap is exceeded and the next
+	// call is refused.
+	loop := NewFakeModel("looping",
+		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+		}}}, PromptTokens: 100, OutputTokens: 100},
+	).RepeatLast(true)
+
+	budget := BudgetConfig{MaxUSD: 0.1, DefaultPrice: ModelPrice{InputPerMTok: 1000, OutputPerMTok: 1000}}
+	e, _ := newTestEngine(t, loop, budget, &fakeOOB{token: fakeOOBToken}, core.ContextBlackbox, "")
+
+	res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextBlackbox})
+	if !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("Attack err = %v, want ErrBudgetExceeded", err)
+	}
+	if res.Stopped != "budget" {
+		t.Errorf("Stopped = %q, want budget", res.Stopped)
+	}
+	if res.Usage.USD < budget.MaxUSD {
+		t.Errorf("usage USD = %v, want >= cap %v", res.Usage.USD, budget.MaxUSD)
+	}
+	if model := loop.Calls(); model != 1 {
+		t.Errorf("model calls = %d, want exactly 1 before the cap refused the next", model)
+	}
+}
+
+func TestEngineMaxLLMCallsStopsRun(t *testing.T) {
+	ctx := context.Background()
+	loop := NewFakeModel("looping",
+		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+		}}}, PromptTokens: 10, OutputTokens: 10},
+	).RepeatLast(true)
+
+	// USD cap disabled; only the per-invocation MaxLLMCalls bounds the loop.
+	budget := BudgetConfig{MaxLLMCalls: 3}
+	e, _ := newTestEngine(t, loop, budget, &fakeOOB{token: fakeOOBToken}, core.ContextBlackbox, "")
+
+	res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextBlackbox})
+	if !errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
+		t.Fatalf("Attack err = %v, want ErrLLMCallsLimitExceeded", err)
+	}
+	if res.Stopped != "max_llm_calls" {
+		t.Errorf("Stopped = %q, want max_llm_calls", res.Stopped)
+	}
+	if got := loop.Calls(); got != 3 {
+		t.Errorf("model calls = %d, want 3 (the budget is spent, then the next call is refused)", got)
+	}
+}
+
+// requestsContain reports whether any text part of any request the model
+// answered contains sub.
+func requestsContain(m *FakeModel, sub string) bool {
+	for _, req := range m.Requests() {
+		for _, c := range req.Contents {
+			for _, p := range c.Parts {
+				if strings.Contains(p.Text, sub) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

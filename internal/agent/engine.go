@@ -1,0 +1,266 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+
+	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/plugin"
+	"google.golang.org/adk/v2/runner"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"google.golang.org/adk/v2/model"
+)
+
+const (
+	engineAppName = "zerotrust"
+	engineUser    = "zerotrust"
+)
+
+// defaultRunTools is the attacker toolbox the run_tool tool exposes when a
+// caller names none. It is an allow-list: run_tool refuses anything outside it.
+var defaultRunTools = []string{
+	"curl", "wget", "sqlmap", "nmap", "nikto", "ffuf", "nuclei", "httpx", "dig", "nslookup",
+}
+
+// EngineConfig configures an Engine. Model and Sandbox are required; the rest
+// default (a nil Registry uses DefaultRegistry, nil RunTools uses
+// defaultRunTools, a nil Logger uses slog.Default). OOB and Browser may be nil:
+// the tools that need them are then skipped and reported as gaps, so an engine
+// can run in a reduced environment without failing.
+type EngineConfig struct {
+	Model    model.LLM
+	Sandbox  core.Sandbox
+	OOB      core.OOBListener
+	Browser  core.VictimBrowser
+	Target   core.Target
+	Mode     core.ContextMode
+	Registry *Registry
+	Budget   BudgetConfig
+	RunTools []string
+	Logger   *slog.Logger
+}
+
+// Engine drives one attack run: it plans an attack queue from the context pack,
+// then runs each class's exploit agent, enforcing the budget across every model
+// call. It depends only on the core interfaces and the ADK runtime; it never
+// imports the sandbox/oracle/recon implementations.
+type Engine struct {
+	model       model.LLM
+	sandbox     core.Sandbox
+	oob         core.OOBListener
+	browser     core.VictimBrowser
+	sourceDir   string
+	mode        core.ContextMode
+	registry    *Registry
+	runTools    []string
+	maxLLMCalls int
+	budgetCfg   BudgetConfig
+	logger      *slog.Logger
+	session     atomic.Uint64
+}
+
+// Result is the outcome of an Engine run. Findings are candidate findings the
+// agents submitted (unconfirmed — the pipeline's oracles confirm them before
+// anything is reported). Stopped names the cap that ended the run early, if any:
+// "budget", "max_llm_calls", or "" for a clean finish.
+type Result struct {
+	Findings []core.Finding
+	Plan     []core.AttackPlanItem
+	Usage    Usage
+	Gaps     []string
+	Stopped  string
+}
+
+// NewEngine validates and builds an Engine.
+func NewEngine(cfg EngineConfig) (*Engine, error) {
+	if cfg.Model == nil {
+		return nil, errors.New("agent: engine requires a model")
+	}
+	if cfg.Sandbox == nil {
+		return nil, errors.New("agent: engine requires a sandbox")
+	}
+	reg := cfg.Registry
+	if reg == nil {
+		reg = DefaultRegistry()
+	}
+	runTools := cfg.RunTools
+	if runTools == nil {
+		runTools = defaultRunTools
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Engine{
+		model:       cfg.Model,
+		sandbox:     cfg.Sandbox,
+		oob:         cfg.OOB,
+		browser:     cfg.Browser,
+		sourceDir:   cfg.Target.SourceDir,
+		mode:        cfg.Mode,
+		registry:    reg,
+		runTools:    runTools,
+		maxLLMCalls: cfg.Budget.MaxLLMCalls,
+		budgetCfg:   cfg.Budget,
+		logger:      logger,
+	}, nil
+}
+
+// Attack runs the full loop: plan, then exploit each queued surface. It stops
+// and returns the wrapped cap error (and whatever was collected so far) the
+// moment the USD budget or a per-invocation MaxLLMCalls limit is hit.
+func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, error) {
+	if err := pack.Validate(); err != nil {
+		return Result{}, fmt.Errorf("agent: invalid context pack: %w", err)
+	}
+	b := newBudget(e.budgetCfg.priceFor(e.model.Name()), e.budgetCfg.MaxUSD)
+	findings := &findingSink{}
+	gaps := newGapSet()
+
+	finish := func(stopped string) Result {
+		return Result{
+			Findings: findings.all(),
+			Plan:     nil, // set by caller below
+			Usage:    b.snapshot(),
+			Gaps:     gaps.list(),
+			Stopped:  stopped,
+		}
+	}
+
+	plan, err := e.plan(ctx, pack, b)
+	if err != nil {
+		r := finish(stopReason(err))
+		r.Plan = plan
+		return r, err
+	}
+	e.logger.DebugContext(ctx, "agent: planned attack queue", slog.Int("items", len(plan)), slog.String("mode", e.mode.String()))
+
+	for i, item := range plan {
+		m, ok := e.registry.Module(item.Class)
+		if !ok {
+			gaps.add(fmt.Sprintf("no specialist for class %s", item.Class))
+			continue
+		}
+		deps := toolDeps{
+			sandbox:   e.sandbox,
+			oob:       e.oob,
+			browser:   e.browser,
+			sourceDir: e.sourceDir,
+			mode:      e.mode,
+			runTools:  e.runTools,
+			findings:  findings,
+		}
+		name := fmt.Sprintf("exploit-%s-%d", item.Class, i)
+		a, agaps, berr := buildExploitAgent(name, m, e.model, deps)
+		if berr != nil {
+			r := finish("")
+			r.Plan = plan
+			return r, berr
+		}
+		for _, g := range agaps {
+			gaps.add(g)
+		}
+		if runErr := e.runAgent(ctx, a, exploitInput(item, e.sandbox.BaseURL(), pack), b); runErr != nil {
+			e.logger.DebugContext(ctx, "agent: exploit run stopped", slog.String("class", string(item.Class)), slog.Any("err", runErr))
+			r := finish(stopReason(runErr))
+			r.Plan = plan
+			return r, runErr
+		}
+	}
+
+	r := finish("")
+	r.Plan = plan
+	return r, nil
+}
+
+// plan returns the attack queue. In plan mode with a pre-computed queue it uses
+// that (the ablation point); otherwise it runs the planner agent.
+func (e *Engine) plan(ctx context.Context, pack core.ContextPack, b *budget) ([]core.AttackPlanItem, error) {
+	if pack.Mode.IncludesPlan() && len(pack.Plan) > 0 {
+		return pack.Plan, nil
+	}
+	sink := &planSink{}
+	a, err := buildPlannerAgent(e.model, e.registry, sink)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.runAgent(ctx, a, plannerInput(pack, e.registry), b); err != nil {
+		return sink.all(), err
+	}
+	return sink.all(), nil
+}
+
+// runAgent runs one agent invocation to completion, draining its event stream.
+// It registers the shared budget plugin (so cost accumulates across the planner
+// and every exploit agent) and wires MaxLLMCalls into the run config. The first
+// error the stream yields ends the invocation.
+func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *budget) error {
+	pl, err := b.plugin()
+	if err != nil {
+		return err
+	}
+	r, err := runner.New(runner.Config{
+		AppName:           engineAppName,
+		Agent:             a,
+		SessionService:    session.InMemoryService(),
+		AutoCreateSession: true,
+		PluginConfig:      runner.PluginConfig{Plugins: []*plugin.Plugin{pl}},
+	})
+	if err != nil {
+		return err
+	}
+	cfg := adkagent.RunConfig{}
+	if e.maxLLMCalls != 0 {
+		cfg.MaxLLMCalls = e.maxLLMCalls
+	}
+	sid := fmt.Sprintf("s%d", e.session.Add(1))
+	msgContent := genai.NewContentFromText(msg, genai.RoleUser)
+	for _, runErr := range r.Run(ctx, engineUser, sid, msgContent, cfg) {
+		if runErr != nil {
+			return runErr
+		}
+	}
+	return nil
+}
+
+// stopReason classifies a run-ending error as one of the caps, or "" otherwise.
+func stopReason(err error) string {
+	switch {
+	case errors.Is(err, ErrBudgetExceeded):
+		return "budget"
+	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
+		return "max_llm_calls"
+	default:
+		return ""
+	}
+}
+
+// gapSet is an insertion-ordered set of gap strings, so repeated per-item gaps
+// (e.g. "oob skipped") appear once.
+type gapSet struct {
+	seen  map[string]bool
+	order []string
+}
+
+func newGapSet() *gapSet { return &gapSet{seen: map[string]bool{}} }
+
+func (g *gapSet) add(s string) {
+	if g.seen[s] {
+		return
+	}
+	g.seen[s] = true
+	g.order = append(g.order, s)
+}
+
+func (g *gapSet) list() []string {
+	if len(g.order) == 0 {
+		return nil
+	}
+	return append([]string(nil), g.order...)
+}
