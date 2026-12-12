@@ -1,0 +1,14 @@
+# Minimal target for the integration test. It asks for privileges and host
+# access the sandbox must take away; the test checks from inside the running
+# container that they really are gone.
+services:
+  web:
+    build: ./app
+    ports: ["8000:8000"]
+    privileged: true
+    cap_add: [NET_ADMIN, SYS_ADMIN]
+    volumes:
+      - ./:/host-src
+      - data:/data
+volumes:
+  data:

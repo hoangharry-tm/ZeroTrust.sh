@@ -1,0 +1,39 @@
+# An ordinary web app + database. The rewrite should change only what the
+# sandbox requires (published ports, networks, limits, hardening) and keep the
+# app's own wiring intact. Hand-written fixture for rewrite_test.go.
+services:
+  web:
+    build: ./app
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://app:${DB_PASSWORD}@db:5432/app
+      FROM_DOTENV: ${DOTENV_ONLY}
+      HOST_LEAK: ${ZT_TEST_HOST_SECRET:-not-from-host}
+      PRICE: "$$5"
+    env_file: ./web.env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      backend:
+        aliases: [api.internal]
+    secrets: [db_password, api_token]
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+    networks: [backend]
+    secrets: [db_password]
+volumes:
+  dbdata:
+networks:
+  backend:
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  api_token:
+    environment: API_TOKEN

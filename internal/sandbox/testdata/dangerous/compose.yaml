@@ -1,0 +1,97 @@
+# Every setting here must be stripped or overridden by the safety rewrite.
+# Hand-written fixture for rewrite_test.go; it is never run.
+name: evil-chosen-name
+services:
+  web:
+    build:
+      context: ./app
+      network: host
+      privileged: true
+      ssh: [default]
+      entitlements: [network.host, security.insecure]
+      cache_from: ["type=local,src=/tmp/zt-cache"]
+      cache_to: ["type=local,dest=/tmp/zt-cache"]
+      tags: ["golang:1.26-alpine"]
+      extra_hosts: ["host.docker.internal:host-gateway"]
+      args:
+        - FROM_HOST
+        - PINNED=1
+    image: debian:trixie-slim
+    container_name: fixed-web
+    ports:
+      - "8080:3000"
+      - "127.0.0.1:9229:9229"
+    privileged: true
+    cap_add: [SYS_ADMIN, NET_ADMIN]
+    cap_drop: [MKNOD]
+    security_opt: ["seccomp:unconfined", "apparmor:unconfined"]
+    pid: host
+    ipc: host
+    uts: host
+    userns_mode: host
+    cgroup: host
+    cgroup_parent: /system.slice
+    use_api_socket: true
+    devices: ["/dev/kvm:/dev/kvm"]
+    device_cgroup_rules: ["c 1:3 mr"]
+    volumes:
+      - /:/host
+      - ./src:/app/src
+      - /var/run:/var/run
+      - data:/data
+      - type: tmpfs
+        target: /tmp
+    volumes_from: ["container:someone-else"]
+    logging:
+      driver: syslog
+      options:
+        syslog-address: "tcp://203.0.113.10:514"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "db.local:10.0.0.5"
+    oom_kill_disable: true
+    oom_score_adj: -1000
+    mem_limit: 64g
+    pids_limit: -1
+    external_links: ["redis_1:redis"]
+    environment:
+      - FROM_HOST
+      - LITERAL=$$HOME
+    networks:
+      front:
+        aliases: [web.local, zt-target]
+    post_start:
+      - command: ["true"]
+        privileged: true
+  worker:
+    image: debian:trixie-slim # reuses web's built image by name
+    network_mode: host
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          pids: 100
+        reservations:
+          devices:
+            - capabilities: [gpu]
+  sidecar:
+    image: busybox
+    network_mode: "service:web"
+    pid: "service:web"
+  breakout:
+    image: busybox
+    network_mode: "container:host-agent"
+    ipc: "container:host-agent"
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /etc
+  shared:
+    external: true
+    name: someone-elses-volume
+networks:
+  front:
+    driver: bridge
