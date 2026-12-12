@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -187,7 +188,7 @@ func (s *Sandbox) awaitBrowserVersion(ctx context.Context) error {
 		}
 		// An attempt the deadline cut short says less about the browser
 		// than an earlier one that finished.
-		if last == nil || wctx.Err() == nil {
+		if last == nil || !cutShort(wctx, err) {
 			last = err
 		}
 		select {
@@ -196,6 +197,19 @@ func (s *Sandbox) awaitBrowserVersion(ctx context.Context) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// cutShort reports whether err ended an attempt because time ran out
+// rather than because of anything the browser did: ctx has ended, or err is
+// a timeout. Connection deadlines are set to ctx's deadline, so a read can
+// time out a moment before ctx reports that it has ended.
+func cutShort(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // browserIdentity returns the webSocketDebuggerUrl the browser reports on
