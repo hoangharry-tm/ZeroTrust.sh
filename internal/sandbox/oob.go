@@ -4,11 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
+
+// ErrOOBSinkDown is wrapped by the errors of OOBRecords and StopAttacker when
+// the OOB sink's container zt-oob is not running. Nothing restarts it, so
+// out-of-band confirmation is unavailable for the rest of the run; the
+// pipeline checks for it with errors.Is and carries on with the other
+// oracles.
+var ErrOOBSinkDown = errors.New("sandbox: the OOB sink " + svcOOB + " is not running")
 
 // OOBCallbackBase is the URL a target service uses to reach the out-of-band
 // sink: http://zt-oob:8081. Only target services can reach it (zt-oob sits on
@@ -25,8 +33,9 @@ func (s *Sandbox) OOBCallbackBase() string {
 
 // OOBRecords returns every request the sink has recorded since Boot, in
 // arrival order, across epochs (StopAttacker starts the second one). Records
-// survive Reset (the sink is not a target service). It fails if the sink's
-// container is not running, since callbacks sent to a dead sink are lost.
+// survive Reset (the sink is not a target service). It fails with an error
+// wrapping ErrOOBSinkDown if the sink's container is not running, since
+// callbacks sent to a dead sink are lost.
 // Once the current epoch holds oobMaxRecords records the sink stops
 // recording until the next epoch, and a warning is logged, since later
 // callbacks are then missing.
@@ -36,12 +45,8 @@ func (s *Sandbox) OOBRecords(ctx context.Context) ([]core.OOBRecord, error) {
 	if s.state != stateRunning {
 		return nil, ErrNotRunning
 	}
-	c, err := s.eng.inspect(ctx, s.oobID)
-	if err != nil {
+	if err := s.checkOOBRunning(ctx); err != nil {
 		return nil, err
-	}
-	if c.State == nil || !c.State.Running {
-		return nil, fmt.Errorf("sandbox: the OOB sink %s is not running (%s); callbacks sent to it are lost", svcOOB, containerState(c))
 	}
 	raw, err := s.eng.readFile(ctx, s.oobID, oobLogPath)
 	if err != nil {
@@ -104,19 +109,42 @@ func parseOOBLog(raw []byte) (recs []core.OOBRecord, epochCount int, err error) 
 	return recs, epochCount, nil
 }
 
+// checkOOBRunning asks the daemon whether zt-oob is running: nil if it is,
+// an error wrapping ErrOOBSinkDown if it is not, and the daemon's own error
+// if it cannot tell (which says nothing about the sink).
+func (s *Sandbox) checkOOBRunning(ctx context.Context) error {
+	c, err := s.eng.inspect(ctx, s.oobID)
+	if err != nil {
+		return err
+	}
+	if c.State == nil || !c.State.Running {
+		return fmt.Errorf("%w (%s); callbacks sent to it are lost", ErrOOBSinkDown, containerState(c))
+	}
+	return nil
+}
+
 // rotateOOB starts the sink's next epoch (1, the only one): its record cap
 // starts over and seq keeps counting. It runs `ztproxy oob-rotate` inside
 // zt-oob, which asks the sink over its Unix control socket. Asking again for
 // an epoch the sink already reached succeeds, so a lost reply can be retried.
-// Callers hold mu exclusively.
+// If the sink is not running, before the exec or after a failed one, the
+// error wraps ErrOOBSinkDown. Callers hold mu exclusively.
 func (s *Sandbox) rotateOOB(ctx context.Context) error {
+	if err := s.checkOOBRunning(ctx); err != nil {
+		return err
+	}
 	cmd := []string{proxyBin, "oob-rotate", "-control", oobControlPath, "-to", "1"}
 	out, err := s.eng.exec(ctx, s.oobID, execSpec{Cmd: cmd, Limit: 4 << 10})
+	if err == nil && !out.Interrupted && out.ExitCode == 0 {
+		return nil
+	}
+	// The sink may have died since the check, which is what made the exec
+	// fail.
+	if down := s.checkOOBRunning(ctx); errors.Is(down, ErrOOBSinkDown) {
+		return down
+	}
 	if err != nil {
 		return fmt.Errorf("sandbox: rotate the OOB sink: %w", err)
 	}
-	if out.Interrupted || out.ExitCode != 0 {
-		return fmt.Errorf("sandbox: rotate the OOB sink (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
-	}
-	return nil
+	return fmt.Errorf("sandbox: rotate the OOB sink (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
 }

@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +57,25 @@ var jsonpCallback = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$.]*$`)
 type tcpBrowserHost struct {
 	addr string
 	open atomic.Int64
+}
+
+// slowDiscoveryHost delays the first dial made through it, which is a visit's
+// DevTools discovery, standing in for a slow BrowserHost.
+type slowDiscoveryHost struct {
+	core.BrowserHost
+	delay time.Duration
+	dials atomic.Int64
+}
+
+func (h *slowDiscoveryHost) DialBrowser(ctx context.Context) (net.Conn, error) {
+	if h.dials.Add(1) == 1 {
+		select {
+		case <-time.After(h.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return h.BrowserHost.DialBrowser(ctx)
 }
 
 type countedConn struct {
@@ -249,6 +269,7 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<!doctype html><html><body>%s</body></html>", body)
 	}
+	stop := make(chan struct{}) // releases slow responses at the end
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -321,12 +342,21 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			page(w, fmt.Sprintf(`<img src="%[1]s/img"><script src="%[1]s/s.js"></script><iframe src="%[1]s/frame"></iframe>`, outside.URL))
 		case "/redirect":
 			http.Redirect(w, r, outside.URL+"/landing", http.StatusFound)
+		case "/slowimg": // answers after ms milliseconds, holding the page load open
+			ms, _ := strconv.Atoi(r.URL.Query().Get("ms"))
+			select {
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			case <-stop:
+			}
 		default:
 			page(w, "home")
 		}
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
+	defer close(stop)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
@@ -573,6 +603,51 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		}
 		if _, err := b.Visit(ctx, core.HTTPRequest{URL: "/"}); err == nil {
 			t.Fatal("want an error for a login the target rejects")
+		}
+	})
+
+	t.Run("slow discovery does not eat the page-load budget", func(t *testing.T) {
+		// Discovery takes most of the page-load budget, and the page fires the
+		// probe late, while an image still holds the load open. When one
+		// deadline covered both, the probe missed it: unconfirmed.
+		slow := &slowDiscoveryHost{BrowserHost: host, delay: 1500 * time.Millisecond}
+		b, err := NewBrowser(srv.URL, WithBrowserHost(slow), WithNavTimeout(2500*time.Millisecond))
+		if err != nil {
+			t.Fatalf("NewBrowser: %v", err)
+		}
+		payload := `<img src="/slowimg?ms=2000"><script>setTimeout(function(){` + ProbeJS() + `}, 1500)</script>`
+		res, err := b.Visit(ctx, core.HTTPRequest{URL: "/reflect?p=" + url.QueryEscape(payload)})
+		if err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		if !res.ScriptExecuted || !res.CanaryObserved {
+			t.Fatalf("want executed+observed, got %+v", res)
+		}
+	})
+
+	t.Run("a page still loading at the deadline is an error, not unconfirmed", func(t *testing.T) {
+		b, err := NewBrowser(srv.URL, WithBrowserHost(host), WithNavTimeout(1500*time.Millisecond))
+		if err != nil {
+			t.Fatalf("NewBrowser: %v", err)
+		}
+		res, err := b.Visit(ctx, core.HTTPRequest{URL: "/reflect?p=" + url.QueryEscape(`<img src="/slowimg?ms=60000">`)})
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("Visit = %+v, %v; want an error naming the timeout", res, err)
+		}
+	})
+
+	t.Run("a confirmed probe stands while the page is still loading", func(t *testing.T) {
+		b, err := NewBrowser(srv.URL, WithBrowserHost(host), WithNavTimeout(1500*time.Millisecond))
+		if err != nil {
+			t.Fatalf("NewBrowser: %v", err)
+		}
+		payload := `<img src="/slowimg?ms=60000">` + probe
+		res, err := b.Visit(ctx, core.HTTPRequest{URL: "/reflect?p=" + url.QueryEscape(payload)})
+		if err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		if !res.ScriptExecuted || !res.CanaryObserved {
+			t.Fatalf("want executed+observed, got %+v", res)
 		}
 	})
 

@@ -153,6 +153,33 @@ Consequences the oracle layer relies on:
   `zt-oracle`. After the attack stage the pipeline calls
   `Sandbox.StopAttacker`, so nothing the agent left running in `zt-attacker`
   can interfere with confirmation.
+- Every browser reset replaces the `zt-oracle` container: `StopAttacker` does
+  it once, and every `Reset` does it again. Nothing that ran in the old
+  container survives (removing it ends its whole PID namespace and drops its
+  writable layer), and the new one passes the boot-time checks before it is
+  used: runtime policy, the egress checks that involve it, and DevTools on
+  loopback only. Consequences for callers: connections `DialBrowser`
+  returned earlier are closed when a reset starts (even one that then fails
+  before the replacement), and `zt-oracle`'s address can change,
+  so nothing may cache it. If any step fails, the call fails and the new
+  container is removed.
+- The oracle path is closed while a browser reset is not done: from the
+  start of a `StopAttacker` or `Reset` call until a `StopAttacker` or
+  `Reset` that replaces `zt-oracle` succeeds,
+  `OracleHarness().Send` and `DialBrowser` return
+  `sandbox.ErrOracleNotReady` without reaching any container. After a
+  failure `zt-oracle` may still be the previous phase's container, or a new
+  one that failed a check, so nothing is confirmed until the failed call has
+  been retried successfully.
+- `StopAttacker` returns nil once the agent's influence has ended: the
+  attacker is stopped, `zt-oracle` replaced and the OOB sink in its second
+  epoch. An error wrapping `sandbox.ErrOOBSinkDown` means the influence has
+  ended all the same, and only out-of-band confirmation is lost (the sink is
+  not running and nothing restarts it); the pipeline carries on with the
+  other oracles, and later calls return the same error. Any other error
+  means the influence has not ended: confirm nothing (a retry repeats only
+  the steps not yet done, and always the replacement of `zt-oracle`).
+  `OOBRecords` also wraps `ErrOOBSinkDown` when the sink is not running.
 
 ### Oracle-owned victim session
 
@@ -249,6 +276,26 @@ victim:                # the browser oracle's victim account
     body: "username={{username}}&password={{password}}"
   check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
 ```
+
+The check is sent the login's cookies that apply to its URL, in the order a
+browser sends them (longest path first). When the check's response changes
+those cookies (rotates, deletes, empties or adds one), the oracle sends the
+check again with the changed cookies. That request must answer 2xx as well, and
+its response may not delete a cookie it was sent. Of the cookies installed in
+the victim's browser, those that apply to the check URL are exactly the ones
+the last check was sent and answered 2xx for, except the per-visit `zt_canary`
+cookie, which is added on `/` after the check and never sent to it: a rotated
+session is followed, a cookie the app clears once shown (Django's cookie-backed
+messages) is dropped, and a Set-Cookie the oracle reads differently from a
+browser ends in a jar the app accepted once more, or in an error. Login cookies
+on paths outside the check URL are installed as the login set them, unverified;
+a cookie the check response sets on such a path is not installed.
+
+The second response's own changes are not applied. If it rotates a cookie it
+was sent, the browser gets the value the check accepted, and an app that
+retires a session value on every request has already retired it, so the visit
+may run without the session. The visit's description of the victim notes this
+case, and any cookie that was not installed.
 
 Seed and plant commands re-run after every Reset and at confirmation time with
 fresh tokens, so they must overwrite, not append. Without canaries the canary

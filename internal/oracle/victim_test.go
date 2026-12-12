@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -351,6 +352,260 @@ func TestNewVictimSessionVerifiesWithCheck(t *testing.T) {
 	}
 }
 
+// TestNewVictimSessionKeepsRotatedSession covers an app that rotates the
+// session on the first request after login and retires the old value: the
+// check is re-sent with the rotated session, and that session is what the
+// browser gets.
+func TestNewVictimSessionKeepsRotatedSession(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	h := &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		switch req.URL {
+		case "/login":
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{
+				"Set-Cookie": {"session=first; Path=/; HttpOnly", "flash=hi", "api=1; Path=/api"},
+			}}, nil
+		case "/inbox":
+			switch jar := strings.Join(req.Headers["Cookie"], ";"); {
+			case strings.Contains(jar, "session=first"):
+				return core.HTTPResponse{Status: 200, Headers: map[string][]string{
+					"set-cookie": {"session=rotated; Path=/; HttpOnly"},
+				}}, nil
+			case strings.Contains(jar, "session=rotated"):
+				return core.HTTPResponse{Status: 200}, nil
+			}
+			return core.HTTPResponse{Status: 302}, nil
+		}
+		return core.HTTPResponse{Status: 404}, nil
+	}}
+	sess, err := newVictimSession(t.Context(), v, h, h.baseURL)
+	if err != nil {
+		t.Fatalf("newVictimSession: %v", err)
+	}
+	got := map[string]string{}
+	for _, c := range sess.cookies {
+		got[c.Name] = c.Value
+	}
+	if got["session"] != "rotated" || got["flash"] != "hi" || got["api"] != "1" || got[CanaryCookie] != sess.canary {
+		t.Errorf("cookies = %v, want the rotated session, the login's other cookies and the canary", got)
+	}
+	n := 0
+	for _, c := range sess.cookies {
+		if c.Name == "session" {
+			n++
+			if !c.HTTPOnly || c.Path != "/" {
+				t.Errorf("rotated session cookie = %+v, want HttpOnly on /", c)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("want exactly one session cookie, got %d", n)
+	}
+	entries, _ := h.ProxyLog(t.Context())
+	if len(entries) != 3 || !strings.Contains(strings.Join(entries[2].Request.Headers["Cookie"], ";"), "session=rotated") {
+		t.Errorf("traffic = %+v, want the login, the check, and the check re-sent with the rotated session", entries)
+	}
+}
+
+// TestNewVictimSessionChecksTheJarItInstalls covers check responses that
+// change the cookies the check was sent. The app accepts a request whose
+// session value is in its valid set; the login sets session=good, a messages
+// cookie (as Django's cookie-backed messages do) and an /api cookie the check
+// is not sent.
+func TestNewVictimSessionChecksTheJarItInstalls(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	all := map[string]string{"session": "good", "messages": "hi", "api": "1"}
+	without := func(name string) map[string]string {
+		m := maps.Clone(all)
+		delete(m, name)
+		return m
+	}
+	with := func(name, value string) map[string]string {
+		m := maps.Clone(all)
+		m[name] = value
+		return m
+	}
+	const pastExpires = "Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+	cases := []struct {
+		name          string
+		first, second []string          // Set-Cookie of the first and second check responses
+		valid         []string          // session values the app accepts besides "good"
+		checks        int               // check requests sent
+		want          map[string]string // cookies installed, besides the canary; nil when an error is expected
+		err           string            // a substring of the expected error
+		note          string            // a substring of the visit's description of the victim
+	}{
+		{name: "nothing changed", checks: 1, want: all},
+		{
+			name:   "Django deletes its messages cookie once shown",
+			first:  []string{`messages=""; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=Lax`},
+			checks: 2, want: without("messages"),
+		},
+		{
+			name:   "a Secure deletion on plain http",
+			first:  []string{"messages=; Max-Age=0; Path=/; Secure"},
+			checks: 2, want: without("messages"),
+		},
+		{
+			name:   "Max-Age wins over a past Expires",
+			first:  []string{"session=good; Path=/; Max-Age=3600; " + pastExpires},
+			checks: 1, want: all,
+		},
+		{
+			name:   "a rotated session",
+			first:  []string{"session=rotated; Path=/"},
+			valid:  []string{"rotated"},
+			checks: 2, want: with("session", "rotated"),
+		},
+		{
+			name:   "a deletion of a cookie the check was not sent",
+			first:  []string{"api=; Path=/api; Max-Age=0"},
+			checks: 1, want: without("api"),
+		},
+		{
+			name:   "a cookie set outside the check's path is not installed",
+			first:  []string{"sid=B; Path=/app"},
+			checks: 1, want: all, note: `not installed (set by the check response for a path outside the check URL, so no check vouched for it): cookie "sid"`,
+		},
+		{
+			name:   "a login cookie replaced outside the check's path is dropped",
+			first:  []string{"api=2; Path=/api"},
+			checks: 1, want: without("api"), note: `cookie "api"`,
+		},
+		{
+			name:   "a deletion with a two-digit-year Expires Go does not parse",
+			first:  []string{"session=deleted; Path=/; Expires=Thu, 01-Jan-70 00:00:01 GMT"},
+			checks: 2, err: "re-sent victim check GET http://zt-target:5000/inbox answered status 302",
+		},
+		{
+			name:   "a deletion with an asctime Expires",
+			first:  []string{"session=deleted; Path=/; Expires=Thu Jan  1 00:00:01 1970"},
+			checks: 2, err: "re-sent victim check GET http://zt-target:5000/inbox answered status 302",
+		},
+		{
+			name:   "an emptied session",
+			first:  []string{"session=; Path=/"},
+			checks: 2, err: "re-sent victim check GET http://zt-target:5000/inbox answered status 302",
+		},
+		{
+			name:   "a replacement on a foreign Domain",
+			first:  []string{"session=evil; Path=/; Domain=other.example"},
+			checks: 2, err: "re-sent victim check GET http://zt-target:5000/inbox answered status 302",
+		},
+		{
+			name:   "every cookie the check is sent, deleted",
+			first:  []string{"session=; Path=/; Max-Age=0", "messages=; Max-Age=0"},
+			checks: 1, err: "deleted every cookie that applies to the check URL",
+		},
+		{
+			name:   "the re-sent check deletes a cookie it was sent",
+			first:  []string{"session=rotated; Path=/"},
+			second: []string{"messages=; Path=/; Max-Age=0"},
+			valid:  []string{"rotated"},
+			checks: 2, err: `deleted the cookie "messages" it was sent`,
+		},
+		{
+			name:   "the re-sent check's own rotation is not installed",
+			first:  []string{"session=r1; Path=/"},
+			second: []string{"session=r2; Path=/"},
+			valid:  []string{"r1"},
+			checks: 2, want: with("session", "r1"),
+			note: `the re-sent check's response rotated cookie "session" again`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			valid := map[string]bool{"good": true}
+			for _, s := range tc.valid {
+				valid[s] = true
+			}
+			checks := 0
+			h := &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+				if req.URL == "/login" {
+					return core.HTTPResponse{Status: 302, Headers: map[string][]string{
+						"Set-Cookie": {"session=good; Path=/; HttpOnly", "messages=hi; Path=/", "api=1; Path=/api"},
+					}}, nil
+				}
+				checks++
+				session := ""
+				for _, part := range strings.Split(strings.Join(req.Headers["Cookie"], "; "), "; ") {
+					if v, ok := strings.CutPrefix(part, "session="); ok {
+						session = v
+					}
+				}
+				if !valid[session] {
+					return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Location": {"/login"}}}, nil
+				}
+				set := tc.first
+				if checks > 1 {
+					set = tc.second
+				}
+				return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": set}}, nil
+			}}
+			sess, err := newVictimSession(t.Context(), v, h, h.baseURL)
+			if checks != tc.checks {
+				t.Errorf("the check was sent %d time(s), want %d", checks, tc.checks)
+			}
+			if tc.want == nil {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("newVictimSession: %v", err)
+			}
+			got := map[string]string{}
+			for _, c := range sess.cookies {
+				if c.Name != CanaryCookie {
+					got[c.Name] = c.Value
+				}
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("installed cookies = %v, want %v", got, tc.want)
+			}
+			if !strings.Contains(sess.who, "session verified") || !strings.Contains(sess.who, tc.note) {
+				t.Errorf("who = %q, want the session verified and %q", sess.who, tc.note)
+			}
+		})
+	}
+}
+
+func TestMergeSetCookiesKeysByNameAndPath(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	jar := []*network.CookieParam{
+		{Name: "sid", Value: "root", URL: "http://t/login", Path: "/"},
+		{Name: "sid", Value: "api", URL: "http://t/login", Path: "/api"},
+		{Name: "pref", Value: "1", URL: "http://t/auth/login"}, // default path /auth
+	}
+	out := mergeSetCookies(jar, "http://t/auth/check", map[string][]string{"Set-Cookie": {
+		"sid=new; Path=/api", // replaces only the /api one
+		"pref=2",             // default path /auth: replaces pref
+		"other=x; Path=/",
+	}}, now)
+	got := map[string]string{}
+	for _, c := range out {
+		got[c.Name+"@"+cookiePath(c)] = c.Value
+	}
+	want := map[string]string{"sid@/": "root", "sid@/api": "new", "pref@/auth": "2", "other@/": "x"}
+	if len(got) != len(want) {
+		t.Fatalf("merged = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("merged[%s] = %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
+	if jar[1].Value != "api" || len(jar) != 3 {
+		t.Error("mergeSetCookies modified its input")
+	}
+}
+
 func TestNewVictimSessionCheckFailures(t *testing.T) {
 	good, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"}))
 	if err != nil {
@@ -385,21 +640,55 @@ func TestCookieHeaderPathMatching(t *testing.T) {
 		{Name: "dflt", Value: "2", URL: "http://t/auth/login"}, // default path /auth
 		{Name: "api", Value: "3", URL: "http://t/login", Path: "/api"},
 		{Name: "slash", Value: "4", URL: "http://t/login", Path: "/app/"},
+		{Name: "sid", Value: "A", URL: "http://t/login", Path: "/"},
+		{Name: "sid", Value: "B", URL: "http://t/app/inbox", Path: "/app"},
 	}
+	// Longest path first, as a browser sends them; jar order among equals.
 	cases := map[string]string{
-		"http://t/":            "root=1",
-		"http://t/auth":        "root=1; dflt=2",
-		"http://t/auth/me":     "root=1; dflt=2",
-		"http://t/authx":       "root=1",
-		"http://t/api/v1?x=1":  "root=1; api=3",
-		"http://t/apix":        "root=1",
-		"http://t/app/inbox":   "root=1; slash=4",
-		"http://t/application": "root=1",
+		"http://t/":            "root=1; sid=A",
+		"http://t/auth":        "dflt=2; root=1; sid=A",
+		"http://t/auth/me":     "dflt=2; root=1; sid=A",
+		"http://t/authx":       "root=1; sid=A",
+		"http://t/api/v1?x=1":  "api=3; root=1; sid=A",
+		"http://t/apix":        "root=1; sid=A",
+		"http://t/app/inbox":   "slash=4; sid=B; root=1; sid=A",
+		"http://t/app":         "sid=B; root=1; sid=A",
+		"http://t/application": "root=1; sid=A",
 	}
 	for target, want := range cases {
 		if got := cookieHeader(cookies, target); got != want {
 			t.Errorf("cookieHeader(%s) = %q, want %q", target, got, want)
 		}
+	}
+}
+
+// TestNewVictimSessionSendsCookiesInBrowserOrder covers an app that reads the
+// first of two same-named cookies. The check to /app/inbox sets sid=B on /app
+// beside the login's sid=A on /, and only A is a session. A browser sends
+// "sid=B; sid=A" to /app/*, so the visit would be anonymous: the re-sent check
+// must send that order too, and fail.
+func TestNewVictimSessionSendsCookiesInBrowserOrder(t *testing.T) {
+	v, err := NewVictim("alice", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/app/inbox"}))
+	if err != nil {
+		t.Fatalf("NewVictim: %v", err)
+	}
+	var jars []string
+	h := &fakeHarness{baseURL: "http://zt-target:5000", send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		if req.URL == "/login" {
+			return core.HTTPResponse{Status: 302, Headers: map[string][]string{"Set-Cookie": {"sid=A; Path=/"}}}, nil
+		}
+		jar := strings.Join(req.Headers["Cookie"], "; ")
+		jars = append(jars, jar)
+		if !strings.HasPrefix(jar, "sid=A") { // the first sid wins
+			return core.HTTPResponse{Status: 302}, nil
+		}
+		return core.HTTPResponse{Status: 200, Headers: map[string][]string{"Set-Cookie": {"sid=B; Path=/app"}}}, nil
+	}}
+	if _, err := newVictimSession(t.Context(), v, h, h.baseURL); err == nil {
+		t.Errorf("want an error: the visit would send sid=B first; checks sent %q", jars)
+	}
+	if len(jars) != 2 || jars[1] != "sid=B; sid=A" {
+		t.Errorf("checks sent %q, want the re-sent one as a browser orders it, %q", jars, "sid=B; sid=A")
 	}
 }
 

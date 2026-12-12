@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -220,56 +221,163 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 }
 
 // verify sends the check request with the session cookies that apply to its
-// URL and requires an exact 2xx answer.
-func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) error {
+// URL, in browser order, and requires an exact 2xx answer. It returns the
+// cookies to install in the victim's browser, and notes for the visit's
+// description of the victim. Of the installed cookies, those that apply to
+// the check URL are exactly the ones the last check was sent and answered 2xx
+// for. Login cookies on other paths are installed as the login set them,
+// unverified, since no check is sent them; a cookie the check response sets
+// on such a path is not installed at all.
+//
+// If the check response changes the cookies the check is sent (it rotates,
+// deletes, empties or adds one), the check is sent again with the cookies as
+// changed, and that answer must be 2xx too. So a rotated session is followed,
+// a deleted flash cookie is dropped, and a Set-Cookie the browser would read
+// differently from this parser (an Expires format Go does not parse, a
+// foreign Domain) ends in a jar the app has accepted once more, or in an
+// error. The second response may not delete a cookie it was sent without
+// setting a replacement; any other change it makes is not applied. If it
+// rotates a cookie it was sent, the browser still gets the value it was sent,
+// which an app that retires a value on every request has already retired; a
+// note says so.
+func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, []string, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
 	if err != nil {
-		return v.redact(fmt.Errorf("oracle: victim check request: %w", err))
+		return nil, nil, v.redact(fmt.Errorf("oracle: victim check request: %w", err))
 	}
 	if note := checkRequest(baseURL, "victim check request", req); note != "" {
-		return v.redact(fmt.Errorf("oracle: %s", note))
+		return nil, nil, v.redact(fmt.Errorf("oracle: %s", note))
 	}
-	jar := cookieHeader(cookies, checkURL)
-	if jar == "" {
-		return fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
+	sent := cookiesFor(cookies, checkURL)
+	if len(sent) == 0 {
+		return nil, nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
 	}
+	resp, err := v.sendCheck(ctx, h, req, checkURL, sent, "victim check",
+		"the login did not produce a usable session (check the harness spec's victim login, seed and check)")
+	if err != nil {
+		return nil, nil, err
+	}
+	// A cookie set for a path the check URL is not under is never sent to a
+	// check, so nothing would vouch for it: it is dropped, not installed.
+	merged, unvouched := applySetCookies(cookies, checkURL, resp.Headers, time.Now(), func(c *network.CookieParam) bool {
+		return len(cookiesFor([]*network.CookieParam{c}, checkURL)) == 1
+	})
+	var notes []string
+	if len(unvouched) > 0 {
+		notes = append(notes, "not installed (set by the check response for a path outside the check URL, so no check vouched for it): "+quotedNames(unvouched))
+	}
+	resent := cookiesFor(merged, checkURL)
+	if sameCookies(sent, resent) {
+		return merged, notes, nil
+	}
+	if len(resent) == 0 {
+		return nil, nil, fmt.Errorf("oracle: the victim check response deleted every cookie that applies to the check URL %q", checkURL)
+	}
+	resp, err = v.sendCheck(ctx, h, req, checkURL, resent, "re-sent victim check",
+		"the cookies the first check response set are not a usable session")
+	if err != nil {
+		return nil, nil, err
+	}
+	after := mergeSetCookies(merged, checkURL, resp.Headers, time.Now())
+	for _, c := range resent {
+		kept := slices.ContainsFunc(after, func(m *network.CookieParam) bool {
+			return m.Name == c.Name && cookiePath(m) == cookiePath(c)
+		})
+		if !kept {
+			return nil, nil, fmt.Errorf("oracle: the re-sent victim check's response deleted the cookie %q it was sent and set no replacement, so the session is not verified (use a check whose response keeps the session's cookies)",
+				truncateStr(c.Name, 64))
+		}
+	}
+	var rotated []string
+	for _, c := range resent {
+		if slices.ContainsFunc(after, func(m *network.CookieParam) bool {
+			return m.Name == c.Name && cookiePath(m) == cookiePath(c) && m.Value != c.Value
+		}) {
+			rotated = append(rotated, c.Name)
+		}
+	}
+	if len(rotated) > 0 {
+		notes = append(notes, "the re-sent check's response rotated "+quotedNames(rotated)+
+			" again; the visit carries the value that check accepted, which an app that retires a value on every request has already retired")
+	}
+	return merged, notes, nil
+}
+
+// sendCheck sends the check request with jar as its Cookie header and
+// requires an exact 2xx answer. what names the request in errors; why says
+// what a non-2xx answer means.
+func (v *Victim) sendCheck(ctx context.Context, h core.Harness, req core.HTTPRequest, checkURL string, jar []*network.CookieParam, what, why string) (core.HTTPResponse, error) {
+	req = cloneRequest(req)
 	if req.Headers == nil {
 		req.Headers = map[string][]string{}
 	}
-	req.Headers["Cookie"] = []string{jar}
+	req.Headers["Cookie"] = []string{cookieHeader(jar, checkURL)}
 	resp, err := h.Send(ctx, req)
 	if err != nil {
-		return v.redact(fmt.Errorf("oracle: send victim check: %w", err))
+		return core.HTTPResponse{}, v.redact(fmt.Errorf("oracle: send %s: %w", what, err))
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return fmt.Errorf("oracle: victim check %s %s answered status %d, want 2xx without a redirect: the login did not produce a usable session (check the harness spec's victim login, seed and check)",
-			methodOr(req.Method), checkURL, resp.Status)
+		return core.HTTPResponse{}, fmt.Errorf("oracle: %s %s %s answered status %d, want 2xx without a redirect: %s",
+			what, methodOr(req.Method), checkURL, resp.Status, why)
 	}
-	return nil
+	return resp, nil
 }
 
-// cookieHeader renders the cookies a browser would send to target as a
-// Cookie header value: those whose path (explicit, or the default path of the
-// URL that set them) path-matches target's path.
-func cookieHeader(cookies []*network.CookieParam, target string) string {
+// sameCookies reports whether a and b hold the same cookies: the same names,
+// effective paths and values, in any order.
+func sameCookies(a, b []*network.CookieParam) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	values := make(map[[2]string]string, len(a))
+	for _, c := range a {
+		values[[2]string{c.Name, cookiePath(c)}] = c.Value
+	}
+	for _, c := range b {
+		v, ok := values[[2]string{c.Name, cookiePath(c)}]
+		if !ok || v != c.Value {
+			return false
+		}
+	}
+	return true
+}
+
+// cookiesFor returns the cookies a browser would send to target, in the order
+// it would send them: those whose path (explicit, or the default path of the
+// URL that set them) path-matches target's path, longest path first, and in
+// jar order among equal lengths (RFC 6265, section 5.4). The jar's order is
+// the order the cookies are installed in the browser, which is the creation
+// order it breaks ties by. An app that reads the first of two same-named
+// cookies then sees in the check what it will see in the visit.
+func cookiesFor(cookies []*network.CookieParam, target string) []*network.CookieParam {
 	u, err := url.Parse(target)
 	if err != nil {
-		return ""
+		return nil
 	}
 	reqPath := u.EscapedPath()
 	if reqPath == "" {
 		reqPath = "/"
 	}
-	var parts []string
+	var out []*network.CookieParam
 	for _, c := range cookies {
-		p := c.Path
-		if p == "" {
-			p = defaultCookiePath(c.URL)
+		if pathMatch(reqPath, cookiePath(c)) {
+			out = append(out, c)
 		}
-		if pathMatch(reqPath, p) {
-			parts = append(parts, c.Name+"="+c.Value)
-		}
+	}
+	slices.SortStableFunc(out, func(a, b *network.CookieParam) int {
+		return len(cookiePath(b)) - len(cookiePath(a))
+	})
+	return out
+}
+
+// cookieHeader renders the cookies a browser would send to target as a
+// Cookie header value.
+func cookieHeader(cookies []*network.CookieParam, target string) string {
+	sent := cookiesFor(cookies, target)
+	parts := make([]string, 0, len(sent))
+	for _, c := range sent {
+		parts = append(parts, c.Name+"="+c.Value)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -382,11 +490,16 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)"))
 		}
 		if v.check != nil {
-			if err := v.verify(ctx, h, baseURL, cookies); err != nil {
+			var notes []string
+			if cookies, notes, err = v.verify(ctx, h, baseURL, cookies); err != nil {
 				return victimSession{}, err
 			}
-			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s)",
+			s.who = fmt.Sprintf("victim %q (logged in by the oracle; session verified by %s %s",
 				v.username, methodOr(v.check.Method), truncateStr(v.checkRequest().URL, 100))
+			for _, n := range notes {
+				s.who += "; " + n
+			}
+			s.who += ")"
 		} else {
 			s.who = fmt.Sprintf("victim %q (logged in by the oracle; login unverified: no victim check configured)", v.username)
 		}
@@ -400,18 +513,37 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 // cookies to install in the victim's browser context. loginURL is the absolute
 // URL the login was sent to; each cookie is scoped by it exactly as a browser
 // would scope a cookie that URL set (host-only, default path from the URL).
-// Malformed cookies and deletions (Max-Age < 0, or an Expires in the past) are
+// Malformed cookies and deletions (Max-Age 0 or less, or without a Max-Age an
+// Expires in the past) are
 // skipped. On a plain-http target, Secure and SameSite=None are dropped, since
 // Chrome would refuse or never send such a cookie there and the sandbox serves
 // the app without TLS.
 func sessionCookies(loginURL string, headers map[string][]string, now time.Time) []*network.CookieParam {
-	secure := strings.HasPrefix(strings.ToLower(loginURL), "https:")
+	return mergeSetCookies(nil, loginURL, headers, now)
+}
+
+// mergeSetCookies applies the Set-Cookie headers of a response from setURL to
+// jar, as a browser's cookie store would: a cookie replaces the one with the
+// same name and path (explicit, or the default path of the URL that set it),
+// and a deletion removes it. The result is a new slice; jar is not modified.
+func mergeSetCookies(jar []*network.CookieParam, setURL string, headers map[string][]string, now time.Time) []*network.CookieParam {
+	out, _ := applySetCookies(jar, setURL, headers, now, nil)
+	return out
+}
+
+// applySetCookies is mergeSetCookies with a filter: a cookie that install
+// rejects is not added, though it still removes the cookie it would have
+// replaced, as it would in a browser. It also returns the names of the
+// rejected cookies. A nil install accepts every cookie.
+func applySetCookies(jar []*network.CookieParam, setURL string, headers map[string][]string, now time.Time, install func(*network.CookieParam) bool) ([]*network.CookieParam, []string) {
+	var rejected []string
+	secure := strings.HasPrefix(strings.ToLower(setURL), "https:")
+	out := append([]*network.CookieParam(nil), jar...)
 	names := make([]string, 0, len(headers))
 	for name := range headers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var out []*network.CookieParam
 	for _, name := range names {
 		if http.CanonicalHeaderKey(name) != "Set-Cookie" {
 			continue
@@ -421,13 +553,10 @@ func sessionCookies(loginURL string, headers map[string][]string, now time.Time)
 			if err != nil {
 				continue
 			}
-			if c.MaxAge < 0 || (!c.Expires.IsZero() && c.Expires.Before(now)) {
-				continue
-			}
 			p := &network.CookieParam{
 				Name:     c.Name,
 				Value:    c.Value,
-				URL:      loginURL,
+				URL:      setURL,
 				Path:     c.Path,
 				HTTPOnly: c.HttpOnly,
 				Secure:   secure && c.Secure,
@@ -442,10 +571,41 @@ func sessionCookies(loginURL string, headers map[string][]string, now time.Time)
 					p.SameSite = network.CookieSameSiteNone
 				}
 			}
+			key := cookiePath(p)
+			out = slices.DeleteFunc(out, func(o *network.CookieParam) bool {
+				return o.Name == p.Name && cookiePath(o) == key
+			})
+			// Max-Age wins over Expires (RFC 6265, section 5.3); Go reports
+			// "Max-Age=0" as a negative MaxAge and no Max-Age as 0.
+			if c.MaxAge < 0 || (c.MaxAge == 0 && !c.Expires.IsZero() && c.Expires.Before(now)) {
+				continue // a deletion
+			}
+			if install != nil && !install(p) {
+				rejected = append(rejected, p.Name)
+				continue
+			}
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, rejected
+}
+
+// quotedNames renders cookie names for a note, each quoted and capped.
+func quotedNames(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", truncateStr(n, 64))
+	}
+	return "cookie " + strings.Join(q, ", ")
+}
+
+// cookiePath is a cookie's effective path: its Path attribute, or the default
+// path of the URL that set it.
+func cookiePath(c *network.CookieParam) string {
+	if c.Path != "" {
+		return c.Path
+	}
+	return defaultCookiePath(c.URL)
 }
 
 // canaryCookieParam is the per-visit CanaryCookie for the target origin:

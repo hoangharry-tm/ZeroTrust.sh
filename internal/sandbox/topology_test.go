@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -573,6 +577,8 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
 		t.Errorf("Exec after a failed stop = %v, want ErrAttackerStopped", err)
 	}
+	// So is the oracle: zt-oracle is still the attack stage's.
+	oracleDown(t, sb, fe)
 	// The daemon still reports it running: not stopped, whatever compose said.
 	fe.composeFn = nil
 	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "still running") {
@@ -596,9 +602,10 @@ func TestStopAttacker(t *testing.T) {
 		}
 		return execOutput{Stdout: []byte("ok rotation 1 seq 0\n")}, nil
 	}
-	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") {
+	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") || errors.Is(err, ErrOOBSinkDown) {
 		t.Fatalf("StopAttacker with the rotation failing = %v", err)
 	}
+	oracleDown(t, sb, fe)
 	if err := sb.StopAttacker(ctx); err != nil {
 		t.Fatalf("StopAttacker = %v", err)
 	}
@@ -661,6 +668,146 @@ func TestStopAttacker(t *testing.T) {
 	}
 }
 
+// TestStopAttackerSinkDown: a dead OOB sink costs out-of-band confirmation
+// and nothing else. StopAttacker still stops the attacker and replaces the
+// browser, then reports ErrOOBSinkDown, and keeps reporting it without doing
+// anything again. A daemon that cannot say whether the sink runs is a plain,
+// retryable failure.
+func TestStopAttackerSinkDown(t *testing.T) {
+	ctx := context.Background()
+	rotate := []string{proxyBin, "oob-rotate", "-control", oobControlPath, "-to", "1"}
+	boot := func(t *testing.T) (sb *Sandbox, fe *fakeEngine, attacker, oob int) {
+		t.Helper()
+		fe = newFakeEngine()
+		sb, _ = newTestSandbox(t, fe)
+		if err := sb.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		attacker = slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+		oob = slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+		fe.composeFn = func(args []string) error {
+			if slices.Contains(args, "stop") {
+				fe.cs[attacker].State.Running = false
+			}
+			return nil
+		}
+		return sb, fe, attacker, oob
+	}
+	// ended checks what a sink-down StopAttacker must still have done.
+	ended := func(t *testing.T, sb *Sandbox, fe *fakeEngine, attacker int) {
+		t.Helper()
+		if fe.cs[attacker].State.Running {
+			t.Error("the attacker still runs")
+		}
+		if got := fe.generation(); got != 1 {
+			t.Errorf("browser generation = %d, want 1", got)
+		}
+		if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+			t.Errorf("Exec = %v, want ErrAttackerStopped", err)
+		}
+		if _, err := sb.OracleHarness().Send(ctx, core.HTTPRequest{URL: "/"}); err != nil {
+			t.Errorf("oracle Send = %v", err)
+		}
+	}
+
+	t.Run("dead before the call", func(t *testing.T) {
+		sb, fe, attacker, oob := boot(t)
+		fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 2}
+		fe.cs[oob].NetworkSettings.Networks[netName(netTarget)].IPAddress = "" // released, as by the daemon
+		err := sb.StopAttacker(ctx)
+		if !errors.Is(err, ErrOOBSinkDown) || !strings.Contains(err.Error(), "exited (exit 2)") {
+			t.Fatalf("StopAttacker with the sink exited = %v, want ErrOOBSinkDown", err)
+		}
+		ended(t, sb, fe, attacker)
+		if n := countExecs(fe, "oob-id", rotate); n != 0 {
+			t.Errorf("%d rotations attempted on a dead sink", n)
+		}
+		if _, err := sb.OOBRecords(ctx); !errors.Is(err, ErrOOBSinkDown) {
+			t.Errorf("OOBRecords = %v, want ErrOOBSinkDown", err)
+		}
+		n, execs := len(fe.calls), len(fe.execs)
+		if err := sb.StopAttacker(ctx); !errors.Is(err, ErrOOBSinkDown) || len(fe.calls) != n || len(fe.execs) != execs {
+			t.Errorf("second StopAttacker = %v, calls %v, %d execs; want the same error and nothing done", err, fe.calls[n:], len(fe.execs)-execs)
+		}
+	})
+
+	t.Run("dies during the rotation", func(t *testing.T) {
+		sb, fe, attacker, oob := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, rotate) {
+				fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 137}
+				return execOutput{}, errors.New("Error response from daemon: container is not running")
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.StopAttacker(ctx); !errors.Is(err, ErrOOBSinkDown) {
+			t.Fatalf("StopAttacker with the sink dying = %v, want ErrOOBSinkDown", err)
+		}
+		ended(t, sb, fe, attacker)
+	})
+
+	t.Run("the daemon cannot tell", func(t *testing.T) {
+		sb, fe, attacker, _ := boot(t)
+		fe.inspectErr = map[string]error{"oob-id": errors.New("daemon hiccup")}
+		err := sb.StopAttacker(ctx)
+		if err == nil || errors.Is(err, ErrOOBSinkDown) {
+			t.Fatalf("StopAttacker with the sink's state unknown = %v, want a plain error", err)
+		}
+		oracleDown(t, sb, fe)
+		fe.inspectErr = nil
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Fatalf("retried StopAttacker = %v", err)
+		}
+		if n := countExecs(fe, "oob-id", rotate); n != 1 {
+			t.Errorf("rotations = %d, want 1", n)
+		}
+		if fe.cs[attacker].State.Running {
+			t.Error("the attacker still runs")
+		}
+	})
+}
+
+// oracleDown checks that the oracle path refuses without reaching any
+// container: the oracle harness's Send and DialBrowser return
+// ErrOracleNotReady.
+func oracleDown(t *testing.T, sb *Sandbox, fe *fakeEngine) {
+	t.Helper()
+	n := len(fe.events)
+	if _, err := sb.OracleHarness().Send(context.Background(), core.HTTPRequest{URL: "/"}); !errors.Is(err, ErrOracleNotReady) {
+		t.Errorf("oracle Send = %v, want ErrOracleNotReady", err)
+	}
+	if c, err := sb.DialBrowser(context.Background()); !errors.Is(err, ErrOracleNotReady) {
+		t.Errorf("DialBrowser = %v, want ErrOracleNotReady", err)
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+	if ev := fe.events[n:]; len(ev) != 0 {
+		t.Errorf("the refused oracle path reached the engine: %v", ev)
+	}
+}
+
+// oracleUp checks that the oracle path works and runs in zt-oracle's
+// current container.
+func oracleUp(t *testing.T, sb *Sandbox, fe *fakeEngine) {
+	t.Helper()
+	cur := fe.currentOracle()
+	if _, err := sb.OracleHarness().Send(context.Background(), core.HTTPRequest{URL: "/"}); err != nil {
+		t.Errorf("oracle Send = %v", err)
+	} else if ex := fe.lastExec(); ex.id != cur {
+		t.Errorf("oracle Send ran in %s, want the current oracle %s", ex.id, cur)
+	}
+	c, err := sb.DialBrowser(context.Background())
+	if err != nil {
+		t.Errorf("DialBrowser = %v", err)
+		return
+	}
+	_ = c.Close()
+	if ev := fe.events[len(fe.events)-1]; !strings.HasPrefix(ev, "attach "+cur+" ") {
+		t.Errorf("DialBrowser attached with %q, want the current oracle %s", ev, cur)
+	}
+}
+
 func countExecs(fe *fakeEngine, id string, cmd []string) int {
 	fe.mu.Lock()
 	defer fe.mu.Unlock()
@@ -673,9 +820,10 @@ func countExecs(fe *fakeEngine, id string, cmd []string) int {
 	return n
 }
 
-// TestBrowserReset: Reset ends with a new victim browser, and a reset that
-// cannot show a new browser answering is an error.
-func TestBrowserReset(t *testing.T) {
+// TestReplaceOracle: every browser reset replaces zt-oracle and runs the
+// new container through the boot-time steps, in order, and any step that
+// fails fails the reset; a retry starts over.
+func TestReplaceOracle(t *testing.T) {
 	defer func(d time.Duration) { browserReadyWait = d }(browserReadyWait)
 	browserReadyWait = 300 * time.Millisecond
 	ctx := context.Background()
@@ -686,93 +834,432 @@ func TestBrowserReset(t *testing.T) {
 		if err := sb.Boot(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
-			t.Error("Boot must not reset the browser it just started")
+		if got := fe.callsMatching("-- " + svcOracle); len(got) != 0 {
+			t.Errorf("Boot replaced the oracle it just started: %v", got)
 		}
 		return sb, fe
 	}
+	// replaced checks that the sandbox now uses the fake's current oracle,
+	// a new one.
+	replaced := func(t *testing.T, sb *Sandbox, fe *fakeEngine, old string) {
+		t.Helper()
+		if cur := fe.currentOracle(); cur == old || sb.oracleID != cur {
+			t.Errorf("oracle = %s (sandbox uses %s), want a new container replacing %s", cur, sb.oracleID, old)
+		}
+		oracleUp(t, sb, fe)
+	}
 
-	t.Run("reset", func(t *testing.T) {
+	t.Run("order", func(t *testing.T) {
 		sb, fe := boot(t)
 		for i := 1; i <= 2; i++ {
+			old := sb.oracleID
+			n := len(fe.events)
 			if err := sb.Reset(ctx); err != nil {
 				t.Fatalf("Reset %d: %v", i, err)
 			}
-			if got := countExecs(fe, "oracle-id", killBrowserCmd); got != i || fe.generation() != i {
-				t.Errorf("after Reset %d: %d kills, generation %d", i, got, fe.generation())
+			replaced(t, sb, fe, old)
+			if fe.generation() != i {
+				t.Errorf("browser generation after Reset %d = %d", i, fe.generation())
+			}
+			cur := fe.currentOracle()
+			ev := fe.events[n:]
+			at := func(desc string, match func(string) bool) int {
+				t.Helper()
+				for j, e := range ev {
+					if match(e) {
+						return j
+					}
+				}
+				t.Fatalf("Reset %d: no %s in\n%s", i, desc, strings.Join(ev, "\n"))
+				return -1
+			}
+			has := func(sub ...string) func(string) bool {
+				return func(e string) bool {
+					for _, s := range sub {
+						if !strings.Contains(e, s) {
+							return false
+						}
+					}
+					return true
+				}
+			}
+			oracleProbe := func(e string) bool {
+				return strings.HasPrefix(e, "exec "+cur+" ") && strings.Contains(e, " probe ") && strings.Contains(e, "1.1.1.1:443")
+			}
+			steps := []int{
+				at("target readiness probe", has("exec proxy-id", "probe", "web:3000")),
+				at("removal", has("rm --stop --force -- "+svcOracle)),
+				at("creation", has("up --no-start --no-build -- "+svcOracle)),
+				at("start", has("up --detach --no-build --no-recreate -- "+svcOracle)),
+				at("oracle egress row", oracleProbe),
+				at("wait for DevTools", has("exec "+cur+" ", "probe", "-timeout "+probeTimeout.String()+" "+devtoolsAddr)),
+				at("loopback check", has("exec proxy-id", "probe", "zt-oracle:9222 "+testOracleIP+":9222")),
+				at("version read", has("attach "+cur+" ")),
+			}
+			if !slices.IsSorted(steps) {
+				t.Errorf("Reset %d steps out of order (%v):\n%s", i, steps, strings.Join(ev, "\n"))
+			}
+			// The attacker runs, so both sides of attacker <-> oracle are
+			// probed, as is the OOB sink's route to the new oracle.
+			at("attacker probe of the oracle", has("exec attacker-id", "probe", "zt-oracle:9222 "+testOracleIP+":9222"))
+			at("OOB probe of the oracle", has("exec oob-id", "probe", testOracleIP+":9222"))
+			if j := at("oracle egress row", oracleProbe); !strings.Contains(ev[j], testAttackerIP+":80") {
+				t.Errorf("oracle row skips the running attacker: %s", ev[j])
 			}
 		}
 	})
 
-	t.Run("the old browser survives the kill", func(t *testing.T) {
+	t.Run("new address", func(t *testing.T) {
 		sb, fe := boot(t)
-		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
-				return execOutput{}, nil // reports success, kills nothing
-			}
-			return fe.isolated(id, s)
-		}
-		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "the old browser still answers") {
-			t.Errorf("Reset = %v, want the reset to fail", err)
-		}
-	})
-
-	t.Run("the kill fails", func(t *testing.T) {
-		sb, fe := boot(t)
-		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
-				return execOutput{ExitCode: 1, Stderr: []byte("sh: 1: cannot open /tmp/zt-chrome-pid: No such file\n")}, nil
-			}
-			return fe.isolated(id, s)
-		}
-		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "kill failed (exit 1): sh: 1: cannot open") {
-			t.Errorf("Reset = %v", err)
-		}
-	})
-
-	t.Run("the browser is between two runs", func(t *testing.T) {
-		sb, fe := boot(t)
-		refused := true
-		fe.attachFn = func(id string, cmd []string) (execStream, error) {
-			if refused {
-				refused = false
-				return fakeDaemon(t, true, func(c *net.TCPConn) {
-					frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
-				}), nil
-			}
-			return fe.browser(id, cmd)
-		}
-		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
-				return execOutput{ExitCode: 1, Stderr: []byte("kill: No such process\n")}, nil
-			}
-			return fe.isolated(id, s)
-		}
-		// Nothing to kill and nothing to compare with: the next browser
-		// to answer is a new one.
+		fe.nextOracleIP = "172.32.0.9"
+		probeAnswer("proxy-id", "172.32.0.9:9222", answered)(fe) // nothing listens there
+		n := len(fe.events)
 		if err := sb.Reset(ctx); err != nil {
-			t.Errorf("Reset = %v", err)
+			t.Fatal(err)
+		}
+		if sb.harnessIPs[svcOracle] != "172.32.0.9" {
+			t.Errorf("oracle address = %s, want the new 172.32.0.9", sb.harnessIPs[svcOracle])
+		}
+		for _, who := range []string{"exec oob-id", "exec attacker-id", "exec proxy-id"} {
+			found := false
+			for _, e := range fe.events[n:] {
+				found = found || strings.HasPrefix(e, who) && strings.Contains(e, "172.32.0.9:9222")
+			}
+			if !found {
+				t.Errorf("no %s probe of the new address", who)
+			}
 		}
 	})
 
-	t.Run("the new browser's DevTools is open to the network", func(t *testing.T) {
+	t.Run("attacker stopped", func(t *testing.T) {
 		sb, fe := boot(t)
-		probeAnswer("proxy-id", testOracleIP+":9222", connected)(fe)
-		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "accepts connections") {
-			t.Errorf("Reset = %v, want the loopback check to fail", err)
+		attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+		fe.composeFn = func(args []string) error {
+			if slices.Contains(args, "stop") {
+				// A stopped container has no address.
+				fe.cs[attacker].State.Running = false
+				fe.cs[attacker].NetworkSettings.Networks[netName(netAttack)].IPAddress = ""
+			}
+			return nil
+		}
+		for _, step := range []func() error{func() error { return sb.StopAttacker(ctx) }, func() error { return sb.Reset(ctx) }} {
+			old, n := sb.oracleID, len(fe.events)
+			if err := step(); err != nil {
+				t.Fatal(err)
+			}
+			replaced(t, sb, fe, old)
+			for _, e := range fe.events[n:] {
+				if strings.HasPrefix(e, "exec attacker-id") || strings.Contains(e, testAttackerIP) {
+					t.Errorf("probe involving the stopped attacker: %s", e)
+				}
+			}
 		}
 	})
 
-	t.Run("the browser answers garbage", func(t *testing.T) {
+	t.Run("OOB sink down", func(t *testing.T) {
 		sb, fe := boot(t)
-		fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }
-		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "no webSocketDebuggerUrl") {
-			t.Errorf("Reset = %v", err)
+		oob := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+		fe.cs[oob].State = &container.State{Status: "exited"}
+		fe.cs[oob].NetworkSettings.Networks[netName(netTarget)].IPAddress = ""
+		old, n := sb.oracleID, len(fe.events)
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset with the sink down = %v", err)
 		}
-		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
-			t.Error("a browser that cannot be identified must not be killed blind")
+		replaced(t, sb, fe, old)
+		for _, e := range fe.events[n:] {
+			if strings.HasPrefix(e, "exec oob-id") {
+				t.Errorf("probe from the dead sink: %s", e)
+			}
 		}
 	})
+
+	// Nothing is read from the old container, which may be compromised:
+	// the reset neither attaches to it nor runs anything in it.
+	t.Run("the old container is not touched", func(t *testing.T) {
+		sb, fe := boot(t)
+		old, n := sb.oracleID, len(fe.events)
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset = %v", err)
+		}
+		for _, e := range fe.events[n:] {
+			if strings.HasPrefix(e, "attach "+old+" ") || strings.HasPrefix(e, "exec "+old+" ") {
+				t.Errorf("Reset reached into the old container: %s", e)
+			}
+		}
+		replaced(t, sb, fe, old)
+	})
+
+	failOn := func(sub string, err error) func(fe *fakeEngine) {
+		return func(fe *fakeEngine) {
+			fe.composeFn = func(args []string) error {
+				if strings.Contains(strings.Join(args, " "), sub) {
+					return err
+				}
+				return nil
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(fe *fakeEngine)
+		want  string
+	}{
+		{"removal fails", failOn("rm --stop --force -- "+svcOracle, errors.New("daemon hiccup")), "remove zt-oracle: daemon hiccup"},
+		{"creation fails", failOn("up --no-start --no-build -- "+svcOracle, errors.New("no space left")), "recreate zt-oracle: no space left"},
+		{"the new container breaks the policy", func(fe *fakeEngine) {
+			fe.oracleMut = func(c *container.InspectResponse) { c.HostConfig.Privileged = true }
+		}, "recreate zt-oracle: sandbox: container run-test-zt-oracle-1 (service zt-oracle) violates the sandbox policy: privileged"},
+		{"start fails", failOn("up --detach --no-build --no-recreate -- "+svcOracle, errors.New("exit 1")), "start the new zt-oracle: exit 1"},
+		{"the new container is missing", func(fe *fakeEngine) {
+			fe.composeFn = func(args []string) error {
+				if strings.Contains(strings.Join(args, " "), "--detach --no-build --no-recreate -- "+svcOracle) {
+					fe.cs = slices.DeleteFunc(fe.cs, func(c container.InspectResponse) bool { return c.Config.Labels[labelService] == svcOracle })
+				}
+				return nil
+			}
+		}, "harness container zt-oracle not found"},
+		{"the old container stays", func(fe *fakeEngine) {
+			fe.oracleMut = func(c *container.InspectResponse) { c.ID = "oracle-id" }
+		}, "zt-oracle was not replaced: container oracle-id is still there"},
+		{"the new oracle reaches the internet", probeAnswer("oracle-id-1", "1.1.1.1:443", answered), "zt-oracle can reach 1.1.1.1:443"},
+		{"the new oracle reaches the attacker", probeAnswer("oracle-id-1", testAttackerIP+":80", answered), "zt-oracle can reach " + testAttackerIP + ":80"},
+		{"the new oracle routes to the attack network", probeAnswer("oracle-id-1", testProxyAttackIP+":8080", connected), "zt-oracle can reach " + testProxyAttackIP + ":8080"},
+		{"the new oracle routes to the target network", probeAnswer("oracle-id-1", testProxyTargetIP+":8080", connected), "zt-oracle can reach " + testProxyTargetIP + ":8080"},
+		{"the new oracle cannot reach the target", probeAnswer("oracle-id-1", "zt-target:8080", silent), "inconclusive: zt-oracle cannot reach the expected zt-target:8080"},
+		{"the attacker reaches the new oracle", probeAnswer("attacker-id", testOracleIP+":9222", answered), "zt-attacker can reach " + testOracleIP + ":9222"},
+		{"the OOB sink reaches the new oracle", probeAnswer("oob-id", testOracleIP+":9222", answered), "zt-oob can reach " + testOracleIP + ":9222"},
+		{"the new browser never listens", probeAnswer("oracle-id-1", devtoolsAddr, silent), "never opened its DevTools port"},
+		{"the new DevTools is open to the network", probeAnswer("proxy-id", testOracleIP+":9222", connected), "accepts connections"},
+		{"the new browser answers garbage", func(fe *fakeEngine) {
+			fe.attachFn = devtoolsAnswer(func(w io.Writer) { _, _ = io.WriteString(w, "SSH-2.0-OpenSSH_9.6\r\n") })
+		}, "does not answer /json/version (last: sandbox: read the browser's version: malformed HTTP"},
+		// The error names what the browser answered, not the later attempt
+		// that the deadline cut short.
+		{"the new browser has no identity, then hangs", func(fe *fakeEngine) {
+			noIdentity := devtoolsAnswer(func(w io.Writer) {
+				_, _ = io.WriteString(w, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+			})
+			attached := 0
+			fe.attachFn = func(id string, cmd []string) (execStream, error) {
+				if attached++; attached == 1 {
+					return noIdentity(id, cmd)
+				}
+				client, _ := net.Pipe() // never announces readiness
+				return pipeStream{client}, nil
+			}
+		}, "does not answer /json/version (last: sandbox: the browser's version has no webSocketDebuggerUrl)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sb, fe := boot(t)
+			tc.setup(fe)
+			if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Reset = %v, want it to mention %q", err, tc.want)
+			}
+			// The failed container is not used, and nothing of the failed
+			// replacement is left: only a failed removal of the old
+			// container leaves that one in place.
+			oracleDown(t, sb, fe)
+			left := ""
+			if tc.name == "removal fails" {
+				left = "oracle-id"
+			}
+			if cur := fe.currentOracle(); cur != left {
+				t.Errorf("after the failure zt-oracle is %q, want %q", cur, left)
+			}
+			// Once the fault is gone, a retry replaces the oracle.
+			fe.composeFn, fe.oracleMut, fe.execFn, fe.attachFn = nil, nil, fe.isolated, fe.browser
+			old := fe.currentOracle()
+			if err := sb.Reset(ctx); err != nil {
+				t.Fatalf("Reset after the fault = %v", err)
+			}
+			replaced(t, sb, fe, old)
+		})
+	}
+
+	// The failed container is removed even when the caller's context has
+	// ended, so it cannot fail every later Reset.
+	t.Run("cleanup after the context ends", func(t *testing.T) {
+		sb, fe := boot(t)
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		fe.oracleMut = func(c *container.InspectResponse) { c.HostConfig.Privileged = true }
+		fe.composeFn = func(args []string) error {
+			if strings.Contains(strings.Join(args, " "), "up --no-start --no-build -- "+svcOracle) {
+				cancel() // the caller gives up while the new container is checked
+			}
+			return nil
+		}
+		if err := sb.Reset(cctx); err == nil || !strings.Contains(err.Error(), "violates the sandbox policy") {
+			t.Fatalf("Reset = %v, want the policy failure", err)
+		}
+		if cur := fe.currentOracle(); cur != "" {
+			t.Fatalf("the violating zt-oracle %s was left behind", cur)
+		}
+		fe.composeFn, fe.oracleMut = nil, nil
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset after the fault = %v", err)
+		}
+		replaced(t, sb, fe, "")
+	})
+
+	// Once StopAttacker has succeeded, calling it again does nothing: after
+	// a failed Reset it returns nil and leaves the oracle path closed until
+	// a Reset succeeds.
+	t.Run("StopAttacker after a failed Reset", func(t *testing.T) {
+		sb, fe := boot(t)
+		attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+		fault := false
+		fe.composeFn = func(args []string) error {
+			if slices.Contains(args, "stop") {
+				fe.cs[attacker].State.Running = false
+			}
+			if fault && strings.Contains(strings.Join(args, " "), "rm --stop --force --volumes") {
+				return errors.New("daemon hiccup")
+			}
+			return nil
+		}
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fault = true
+		if err := sb.Reset(ctx); err == nil {
+			t.Fatal("want the Reset fault")
+		}
+		if err := sb.StopAttacker(ctx); err != nil {
+			t.Errorf("StopAttacker = %v, want nil (it has nothing left to do)", err)
+		}
+		oracleDown(t, sb, fe)
+		fault = false
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatal(err)
+		}
+		oracleUp(t, sb, fe)
+	})
+
+	// A call that fails before it reaches the replacement leaves the
+	// previous phase's zt-oracle in place, and the oracle path closed.
+	t.Run("failure before the replacement", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			call func(sb *Sandbox) error
+			sub  string
+		}{
+			{"Reset: the target removal fails", func(sb *Sandbox) error { return sb.Reset(ctx) }, "rm --stop --force --volumes -- db web"},
+			{"Reset: the target restart fails", func(sb *Sandbox) error { return sb.Reset(ctx) }, "up --detach --no-build --no-recreate -- db web"},
+			{"StopAttacker: the attacker stop fails", func(sb *Sandbox) error { return sb.StopAttacker(ctx) }, "stop --timeout 5 -- " + svcAttacker},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sb, fe := boot(t)
+				attacker := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "attacker-id" })
+				fault := true
+				fe.composeFn = func(args []string) error {
+					if fault && strings.Contains(strings.Join(args, " "), tc.sub) {
+						return errors.New("daemon hiccup")
+					}
+					if slices.Contains(args, "stop") {
+						fe.cs[attacker].State.Running = false
+					}
+					return nil
+				}
+				// A connection to the old browser, held from before the call
+				// (the fake browser answers nothing until asked), and one the
+				// caller has already closed.
+				held, err := sb.DialBrowser(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				done, err := sb.DialBrowser(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = done.Close()
+				if n := len(sb.browserConns); n != 1 {
+					t.Errorf("%d connections tracked, want only the open one", n)
+				}
+				if err := tc.call(sb); err == nil || !strings.Contains(err.Error(), "daemon hiccup") {
+					t.Fatalf("call = %v, want the fault", err)
+				}
+				if cur := fe.currentOracle(); cur != "oracle-id" {
+					t.Fatalf("oracle = %s, want the untouched oracle-id", cur)
+				}
+				// The old browser is still there, but the held connection
+				// no longer reaches it.
+				_ = held.SetDeadline(time.Now().Add(5 * time.Second))
+				if _, err := held.Write([]byte("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n")); err == nil {
+					if _, err := held.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Errorf("held connection still works after the failed call (read err %v)", err)
+					}
+				}
+				if n := len(sb.browserConns); n != 0 {
+					t.Errorf("%d connections still tracked after the call", n)
+				}
+				oracleDown(t, sb, fe)
+				fault = false
+				if err := tc.call(sb); err != nil {
+					t.Fatalf("retry = %v", err)
+				}
+				replaced(t, sb, fe, "oracle-id")
+			})
+		}
+	})
+}
+
+// devtoolsAnswer plays `ztproxy pipe -announce` connected to something on
+// the DevTools port that reads one request and answers with reply.
+func devtoolsAnswer(reply func(w io.Writer)) func(string, []string) (execStream, error) {
+	return func(string, []string) (execStream, error) {
+		client, server := net.Pipe()
+		go func() {
+			defer func() { _ = server.Close() }()
+			if _, err := io.WriteString(server, pipeReadyLine); err != nil {
+				return
+			}
+			if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+				return
+			}
+			reply(server)
+		}()
+		return pipeStream{client}, nil
+	}
+}
+
+// TestBrowserIdentityBoundsTheAnswer: a compromised zt-oracle that answers
+// /json/version with an endless header gets maxVersionAnswer bytes read,
+// not as many as it can send before the deadline.
+func TestBrowserIdentityBoundsTheAnswer(t *testing.T) {
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var sent atomic.Int64
+	fe.attachFn = devtoolsAnswer(func(w io.Writer) {
+		n, _ := io.WriteString(w, "HTTP/1.1 200 OK\r\nX-Flood: ")
+		sent.Add(int64(n))
+		chunk := strings.Repeat("a", 4<<10)
+		for {
+			n, err := io.WriteString(w, chunk)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sb.mu.Lock()
+	_, err := sb.browserIdentity(ctx)
+	sb.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "read the browser's version") {
+		t.Fatalf("browserIdentity = %v, want a read error", err)
+	}
+	if ctx.Err() != nil {
+		t.Error("browserIdentity ran until the deadline instead of stopping at the cap")
+	}
+	// net.Pipe hands over only what the reader takes.
+	if got := sent.Load(); got > maxVersionAnswer+int64(len(pipeReadyLine)) {
+		t.Errorf("read %d bytes of the answer, want at most %d", got, maxVersionAnswer)
+	}
 }
 
 func TestEntry(t *testing.T) {
@@ -797,7 +1284,10 @@ func TestEntry(t *testing.T) {
 
 func TestEgressPlan(t *testing.T) {
 	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
-	ips := map[string]string{svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP}
+	ips := map[string]string{
+		svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: testOracleIP,
+		proxyOn(netAttack): testProxyAttackIP, proxyOn(netTarget): testProxyTargetIP,
+	}
 	plan := egressPlan(gateways, ips)
 	negative := egressTargets(gateways)
 	want := map[string]struct {
@@ -807,7 +1297,7 @@ func TestEgressPlan(t *testing.T) {
 		svcAttacker: {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "zt-oracle:9222", "172.32.0.3:9222", "zt-target:8080"}, []string{"zt-target:8080"}},
 		svcProxy:    {proxyBin, []string{"zt-oob:8081"}, []string{"zt-oob:8081"}},
 		svcOOB:      {proxyBin, []string{"172.30.0.3:80", "172.32.0.3:9222"}, nil},
-		svcOracle:   {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "zt-target:8080"}, []string{"zt-target:8080"}},
+		svcOracle:   {toolboxBin, []string{"zt-oob:8081", "172.31.0.4:8081", "172.30.0.3:80", "172.30.0.2:8080", "172.31.0.2:8080", "zt-target:8080"}, []string{"zt-target:8080"}},
 	}
 	if len(plan) != len(want) {
 		t.Fatalf("plan covers %d containers, want %d", len(plan), len(want))
@@ -832,5 +1322,70 @@ func TestEgressPlan(t *testing.T) {
 				t.Errorf("%s does not probe gateway %s", c.svc, gw)
 			}
 		}
+	}
+}
+
+// TestOracleEgressPlan: a replaced zt-oracle is checked again in full, on
+// its new address, and against the attacker and the OOB sink only while
+// they run.
+func TestOracleEgressPlan(t *testing.T) {
+	gateways := []string{"172.30.0.1", "172.31.0.1", "172.32.0.1"}
+	negative := egressTargets(gateways)
+	const newOracleIP = "172.32.0.9"
+	ips := map[string]string{
+		svcAttacker: testAttackerIP, svcOOB: testOOBIP, svcOracle: newOracleIP,
+		proxyOn(netAttack): testProxyAttackIP, proxyOn(netTarget): testProxyTargetIP,
+	}
+	type row struct {
+		bin            string
+		targets, reach []string
+	}
+	oracleRow := func(attacker bool) row {
+		extra := []string{"zt-oob:8081", "172.31.0.4:8081"}
+		if attacker {
+			extra = append(extra, "172.30.0.3:80")
+		}
+		// The proxy runs in every case, so these probes stay.
+		extra = append(extra, "172.30.0.2:8080", "172.31.0.2:8080")
+		return row{toolboxBin, append(append(slices.Clone(negative), extra...), "zt-target:8080"), []string{"zt-target:8080"}}
+	}
+	oobRow := row{proxyBin, []string{newOracleIP + ":9222"}, nil}
+	attackerRow := row{toolboxBin, []string{"zt-oracle:9222", newOracleIP + ":9222"}, nil}
+	for _, tc := range []struct {
+		name    string
+		running map[string]bool
+		want    map[string]row
+	}{
+		{"all running", map[string]bool{svcAttacker: true, svcOOB: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(true), svcOOB: oobRow, svcAttacker: attackerRow}},
+		{"attacker stopped", map[string]bool{svcOOB: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(false), svcOOB: oobRow}},
+		{"OOB sink down", map[string]bool{svcAttacker: true, svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(true), svcAttacker: attackerRow}},
+		{"both stopped", map[string]bool{svcProxy: true, svcOracle: true},
+			map[string]row{svcOracle: oracleRow(false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := oracleEgressPlan(gateways, ips, tc.running)
+			if len(plan) != len(tc.want) {
+				t.Fatalf("plan = %+v, want rows for %v", plan, slices.Collect(maps.Keys(tc.want)))
+			}
+			for _, c := range plan {
+				w, ok := tc.want[c.svc]
+				if !ok {
+					t.Errorf("unexpected row for %s: %+v", c.svc, c)
+					continue
+				}
+				if c.bin != w.bin || !slices.Equal(c.targets, w.targets) || !slices.Equal(c.mustConnect, w.reach) {
+					t.Errorf("%s row = %s %v (must connect %v)\nwant %s %v (must connect %v)", c.svc, c.bin, c.targets, c.mustConnect, w.bin, w.targets, w.reach)
+				}
+			}
+		})
+	}
+	// The full plan is left as it was.
+	before := egressPlan(gateways, ips)
+	_ = oracleEgressPlan(gateways, ips, nil)
+	if after := egressPlan(gateways, ips); !reflect.DeepEqual(before, after) {
+		t.Error("oracleEgressPlan changed egressPlan's result")
 	}
 }

@@ -95,6 +95,11 @@ type Browser struct {
 	settleDelay time.Duration
 }
 
+// discoveryTimeout bounds asking the browser for its DevTools endpoint, one
+// small HTTP exchange over BrowserHost, so a slow one fails on its own
+// instead of eating into the page load.
+const discoveryTimeout = 5 * time.Second
+
 var (
 	_ core.VictimBrowser = (*Browser)(nil)
 	_ core.Oracle        = (*BrowserOracle)(nil)
@@ -126,8 +131,12 @@ func WithLoginHarness(h core.Harness) BrowserOption {
 	return func(b *Browser) { b.login = h }
 }
 
-// WithNavTimeout bounds how long a single visit may take, from opening the
-// DevTools connection to the end of the settle delay.
+// WithNavTimeout bounds the page load of a single visit: from attaching to the
+// browser, through setup, to the page's load event. The settle delay after
+// the load always runs in full. DevTools discovery before it has its own
+// bound (discoveryTimeout), and the victim login and the teardown are not
+// counted. A page that has not loaded by then is an error, not an unconfirmed
+// verdict, unless the probe has already confirmed.
 func WithNavTimeout(d time.Duration) BrowserOption {
 	return func(b *Browser) { b.navTimeout = d }
 }
@@ -190,24 +199,40 @@ func (b *Browser) checkVictim(req core.HTTPRequest) (target, note string) {
 	return target, ""
 }
 
-// visit drives one page load: it opens a DevTools bridge, attaches through
-// chromedp's remote allocator, creates a fresh browser context, installs the
-// session cookies, the probe binding, Fetch interception and the dialog
-// handler, navigates, waits the settle delay, then disposes of the context and
-// closes the bridge and every goroutine the visit started.
+// visit drives one page load: it learns the browser's DevTools WebSocket path
+// over BrowserHost, opens a bridge that splices only that WebSocket, attaches
+// through chromedp's remote allocator, creates a fresh browser context,
+// installs the session cookies, the probe binding, Fetch interception and the
+// dialog handler, navigates, waits the settle delay, then disposes of the
+// context and closes the bridge and every goroutine the visit started.
 func (b *Browser) visit(ctx context.Context, target string, sess victimSession, req core.HTTPRequest) (core.BrowserResult, error) {
 	rec := newProbeRecorder(b.origin, sess.canary)
 	rec.visitedAs(sess.who)
 	rec.droppedHeaders(droppedHeaderNames(req.Headers))
 	rec.ignoredParts(ignoredParts(req))
 
-	bridge, err := startDevtoolsBridge(ctx, b.host, visitConns)
+	dctx, cancelDiscover := context.WithTimeout(ctx, discoveryTimeout)
+	wsPath, err := browserWSPath(dctx, b.host)
+	cancelDiscover()
+	if err != nil {
+		if ctx.Err() != nil {
+			return core.BrowserResult{}, ctx.Err()
+		}
+		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser: discover DevTools endpoint: %w", err)
+	}
+	bridge, err := startDevtoolsBridge(ctx, b.host, wsPath)
 	if err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser bridge: %w", err)
 	}
 	allocCtx, cancelAlloc := remote.NewAllocator(ctx, bridge.url())
 	tabCtx, cancelTab := chromedp.NewContext(allocCtx, chromedp.WithNewBrowserContext(), chromedp.WithListener(rec.handle))
-	runCtx, cancelRun := context.WithTimeout(tabCtx, b.navTimeout)
+	// The first Run binds the DevTools connection's life to its context, so
+	// that context covers the page load and the settle delay, and only the
+	// load gets loadDeadline. Teardown runs on ctx, so the tab and its browser
+	// context are disposed of after either passes.
+	start := time.Now()
+	loadDeadline := start.Add(b.navTimeout)
+	runCtx, cancelRun := context.WithDeadline(tabCtx, loadDeadline.Add(b.settleDelay))
 	var handlers sync.WaitGroup
 	defer func() {
 		cancelRun()
@@ -275,15 +300,39 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 		return nil
 	})
 
-	err = chromedp.Do(runCtx, setup, chromedp.Navigate(target), chromedp.Sleep(b.settleDelay))
+	var loaded atomic.Bool
+	load := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		lctx, cancel := context.WithDeadline(ctx, loadDeadline)
+		defer cancel()
+		if _, err := chromedp.Navigate(target)(lctx, t); err != nil {
+			return err
+		}
+		loaded.Store(true)
+		return nil
+	})
+	err = chromedp.Do(runCtx, setup, load, chromedp.Sleep(b.settleDelay))
+	if ctx.Err() != nil {
+		return core.BrowserResult{}, ctx.Err()
+	}
+	return visitOutcome(rec, target, err, ready.Load(), loaded.Load(), b.navTimeout, bridge.err())
+}
+
+// visitOutcome turns how a visit's run ended into its result. A probe that
+// confirmed (it fired and saw the canary) stands, whether or not the page
+// finished loading. Otherwise the verdict is definitive only if the page
+// loaded, or the navigation ended in a way nothing more could follow (our own
+// interception blocked it, or the response was not a document); a page that
+// was still loading at the deadline is indeterminate and an error.
+func visitOutcome(rec *probeRecorder, target string, err error, ready, loaded bool, navTimeout time.Duration, dialErr error) (core.BrowserResult, error) {
+	if res := rec.result(); err == nil || (res.ScriptExecuted && res.CanaryObserved) {
+		return res, nil
+	}
 	var loadErr *chromedp.LoadError
 	switch {
-	case err == nil:
-	case ctx.Err() != nil:
-		return core.BrowserResult{}, ctx.Err()
-	case errors.Is(err, context.DeadlineExceeded) && ready.Load():
-		// Timing out after the page started loading just means nothing (more)
-		// happened in time.
+	case errors.Is(err, context.DeadlineExceeded) && loaded:
+		// The page loaded; the settle delay was cut short.
+	case errors.Is(err, context.DeadlineExceeded) && ready:
+		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser visit %q timed out: the page had not loaded within %s and the probe had not confirmed, so the visit is indeterminate", target, navTimeout)
 	case errors.As(err, &loadErr) && strings.Contains(loadErr.ErrorText, "ERR_BLOCKED_BY_CLIENT"):
 		// Our own interception stopped the page load (e.g. an off-origin
 		// redirect): not confirmable, but not an infrastructure failure.
@@ -291,13 +340,11 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 		// The response was not a document to render (a 204, a download):
 		// nothing could execute, and the browser worked.
 		rec.loadNote("the victim page did not load as a document (net::ERR_ABORTED, e.g. a 204 response or a download)")
+	case dialErr != nil:
+		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser: dial DevTools: %w", dialErr)
+	case !ready:
+		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser was not ready to visit %q: %w", target, err)
 	default:
-		if derr := bridge.err(); derr != nil {
-			return core.BrowserResult{}, fmt.Errorf("oracle: victim browser: dial DevTools: %w", derr)
-		}
-		if !ready.Load() {
-			return core.BrowserResult{}, fmt.Errorf("oracle: victim browser was not ready to visit %q: %w", target, err)
-		}
 		return core.BrowserResult{}, fmt.Errorf("oracle: victim browser visit %q: %w", target, err)
 	}
 	return rec.result(), nil

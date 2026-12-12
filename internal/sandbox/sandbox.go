@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,18 +92,34 @@ type Sandbox struct {
 	oobID       string
 	oracleID    string
 	// harnessIPs maps the attacker, OOB sink and oracle container to their
-	// address on their one network, for the cross-network egress probes.
+	// address on their one network, and proxyOn(netAttack) and
+	// proxyOn(netTarget) to the proxy's address on those two networks, for
+	// the cross-network egress probes.
 	harnessIPs map[string]string
 	baseURL    string
 	// agentClosed is set by the first StopAttacker call: from then on Exec
 	// and Send refuse, whether or not the rest of StopAttacker succeeded.
 	// attackerStopped and oobRotated record the steps StopAttacker has
 	// completed, so a retry does not repeat them; influenceEnded records that
-	// all of them have.
+	// all of them have, or that the rotation was skipped because the sink is
+	// dead, in which case oobDown holds the error StopAttacker returns.
 	agentClosed     bool
 	attackerStopped bool
 	oobRotated      bool
 	influenceEnded  bool
+	oobDown         error
+	// oracleReady is set when Boot succeeds and when a StopAttacker or
+	// Reset call that replaces zt-oracle succeeds, and cleared when such a
+	// call starts. (A StopAttacker after one has succeeded does nothing and
+	// leaves it as it is.) While it is clear, zt-oracle may be the previous
+	// phase's container or a new one that failed its checks, so the
+	// oracle's Send and DialBrowser refuse with ErrOracleNotReady.
+	oracleReady bool
+	// browserConns are the connections DialBrowser handed out that are
+	// still open (see revokeBrowserConns); connMu guards it, since
+	// DialBrowser runs under a shared mu.
+	connMu       sync.Mutex
+	browserConns map[*execConn]struct{}
 }
 
 var (
@@ -176,7 +193,7 @@ func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	defer cancel()
 	defer func() {
 		if err == nil {
-			s.state = stateRunning
+			s.state, s.oracleReady = stateRunning, true
 			return
 		}
 		s.state = stateDirty
@@ -420,8 +437,27 @@ func declaredProxyEnv(p *types.Project) map[string]map[string]string {
 	return out
 }
 
+// proxyOn is the harnessIPs key of the proxy's address on network key.
+func proxyOn(key string) string { return svcProxy + "@" + key }
+
+// harnessAddr is one address the egress self-test probes a harness
+// container on.
+type harnessAddr struct{ svc, network string }
+
+// harnessAddrs are the addresses findHarness records, by harnessIPs key:
+// each one-network harness container on its network, and the proxy on the
+// attack and target networks (zt-oracle must reach it on the oracle network
+// only).
+var harnessAddrs = map[string]harnessAddr{
+	svcAttacker:        {svcAttacker, netAttack},
+	svcOOB:             {svcOOB, netTarget},
+	svcOracle:          {svcOracle, netOracle},
+	proxyOn(netAttack): {svcProxy, netAttack},
+	proxyOn(netTarget): {svcProxy, netTarget},
+}
+
 // findHarness records the harness containers' IDs and the addresses the
-// egress self-test probes them on.
+// egress self-test probes them on (at Boot, when all of them run).
 func (s *Sandbox) findHarness(ctx context.Context) error {
 	cs, err := s.eng.containers(ctx)
 	if err != nil {
@@ -429,16 +465,18 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 	}
 	ids := map[string]string{}
 	s.harnessIPs = map[string]string{}
-	home := map[string]string{svcAttacker: netAttack, svcOOB: netTarget, svcOracle: netOracle}
 	for _, c := range cs {
 		svc := c.Config.Labels[labelService]
 		if !isHarnessService(svc) {
 			continue
 		}
 		ids[svc] = c.ID
-		if key, ok := home[svc]; ok && c.NetworkSettings != nil {
-			if ep := c.NetworkSettings.Networks[s.project+"_"+key]; ep != nil {
-				s.harnessIPs[svc] = ep.IPAddress
+		for key, a := range harnessAddrs {
+			if a.svc != svc || c.NetworkSettings == nil {
+				continue
+			}
+			if ep := c.NetworkSettings.Networks[s.project+"_"+a.network]; ep != nil {
+				s.harnessIPs[key] = ep.IPAddress
 			}
 		}
 	}
@@ -446,12 +484,51 @@ func (s *Sandbox) findHarness(ctx context.Context) error {
 		if ids[svc] == "" {
 			return fmt.Errorf("sandbox: harness container %s not found after start", svc)
 		}
-		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" {
-			return fmt.Errorf("sandbox: harness container %s has no address on its network", svc)
+	}
+	for _, key := range slices.Sorted(maps.Keys(harnessAddrs)) {
+		if a := harnessAddrs[key]; s.harnessIPs[key] == "" {
+			return fmt.Errorf("sandbox: harness container %s has no address on the %s network", a.svc, a.network)
 		}
 	}
 	s.proxyID, s.attackerID, s.oobID, s.oracleID = ids[svcProxy], ids[svcAttacker], ids[svcOOB], ids[svcOracle]
 	return nil
+}
+
+// findOracle records the replaced zt-oracle's ID and address, and reports
+// which harness containers run. A reset replaces no other harness
+// container, so nothing else is refreshed; a stopped attacker or a dead OOB
+// sink has no address any more (a stopped container releases it).
+func (s *Sandbox) findOracle(ctx context.Context) (running map[string]bool, err error) {
+	cs, err := s.eng.containers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running = map[string]bool{}
+	var id, ip string
+	for _, c := range cs {
+		svc := c.Config.Labels[labelService]
+		if !isHarnessService(svc) {
+			continue
+		}
+		running[svc] = c.State != nil && c.State.Running
+		if svc != svcOracle {
+			continue
+		}
+		id = c.ID
+		if c.NetworkSettings != nil {
+			if ep := c.NetworkSettings.Networks[s.project+"_"+netOracle]; ep != nil {
+				ip = ep.IPAddress
+			}
+		}
+	}
+	switch {
+	case id == "":
+		return nil, fmt.Errorf("sandbox: harness container %s not found after start", svcOracle)
+	case ip == "":
+		return nil, fmt.Errorf("sandbox: harness container %s has no address on its network", svcOracle)
+	}
+	s.oracleID, s.harnessIPs[svcOracle] = id, ip
+	return running, nil
 }
 
 func hostPort(host string, port int) string { return host + ":" + strconv.Itoa(port) }
@@ -792,18 +869,25 @@ func upper(ss []string) []string {
 }
 
 // Reset recreates every target service container and its volumes from the
-// already-built images, leaving the networks and every harness container in
-// place (a stopped attacker stays stopped; the OOB sink keeps its records and
-// its epoch). The recreated containers go through the same create, check and
-// start sequence as Boot. Then the victim browser is replaced with a fresh
-// one (see resetBrowser), so every replay against the clean target also
-// starts on a clean browser.
+// already-built images, leaving the networks, the proxy, the attacker and the
+// OOB sink in place (a stopped attacker stays stopped; the sink keeps its
+// records and its epoch). The recreated containers go through the same
+// create, check and start sequence as Boot. Then zt-oracle is replaced as
+// well (see replaceOracle), so every replay against the clean target also
+// starts on a new victim browser in a new container, whose address may
+// differ from the old one's. When the call starts, it closes every
+// connection DialBrowser returned, and from then until a StopAttacker or
+// Reset that replaces zt-oracle succeeds, the oracle harness's Send and
+// DialBrowser return ErrOracleNotReady: after a failure, zt-oracle may not
+// have been replaced.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state != stateRunning {
 		return ErrNotRunning
 	}
+	s.oracleReady = false
+	s.revokeBrowserConns()
 	svcs := s.rw.TargetServices
 	if err := s.eng.compose(ctx, s.composeArgs([]string{"rm", "--stop", "--force", "--volumes"}, svcs)...); err != nil {
 		return err
@@ -822,7 +906,11 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
-	return s.resetBrowser(ctx)
+	if err := s.replaceOracle(ctx); err != nil {
+		return err
+	}
+	s.oracleReady = true
+	return nil
 }
 
 // Teardown removes every container, network, volume and locally built image of
@@ -835,6 +923,7 @@ func (s *Sandbox) Teardown(ctx context.Context) error {
 }
 
 func (s *Sandbox) teardownLocked(ctx context.Context) error {
+	s.revokeBrowserConns()
 	if s.eng == nil {
 		// Nothing was ever created in Docker (or a previous Teardown
 		// finished).
@@ -871,6 +960,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
 	s.agentClosed, s.attackerStopped, s.oobRotated, s.influenceEnded = false, false, false, false
+	s.oobDown, s.oracleReady = nil, false
 	s.state = stateIdle
 	return snapErr
 }

@@ -5,6 +5,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -184,6 +185,27 @@ func TestIntegrationSandbox(t *testing.T) {
 	}
 	if err := probe.cli.NetworkDisconnect(ctx, "bridge", sb.attackerID, true); err != nil {
 		t.Fatalf("disconnect bridge: %v", err)
+	}
+
+	// A dead OOB sink costs only out-of-band confirmation: StopAttacker still
+	// stops the attacker and replaces the browser, and says why it failed.
+	idBefore := browserID(t, sb)
+	if err := probe.cli.ContainerStop(ctx, sb.oobID, container.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.StopAttacker(ctx); !errors.Is(err, ErrOOBSinkDown) {
+		t.Errorf("StopAttacker with zt-oob stopped = %v, want ErrOOBSinkDown", err)
+	} else {
+		t.Logf("StopAttacker with zt-oob stopped: %v", err)
+	}
+	if c := containerOf(t, probe, svcAttacker); c.State.Running {
+		t.Error("the attacker still runs after StopAttacker with the sink down")
+	}
+	if id := browserID(t, sb); id == idBefore {
+		t.Errorf("browser identity unchanged by StopAttacker with the sink down: %s", id)
+	}
+	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
+		t.Errorf("Exec after StopAttacker with the sink down = %v", err)
 	}
 
 	// Teardown removes everything and is idempotent.
