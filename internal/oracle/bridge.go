@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,17 @@ import (
 // a process that can already read this process's memory or capture loopback
 // traffic, which needs the same user or root.
 //
+// At most maxPendingConns connections wait for their request head at a time,
+// so a local flood costs the bridge a bounded number of goroutines and file
+// descriptors. A connection past the cap evicts the oldest waiting one
+// rather than being turned away itself: turning the newest away would let
+// that many idle connections lock chromedp out until bridgeHeadTimeout,
+// whereas chromedp sends its head the moment it connects, and once the head
+// is read the connection is off the list and cannot be evicted. A local
+// process that opens connections fast enough to cycle every slot before that
+// read can still make the visit fail; that is an infrastructure error, never
+// a hijack or a wrong verdict.
+//
 // It lives for one visit; close tears down the listener, every connection and
 // every goroutine it started.
 type devtoolsBridge struct {
@@ -49,6 +61,7 @@ type devtoolsBridge struct {
 
 	mu      sync.Mutex
 	conns   map[net.Conn]struct{}
+	pending []net.Conn // accepted, request head not yet read; oldest first
 	closed  bool
 	spliced bool
 	dialErr error
@@ -60,6 +73,8 @@ const (
 	bridgeHeadTimeout = 10 * time.Second
 	// maxBridgeHead caps the request head the bridge reads before deciding.
 	maxBridgeHead = 16 << 10
+	// maxPendingConns caps the connections waiting for their request head.
+	maxPendingConns = 8
 	// maxVersionBody caps the /json/version answer browserWSPath reads.
 	maxVersionBody = 64 << 10
 )
@@ -138,7 +153,13 @@ func (b *devtoolsBridge) accept() {
 		if err != nil {
 			return // listener closed
 		}
-		if !b.track(c) {
+		evicted, ok := b.admit(c)
+		if evicted != nil {
+			// Close returns once the evicted connection's reader has let go of
+			// its descriptor; serve then sees the error and returns.
+			_ = evicted.Close()
+		}
+		if !ok {
 			_ = c.Close()
 			return
 		}
@@ -147,13 +168,32 @@ func (b *devtoolsBridge) accept() {
 	}
 }
 
+// admit registers a newly accepted connection as pending. With
+// maxPendingConns already pending it takes the oldest off the list and
+// returns it for the caller to close. It reports false once the bridge is
+// closed.
+func (b *devtoolsBridge) admit(c net.Conn) (evicted net.Conn, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, false
+	}
+	if len(b.pending) == maxPendingConns {
+		evicted = b.pending[0]
+		b.pending = slices.Delete(b.pending, 0, 1)
+	}
+	b.pending = append(b.pending, c)
+	b.conns[c] = struct{}{}
+	return evicted, true
+}
+
 // serve reads a connection's request head and splices it onto a fresh
 // browser stream only if it is the one WebSocket upgrade for wsPath.
 func (b *devtoolsBridge) serve(client net.Conn) {
 	defer b.wg.Done()
 	defer b.untrack(client)
 	head, ok := b.readUpgrade(client)
-	if !ok || !b.claim() {
+	if !b.settle(client, ok) {
 		return
 	}
 	_ = b.ln.Close() // the visit's connection is in; refuse the rest
@@ -203,12 +243,20 @@ func (b *devtoolsBridge) readUpgrade(c net.Conn) ([]byte, bool) {
 	return head.Bytes(), true
 }
 
-// claim marks the bridge's one splice as taken; it reports false if another
-// connection already took it.
-func (b *devtoolsBridge) claim() bool {
+// settle takes client off the pending list once its head is read, and
+// reports whether it is the bridge's one splice: its head was the upgrade for
+// wsPath, it was not evicted meanwhile, and nothing else was spliced first.
+// Taking it off the list under the lock means a connection that has sent the
+// upgrade can no longer be evicted.
+func (b *devtoolsBridge) settle(client net.Conn, upgrade bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.spliced || b.closed {
+	i := slices.Index(b.pending, client)
+	if i < 0 {
+		return false // evicted, and closed, while its head was read
+	}
+	b.pending = slices.Delete(b.pending, i, i+1)
+	if !upgrade || b.spliced || b.closed {
 		return false
 	}
 	b.spliced = true
