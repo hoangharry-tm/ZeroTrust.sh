@@ -1,0 +1,102 @@
+# Express (JavaScript/TypeScript) routes, handler definitions and sinks.
+# Rules are written against the TypeScript grammar; sgconfig.yml maps .js
+# files onto it too, so one rule set covers both.
+#
+# Pattern idiom: `f($X $$$REST)` matches a first argument followed by zero or
+# more others. The comma form `f($X, $$$REST)` would require at least two.
+#
+# metadata.zt_kind tells the Go mapper what a match means (route | func |
+# sink); sinks also carry metadata.zt_class, a core.VulnClass.
+id: zt-route-express
+language: TypeScript
+metadata: {zt_kind: route}
+rule:
+  pattern: $APP.$METHOD($PATH, $$$HANDLERS)
+constraints:
+  APP: {regex: "(?i)(app|router|routes|api|server)$"}
+  METHOD: {regex: "^(get|post|put|patch|delete|options|head|all)$"}
+  PATH: {regex: "^['\"`]/"}
+---
+id: zt-func-js
+language: TypeScript
+metadata: {zt_kind: func}
+rule:
+  any:
+    - pattern: function $NAME($$$PARAMS) { $$$BODY }
+    - pattern: async function $NAME($$$PARAMS) { $$$BODY }
+    - pattern: const $NAME = ($$$PARAMS) => $BODY
+    - pattern: const $NAME = async ($$$PARAMS) => $BODY
+    - pattern: const $NAME = function ($$$PARAMS) { $$$BODY }
+---
+id: zt-sink-js-sql
+language: TypeScript
+message: SQL query built from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  pattern: $DB.$FN($Q $$$REST)
+constraints:
+  FN: {regex: "^(query|execute|raw|run|all)$"}
+  Q:
+    any:
+      - {kind: binary_expression}
+      - {kind: template_string, has: {kind: template_substitution}}
+---
+id: zt-sink-js-cmd
+language: TypeScript
+message: shell command executed from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: exec($CMD $$$REST)
+    - pattern: execSync($CMD $$$REST)
+    - pattern: $CP.exec($CMD $$$REST)
+    - pattern: $CP.execSync($CMD $$$REST)
+constraints:
+  CMD: {not: {kind: string}}
+---
+id: zt-sink-js-ssrf
+language: TypeScript
+message: outbound HTTP request to a non-literal URL
+metadata: {zt_kind: sink, zt_class: ssrf}
+rule:
+  any:
+    - pattern: fetch($URL $$$REST)
+    - pattern: axios($URL $$$REST)
+    - pattern: axios.$M($URL $$$REST)
+    - pattern: got($URL $$$REST)
+    - pattern: http.get($URL $$$REST)
+    - pattern: https.get($URL $$$REST)
+    - pattern: http.request($URL $$$REST)
+    - pattern: https.request($URL $$$REST)
+constraints:
+  URL: {not: {kind: string}}
+---
+id: zt-sink-js-xss
+language: TypeScript
+message: HTML response built from a non-literal string
+metadata: {zt_kind: sink, zt_class: xss}
+rule:
+  pattern: $RES.$FN($BODY)
+constraints:
+  RES: {regex: "^(res|resp|response)$"}
+  FN: {regex: "^(send|write|end)$"}
+  BODY:
+    any:
+      - {kind: binary_expression}
+      - {kind: template_string, has: {kind: template_substitution}}
+---
+id: zt-sink-js-ssti
+language: TypeScript
+message: template compiled or rendered from a non-literal source
+metadata: {zt_kind: sink, zt_class: ssti}
+rule:
+  any:
+    - pattern: ejs.render($TPL $$$REST)
+    - pattern: ejs.compile($TPL $$$REST)
+    - pattern: pug.render($TPL $$$REST)
+    - pattern: pug.compile($TPL $$$REST)
+    - pattern: Handlebars.compile($TPL $$$REST)
+    - pattern: handlebars.compile($TPL $$$REST)
+    - pattern: nunjucks.renderString($TPL $$$REST)
+constraints:
+  TPL: {not: {kind: string}}
