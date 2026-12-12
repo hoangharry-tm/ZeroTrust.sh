@@ -12,11 +12,12 @@ const (
 	StageRecon   Stage = "recon"   // static context pack
 	StageOracle  Stage = "oracle"  // seed canaries / listeners
 	StageAttack  Stage = "attack"  // agent team
+	StageConfirm Stage = "confirm" // oracle replay of every candidate finding
 	StageReport  Stage = "report"  // SARIF/Markdown/run.json
 )
 
 // stageOrder is the canonical stage order.
-var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageReport}
+var stageOrder = []Stage{StageSandbox, StageRecon, StageOracle, StageAttack, StageConfirm, StageReport}
 
 // StageStatus is the outcome of a stage. The three terminal values are the
 // project's "fail loudly" contract: a run that silently skipped a stage must

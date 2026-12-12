@@ -110,3 +110,116 @@ Contracts the slices left for wiring to honour:
   env vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
   must hand recon the paths `doctor` resolved, so a run cannot silently use an
   older system install.
+
+## Wave 2: in-sandbox oracles, the run pipeline, the report
+
+Wave 2 wires the slices into `zerotrust run`. The shapes below are the
+contract between the Wave-2 work items; change them here first.
+
+### Topology
+
+Three `internal: true` networks, all with no host address on the bridge and
+no IPv6. The logging proxy (`zt-proxy`, alias `zt-target`) is the only
+container on more than one of them, and it forwards only to the target
+entrypoint, whatever URL or Host header it is sent.
+
+| container     | networks         | role |
+|---------------|------------------|------|
+| target services | target         | the app under test |
+| `zt-proxy`    | attack, target, oracle | logging reverse proxy to the entrypoint |
+| `zt-attacker` | attack           | the agent's hands (`Sandbox.Exec`/`Send`) |
+| `zt-oob`      | target           | out-of-band sink: records every HTTP request it receives |
+| `zt-oracle`   | oracle           | victim Chrome (DevTools on its own loopback only) + the oracle's request path |
+
+Consequences the oracle layer relies on:
+
+- Only target services can reach `zt-oob`, so a recorded callback was made by
+  the target (`core.OOBSink`; the listener is constructed with
+  `WithTrustedTopology()` on that basis). DNS callbacks are not supported in
+  the sandbox.
+- The victim browser reaches nothing but the target entrypoint, through the
+  proxy, so its traffic is logged and confined by topology. No network peer
+  can reach its DevTools port; the host drives it over the container runtime
+  (`core.BrowserHost`).
+- Oracle traffic never crosses the agent-controlled container:
+  `Sandbox.OracleHarness()` returns a `core.Harness` whose `Send` runs from
+  `zt-oracle`. After the attack stage the pipeline calls
+  `Sandbox.StopAttacker`, so nothing the agent left running in `zt-attacker`
+  can interfere with confirmation.
+
+### Oracle-owned victim session
+
+The agent no longer supplies any victim header: the browser drops every header
+of `PoC.Victim` and reports the names. If the target's harness spec declares a
+victim account, the browser oracle seeds it (per-run random password, written
+on stdin to the seed command) and logs it in itself through the oracle
+harness before each visit; the session cookies go into a fresh browser
+context. Without a victim account the victim is anonymous. The probe payload
+(`document.cookie`) is never echoed back to the agent.
+
+### Harness spec (`zerotrust.yaml`)
+
+Optional file at the target's source root (or `run --harness PATH`). It tells
+the harness what it cannot infer from compose. No secrets live in it: tokens
+and the victim password are minted per run.
+
+```yaml
+entry:                 # the HTTP entrypoint (flags --entry-service/--entry-port override)
+  service: web
+  port: 5000
+canaries:              # per-run secrets for the canary oracle
+  - service: web
+    file: /srv/flag.txt                 # token written as the file's sole contents
+  - service: web
+    command: [python, /app/zt_seed.py, secret]   # token on stdin; must upsert
+    where: "row in table secrets"       # note shown to the agent
+victim:                # the browser oracle's victim account
+  username: victim
+  seed:                                 # optional; password on stdin; must upsert
+    service: web
+    command: [python, /app/zt_seed.py, victim]
+  login:                                # {{username}} / {{password}} substituted
+    method: POST
+    path: /login
+    headers: {Content-Type: application/x-www-form-urlencoded}
+    body: "username={{username}}&password={{password}}"
+```
+
+Seed and plant commands re-run after every Reset and at confirmation time with
+fresh tokens, so they must overwrite, not append. Without canaries the canary
+oracle is not wired and the oracle stage is partial.
+
+### Pipeline (`internal/pipeline`, driven by `cmd/zerotrust run`)
+
+Stages, each recorded in the `RunManifest` with start/end times:
+
+1. preflight (before any stage): doctor-resolved tool paths; Docker required;
+   scanners required in the static modes.
+2. `sandbox`: boot (includes the egress self-test).
+3. `recon`: `ContextPack` for the chosen mode, from the doctor-resolved
+   scanner paths; any gap makes it partial.
+4. `oracle`: build the canary / OOB / browser oracles from the harness spec,
+   each wrapped in `NewReplayOracle` with a reseed hook that re-seeds all of
+   them; seed.
+5. `attack`: the agent engine with the plain `Sandbox`, the sink-backed
+   listener, the in-sandbox browser, the seed canaries and `oracle.ProbeJS()`.
+   A budget or call-cap stop makes it partial.
+6. `confirm`: stop the attacker, then for every candidate finding try the
+   replay-wrapped oracles of its class's module in order until one confirms.
+7. `report`: write `runs/<id>/`.
+
+Exit status: 0 when every stage is complete, 2 when the worst stage is
+partial, 1 when any stage failed (or the run could not start).
+
+### Run output (`internal/report`)
+
+`runs/<id>/` (the output root may not be inside the target source tree):
+
+- `run.json` — manifest (stage statuses and timings), zerotrust/tool/docker
+  versions, provider and model, context mode, token usage and USD, stop
+  reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
+  and each unconfirmed candidate with the oracle's note.
+- `findings.sarif` — SARIF 2.1.0, confirmed findings only.
+- `report.md` — human-readable summary.
+- `proxy.jsonl` — the sandbox proxy log.
+- `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
