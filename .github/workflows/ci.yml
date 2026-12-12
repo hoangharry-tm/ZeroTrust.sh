@@ -82,5 +82,9 @@ jobs:
 
       # make test-integration puts ./.tools/bin first on PATH and runs the
       # -tags integration suite against the Docker daemon and system Chrome.
+      # ZT_REQUIRE_INTEGRATION=1 turns a missing-dependency skip into a failure,
+      # so this job cannot go green by silently skipping the whole suite.
       - name: Integration tests
+        env:
+          ZT_REQUIRE_INTEGRATION: "1"
         run: make test-integration
