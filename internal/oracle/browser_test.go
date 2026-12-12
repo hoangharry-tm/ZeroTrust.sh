@@ -2,12 +2,16 @@ package oracle
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
@@ -210,6 +214,57 @@ func TestProbeRecorderLoadNote(t *testing.T) {
 	r.loadNote("did not load as a document (net::ERR_ABORTED)")
 	if res := r.result(); res.ScriptExecuted || !strings.Contains(res.Detail, "ERR_ABORTED") {
 		t.Errorf("a load note should appear in Detail: %+v", res)
+	}
+}
+
+func TestVisitOutcome(t *testing.T) {
+	const target = "http://t:8080/reflect"
+	deadline := fmt.Errorf("navigate: %w", context.DeadlineExceeded)
+	recorder := func(probe string) *probeRecorder {
+		r := newProbeRecorder(testOrigin, "c4n4ry")
+		r.contextCreated(1, testOrigin)
+		if probe != "" {
+			r.bindingCalled(ProbeBinding, probe, 1)
+		}
+		return r
+	}
+	cases := []struct {
+		name          string
+		probe         string // what the probe reported, "" if it never fired
+		err           error
+		ready, loaded bool
+		dialErr       error
+		confirmed     bool
+		wantErr       string // a substring of the expected error; "" for a result
+	}{
+		{name: "loaded and settled, no probe", ready: true, loaded: true},
+		{name: "a confirmation before the deadline stands", probe: "zt_canary=c4n4ry", err: deadline, ready: true, confirmed: true},
+		{name: "a confirmation stands over a failed run", probe: "zt_canary=c4n4ry", err: errors.New("connection lost"), ready: true, confirmed: true},
+		{name: "loaded, the settle delay cut short", err: deadline, ready: true, loaded: true},
+		{name: "still loading at the deadline", err: deadline, ready: true, wantErr: "timed out: the page had not loaded within 2s"},
+		{name: "still loading, fired without the canary", probe: "x", err: deadline, ready: true, wantErr: "timed out"},
+		{name: "blocked by our interception", err: &chromedp.LoadError{ErrorText: "net::ERR_BLOCKED_BY_CLIENT"}, ready: true},
+		{name: "not a document", err: &chromedp.LoadError{ErrorText: "net::ERR_ABORTED"}, ready: true},
+		{name: "attach timed out", err: deadline, wantErr: "was not ready"},
+		{name: "the bridge could not dial", err: errors.New("eof"), dialErr: errors.New("container gone"), wantErr: "dial DevTools: container gone"},
+		{name: "another failure", err: errors.New("boom"), ready: true, wantErr: "boom"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := visitOutcome(recorder(tc.probe), target, tc.err, tc.ready, tc.loaded, 2*time.Second, tc.dialErr)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one containing %q (result %+v)", err, tc.wantErr, res)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("visitOutcome: %v", err)
+			}
+			if got := res.ScriptExecuted && res.CanaryObserved; got != tc.confirmed {
+				t.Errorf("confirmed = %v, want %v: %+v", got, tc.confirmed, res)
+			}
+		})
 	}
 }
 

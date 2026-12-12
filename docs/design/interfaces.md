@@ -245,6 +245,25 @@ victim:                # the browser oracle's victim account
   check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
 ```
 
+The check is sent the login's cookies that apply to its URL, in the order a
+browser sends them (longest path first). When the check's response changes
+those cookies (rotates, deletes, empties or adds one), the oracle sends the
+check again with the changed cookies. That request must answer 2xx as well,
+and its response may not delete a cookie it was sent. Of the cookies installed
+in the victim's browser, those that apply to the check URL are exactly the ones
+the last check was sent and answered 2xx for: a rotated session is followed, a
+cookie the app clears once shown (Django's cookie-backed messages) is dropped,
+and a Set-Cookie the oracle reads differently from a browser ends in a jar the
+app accepted once more, or in an error. Login cookies on paths outside the
+check URL are installed as the login set them, unverified; a cookie the check
+response sets on such a path is not installed.
+
+The second response's own changes are not applied. If it rotates a cookie it
+was sent, the browser gets the value the check accepted, and an app that
+retires a session value on every request has already retired it, so the visit
+may run without the session. The visit's description of the victim notes this
+case, and any cookie that was not installed.
+
 Seed and plant commands re-run after every Reset and at confirmation time with
 fresh tokens, so they must overwrite, not append. Without canaries the canary
 oracle is not wired and the oracle stage is partial.
