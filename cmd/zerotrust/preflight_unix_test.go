@@ -160,6 +160,11 @@ func TestResolvePreflightRecordsToolchain(t *testing.T) {
 		markerTool(t, filepath.Join(bin, name), marker)
 	}
 	t.Setenv("PATH", bin)
+	// An operator's ZT_* overrides outrank PATH; clear them so the test sees
+	// only the marker tools it put there.
+	for _, tool := range externalTools {
+		t.Setenv(tool.envVar, "")
+	}
 	t.Chdir(t.TempDir())
 
 	tc, results, err := resolvePreflight(context.Background(), true, root, t.TempDir())
