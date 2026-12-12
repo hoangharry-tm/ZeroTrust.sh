@@ -87,3 +87,26 @@ sandbox/oracle/recon slices for its own tests.
 `cmd/zerotrust` composes the four slices and drives the `RunManifest` across
 stages: sandbox boot → recon → oracle seed → agent attack → report. Each stage
 sets its status; any failure means a non-zero exit.
+
+Contracts the slices left for wiring to honour:
+
+- **Placement.** On Docker Desktop the host cannot route into the sandbox's
+  internal networks; `Sandbox.Send` reaches the target by exec'ing a helper in
+  the attacker container. The OOB listener (target → listener callbacks) and the
+  victim browser (browser → target) are host processes today, so both must move
+  inside the sandbox before the OOB and XSS oracles can confirm anything on a
+  real target.
+- **Oracle construction.** `oracle.NewReplayOracle` wraps an inner oracle and
+  never reads `PoC.Expect`. `oracle.Listener.Start` refuses to run without
+  `WithTargetOrigin` or an explicit `WithTrustedTopology()`. The browser oracle
+  takes the canaries the pipeline minted via `WithCanaries`.
+- **Agent prompts.** XSS payloads must call `oracle.ProbeJS()`; the victim
+  request carries only `Cookie`, and a cookie that itself carries the probe is
+  treated as self-XSS. `PoC.Expect` is the agent's note, not evidence: no
+  oracle confirms on it. The OOB oracle uses it only to find which
+  listener-issued tokens to swap for a fresh one, so the agent should list the
+  tokens it embedded there.
+- **Scanner paths.** `doctor` resolves scanners from `.tools/bin`, then `ZT_*`
+  env vars, then `PATH`; recon resolves from `ZT_*` then `PATH`. The pipeline
+  must hand recon the paths `doctor` resolved, so a run cannot silently use an
+  older system install.
