@@ -309,6 +309,12 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			fmt.Fprintf(w, "%s(%q);", cb, "profile loaded")
 		case "/widget": // embeds the JSONP endpoint, escaping the callback name
 			page(w, `<script src="/jsonp?callback=`+html.EscapeString(url.QueryEscape(r.URL.Query().Get("cb")))+`"></script>`)
+		case "/nocontent": // no document to render
+			w.WriteHeader(http.StatusNoContent)
+		case "/download": // a download, not a page
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="report.bin"`)
+			_, _ = w.Write([]byte("data"))
 		case "/hdr": // a sink only a forged header reaches
 			page(w, r.Header.Get("X-Forwarded-Host"))
 		case "/embed":
@@ -489,6 +495,25 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		}
 		if conf.Verdict != core.VerdictUnconfirmed {
 			t.Fatalf("a JSONP gadget confirmed XSS: %+v", conf.Evidence)
+		}
+	})
+
+	t.Run("a 204 or download victim page is unconfirmed, not an error", func(t *testing.T) {
+		for _, path := range []string{"/nocontent", "/download"} {
+			res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: path})
+			if err != nil {
+				t.Fatalf("Visit(%s): %v", path, err)
+			}
+			if res.ScriptExecuted || !strings.Contains(res.Detail, "ERR_ABORTED") {
+				t.Errorf("Visit(%s) = %+v, want not executed with an ERR_ABORTED note", path, res)
+			}
+			conf, err := oracle.Confirm(ctx, h, core.PoC{Victim: &core.HTTPRequest{URL: path}})
+			if err != nil {
+				t.Fatalf("Confirm(%s): %v", path, err)
+			}
+			if conf.Verdict != core.VerdictUnconfirmed {
+				t.Errorf("Confirm(%s) = %q, want unconfirmed", path, conf.Verdict)
+			}
 		}
 	})
 

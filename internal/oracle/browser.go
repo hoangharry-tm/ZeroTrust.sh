@@ -287,6 +287,10 @@ func (b *Browser) visit(ctx context.Context, target string, sess victimSession, 
 	case errors.As(err, &loadErr) && strings.Contains(loadErr.ErrorText, "ERR_BLOCKED_BY_CLIENT"):
 		// Our own interception stopped the page load (e.g. an off-origin
 		// redirect): not confirmable, but not an infrastructure failure.
+	case errors.As(err, &loadErr) && strings.Contains(loadErr.ErrorText, "ERR_ABORTED"):
+		// The response was not a document to render (a 204, a download):
+		// nothing could execute, and the browser worked.
+		rec.loadNote("the victim page did not load as a document (net::ERR_ABORTED, e.g. a 204 response or a download)")
 	default:
 		if derr := bridge.err(); derr != nil {
 			return core.BrowserResult{}, fmt.Errorf("oracle: victim browser: dial DevTools: %w", derr)
@@ -315,6 +319,7 @@ type probeRecorder struct {
 	who      string
 	dropped  []string
 	ignored  []string
+	load     string
 }
 
 func newProbeRecorder(origin, canary string) *probeRecorder {
@@ -382,6 +387,13 @@ func (r *probeRecorder) droppedHeaders(names []string) {
 	r.dropped = append(r.dropped, names...)
 }
 
+// loadNote records why the page did not load as a document.
+func (r *probeRecorder) loadNote(note string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.load = note
+}
+
 // ignoredParts records the victim-request parts, other than headers, that
 // the browser did not send.
 func (r *probeRecorder) ignoredParts(parts []string) {
@@ -409,6 +421,9 @@ func (r *probeRecorder) result() core.BrowserResult {
 		notes = append(notes, "the probe was called only from a non-target or unknown origin: rejected")
 	default:
 		notes = append(notes, "the probe did not fire")
+	}
+	if r.load != "" {
+		notes = append(notes, r.load)
 	}
 	if r.who != "" {
 		notes = append(notes, "visited as "+r.who)

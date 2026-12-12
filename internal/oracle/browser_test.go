@@ -205,6 +205,14 @@ func TestBrowserVerdictNeedsTheCanary(t *testing.T) {
 	}
 }
 
+func TestProbeRecorderLoadNote(t *testing.T) {
+	r := newProbeRecorder(testOrigin, "c")
+	r.loadNote("did not load as a document (net::ERR_ABORTED)")
+	if res := r.result(); res.ScriptExecuted || !strings.Contains(res.Detail, "ERR_ABORTED") {
+		t.Errorf("a load note should appear in Detail: %+v", res)
+	}
+}
+
 func TestIgnoredParts(t *testing.T) {
 	if got := ignoredParts(core.HTTPRequest{Method: "get", URL: "/"}); got != nil {
 		t.Errorf("a GET without a body ignores nothing, got %v", got)
