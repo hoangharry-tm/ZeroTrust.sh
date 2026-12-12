@@ -1,0 +1,134 @@
+# Express taint rules: request data (req.query/body/params/headers/cookies)
+# reaching a dangerous sink. metadata.zt_class is the core.VulnClass the Go
+# mapper attaches to each hit. options.interfile lets opengrep >= 2.0 follow
+# the flow across files when run with --enable-interfile. Sources are repeated
+# in every rule because opengrep's YAML loader rejects anchors and aliases.
+rules:
+  - id: zt-js-sqli
+    message: Request data reaches a SQL query string.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata: {zt_class: injection, cwe: "CWE-89"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.body
+          - pattern: $REQ.params
+          - pattern: $REQ.headers
+          - pattern: $REQ.cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($Q, ...)
+              - pattern: $DB.execute($Q, ...)
+              - pattern: $DB.raw($Q, ...)
+              - pattern: $DB.run($Q, ...)
+              - pattern: $DB.all($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: zt-js-cmdi
+    message: Request data reaches a shell command.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata: {zt_class: injection, cwe: "CWE-78"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.body
+          - pattern: $REQ.params
+          - pattern: $REQ.headers
+          - pattern: $REQ.cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec($CMD, ...)
+              - pattern: execSync($CMD, ...)
+              - pattern: $CP.exec($CMD, ...)
+              - pattern: $CP.execSync($CMD, ...)
+          - focus-metavariable: $CMD
+
+  - id: zt-js-ssrf
+    message: Request data controls the URL of an outbound HTTP request.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata: {zt_class: ssrf, cwe: "CWE-918"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.body
+          - pattern: $REQ.params
+          - pattern: $REQ.headers
+          - pattern: $REQ.cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: axios.$M($URL, ...)
+              - pattern: got($URL, ...)
+              - pattern: http.get($URL, ...)
+              - pattern: https.get($URL, ...)
+              - pattern: http.request($URL, ...)
+              - pattern: https.request($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: zt-js-xss
+    message: Request data is written into an HTML response without escaping.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata: {zt_class: xss, cwe: "CWE-79"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.body
+          - pattern: $REQ.params
+          - pattern: $REQ.headers
+          - pattern: $REQ.cookies
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: escape(...)
+          - pattern: escapeHtml(...)
+          - pattern: encodeURIComponent(...)
+          - pattern: $X.escape(...)
+          - pattern: DOMPurify.sanitize(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($BODY)
+              - pattern: $RES.write($BODY)
+              - pattern: $RES.end($BODY)
+          - focus-metavariable: $BODY
+
+  - id: zt-js-ssti
+    message: Request data is compiled or rendered as a template.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata: {zt_class: ssti, cwe: "CWE-1336"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.body
+          - pattern: $REQ.params
+          - pattern: $REQ.headers
+          - pattern: $REQ.cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: ejs.render($TPL, ...)
+              - pattern: ejs.compile($TPL, ...)
+              - pattern: pug.render($TPL, ...)
+              - pattern: pug.compile($TPL, ...)
+              - pattern: Handlebars.compile($TPL, ...)
+              - pattern: handlebars.compile($TPL, ...)
+              - pattern: nunjucks.renderString($TPL, ...)
+          - focus-metavariable: $TPL

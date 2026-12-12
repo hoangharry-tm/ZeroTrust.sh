@@ -1,0 +1,139 @@
+# Flask taint rules: flask.request data and route path parameters reaching a
+# dangerous sink. See javascript.yaml for the metadata/options contract.
+rules:
+  - id: zt-py-sqli
+    message: Request data reaches a SQL query string.
+    severity: ERROR
+    languages: [python]
+    metadata: {zt_class: injection, cwe: "CWE-89"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: flask.request.$ATTR
+          - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $FUNC(..., $PARAM, ...):
+                ...
+          - pattern: $PARAM
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $CUR.execute($Q, ...)
+              - pattern: $CUR.executemany($Q, ...)
+              - pattern: $CUR.executescript($Q, ...)
+              - pattern: $M.objects.raw($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: zt-py-cmdi
+    message: Request data reaches a shell command.
+    severity: ERROR
+    languages: [python]
+    metadata: {zt_class: injection, cwe: "CWE-78"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: flask.request.$ATTR
+          - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $FUNC(..., $PARAM, ...):
+                ...
+          - pattern: $PARAM
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+              - pattern: subprocess.getoutput($CMD)
+              - pattern: subprocess.$FN($CMD, ..., shell=True, ...)
+          - focus-metavariable: $CMD
+
+  - id: zt-py-ssrf
+    message: Request data controls the URL of an outbound HTTP request.
+    severity: WARNING
+    languages: [python]
+    metadata: {zt_class: ssrf, cwe: "CWE-918"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: flask.request.$ATTR
+          - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $FUNC(..., $PARAM, ...):
+                ...
+          - pattern: $PARAM
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$FN($URL, ...)
+              - pattern: httpx.$FN($URL, ...)
+              - pattern: urllib.request.urlopen($URL, ...)
+              - pattern: urlopen($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: zt-py-xss
+    message: Request data is returned as markup without escaping.
+    severity: WARNING
+    languages: [python]
+    metadata: {zt_class: xss, cwe: "CWE-79"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: flask.request.$ATTR
+          - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $FUNC(..., $PARAM, ...):
+                ...
+          - pattern: $PARAM
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: escape(...)
+          - pattern: markupsafe.escape(...)
+          - pattern: html.escape(...)
+          - pattern: jsonify(...)
+          - pattern: json.dumps(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Markup($HTML)
+              - pattern: markupsafe.Markup($HTML)
+              - pattern: make_response($HTML, ...)
+          - focus-metavariable: $HTML
+
+  - id: zt-py-ssti
+    message: Request data is rendered as a template.
+    severity: ERROR
+    languages: [python]
+    metadata: {zt_class: ssti, cwe: "CWE-1336"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: flask.request.$ATTR
+          - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $FUNC(..., $PARAM, ...):
+                ...
+          - pattern: $PARAM
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: render_template_string($TPL, ...)
+              - pattern: flask.render_template_string($TPL, ...)
+              - pattern: jinja2.Template($TPL, ...)
+              - pattern: Template($TPL, ...)
+              - pattern: $ENV.from_string($TPL, ...)
+          - focus-metavariable: $TPL

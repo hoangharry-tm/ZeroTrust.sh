@@ -1,0 +1,130 @@
+# Go net/http routes (ServeMux, including Go 1.22 "METHOD /path" patterns),
+# chi/gin/echo-style method helpers, handler definitions and Go sinks. See
+# express.yml for the metadata contract.
+#
+# Go caveats: a bare one-argument pattern like `http.Get($URL)` parses as a
+# type conversion, so one-argument calls use a context+selector pattern; and
+# the comma-less `f($X $$$REST)` idiom does not parse in Go, so the one- and
+# multi-argument forms are listed separately.
+#
+# ast-grep applies `constraints` after an `any` alternative has matched
+# structurally, and does not then fall back to the next alternative. So
+# alternatives in one rule must never shadow each other under different
+# constraints; shapes that would (e.g. Query vs QueryContext) get their own rule.
+id: zt-route-nethttp
+language: Go
+metadata: {zt_kind: route}
+rule:
+  any:
+    - pattern: http.HandleFunc($PATH, $H)
+    - pattern: http.Handle($PATH, $H)
+    - pattern: $MUX.HandleFunc($PATH, $H)
+    - pattern: $MUX.Handle($PATH, $H)
+constraints:
+  PATH: {regex: "^\"([A-Z]+\\s+)?/"}
+---
+id: zt-route-go-method
+language: Go
+metadata: {zt_kind: route}
+rule:
+  pattern: $R.$METHOD($PATH, $$$HANDLERS)
+constraints:
+  METHOD: {regex: "^(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)$"}
+  PATH: {regex: "^\"/"}
+---
+id: zt-func-go
+language: Go
+metadata: {zt_kind: func}
+rule:
+  any:
+    - {kind: function_declaration, has: {field: name, pattern: $NAME}}
+    - {kind: method_declaration, has: {field: name, pattern: $NAME}}
+---
+id: zt-sink-go-sql
+language: Go
+message: SQL query built from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: {context: "func _() { $DB.$FN($Q) }", selector: call_expression}
+    - pattern: $DB.$FN($Q, $$$REST)
+constraints:
+  FN: {regex: "^(Query|QueryRow|Exec)$"}
+  Q:
+    any:
+      - {kind: binary_expression}
+      - pattern: {context: "func _() { fmt.Sprintf($$$ARGS) }", selector: call_expression}
+---
+id: zt-sink-go-sql-ctx
+language: Go
+message: SQL query built from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: $DB.$FN($CTX, $Q)
+    - pattern: $DB.$FN($CTX, $Q, $$$REST)
+constraints:
+  FN: {regex: "^(QueryContext|QueryRowContext|ExecContext)$"}
+  Q:
+    any:
+      - {kind: binary_expression}
+      - pattern: {context: "func _() { fmt.Sprintf($$$ARGS) }", selector: call_expression}
+---
+id: zt-sink-go-cmd
+language: Go
+message: process started from a non-literal binary
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: {context: "func _() { exec.Command($BIN) }", selector: call_expression}
+    - pattern: exec.Command($BIN, $$$REST)
+    - pattern: exec.CommandContext($CTX, $BIN)
+    - pattern: exec.CommandContext($CTX, $BIN, $$$REST)
+constraints:
+  BIN: {not: {kind: interpreted_string_literal}}
+---
+id: zt-sink-go-shell
+language: Go
+message: shell command built from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: exec.Command($SHELL, "-c", $CMD)
+    - pattern: exec.CommandContext($CTX, $SHELL, "-c", $CMD)
+constraints:
+  CMD: {not: {kind: interpreted_string_literal}}
+---
+id: zt-sink-go-ssrf
+language: Go
+message: outbound HTTP request to a non-literal URL
+metadata: {zt_kind: sink, zt_class: ssrf}
+rule:
+  any:
+    - pattern: {context: "func _() { http.Get($URL) }", selector: call_expression}
+    - pattern: {context: "func _() { http.Head($URL) }", selector: call_expression}
+    - pattern: http.Post($URL, $$$REST)
+    - pattern: http.NewRequest($M, $URL, $$$REST)
+    - pattern: http.NewRequestWithContext($CTX, $M, $URL, $$$REST)
+constraints:
+  URL: {not: {kind: interpreted_string_literal}}
+---
+id: zt-sink-go-xss
+language: Go
+message: HTML written to the response from non-literal data
+metadata: {zt_kind: sink, zt_class: xss}
+rule:
+  any:
+    - pattern: fmt.Fprintf($W, $FMT, $$$REST)
+    - pattern: {context: "func _() { template.HTML($HTML) }", selector: call_expression}
+constraints:
+  FMT: {regex: "^\"[^\"]*<[a-zA-Z]"}
+  HTML: {not: {kind: interpreted_string_literal}}
+---
+id: zt-sink-go-ssti
+language: Go
+message: template parsed from a non-literal source
+metadata: {zt_kind: sink, zt_class: ssti}
+rule:
+  pattern: {context: "func _() { template.New($NAME).Parse($TPL) }", selector: call_expression}
+constraints:
+  TPL: {not: {kind: interpreted_string_literal}}

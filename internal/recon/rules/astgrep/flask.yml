@@ -1,0 +1,94 @@
+# Flask-style decorator routes (also matches FastAPI's @app.get/@router.post)
+# and Python sinks. See express.yml for the `$X $$$REST` idiom and the
+# metadata contract.
+#
+# A route match spans the whole decorated function, so the mapper can tell
+# which sinks sit inside the handler.
+id: zt-route-flask
+language: Python
+metadata: {zt_kind: route}
+rule:
+  kind: decorated_definition
+  has:
+    kind: decorator
+    has:
+      pattern: $APP.$METHOD($PATH $$$ARGS)
+constraints:
+  METHOD: {regex: "^(route|get|post|put|patch|delete)$"}
+  PATH: {regex: "^[rRuU]?['\"]/"}
+---
+id: zt-sink-py-sql
+language: Python
+message: SQL query built from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  pattern: $CUR.$FN($Q $$$REST)
+constraints:
+  FN: {regex: "^(execute|executemany|executescript|raw)$"}
+  Q:
+    any:
+      - {kind: binary_operator}
+      - {kind: string, has: {kind: interpolation}}
+      - {kind: call, has: {field: function, regex: "\\.format$"}}
+---
+id: zt-sink-py-cmd
+language: Python
+message: shell command executed from a non-literal string
+metadata: {zt_kind: sink, zt_class: injection}
+rule:
+  any:
+    - pattern: os.system($CMD)
+    - pattern: os.popen($CMD $$$REST)
+    - pattern: subprocess.getoutput($CMD)
+    - all:
+        - pattern: subprocess.$FN($CMD $$$REST)
+        - has:
+            stopBy: end
+            kind: keyword_argument
+            regex: "^shell\\s*=\\s*True$"
+constraints:
+  CMD: {not: {kind: string}}
+---
+id: zt-sink-py-ssrf
+language: Python
+message: outbound HTTP request to a non-literal URL
+metadata: {zt_kind: sink, zt_class: ssrf}
+rule:
+  any:
+    - pattern: requests.$FN($URL $$$REST)
+    - pattern: httpx.$FN($URL $$$REST)
+    - pattern: urlopen($URL $$$REST)
+    - pattern: urllib.request.urlopen($URL $$$REST)
+constraints:
+  FN: {regex: "^(get|post|put|patch|delete|head|request)$"}
+  URL: {not: {kind: string}}
+---
+id: zt-sink-py-xss
+language: Python
+message: markup or HTML response built from a non-literal string
+metadata: {zt_kind: sink, zt_class: xss}
+rule:
+  any:
+    - pattern: Markup($HTML)
+    - pattern: markupsafe.Markup($HTML)
+    - pattern: make_response($HTML $$$REST)
+constraints:
+  HTML:
+    any:
+      - {kind: binary_operator}
+      - {kind: string, has: {kind: interpolation}}
+      - {kind: identifier}
+---
+id: zt-sink-py-ssti
+language: Python
+message: template rendered from a non-literal source
+metadata: {zt_kind: sink, zt_class: ssti}
+rule:
+  any:
+    - pattern: render_template_string($TPL $$$REST)
+    - pattern: flask.render_template_string($TPL $$$REST)
+    - pattern: Template($TPL $$$REST)
+    - pattern: jinja2.Template($TPL $$$REST)
+    - pattern: $ENV.from_string($TPL $$$REST)
+constraints:
+  TPL: {not: {kind: string}}

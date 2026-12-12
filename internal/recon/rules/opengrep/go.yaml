@@ -1,0 +1,154 @@
+# Go net/http taint rules: *http.Request data reaching a dangerous sink. See
+# javascript.yaml for the metadata/options contract.
+rules:
+  - id: zt-go-sqli
+    message: Request data reaches a SQL query string.
+    severity: ERROR
+    languages: [go]
+    metadata: {zt_class: injection, cwe: "CWE-89"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.FormValue(...)
+          - pattern: $R.PostFormValue(...)
+          - pattern: $R.PathValue(...)
+          - pattern: $R.URL.Query()
+          - pattern: $R.URL.RawQuery
+          - pattern: $R.URL.Path
+          - pattern: $R.Header.Get(...)
+          - pattern: $R.Form
+          - pattern: $R.PostForm
+          - pattern: $R.Body
+          - pattern: $R.Cookie(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Query($Q, ...)
+              - pattern: $DB.QueryRow($Q, ...)
+              - pattern: $DB.Exec($Q, ...)
+              - pattern: $DB.QueryContext($CTX, $Q, ...)
+              - pattern: $DB.QueryRowContext($CTX, $Q, ...)
+              - pattern: $DB.ExecContext($CTX, $Q, ...)
+          - focus-metavariable: $Q
+
+  - id: zt-go-cmdi
+    message: Request data reaches a started process.
+    severity: ERROR
+    languages: [go]
+    metadata: {zt_class: injection, cwe: "CWE-78"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.FormValue(...)
+          - pattern: $R.PostFormValue(...)
+          - pattern: $R.PathValue(...)
+          - pattern: $R.URL.Query()
+          - pattern: $R.URL.RawQuery
+          - pattern: $R.URL.Path
+          - pattern: $R.Header.Get(...)
+          - pattern: $R.Form
+          - pattern: $R.PostForm
+          - pattern: $R.Body
+          - pattern: $R.Cookie(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: exec.Command(...)
+          - pattern: exec.CommandContext(...)
+
+  - id: zt-go-ssrf
+    message: Request data controls the URL of an outbound HTTP request.
+    severity: WARNING
+    languages: [go]
+    metadata: {zt_class: ssrf, cwe: "CWE-918"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.FormValue(...)
+          - pattern: $R.PostFormValue(...)
+          - pattern: $R.PathValue(...)
+          - pattern: $R.URL.Query()
+          - pattern: $R.URL.RawQuery
+          - pattern: $R.URL.Path
+          - pattern: $R.Header.Get(...)
+          - pattern: $R.Form
+          - pattern: $R.PostForm
+          - pattern: $R.Body
+          - pattern: $R.Cookie(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($URL)
+              - pattern: http.Head($URL)
+              - pattern: http.Post($URL, ...)
+              - pattern: http.NewRequest($M, $URL, ...)
+              - pattern: http.NewRequestWithContext($CTX, $M, $URL, ...)
+          - focus-metavariable: $URL
+
+  - id: zt-go-xss
+    message: Request data is written to the response without HTML escaping.
+    severity: WARNING
+    languages: [go]
+    metadata: {zt_class: xss, cwe: "CWE-79"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.FormValue(...)
+          - pattern: $R.PostFormValue(...)
+          - pattern: $R.PathValue(...)
+          - pattern: $R.URL.Query()
+          - pattern: $R.URL.RawQuery
+          - pattern: $R.URL.Path
+          - pattern: $R.Header.Get(...)
+          - pattern: $R.Form
+          - pattern: $R.PostForm
+          - pattern: $R.Body
+          - pattern: $R.Cookie(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.EscapeString(...)
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: url.QueryEscape(...)
+          - pattern: strconv.Atoi(...)
+    pattern-sinks:
+      # Writers are matched by conventional ResponseWriter names (opengrep has
+      # no type information for them here), so os.Stdout/log writes are not
+      # reported as XSS.
+      - patterns:
+          - pattern-either:
+              - pattern: fmt.Fprintf($W, ...)
+              - pattern: fmt.Fprint($W, ...)
+              - pattern: io.WriteString($W, ...)
+          - metavariable-regex:
+              metavariable: $W
+              regex: ^(w|rw|res|resp|writer)$
+      - pattern: template.HTML(...)
+
+  - id: zt-go-ssti
+    message: Request data is parsed as a template.
+    severity: ERROR
+    languages: [go]
+    metadata: {zt_class: ssti, cwe: "CWE-1336"}
+    options: {interfile: true}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.FormValue(...)
+          - pattern: $R.PostFormValue(...)
+          - pattern: $R.PathValue(...)
+          - pattern: $R.URL.Query()
+          - pattern: $R.URL.RawQuery
+          - pattern: $R.URL.Path
+          - pattern: $R.Header.Get(...)
+          - pattern: $R.Form
+          - pattern: $R.PostForm
+          - pattern: $R.Body
+          - pattern: $R.Cookie(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $T.Parse($TPL)
+          - pattern-inside: template.New(...).Parse(...)
+          - focus-metavariable: $TPL
