@@ -309,15 +309,30 @@ func CheckTarget(sourceDir, outputRoot string) (string, error) {
 	return src, nil
 }
 
-// InsideTree reports whether path, after resolving symlinks, lies within the
-// real directory root (as returned by CheckTarget). It is how the CLI refuses
-// to execute a tool binary that lives in the target's own source tree.
+// InsideTree reports whether path lies within the real directory root (as
+// returned by CheckTarget), judged two ways: where the path itself sits (its
+// directory resolved, its final name not followed) and what it finally
+// resolves to. Either one inside root counts, so a binary in the tree, a
+// symlink placed in the tree, and a symlink elsewhere pointing into the tree
+// are all caught. It is how the CLI refuses to execute a tool binary supplied
+// by the target's own source tree.
 func InsideTree(root, path string) (bool, error) {
-	p, err := realPathAllowMissing(path)
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return false, err
 	}
-	return within(root, p), nil
+	dir, err := realPathAllowMissing(filepath.Dir(abs))
+	if err != nil {
+		return false, err
+	}
+	if within(root, filepath.Join(dir, filepath.Base(abs))) {
+		return true, nil
+	}
+	resolved, err := realPathAllowMissing(abs)
+	if err != nil {
+		return false, err
+	}
+	return within(root, resolved), nil
 }
 
 // realPath returns the absolute, symlink-free form of an existing path.
