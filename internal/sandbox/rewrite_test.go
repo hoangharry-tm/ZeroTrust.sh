@@ -539,6 +539,38 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	}
 }
 
+// TestMarshalOmitsJobNames: docker compose (v5.8) refuses jobs.<name>.name,
+// which compose-go writes by default.
+func TestMarshalOmitsJobNames(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "compose.yaml"),
+		"services:\n  web:\n    image: nginx\n    ports: [\"80:80\"]\njobs:\n  migrate:\n    image: busybox\n    command: [\"true\"]\n    triggers:\n      manual: true\n")
+	rw := mustRewrite(t, dir, nil)
+	b, err := marshalProject(rw.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The jobs section runs from "jobs:" to the next top-level key.
+	_, jobs, ok := strings.Cut(string(b), "\njobs:\n")
+	if !ok || !strings.Contains(jobs, "  migrate:\n") {
+		t.Fatalf("no migrate job in the marshalled file:\n%s", b)
+	}
+	for _, line := range strings.Split(jobs, "\n") {
+		if line != "" && line[0] != ' ' {
+			break
+		}
+		if strings.HasPrefix(line, "    name:") {
+			t.Errorf("jobs section still writes %q:\n%s", line, b)
+		}
+	}
+	if rw.Project.Jobs["migrate"].Name != "migrate" {
+		t.Error("marshalling must not modify the project")
+	}
+	if p, _ := reload(t, rw); p.Jobs["migrate"].Name != "migrate" {
+		t.Errorf("reloaded job name = %q", p.Jobs["migrate"].Name)
+	}
+}
+
 func TestRewriteKeepsDeclaredProxyEnv(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "Dockerfile"), "FROM scratch\n")

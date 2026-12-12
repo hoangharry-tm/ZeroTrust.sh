@@ -883,7 +883,17 @@ func capValue(limit, v int64) int64 {
 // interpolate the file again, so each is escaped as "$$" (the same thing
 // `docker compose config` does).
 func marshalProject(p *types.Project) ([]byte, error) {
-	b, err := p.MarshalYAML()
+	out := *p
+	if len(p.Jobs) > 0 {
+		// compose-go writes each job's name under its key, and docker
+		// compose's schema refuses jobs.<name>.name; the key is the name.
+		out.Jobs = types.Jobs{}
+		for name, j := range p.Jobs {
+			j.Name = ""
+			out.Jobs[name] = j
+		}
+	}
+	b, err := out.MarshalYAML()
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: marshal rewritten compose: %w", err)
 	}
