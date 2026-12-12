@@ -79,3 +79,51 @@ func TestEgressProxyAllowsOnlyTargetOrigin(t *testing.T) {
 		t.Errorf("blocked = %v, want the off-origin request and the CONNECT recorded", blocked)
 	}
 }
+
+func TestEgressProxyStripsConnectionNamedHeaders(t *testing.T) {
+	var gotSecret atomic.Value
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSecret.Store(r.Header.Get("X-Hop-Req"))
+		w.Header().Set("Connection", "X-Hop-Resp")
+		w.Header().Set("X-Hop-Resp", "leak")
+		w.Header().Set("X-End-To-End", "kept")
+	}))
+	defer target.Close()
+	origin, err := originOf(target.URL)
+	if err != nil {
+		t.Fatalf("originOf: %v", err)
+	}
+	p, err := startEgressProxy(t.Context(), origin, nil)
+	if err != nil {
+		t.Fatalf("startEgressProxy: %v", err)
+	}
+	defer p.close()
+	proxyURL, err := url.Parse(p.url())
+	if err != nil {
+		t.Fatalf("parse proxy url: %v", err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target.URL+"/", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Connection", "X-Hop-Req")
+	req.Header.Set("X-Hop-Req", "secret")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("proxied request: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	if v, _ := gotSecret.Load().(string); v != "" {
+		t.Errorf("target received Connection-named request header X-Hop-Req=%q", v)
+	}
+	if v := resp.Header.Get("X-Hop-Resp"); v != "" {
+		t.Errorf("client received Connection-named response header X-Hop-Resp=%q", v)
+	}
+	if resp.Header.Get("X-End-To-End") != "kept" {
+		t.Error("an end-to-end response header was dropped")
+	}
+}
