@@ -40,3 +40,6 @@ go.work.sum
 .vscode/
 *.swp
 *.swo
+
+# git worktrees created for parallel agent work
+/.claude/worktrees/
