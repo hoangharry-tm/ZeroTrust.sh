@@ -17,9 +17,10 @@ import (
 // The one trap a canary must avoid is reflection. The Seed tokens are handed to
 // the planner so it can aim an exploit at them, so a payload could send a token
 // in its own request (encoded, if need be) and have the app echo it back.
-// CanaryOracle defends in two layers: by default Confirm re-plants fresh tokens
-// the agent has never seen and checks for those, and any token that appears in
-// the PoC's own requests — literally or under a common encoding — is discounted.
+// CanaryOracle defends in two layers: Confirm always re-plants fresh tokens the
+// agent has never seen and checks only for those (the Seed tokens are never
+// accepted as proof), and any token that appears in the PoC's own requests —
+// literally or under a common encoding — is discounted.
 type CanaryOracle struct {
 	canaries []seededCanary
 	reset    bool
@@ -44,10 +45,11 @@ type CanaryPlant struct {
 // CanaryOption configures a [CanaryOracle].
 type CanaryOption func(*CanaryOracle)
 
-// WithoutReset makes Confirm fire the PoC against the target as it stands
-// instead of resetting and re-seeding first. Use it when a Reset would be more
-// disruptive than the determinism it buys; by default Confirm resets so it runs
-// against a clean, freshly-seeded target.
+// WithoutReset makes Confirm skip its Reset and fire the PoC against the target
+// as it stands. It still plants and checks fresh confirm-time tokens, so the
+// plants must overwrite the previous value (FileCanary does; a CommandCanary
+// should upsert) or a PoC may read the stale Seed token and go unconfirmed. Use
+// it when a Reset would be more disruptive than the determinism it buys.
 func WithoutReset() CanaryOption { return func(o *CanaryOracle) { o.reset = false } }
 
 // NewCanaryOracle builds a canary oracle that plants the given canaries. Each
@@ -139,14 +141,15 @@ func (o *CanaryOracle) Seed(ctx context.Context, h core.Harness) ([]core.Canary,
 // Confirm fires the PoC and confirms only if a planted canary surfaces in a
 // response without having been reflected from one of the PoC's own requests.
 //
-// By default it first resets the target and plants a fresh set of tokens minted
-// for this confirmation alone. The planner told the agent the Seed tokens, so a
-// payload could smuggle one in under some encoding and have the app echo it;
-// the confirm-time tokens were never shown to anyone, so they can only reach a
-// response by the exploit actually reading the planted data. The target is left
+// Before firing it plants a fresh set of tokens minted for this confirmation
+// alone and checks only for those. The planner told the agent the Seed tokens,
+// so a payload could smuggle one in — split into chunks, hex- or
+// multiply-base64-encoded — and have the app reassemble and echo it; the
+// confirm-time tokens were never shown to anyone, so they can only reach a
+// response by the exploit actually reading the planted data. By default the
+// target is reset first; WithoutReset skips only that Reset. The target is left
 // holding the confirm-time tokens; the pipeline re-runs Seed after its next
-// Reset. With WithoutReset the Seed tokens are checked instead and the
-// reflection guard is the only defence against an echo.
+// Reset.
 //
 // A malformed PoC is unconfirmed with a note; a reset, plant or transport
 // failure is returned as an error, distinct from an unconfirmed verdict.
@@ -158,24 +161,22 @@ func (o *CanaryOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC
 		return unconfirmed(core.OracleCanary, note), nil
 	}
 
-	active := make([]core.Canary, len(o.canaries))
-	for i, sc := range o.canaries {
-		active[i] = sc.canary
-	}
 	if o.reset {
 		if err := h.Reset(ctx); err != nil {
 			return core.Confirmation{}, fmt.Errorf("oracle: reset before canary confirm: %w", err)
 		}
-		for i, sc := range o.canaries {
-			token, err := randomToken()
-			if err != nil {
-				return core.Confirmation{}, err
-			}
-			if err := sc.plant(ctx, h, token); err != nil {
-				return core.Confirmation{}, fmt.Errorf("oracle: plant confirm-time canary: %w", err)
-			}
-			active[i].Token = token
+	}
+	active := make([]core.Canary, len(o.canaries))
+	for i, sc := range o.canaries {
+		token, err := randomToken()
+		if err != nil {
+			return core.Confirmation{}, err
 		}
+		if err := sc.plant(ctx, h, token); err != nil {
+			return core.Confirmation{}, fmt.Errorf("oracle: plant confirm-time canary: %w", err)
+		}
+		active[i] = sc.canary
+		active[i].Token = token
 	}
 
 	pre := proxyLen(ctx, h)

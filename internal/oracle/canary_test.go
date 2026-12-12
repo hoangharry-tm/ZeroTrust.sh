@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/url"
 	"sync"
 	"testing"
 
@@ -179,29 +180,76 @@ func TestCanaryRejectsEchoOfPlannerKnownToken(t *testing.T) {
 	}
 }
 
-func TestCanaryWithoutResetRejectsDecodedEcho(t *testing.T) {
+// joinTarget is a harmless app: /join concatenates its a, b and c query
+// parameters and echoes the result. It reads no server-side data at all.
+func joinTarget() *fakeHarness {
+	return &fakeHarness{send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		u, err := url.Parse(req.URL)
+		if err != nil {
+			return core.HTTPResponse{Status: 400}, nil
+		}
+		q := u.Query()
+		return core.HTTPResponse{Status: 200, Body: []byte("joined: " + q.Get("a") + q.Get("b") + q.Get("c"))}, nil
+	}}
+}
+
+// TestCanaryRejectsChunkedSeedToken is the regression for the forged
+// WithoutReset confirmation: the planner-known Seed token split into 11+11+10
+// character chunks (each under the reflection guard's run length) and
+// reassembled by a harmless page. Confirm checks only fresh confirm-time
+// tokens, so this can never confirm, with or without a Reset.
+func TestCanaryRejectsChunkedSeedToken(t *testing.T) {
+	for name, opts := range map[string][]CanaryOption{
+		"default":       nil,
+		"without reset": {WithoutReset()},
+	} {
+		o, err := NewCanaryOracle([]CanaryPlant{FileCanary("web", "/flag")}, opts...)
+		if err != nil {
+			t.Fatalf("NewCanaryOracle: %v", err)
+		}
+		h := joinTarget()
+		seeded, err := o.Seed(t.Context(), h)
+		if err != nil {
+			t.Fatalf("Seed: %v", err)
+		}
+		tok := seeded[0].Token
+		poc := core.PoC{Requests: []core.HTTPRequest{{
+			Method: "GET",
+			URL:    "/join?a=" + tok[:11] + "&b=" + tok[11:22] + "&c=" + tok[22:],
+		}}}
+		conf, err := o.Confirm(t.Context(), h, poc)
+		if err != nil {
+			t.Fatalf("%s: Confirm: %v", name, err)
+		}
+		if conf.Verdict != core.VerdictUnconfirmed {
+			t.Fatalf("%s: chunked Seed token confirmed: %+v", name, conf.Evidence)
+		}
+	}
+}
+
+func TestCanaryWithoutResetStillConfirmsGenuineExfiltration(t *testing.T) {
 	o, err := NewCanaryOracle([]CanaryPlant{FileCanary("web", "/flag")}, WithoutReset())
 	if err != nil {
 		t.Fatalf("NewCanaryOracle: %v", err)
 	}
-	h := &fakeHarness{}
-	seeded, err := o.Seed(t.Context(), h)
-	if err != nil {
+	ft := &flagTarget{}
+	h := ft.harness()
+	if _, err := o.Seed(t.Context(), h); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
-	token := seeded[0].Token
-	// The app base64-decodes the parameter and echoes the literal token.
-	h.send = func(context.Context, core.HTTPRequest) (core.HTTPResponse, error) {
-		return core.HTTPResponse{Status: 200, Body: []byte("hello " + token)}, nil
-	}
-	enc := base64.RawURLEncoding.EncodeToString([]byte(token))
-	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "/greet?name=" + enc}}}
+	poc := core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "/download?file=../flag"}}}
 	conf, err := o.Confirm(t.Context(), h, poc)
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
-	if conf.Verdict != core.VerdictUnconfirmed {
-		t.Fatalf("verdict = %q, want unconfirmed (encoded reflection)", conf.Verdict)
+	if conf.Verdict != core.VerdictConfirmed {
+		t.Fatalf("verdict = %q, want confirmed", conf.Verdict)
+	}
+	if h.resetCount() != 0 {
+		t.Errorf("WithoutReset must not reset, got %d", h.resetCount())
+	}
+	if h.serviceCallCount() != 2 {
+		t.Errorf("service calls = %d, want 2 (Seed + confirm-time plant)", h.serviceCallCount())
 	}
 }
 

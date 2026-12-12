@@ -30,10 +30,10 @@ const minBase64Segment = 16
 // A token that came in through a request proves nothing when it shows up in a
 // response.
 //
-// This is a heuristic backstop. An agent that knows a token can always invent an
-// encoding the guard does not undo, so the primary defence is that
-// CanaryOracle.Confirm re-plants fresh tokens the agent has never seen; this
-// guard is what protects WithoutReset mode.
+// This is a heuristic backstop only. An agent that knows a token can always
+// invent an encoding the guard does not undo (chunking below the run length,
+// hex, nested base64), which is why CanaryOracle.Confirm never accepts a token
+// the agent could know: it always checks freshly planted confirm-time tokens.
 func reflectedInAny(reqs []core.HTTPRequest, token string) bool {
 	runs := tokenRuns(strings.ToLower(token))
 	if len(runs) == 0 {
