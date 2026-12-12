@@ -95,10 +95,14 @@ type Sandbox struct {
 	harnessIPs map[string]string
 	baseURL    string
 	// agentClosed is set by the first StopAttacker call: from then on Exec
-	// and Send refuse, whether or not stopping the container succeeded.
-	// attackerStopped records that the daemon confirmed it stopped.
+	// and Send refuse, whether or not the rest of StopAttacker succeeded.
+	// attackerStopped and oobRotated record the steps StopAttacker has
+	// completed, so a retry does not repeat them; influenceEnded records that
+	// all of them have.
 	agentClosed     bool
 	attackerStopped bool
+	oobRotated      bool
+	influenceEnded  bool
 }
 
 var (
@@ -785,7 +789,8 @@ func upper(ss []string) []string {
 
 // Reset recreates every target service container and its volumes from the
 // already-built images, leaving the networks and every harness container in
-// place (a stopped attacker stays stopped; the OOB sink keeps its records).
+// place (a stopped attacker stays stopped; the OOB sink keeps its records and
+// its epoch).
 // The recreated containers go through the same create, check and start
 // sequence as Boot.
 func (s *Sandbox) Reset(ctx context.Context) error {
@@ -857,7 +862,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.eng = nil
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
-	s.agentClosed, s.attackerStopped = false, false
+	s.agentClosed, s.attackerStopped, s.oobRotated, s.influenceEnded = false, false, false, false
 	s.state = stateIdle
 	return snapErr
 }

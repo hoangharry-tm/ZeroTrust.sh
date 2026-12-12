@@ -54,13 +54,23 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 	return s.sendFrom(ctx, s.oracleID, req)
 }
 
-// StopAttacker stops the attacker container, so nothing the agent started
-// there (a listener, a background loop) survives into confirmation. From the
-// first call on, the agent-facing Exec and Send return ErrAttackerStopped,
-// even if stopping fails; OracleHarness, ExecService, ProxyLog, the OOB sink
-// and the browser keep working; Reset does not restart the attacker, and
-// Teardown still removes it. It is idempotent, and exclusive like Reset (it
-// waits for in-flight Exec/Send calls).
+// StopAttacker ends the agent's influence on the sandbox. The pipeline calls
+// it once, between the attack and confirm stages. It:
+//
+//   - stops the attacker container, so nothing the agent started there (a
+//     listener, a background loop) survives into confirmation;
+//   - starts the OOB sink's next epoch, so the sink's record cap starts over
+//     and a flood of callbacks during the attack cannot leave confirmation
+//     without room for its own; seq keeps counting and the attack's records
+//     stay readable through OOBRecords.
+//
+// From the first call on, the agent-facing Exec and Send return
+// ErrAttackerStopped, even if a later step fails. OracleHarness,
+// ExecService, ProxyLog, the OOB sink and the browser keep working; Reset
+// does not restart the attacker, and Teardown still removes it. A failed call
+// can be retried and does not repeat the steps already done; once a call has
+// succeeded, later calls do nothing. It is exclusive like Reset (it waits for
+// in-flight calls).
 func (s *Sandbox) StopAttacker(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,23 +78,39 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 		return ErrNotRunning
 	}
 	s.agentClosed = true
-	if s.attackerStopped {
+	if s.influenceEnded {
 		return nil
 	}
+	if !s.attackerStopped {
+		if err := s.stopAttacker(ctx); err != nil {
+			return err
+		}
+		s.attackerStopped = true
+	}
+	if !s.oobRotated {
+		if err := s.rotateOOB(ctx); err != nil {
+			return err
+		}
+		s.oobRotated = true
+	}
+	s.influenceEnded = true
+	return nil
+}
+
+// stopAttacker stops zt-attacker and confirms with the daemon that it is no
+// longer running. Callers hold mu exclusively.
+func (s *Sandbox) stopAttacker(ctx context.Context) error {
 	if err := s.eng.compose(ctx, s.composeArgs([]string{"stop", "--timeout", "5"}, []string{svcAttacker})...); err != nil {
 		return err
 	}
 	// Trust the daemon, not the exit status: a container still running
 	// means agent code may still run.
-	cs, err := s.eng.containers(ctx)
+	c, err := s.eng.inspect(ctx, s.attackerID)
 	if err != nil {
 		return err
 	}
-	for _, c := range cs {
-		if c.ID == s.attackerID && c.State != nil && c.State.Running {
-			return fmt.Errorf("sandbox: %s is still running after stop", svcAttacker)
-		}
+	if c.State != nil && c.State.Running {
+		return fmt.Errorf("sandbox: %s is still running after stop", svcAttacker)
 	}
-	s.attackerStopped = true
 	return nil
 }

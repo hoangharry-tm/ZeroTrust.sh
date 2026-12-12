@@ -109,6 +109,15 @@ func (fe *fakeEngine) containers(context.Context) ([]container.InspectResponse, 
 	return fe.cs, nil
 }
 
+func (fe *fakeEngine) inspect(_ context.Context, id string) (container.InspectResponse, error) {
+	for _, c := range fe.cs {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return container.InspectResponse{}, errors.New("no such container " + id)
+}
+
 func (fe *fakeEngine) network(_ context.Context, name string) (network.Inspect, error) {
 	n, ok := fe.nets[name]
 	if !ok {

@@ -65,10 +65,12 @@
 // reach it, so a recorded callback was made by the target. A target cannot
 // fill disk or memory through it: every recorded field is cut so that its
 // JSON encoding is at most 1024 bytes (so a line is at most 4*1024+256
-// bytes), it records at most 4096 requests and keeps answering once full, and
-// it serves at most 64 connections at once, without keep-alive. OOBRecords
-// reads the file with the archive API; records survive Reset. DNS callbacks
-// are not supported.
+// bytes), it records at most 4096 requests per epoch and keeps answering once
+// full, the sandbox starts one new epoch over its life (StopAttacker), and it
+// serves at most 64 connections at once, without keep-alive. Records carry a
+// seq that counts on across epochs, and a restarted sink resumes it from its
+// file. OOBRecords reads the file with the archive API and fails if the sink
+// is not running; records survive Reset. DNS callbacks are not supported.
 //
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that
@@ -80,10 +82,12 @@
 // profile leave it no way to build its own sandbox, so the container is the
 // sandbox (see chromeFlags).
 //
-// After the attack stage the pipeline calls StopAttacker: the attacker
-// container stops, so nothing the agent left running there survives into
-// confirmation, and Exec/Send return ErrAttackerStopped from then on. The
-// oracle path does not depend on it.
+// After the attack stage the pipeline calls StopAttacker, the one step that
+// ends the agent's influence: the attacker container stops, so nothing the
+// agent left running there survives into confirmation, and Exec/Send return
+// ErrAttackerStopped from then on; and the OOB sink starts its second epoch,
+// so callbacks during the attack cannot use up the record cap confirmation
+// needs. The oracle path does not depend on the attacker.
 //
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
 // CLI and exec/inspection through the moby client, both from the host, and
