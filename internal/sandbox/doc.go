@@ -102,7 +102,9 @@
 // start, the egress checks that involve zt-oracle (its own row, and the OOB
 // sink's and the attacker's probes of its address while each of them runs:
 // a stopped container cannot probe), the wait for DevTools and the loopback
-// check, and the browser that answers must have a new identity. Any failure
+// check, and the browser must answer DevTools' /json/version (with at most
+// 64 KiB read). Nothing is read from the old container on the way: it may
+// be compromised, and a new container cannot hold its browser. Any failure
 // fails the call and removes the new container (even once the caller's
 // context has ended), and the oracle path stays closed until a call
 // succeeds: from the start of a StopAttacker or Reset call, the oracle

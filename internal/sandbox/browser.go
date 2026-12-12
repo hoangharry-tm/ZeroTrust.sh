@@ -28,6 +28,9 @@ const (
 	pipeReadyWait = 10 * time.Second
 	// stderrKeep is how much of a pipe's stderr is kept for error messages.
 	stderrKeep = 4 << 10
+	// maxVersionAnswer caps what browserIdentity reads of the browser's
+	// answer to /json/version.
+	maxVersionAnswer = 64 << 10
 	// oracleCleanupTimeout bounds the removal of a replacement zt-oracle
 	// that failed, which runs even when the caller's context has ended.
 	oracleCleanupTimeout = 30 * time.Second
@@ -111,10 +114,11 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 // hide or to protect themselves) and its writable layer, then brings up a
 // new one through the steps Boot uses: create, runtime policy check, start,
 // lookup (the new container may have a new address), the egress checks that
-// involve zt-oracle (oracleEgressPlan), the wait for DevTools
-// and the loopback check. Last, the browser that answers must have a
-// different identity from the old one, if the old one answered. Any failure
-// is returned, and a retry starts over. A failure after the old container
+// involve zt-oracle (oracleEgressPlan), the wait for DevTools and the
+// loopback check. Last, the browser must answer DevTools' /json/version.
+// Nothing is read from the old container first: a new container cannot hold
+// the old browser, and the old one may be compromised. Any failure is
+// returned, and a retry starts over. A failure after the old container
 // is gone also removes the new one, whatever state it reached: one that
 // broke the policy would fail every later check of the project, and one
 // that failed a later check must not be left running. That removal runs
@@ -123,9 +127,6 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 // the whole call has succeeded (see oracleReady); connections DialBrowser
 // returned earlier break with the old container.
 func (s *Sandbox) replaceOracle(ctx context.Context) (err error) {
-	// The old identity is only compared against, so a browser that is down
-	// or answers garbage does not hold up its own replacement.
-	before, _ := s.browserIdentity(ctx)
 	old := s.oracleID
 	rm := s.composeArgs([]string{"rm", "--stop", "--force"}, []string{svcOracle})
 	if err := s.eng.compose(ctx, rm...); err != nil {
@@ -167,28 +168,22 @@ func (s *Sandbox) replaceOracle(ctx context.Context) (err error) {
 	if err := s.checkDevtoolsLoopback(ctx); err != nil {
 		return err
 	}
-	return s.awaitNewBrowser(ctx, before)
+	return s.awaitBrowserVersion(ctx)
 }
 
-// awaitNewBrowser waits until the browser answers on the DevTools port with
-// an identity other than before.
-func (s *Sandbox) awaitNewBrowser(ctx context.Context, before string) error {
+// awaitBrowserVersion waits until the browser answers /json/version with its
+// identity (see browserIdentity).
+func (s *Sandbox) awaitBrowserVersion(ctx context.Context) error {
 	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
 	defer cancel()
-	last := "no answer yet"
 	for {
-		id, err := s.browserIdentity(wctx)
-		switch {
-		case err == nil && id != before:
+		_, err := s.browserIdentity(wctx)
+		if err == nil {
 			return nil
-		case err == nil:
-			last = "it has the old browser's identity " + id
-		default:
-			last = err.Error()
 		}
 		select {
 		case <-wctx.Done():
-			return fmt.Errorf("sandbox: no new victim browser answered in the new %s (last: %s)", svcOracle, last)
+			return fmt.Errorf("sandbox: the victim browser in the new %s does not answer /json/version (last: %w)", svcOracle, err)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
@@ -196,7 +191,9 @@ func (s *Sandbox) awaitNewBrowser(ctx context.Context, before string) error {
 
 // browserIdentity returns the webSocketDebuggerUrl the browser reports on
 // /json/version. Its path ends in an ID Chrome generates when it starts, so a
-// different value means a different browser. Callers hold mu.
+// different value means a different browser. The answer comes from a
+// container a page may have compromised, so at most maxVersionAnswer bytes
+// of it are read, headers included. Callers hold mu.
 func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	deadline := clipDeadline(ctx, pipeReadyWait)
 	c, err := s.dialBrowserOnce(ctx, deadline)
@@ -213,7 +210,7 @@ func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	if err := req.Write(c); err != nil {
 		return "", fmt.Errorf("sandbox: ask the browser for its version: %w", err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
+	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(c, maxVersionAnswer)), req)
 	if err != nil {
 		return "", fmt.Errorf("sandbox: read the browser's version: %w", err)
 	}
@@ -224,7 +221,7 @@ func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	var v struct {
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
 		return "", fmt.Errorf("sandbox: decode the browser's version: %w", err)
 	}
 	if v.WebSocketDebuggerURL == "" {

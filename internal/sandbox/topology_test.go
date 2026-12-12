@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -886,14 +887,13 @@ func TestReplaceOracle(t *testing.T) {
 			}
 			steps := []int{
 				at("target readiness probe", has("exec proxy-id", "probe", "web:3000")),
-				at("old identity read", has("attach "+old+" ")),
 				at("removal", has("rm --stop --force -- "+svcOracle)),
 				at("creation", has("up --no-start --no-build -- "+svcOracle)),
 				at("start", has("up --detach --no-build --no-recreate -- "+svcOracle)),
 				at("oracle egress row", oracleProbe),
 				at("wait for DevTools", has("exec "+cur+" ", "probe", "-timeout "+probeTimeout.String()+" "+devtoolsAddr)),
 				at("loopback check", has("exec proxy-id", "probe", "zt-oracle:9222 "+testOracleIP+":9222")),
-				at("new identity read", has("attach "+cur+" ")),
+				at("version read", has("attach "+cur+" ")),
 			}
 			if !slices.IsSorted(steps) {
 				t.Errorf("Reset %d steps out of order (%v):\n%s", i, steps, strings.Join(ev, "\n"))
@@ -972,36 +972,20 @@ func TestReplaceOracle(t *testing.T) {
 		}
 	})
 
-	t.Run("the old browser is gone or garbled", func(t *testing.T) {
-		for name, attach := range map[string]func(t *testing.T) func(string, []string) (execStream, error){
-			"gone": func(t *testing.T) func(string, []string) (execStream, error) {
-				return func(string, []string) (execStream, error) {
-					return fakeDaemon(t, true, func(c *net.TCPConn) {
-						frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
-					}), nil
-				}
-			},
-			"garbled": func(t *testing.T) func(string, []string) (execStream, error) {
-				return func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }
-			},
-		} {
-			t.Run(name, func(t *testing.T) {
-				sb, fe := boot(t)
-				old := sb.oracleID
-				broken := attach(t)
-				fe.attachFn = func(id string, cmd []string) (execStream, error) {
-					if id == old {
-						return broken(id, cmd)
-					}
-					return fe.browser(id, cmd)
-				}
-				// It is replaced all the same.
-				if err := sb.Reset(ctx); err != nil {
-					t.Fatalf("Reset = %v", err)
-				}
-				replaced(t, sb, fe, old)
-			})
+	// Nothing is read from the old container, which may be compromised:
+	// the reset neither attaches to it nor runs anything in it.
+	t.Run("the old container is not touched", func(t *testing.T) {
+		sb, fe := boot(t)
+		old, n := sb.oracleID, len(fe.events)
+		if err := sb.Reset(ctx); err != nil {
+			t.Fatalf("Reset = %v", err)
 		}
+		for _, e := range fe.events[n:] {
+			if strings.HasPrefix(e, "attach "+old+" ") || strings.HasPrefix(e, "exec "+old+" ") {
+				t.Errorf("Reset reached into the old container: %s", e)
+			}
+		}
+		replaced(t, sb, fe, old)
 	})
 
 	failOn := func(sub string, err error) func(fe *fakeEngine) {
@@ -1043,16 +1027,14 @@ func TestReplaceOracle(t *testing.T) {
 		{"the OOB sink reaches the new oracle", probeAnswer("oob-id", testOracleIP+":9222", answered), "zt-oob can reach " + testOracleIP + ":9222"},
 		{"the new browser never listens", probeAnswer("oracle-id-1", devtoolsAddr, silent), "never opened its DevTools port"},
 		{"the new DevTools is open to the network", probeAnswer("proxy-id", testOracleIP+":9222", connected), "accepts connections"},
-		{"the new browser has the old identity", func(fe *fakeEngine) {
-			fe.composeFn = func(args []string) error {
-				if strings.Contains(strings.Join(args, " "), "--detach --no-build --no-recreate -- "+svcOracle) {
-					fe.mu.Lock()
-					fe.browserGen-- // starting the container brings back the same browser
-					fe.mu.Unlock()
-				}
-				return nil
-			}
-		}, "it has the old browser's identity"},
+		{"the new browser answers garbage", func(fe *fakeEngine) {
+			fe.attachFn = devtoolsAnswer(func(w io.Writer) { _, _ = io.WriteString(w, "SSH-2.0-OpenSSH_9.6\r\n") })
+		}, "does not answer /json/version (last: sandbox: read the browser's version: malformed HTTP"},
+		{"the new browser has no identity", func(fe *fakeEngine) {
+			fe.attachFn = devtoolsAnswer(func(w io.Writer) {
+				_, _ = io.WriteString(w, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+			})
+		}, "does not answer /json/version (last: sandbox: the browser's version has no webSocketDebuggerUrl)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sb, fe := boot(t)
@@ -1072,7 +1054,7 @@ func TestReplaceOracle(t *testing.T) {
 				t.Errorf("after the failure zt-oracle is %q, want %q", cur, left)
 			}
 			// Once the fault is gone, a retry replaces the oracle.
-			fe.composeFn, fe.oracleMut, fe.execFn = nil, nil, fe.isolated
+			fe.composeFn, fe.oracleMut, fe.execFn, fe.attachFn = nil, nil, fe.isolated, fe.browser
 			old := fe.currentOracle()
 			if err := sb.Reset(ctx); err != nil {
 				t.Fatalf("Reset after the fault = %v", err)
@@ -1147,6 +1129,64 @@ func TestReplaceOracle(t *testing.T) {
 			})
 		}
 	})
+}
+
+// devtoolsAnswer plays `ztproxy pipe -announce` connected to something on
+// the DevTools port that reads one request and answers with reply.
+func devtoolsAnswer(reply func(w io.Writer)) func(string, []string) (execStream, error) {
+	return func(string, []string) (execStream, error) {
+		client, server := net.Pipe()
+		go func() {
+			defer func() { _ = server.Close() }()
+			if _, err := io.WriteString(server, pipeReadyLine); err != nil {
+				return
+			}
+			if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+				return
+			}
+			reply(server)
+		}()
+		return pipeStream{client}, nil
+	}
+}
+
+// TestBrowserIdentityBoundsTheAnswer: a compromised zt-oracle that answers
+// /json/version with an endless header gets maxVersionAnswer bytes read,
+// not as many as it can send before the deadline.
+func TestBrowserIdentityBoundsTheAnswer(t *testing.T) {
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var sent atomic.Int64
+	fe.attachFn = devtoolsAnswer(func(w io.Writer) {
+		n, _ := io.WriteString(w, "HTTP/1.1 200 OK\r\nX-Flood: ")
+		sent.Add(int64(n))
+		chunk := strings.Repeat("a", 4<<10)
+		for {
+			n, err := io.WriteString(w, chunk)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sb.mu.Lock()
+	_, err := sb.browserIdentity(ctx)
+	sb.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "read the browser's version") {
+		t.Fatalf("browserIdentity = %v, want a read error", err)
+	}
+	if ctx.Err() != nil {
+		t.Error("browserIdentity ran until the deadline instead of stopping at the cap")
+	}
+	// net.Pipe hands over only what the reader takes.
+	if got := sent.Load(); got > maxVersionAnswer+int64(len(pipeReadyLine)) {
+		t.Errorf("read %d bytes of the answer, want at most %d", got, maxVersionAnswer)
+	}
 }
 
 func TestEntry(t *testing.T) {
