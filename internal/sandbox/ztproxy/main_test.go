@@ -31,6 +31,7 @@ func TestShapesMatchCore(t *testing.T) {
 		{httpRequest{}, core.HTTPRequest{}},
 		{httpResponse{}, core.HTTPResponse{}},
 		{logEntry{}, core.ProxyLogEntry{}},
+		{oobRecord{}, core.OOBRecord{}},
 	}
 	for _, p := range pairs {
 		lt, ct := reflect.TypeOf(p.local), reflect.TypeOf(p.core)
