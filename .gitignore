@@ -25,6 +25,9 @@ go.work.sum
 # Scan/run artifacts
 /runs/
 
+# Pinned external tools installed by `make tools`
+/.tools/
+
 # Environment and secrets
 .env
 .env.*

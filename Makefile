@@ -6,7 +6,7 @@ GO ?= go
 BIN := build/zerotrust
 PKGS := ./...
 
-.PHONY: all build test race vet lint fmt fmt-check tidy clean
+.PHONY: all build test race vet lint fmt fmt-check tidy tools clean
 
 all: build test vet lint
 
@@ -36,6 +36,11 @@ fmt-check:
 
 tidy:
 	$(GO) mod tidy
+
+# Download the pinned, checksum-verified scanners into ./.tools/bin (gitignored).
+# `zerotrust doctor` finds them there automatically.
+tools:
+	bash scripts/install-tools.sh
 
 clean:
 	rm -rf build

@@ -1,0 +1,19 @@
+# Pinned external scanner tools for ZeroTrust.sh, installed by `make tools` into
+# ./.tools/bin and checksum-verified against this file. Versions match what
+# internal/recon targets and tests against. Keep in step with doctor's minimums.
+#
+# Columns (tab-separated): tool  version  os  arch  kind  member  sha256  url
+#   kind:   raw (bare binary) | zip | targz
+#   member: path to the binary inside an archive (ignored for raw)
+#
+# osv-scanner / gitleaks sha256 are from each project's published checksum file;
+# opengrep / ast-grep publish none, so their sha256 were computed from the
+# pinned release asset (trust-on-first-pin) and verified to run at that version.
+opengrep	2.1.0	darwin	arm64	raw	-	0beb60121c3f1702c0aee34c0a7ca02599902f16676f54e4a95f317838f19bdd	https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_osx_arm64
+opengrep	2.1.0	linux	amd64	raw	-	d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974	https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86
+ast-grep	0.44.0	darwin	arm64	zip	ast-grep	80ad83ae28c56cbbaa2beaa391f564b073a99c2a0a20d49fd9ddc10aaafd6979	https://github.com/ast-grep/ast-grep/releases/download/0.44.0/app-aarch64-apple-darwin.zip
+ast-grep	0.44.0	linux	amd64	zip	ast-grep	a074982c59a749371d225e6129faf5815f731f460aa080c004af9b7e79c55632	https://github.com/ast-grep/ast-grep/releases/download/0.44.0/app-x86_64-unknown-linux-gnu.zip
+osv-scanner	2.4.0	darwin	arm64	raw	-	9ca3185ad63e9ab54f7cb90f46a7362be02d80e37f0123d095a54355ea202f5d	https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_darwin_arm64
+osv-scanner	2.4.0	linux	amd64	raw	-	15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0	https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64
+gitleaks	8.30.1	darwin	arm64	targz	gitleaks	b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz
+gitleaks	8.30.1	linux	amd64	targz	gitleaks	551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz

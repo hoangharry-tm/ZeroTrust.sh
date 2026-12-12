@@ -63,8 +63,11 @@ own tests).
 
 ### 3. Recon / static context — `internal/recon`
 Produces a `core.ContextPack` per `ContextMode`: OpenGrep runner + owned rules,
-ast-grep route/sink extraction, osv-scanner + gitleaks as libraries, and the
-read/search-code tools. Populates `Routes`, `Sinks`, `ScannerFindings`, and
+ast-grep route/sink extraction, osv-scanner + gitleaks run as pinned
+subprocesses (their `--format json` is a stable contract, which avoids pulling
+those tools' large module graphs in and lets recon scrub the scanners'
+environment), and the read/search-code tools. Populates `Routes`, `Sinks`,
+`ScannerFindings`, and
 (plan mode) the attack queue. Everything it emits is untrusted data.
 
 ### 4. Agents — `internal/agent`
