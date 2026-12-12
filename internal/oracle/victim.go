@@ -221,13 +221,19 @@ func (v *Victim) checkRequest() core.HTTPRequest {
 }
 
 // verify sends the check request with the session cookies that apply to its
-// URL and requires an exact 2xx answer. It returns the session cookies with
-// any Set-Cookie of the check response applied, as a browser's jar would
-// apply them, so an app that rotates the session on every request leaves the
-// visit holding the live session, not the one the check just retired. A
-// check response that deletes a cookie the check was sent, without setting a
-// replacement, is an error: the 2xx vouched for cookies the browser would no
-// longer hold, and which of them carried the session is unknown.
+// URL and requires an exact 2xx answer. It returns the cookies to install in
+// the victim's browser: exactly the ones a check answered 2xx for.
+//
+// If the check response changes the cookies the check is sent (it rotates,
+// deletes, empties or adds one), the check is sent again with the cookies as
+// changed, and that answer must be 2xx too. So a rotated session is followed,
+// a deleted flash cookie is dropped, and a Set-Cookie the browser would read
+// differently from this parser (an Expires format Go does not parse, a
+// foreign Domain) still ends in a jar the app has accepted, or in an error.
+// The second response may not delete a cookie it was sent without setting a
+// replacement; any other change it makes is not applied, so the browser gets
+// the cookies the second check vouched for. An app that retires a session
+// value on every request it accepts is therefore left with a retired value.
 func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, cookies []*network.CookieParam) ([]*network.CookieParam, error) {
 	req := v.checkRequest()
 	checkURL, err := resolveOnOrigin(baseURL, req.URL)
@@ -241,29 +247,74 @@ func (v *Victim) verify(ctx context.Context, h core.Harness, baseURL string, coo
 	if len(sent) == 0 {
 		return nil, fmt.Errorf("oracle: none of the victim login's cookies applies to the check URL %q", checkURL)
 	}
-	if req.Headers == nil {
-		req.Headers = map[string][]string{}
-	}
-	req.Headers["Cookie"] = []string{cookieHeader(sent, checkURL)}
-	resp, err := h.Send(ctx, req)
+	resp, err := v.sendCheck(ctx, h, req, checkURL, sent, "victim check",
+		"the login did not produce a usable session (check the harness spec's victim login, seed and check)")
 	if err != nil {
-		return nil, v.redact(fmt.Errorf("oracle: send victim check: %w", err))
-	}
-	if resp.Status < 200 || resp.Status > 299 {
-		return nil, fmt.Errorf("oracle: victim check %s %s answered status %d, want 2xx without a redirect: the login did not produce a usable session (check the harness spec's victim login, seed and check)",
-			methodOr(req.Method), checkURL, resp.Status)
+		return nil, err
 	}
 	merged := mergeSetCookies(cookies, checkURL, resp.Headers, time.Now())
-	for _, c := range sent {
-		kept := slices.ContainsFunc(merged, func(m *network.CookieParam) bool {
+	resent := cookiesFor(merged, checkURL)
+	if sameCookies(sent, resent) {
+		return merged, nil
+	}
+	if len(resent) == 0 {
+		return nil, fmt.Errorf("oracle: the victim check response deleted every cookie that applies to the check URL %q", checkURL)
+	}
+	resp, err = v.sendCheck(ctx, h, req, checkURL, resent, "re-sent victim check",
+		"the cookies the first check response set are not a usable session")
+	if err != nil {
+		return nil, err
+	}
+	after := mergeSetCookies(merged, checkURL, resp.Headers, time.Now())
+	for _, c := range resent {
+		kept := slices.ContainsFunc(after, func(m *network.CookieParam) bool {
 			return m.Name == c.Name && cookiePath(m) == cookiePath(c)
 		})
 		if !kept {
-			return nil, fmt.Errorf("oracle: the victim check response deleted the cookie %q it was sent and set no replacement, so the visit would run without it and the session is not verified (use a check whose response keeps the session's cookies)",
+			return nil, fmt.Errorf("oracle: the re-sent victim check's response deleted the cookie %q it was sent and set no replacement, so the session is not verified (use a check whose response keeps the session's cookies)",
 				truncateStr(c.Name, 64))
 		}
 	}
 	return merged, nil
+}
+
+// sendCheck sends the check request with jar as its Cookie header and
+// requires an exact 2xx answer. what names the request in errors; why says
+// what a non-2xx answer means.
+func (v *Victim) sendCheck(ctx context.Context, h core.Harness, req core.HTTPRequest, checkURL string, jar []*network.CookieParam, what, why string) (core.HTTPResponse, error) {
+	req = cloneRequest(req)
+	if req.Headers == nil {
+		req.Headers = map[string][]string{}
+	}
+	req.Headers["Cookie"] = []string{cookieHeader(jar, checkURL)}
+	resp, err := h.Send(ctx, req)
+	if err != nil {
+		return core.HTTPResponse{}, v.redact(fmt.Errorf("oracle: send %s: %w", what, err))
+	}
+	if resp.Status < 200 || resp.Status > 299 {
+		return core.HTTPResponse{}, fmt.Errorf("oracle: %s %s %s answered status %d, want 2xx without a redirect: %s",
+			what, methodOr(req.Method), checkURL, resp.Status, why)
+	}
+	return resp, nil
+}
+
+// sameCookies reports whether a and b hold the same cookies: the same names,
+// effective paths and values, in any order.
+func sameCookies(a, b []*network.CookieParam) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	values := make(map[[2]string]string, len(a))
+	for _, c := range a {
+		values[[2]string{c.Name, cookiePath(c)}] = c.Value
+	}
+	for _, c := range b {
+		v, ok := values[[2]string{c.Name, cookiePath(c)}]
+		if !ok || v != c.Value {
+			return false
+		}
+	}
+	return true
 }
 
 // cookiesFor returns the cookies a browser would send to target: those whose
@@ -424,7 +475,8 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 // cookies to install in the victim's browser context. loginURL is the absolute
 // URL the login was sent to; each cookie is scoped by it exactly as a browser
 // would scope a cookie that URL set (host-only, default path from the URL).
-// Malformed cookies and deletions (Max-Age < 0, or an Expires in the past) are
+// Malformed cookies and deletions (Max-Age 0 or less, or without a Max-Age an
+// Expires in the past) are
 // skipped. On a plain-http target, Secure and SameSite=None are dropped, since
 // Chrome would refuse or never send such a cookie there and the sandbox serves
 // the app without TLS.
@@ -475,7 +527,9 @@ func mergeSetCookies(jar []*network.CookieParam, setURL string, headers map[stri
 			out = slices.DeleteFunc(out, func(o *network.CookieParam) bool {
 				return o.Name == p.Name && cookiePath(o) == key
 			})
-			if c.MaxAge < 0 || (!c.Expires.IsZero() && c.Expires.Before(now)) {
+			// Max-Age wins over Expires (RFC 6265, section 5.3); Go reports
+			// "Max-Age=0" as a negative MaxAge and no Max-Age as 0.
+			if c.MaxAge < 0 || (c.MaxAge == 0 && !c.Expires.IsZero() && c.Expires.Before(now)) {
 				continue // a deletion
 			}
 			out = append(out, p)

@@ -242,9 +242,17 @@ victim:                # the browser oracle's victim account
     path: /login
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
-  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in,
-                                        # and may rotate but not delete a cookie it was sent
+  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
 ```
+
+When the check's response changes the cookies the check was sent (rotates,
+deletes, empties or adds one), the oracle sends the check again with the
+changed cookies. That request must answer 2xx as well, and its response may
+not delete a cookie it was sent. The victim's browser gets exactly the cookies
+the last check answered 2xx for: a rotated session is followed, a cookie the
+app clears once shown (Django's cookie-backed messages) is dropped, and a
+Set-Cookie the oracle reads differently from a browser ends in an accepted jar
+or an error, never in a visit that silently lost the session.
 
 Seed and plant commands re-run after every Reset and at confirmation time with
 fresh tokens, so they must overwrite, not append. Without canaries the canary
