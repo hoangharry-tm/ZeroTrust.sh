@@ -497,6 +497,7 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	web.Image = "nginx"
 	web.Ports = []types.ServicePortConfig{{Target: 80, Published: "8080"}}
 	web.PreStart = []types.PreStartHook{{ContainerSpec: bad()}}
+	web.PostStart = []types.ServiceHook{{Command: types.ShellCommand{"true"}, Environment: types.MappingWithEquals{"FROM_HOST": nil}}}
 	// compose-go already drops unresolved build args on load; the rewrite
 	// drops them too in case a loader change ever lets one through.
 	pinned := "1"
@@ -522,6 +523,13 @@ func TestRewriteHooksAndJobs(t *testing.T) {
 	assertContainerHardened(t, "job", j.ContainerSpec, nil, defaultTargetLimits, []string{netTarget})
 	if len(j.Ports) > 0 {
 		t.Error("job keeps published ports")
+	}
+	post := rw.Project.Services["web"].PostStart[0].Environment
+	if _, ok := post["FROM_HOST"]; ok {
+		t.Error("post_start hook keeps a valueless variable (would come from the host)")
+	}
+	if v := post["HTTPS_PROXY"]; v == nil || *v != "" {
+		t.Errorf("post_start hook HTTPS_PROXY = %v, want pinned empty", v)
 	}
 }
 

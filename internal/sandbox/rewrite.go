@@ -302,6 +302,7 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 		r.changef(where, "removed privileged")
 		h.Privileged = false
 	}
+	h.Environment = r.environment(where, h.Environment)
 }
 
 // workload hardens the parts shared by services and jobs.
