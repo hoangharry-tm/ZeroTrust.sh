@@ -11,10 +11,12 @@
 //  2. Safety-rewrite it (rewrite.go): strip published ports, privilege,
 //     capabilities, host namespaces, host and device mounts, logging drivers,
 //     host-gateway entries and unsafe build options; add cap_drop: ALL,
-//     no-new-privileges and memory/pids limits; reject what cannot be made
-//     safe (build contexts or secret files outside the source tree, host-side
-//     provider plugins). Every container joins only the internal target
-//     network.
+//     no-new-privileges and memory/pids limits; pin the proxy variables the
+//     docker CLI would copy in from the operator's config to empty; refuse
+//     namespace or volume sharing with anything but the target's own
+//     services; reject what cannot be made safe (build contexts or secret
+//     files outside the source tree, host-side provider plugins). Every
+//     container joins only the internal target network.
 //  3. Inject the logging proxy and the attacker toolbox, both built from
 //     Dockerfiles embedded in this package.
 //  4. `docker compose build` (builds keep network access), then
