@@ -17,10 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -275,112 +272,6 @@ func (cfg Config) checkPricing() error {
 		return fmt.Errorf("pipeline: provider %q needs a USD budget and both token prices (USD per million tokens), all > 0", cfg.Provider)
 	}
 	return nil
-}
-
-// CheckTarget validates the target source tree and the output root before
-// anything else runs, and returns the source tree's real path (absolute, every
-// symlink resolved). The source must be an existing directory. The output root
-// must not lie inside it: a scan must not write its results into the code it
-// scans (recon would read them back, and a reset could wipe them). Both sides
-// are compared after resolving symlinks, the output root through its nearest
-// existing ancestor, so a symlinked path cannot smuggle it in.
-func CheckTarget(sourceDir, outputRoot string) (string, error) {
-	if strings.TrimSpace(sourceDir) == "" {
-		return "", errors.New("pipeline: target source directory is required")
-	}
-	src, err := realPath(sourceDir)
-	if err != nil {
-		return "", fmt.Errorf("pipeline: target source directory: %w", err)
-	}
-	info, err := os.Stat(src)
-	if err != nil {
-		return "", fmt.Errorf("pipeline: target source directory: %w", err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("pipeline: target source %q is not a directory", sourceDir)
-	}
-	out, err := realPathAllowMissing(outputRoot)
-	if err != nil {
-		return "", fmt.Errorf("pipeline: resolve output root: %w", err)
-	}
-	if within(src, out) {
-		return "", fmt.Errorf("pipeline: output root %q resolves to %q, inside the target source tree %q; choose a root outside it", outputRoot, out, src)
-	}
-	return src, nil
-}
-
-// InsideTree reports whether path lies within the real directory root (as
-// returned by CheckTarget), judged two ways: where the path itself sits (its
-// directory resolved, its final name not followed) and what it finally
-// resolves to. Either one inside root counts, so a binary in the tree, a
-// symlink placed in the tree, and a symlink elsewhere pointing into the tree
-// are all caught. It is how the CLI refuses to execute a tool binary supplied
-// by the target's own source tree.
-func InsideTree(root, path string) (bool, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return false, err
-	}
-	dir, err := realPathAllowMissing(filepath.Dir(abs))
-	if err != nil {
-		return false, err
-	}
-	if within(root, filepath.Join(dir, filepath.Base(abs))) {
-		return true, nil
-	}
-	resolved, err := realPathAllowMissing(abs)
-	if err != nil {
-		return false, err
-	}
-	return within(root, resolved), nil
-}
-
-// realPath returns the absolute, symlink-free form of an existing path.
-func realPath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
-}
-
-// realPathAllowMissing resolves p's nearest existing ancestor through its
-// symlinks and re-attaches the components that do not exist yet, so a
-// not-yet-created output root is placed where it will really be created.
-func realPathAllowMissing(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	var missing []string
-	cur := abs
-	for {
-		resolved, err := filepath.EvalSymlinks(cur)
-		if err == nil {
-			for i := len(missing) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, missing[i])
-			}
-			return resolved, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", err
-		}
-		missing = append(missing, filepath.Base(cur))
-		cur = parent
-	}
-}
-
-// within reports whether child is parent or lies under it.
-func within(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")
 }
 
 // generateRunID builds a sortable, pattern-valid run ID from the clock plus a
