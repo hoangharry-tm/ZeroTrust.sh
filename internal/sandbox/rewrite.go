@@ -898,16 +898,27 @@ var chromeFlags = []string{
 	"--disable-extensions",
 }
 
-// chromeCommand runs Chrome under a minimal supervisor loop: if the browser
-// exits or crashes, it is restarted a second later on a fresh, throwaway
-// profile directory, so the browser is always there for the next DialBrowser
-// and no state carries over from a crashed run. A loop is used rather than a
-// container restart policy because a restart would cut every open DevTools
-// stream and re-run the container's network setup outside the boot-time
-// checks. init: true (tini) reaps Chrome's helper processes. The profile
-// directory is removed only when mktemp created it.
+// chromePIDFile is where the supervisor loop records the running Chrome's
+// PID. Chrome runs in a session of its own, so the PID is also the process
+// group ID of Chrome and every helper process it starts (see
+// killBrowserCmd).
+const chromePIDFile = "/tmp/zt-chrome-pid"
+
+// chromeCommand runs Chrome under a minimal supervisor loop: whenever the
+// browser exits, crashes or is killed (resetBrowser), it is started again a
+// second later on a fresh, empty profile directory, which is also its HOME,
+// so nothing a page did (cookies, storage, service workers, cache) carries
+// over to the next browser. A loop is used rather than a container restart
+// because a restart would cut every open DevTools stream and re-run the
+// container's network setup outside the boot-time checks. Chrome runs under
+// setsid so that killing its process group ends every Chrome process at
+// once; init: true (tini) reaps them. The profile directory is removed only
+// when mktemp created it.
 func chromeCommand() types.ShellCommand {
-	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then chromium-headless-shell "$@" --user-data-dir="$d" about:blank; rm -rf -- "$d"; fi; sleep 1; done`
+	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then ` +
+		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank & ` +
+		`echo "$!" > ` + chromePIDFile + `.new && mv -f ` + chromePIDFile + `.new ` + chromePIDFile + `; ` +
+		`wait "$!"; rm -rf -- "$d"; fi; sleep 1; done`
 	return append(types.ShellCommand{"/bin/sh", "-c", loop, "zt-chrome"}, chromeFlags...)
 }
 

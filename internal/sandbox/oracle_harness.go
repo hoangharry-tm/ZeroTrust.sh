@@ -59,6 +59,9 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 //
 //   - stops the attacker container, so nothing the agent started there (a
 //     listener, a background loop) survives into confirmation;
+//   - replaces the victim browser with a fresh one (see resetBrowser), so
+//     nothing the agent's pages ran in it during the attack (xss_check)
+//     survives either;
 //   - starts the OOB sink's next epoch, so the sink's record cap starts over
 //     and a flood of callbacks during the attack cannot leave confirmation
 //     without room for its own; seq keeps counting and the attack's records
@@ -68,8 +71,9 @@ func (h oracleHarness) Send(ctx context.Context, req core.HTTPRequest) (core.HTT
 // ErrAttackerStopped, even if a later step fails. OracleHarness,
 // ExecService, ProxyLog, the OOB sink and the browser keep working; Reset
 // does not restart the attacker, and Teardown still removes it. A failed call
-// can be retried and does not repeat the steps already done; once a call has
-// succeeded, later calls do nothing. It is exclusive like Reset (it waits for
+// can be retried and does not repeat the attacker stop or the rotation once
+// they are done (the browser reset is repeated); once a call has succeeded,
+// later calls do nothing. It is exclusive like Reset (it waits for
 // in-flight calls).
 func (s *Sandbox) StopAttacker(ctx context.Context) error {
 	s.mu.Lock()
@@ -86,6 +90,9 @@ func (s *Sandbox) StopAttacker(ctx context.Context) error {
 			return err
 		}
 		s.attackerStopped = true
+	}
+	if err := s.resetBrowser(ctx); err != nil {
+		return err
 	}
 	if !s.oobRotated {
 		if err := s.rotateOOB(ctx); err != nil {

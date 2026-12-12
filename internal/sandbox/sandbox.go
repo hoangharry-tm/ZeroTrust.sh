@@ -790,9 +790,10 @@ func upper(ss []string) []string {
 // Reset recreates every target service container and its volumes from the
 // already-built images, leaving the networks and every harness container in
 // place (a stopped attacker stays stopped; the OOB sink keeps its records and
-// its epoch).
-// The recreated containers go through the same create, check and start
-// sequence as Boot.
+// its epoch). The recreated containers go through the same create, check and
+// start sequence as Boot. Then the victim browser is replaced with a fresh
+// one (see resetBrowser), so every replay against the clean target also
+// starts on a clean browser.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -814,7 +815,10 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.start(ctx, svcs...); err != nil {
 		return err
 	}
-	return s.waitReady(ctx)
+	if err := s.waitReady(ctx); err != nil {
+		return err
+	}
+	return s.resetBrowser(ctx)
 }
 
 // Teardown removes every container, network, volume and locally built image of

@@ -1,11 +1,15 @@
 package sandbox
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +38,9 @@ type fakeEngine struct {
 	attachFn  func(id string, cmd []string) (execStream, error)
 	composeFn func(args []string) error
 	closed    bool
+	// browserGen numbers the victim browser the fake DevTools endpoint
+	// plays; killBrowserCmd starts the next one.
+	browserGen int
 }
 
 type fakeExec struct {
@@ -53,7 +60,44 @@ func newFakeEngine() *fakeEngine {
 		files: map[string][]byte{"proxy-id:" + proxyLogPath: {}, "oob-id:" + oobLogPath: {}},
 	}
 	fe.execFn = fe.isolated
+	fe.attachFn = fe.browser
 	return fe
+}
+
+// pipeStream is an in-memory execStream: raw (not multiplexed), with a no-op
+// CloseWrite.
+type pipeStream struct{ net.Conn }
+
+func (pipeStream) CloseWrite() error { return nil }
+func (pipeStream) Multiplexed() bool { return false }
+
+// browser plays `ztproxy pipe -announce` connected to Chrome's DevTools
+// endpoint: it announces readiness and answers one request. /json/version
+// names the browser generation current at attach time.
+func (fe *fakeEngine) browser(string, []string) (execStream, error) {
+	fe.mu.Lock()
+	gen := fe.browserGen
+	fe.mu.Unlock()
+	client, server := net.Pipe()
+	go func() {
+		defer func() { _ = server.Close() }()
+		if _, err := io.WriteString(server, pipeReadyLine); err != nil {
+			return
+		}
+		req, err := http.ReadRequest(bufio.NewReader(server))
+		if err != nil {
+			return
+		}
+		body := fmt.Sprintf(`{"Browser":"HeadlessChrome/test","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/browser/gen-%d","path":%q}`, gen, req.URL.Path)
+		_, _ = fmt.Fprintf(server, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	}()
+	return pipeStream{client}, nil
+}
+
+func (fe *fakeEngine) generation() int {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	return fe.browserGen
 }
 
 // isolatedReach is what each container reaches in a correct sandbox: the
@@ -79,6 +123,11 @@ func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 		}
 		b, _ := json.Marshal(res)
 		return execOutput{Stdout: b}, nil
+	case slices.Equal(s.Cmd, killBrowserCmd):
+		fe.mu.Lock()
+		fe.browserGen++
+		fe.mu.Unlock()
+		return execOutput{}, nil
 	case len(s.Cmd) > 1 && s.Cmd[1] == "send":
 		var in sendInput
 		if err := json.Unmarshal(s.Stdin, &in); err != nil {

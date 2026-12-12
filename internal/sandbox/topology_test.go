@@ -369,6 +369,19 @@ func TestDialBrowserHonoursCancellation(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("cancellation took %s", d)
 	}
+
+	// One attempt's wait for the ready line ends at the overall dial
+	// deadline, not pipeReadyWait after the attempt started.
+	sb.mu.RLock()
+	start = time.Now()
+	_, err := sb.dialBrowserOnce(context.Background(), start.Add(100*time.Millisecond))
+	sb.mu.RUnlock()
+	if err == nil {
+		t.Fatal("dial without a ready line succeeded")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("an attempt ran %s past a 100ms dial deadline", d)
+	}
 }
 
 func oobRecordLine(seq int, uri string) string {
@@ -596,6 +609,11 @@ func TestStopAttacker(t *testing.T) {
 	if rotations != 2 {
 		t.Errorf("rotations = %d, want 2 (one failed, one retried)", rotations)
 	}
+	// The browser was replaced on each call that got past the attacker
+	// stop, after that stop.
+	if got := fe.generation(); got != 2 {
+		t.Errorf("browser generation = %d, want 2", got)
+	}
 
 	// The agent's API is closed; the oracle's keeps working.
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); !errors.Is(err, ErrAttackerStopped) {
@@ -641,6 +659,112 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); err != nil {
 		t.Errorf("Exec after a fresh Boot = %v", err)
 	}
+}
+
+func countExecs(fe *fakeEngine, id string, cmd []string) int {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	n := 0
+	for _, e := range fe.execs {
+		if e.id == id && slices.Equal(e.spec.Cmd, cmd) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestBrowserReset: Reset ends with a new victim browser, and a reset that
+// cannot show a new browser answering is an error.
+func TestBrowserReset(t *testing.T) {
+	defer func(d time.Duration) { browserReadyWait = d }(browserReadyWait)
+	browserReadyWait = 300 * time.Millisecond
+	ctx := context.Background()
+	boot := func(t *testing.T) (*Sandbox, *fakeEngine) {
+		t.Helper()
+		fe := newFakeEngine()
+		sb, _ := newTestSandbox(t, fe)
+		if err := sb.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+			t.Error("Boot must not reset the browser it just started")
+		}
+		return sb, fe
+	}
+
+	t.Run("reset", func(t *testing.T) {
+		sb, fe := boot(t)
+		for i := 1; i <= 2; i++ {
+			if err := sb.Reset(ctx); err != nil {
+				t.Fatalf("Reset %d: %v", i, err)
+			}
+			if got := countExecs(fe, "oracle-id", killBrowserCmd); got != i || fe.generation() != i {
+				t.Errorf("after Reset %d: %d kills, generation %d", i, got, fe.generation())
+			}
+		}
+	})
+
+	t.Run("the old browser survives the kill", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{}, nil // reports success, kills nothing
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "the old browser still answers") {
+			t.Errorf("Reset = %v, want the reset to fail", err)
+		}
+	})
+
+	t.Run("the kill fails", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("sh: 1: cannot open /tmp/zt-chrome-pid: No such file\n")}, nil
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "kill failed (exit 1): sh: 1: cannot open") {
+			t.Errorf("Reset = %v", err)
+		}
+	})
+
+	t.Run("the browser is between two runs", func(t *testing.T) {
+		sb, fe := boot(t)
+		refused := true
+		fe.attachFn = func(id string, cmd []string) (execStream, error) {
+			if refused {
+				refused = false
+				return fakeDaemon(t, true, func(c *net.TCPConn) {
+					frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
+				}), nil
+			}
+			return fe.browser(id, cmd)
+		}
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("kill: No such process\n")}, nil
+			}
+			return fe.isolated(id, s)
+		}
+		// Nothing to kill and nothing to compare with: the next browser
+		// to answer is a new one.
+		if err := sb.Reset(ctx); err != nil {
+			t.Errorf("Reset = %v", err)
+		}
+	})
+
+	t.Run("the browser answers garbage", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "no webSocketDebuggerUrl") {
+			t.Errorf("Reset = %v", err)
+		}
+		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+			t.Error("a browser that cannot be identified must not be killed blind")
+		}
+	})
 }
 
 func TestEntry(t *testing.T) {

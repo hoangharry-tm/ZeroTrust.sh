@@ -74,20 +74,30 @@
 //
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that
-// restarts it on a fresh throwaway profile if it exits. DevTools listens on
-// 127.0.0.1:9222 inside that container only, so no network peer can reach
-// it. DialBrowser runs `ztproxy pipe 127.0.0.1:9222` there through docker
-// exec and hands the host the stream as a net.Conn. Chrome runs with
-// --no-sandbox: cap_drop: ALL, no-new-privileges and the default seccomp
-// profile leave it no way to build its own sandbox, so the container is the
-// sandbox (see chromeFlags).
+// starts it again on a fresh, empty profile (also its HOME) whenever it
+// exits or is killed. DevTools listens on 127.0.0.1:9222 inside that
+// container only, so no network peer can reach it. DialBrowser runs
+// `ztproxy pipe 127.0.0.1:9222` there through docker exec and hands the host
+// the stream as a net.Conn. Chrome runs with --no-sandbox: cap_drop: ALL,
+// no-new-privileges and the default seccomp profile leave it no way to build
+// its own sandbox, so the container is the sandbox (see chromeFlags).
+//
+// The browser is shared by the attack and confirm stages: during the attack
+// the agent's xss_check runs pages the agent wrote in it. The rule is one
+// fresh browser per confirmation phase, and one fresh browser context per
+// visit. The sandbox owns the first half: StopAttacker and every Reset kill
+// Chrome's whole process group and wait until DevTools answers with a
+// browser of a different identity, so no process, profile or page state of
+// an earlier phase survives. The second half is the oracle's: each visit
+// opens its own browser context and disposes of it afterwards.
 //
 // After the attack stage the pipeline calls StopAttacker, the one step that
 // ends the agent's influence: the attacker container stops, so nothing the
 // agent left running there survives into confirmation, and Exec/Send return
-// ErrAttackerStopped from then on; and the OOB sink starts its second epoch,
-// so callbacks during the attack cannot use up the record cap confirmation
-// needs. The oracle path does not depend on the attacker.
+// ErrAttackerStopped from then on; the victim browser is replaced; and the
+// OOB sink starts its second epoch, so callbacks during the attack cannot use
+// up the record cap confirmation needs. The oracle path does not depend on
+// the attacker.
 //
 // Nothing is ever given the Docker socket: lifecycle runs through the docker
 // CLI and exec/inspection through the moby client, both from the host, and
