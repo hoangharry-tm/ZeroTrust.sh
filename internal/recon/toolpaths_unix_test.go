@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,11 +40,18 @@ func TestToolResolveExplicitPath(t *testing.T) {
 		}
 	})
 
-	t.Run("relative explicit path is made absolute", func(t *testing.T) {
-		t.Chdir(dir)
-		got, err := toolOpenGrep.resolve(ctx, "./opengrep")
-		if err != nil || !filepath.IsAbs(got) {
-			t.Fatalf("resolve = %q, %v; want an absolute path", got, err)
+	t.Run("relative explicit path is refused", func(t *testing.T) {
+		cwd := t.TempDir()
+		bin := fakeScanner(t, cwd, "opengrep", "2.1.0")
+		t.Chdir(cwd)
+		for _, rel := range []string{"./opengrep", "opengrep"} {
+			got, err := toolOpenGrep.resolve(ctx, rel)
+			if !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "not absolute") {
+				t.Errorf("resolve(%q) = %q, %v; want a not-absolute refusal", rel, got, err)
+			}
+		}
+		if ran(bin) {
+			t.Error("a relative explicit path must not run the binary it happens to name")
 		}
 	})
 
