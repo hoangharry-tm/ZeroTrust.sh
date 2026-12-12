@@ -923,27 +923,30 @@ var chromeFlags = []string{
 	"--disable-extensions",
 }
 
-// chromePIDFile is where the supervisor loop records the running Chrome's
-// PID. Chrome runs in a session of its own, so the PID is also the process
-// group ID of Chrome and every helper process it starts (see
-// killBrowserCmd).
-const chromePIDFile = "/tmp/zt-chrome-pid"
-
 // chromeCommand runs Chrome under a minimal supervisor loop: whenever the
 // browser exits, crashes or is killed (resetBrowser), it is started again a
 // second later on a fresh, empty profile directory, which is also its HOME,
 // so nothing a page did (cookies, storage, service workers, cache) carries
 // over to the next browser. A loop is used rather than a container restart
-// because a restart would cut every open DevTools stream and re-run the
-// container's network setup outside the boot-time checks. Chrome runs under
-// setsid so that killing its process group ends every Chrome process at
-// once; init: true (tini) reaps them. The profile directory is removed only
-// when mktemp created it.
+// because a restart would re-run the container's network setup outside the
+// boot-time checks. init: true (tini) runs the loop as its first child, which
+// is how `ztproxy sweep` tells the loop from everything it kills (it stops
+// the loop meanwhile, so the loop starts nothing new mid-sweep), and reaps
+// what the sweep leaves behind. Chrome runs in a session of its own
+// (setsid), so a signal it sends to its own process group cannot reach the
+// loop. The profile directory is removed only when mktemp created it.
+//
+// The loop runs as the same user as Chrome (the image's only user; with
+// cap_drop: ALL and no-new-privileges there is no way to run the two as
+// different uids), so it trusts nothing that user can write: no PID file
+// (the sweep finds the processes to kill from /proc), and mktemp creates
+// each profile directory under a fresh random name. What a compromised
+// Chrome could still do as that user is kill the loop, which stops the
+// container and makes every later browser operation fail, or, where the
+// kernel lets a process trace another of the same uid, tamper with it.
 func chromeCommand() types.ShellCommand {
 	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then ` +
-		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank & ` +
-		`echo "$!" > ` + chromePIDFile + `.new && mv -f ` + chromePIDFile + `.new ` + chromePIDFile + `; ` +
-		`wait "$!"; rm -rf -- "$d"; fi; sleep 1; done`
+		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank; rm -rf -- "$d"; fi; sleep 1; done`
 	return append(types.ShellCommand{"/bin/sh", "-c", loop, "zt-chrome"}, chromeFlags...)
 }
 

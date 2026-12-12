@@ -39,7 +39,7 @@ type fakeEngine struct {
 	composeFn func(args []string) error
 	closed    bool
 	// browserGen numbers the victim browser the fake DevTools endpoint
-	// plays; killBrowserCmd starts the next one.
+	// plays; sweepOracleCmd starts the next one.
 	browserGen int
 }
 
@@ -132,7 +132,7 @@ func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 		}
 		b, _ := json.Marshal(res)
 		return execOutput{Stdout: b}, nil
-	case slices.Equal(s.Cmd, killBrowserCmd):
+	case slices.Equal(s.Cmd, sweepOracleCmd):
 		fe.mu.Lock()
 		fe.browserGen++
 		fe.mu.Unlock()

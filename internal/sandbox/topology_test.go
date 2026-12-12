@@ -783,7 +783,7 @@ func TestBrowserReset(t *testing.T) {
 		if err := sb.Boot(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+		if countExecs(fe, "oracle-id", sweepOracleCmd) != 0 {
 			t.Error("Boot must not reset the browser it just started")
 		}
 		return sb, fe
@@ -795,16 +795,16 @@ func TestBrowserReset(t *testing.T) {
 			if err := sb.Reset(ctx); err != nil {
 				t.Fatalf("Reset %d: %v", i, err)
 			}
-			if got := countExecs(fe, "oracle-id", killBrowserCmd); got != i || fe.generation() != i {
-				t.Errorf("after Reset %d: %d kills, generation %d", i, got, fe.generation())
+			if got := countExecs(fe, "oracle-id", sweepOracleCmd); got != i || fe.generation() != i {
+				t.Errorf("after Reset %d: %d sweeps, generation %d", i, got, fe.generation())
 			}
 		}
 	})
 
-	t.Run("the old browser survives the kill", func(t *testing.T) {
+	t.Run("the old browser survives the sweep", func(t *testing.T) {
 		sb, fe := boot(t)
 		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
+			if slices.Equal(s.Cmd, sweepOracleCmd) {
 				return execOutput{}, nil // reports success, kills nothing
 			}
 			return fe.isolated(id, s)
@@ -814,15 +814,15 @@ func TestBrowserReset(t *testing.T) {
 		}
 	})
 
-	t.Run("the kill fails", func(t *testing.T) {
+	t.Run("the sweep fails", func(t *testing.T) {
 		sb, fe := boot(t)
 		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
-				return execOutput{ExitCode: 1, Stderr: []byte("sh: 1: cannot open /tmp/zt-chrome-pid: No such file\n")}, nil
+			if slices.Equal(s.Cmd, sweepOracleCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("ztproxy: sweep: processes [31] survive after 5s\n")}, nil
 			}
 			return fe.isolated(id, s)
 		}
-		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "kill failed (exit 1): sh: 1: cannot open") {
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "sweep failed (exit 1): ztproxy: sweep: processes [31] survive") {
 			t.Errorf("Reset = %v", err)
 		}
 	})
@@ -839,16 +839,32 @@ func TestBrowserReset(t *testing.T) {
 			}
 			return fe.browser(id, cmd)
 		}
+		// Nothing to compare with: the next browser to answer is a new
+		// one. The sweep still runs, since a process other than Chrome
+		// may be left.
+		if err := sb.Reset(ctx); err != nil {
+			t.Errorf("Reset = %v", err)
+		}
+		if got := countExecs(fe, "oracle-id", sweepOracleCmd); got != 1 {
+			t.Errorf("sweeps = %d, want 1", got)
+		}
+	})
+
+	t.Run("the sweep fails between two runs", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.attachFn = func(string, []string) (execStream, error) {
+			return fakeDaemon(t, true, func(c *net.TCPConn) {
+				frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
+			}), nil
+		}
 		fe.execFn = func(id string, s execSpec) (execOutput, error) {
-			if slices.Equal(s.Cmd, killBrowserCmd) {
-				return execOutput{ExitCode: 1, Stderr: []byte("kill: No such process\n")}, nil
+			if slices.Equal(s.Cmd, sweepOracleCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("ztproxy: sweep: found no supervisor: PID 1 has no child\n")}, nil
 			}
 			return fe.isolated(id, s)
 		}
-		// Nothing to kill and nothing to compare with: the next browser
-		// to answer is a new one.
-		if err := sb.Reset(ctx); err != nil {
-			t.Errorf("Reset = %v", err)
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "sweep failed") {
+			t.Errorf("Reset = %v, want the failed sweep reported", err)
 		}
 	})
 
@@ -866,7 +882,7 @@ func TestBrowserReset(t *testing.T) {
 		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "no webSocketDebuggerUrl") {
 			t.Errorf("Reset = %v", err)
 		}
-		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+		if countExecs(fe, "oracle-id", sweepOracleCmd) != 0 {
 			t.Error("a browser that cannot be identified must not be killed blind")
 		}
 	})

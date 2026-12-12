@@ -207,11 +207,19 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		t.Errorf("DevTools loopback check: %v", err)
 	}
 
-	// The browser and the sink as the attack stage leaves them.
+	// The browser and the sink as the attack stage leaves them, plus a
+	// process outside Chrome's process group and session, as a page that
+	// compromised Chrome could leave behind. Once its shell exits it is a
+	// child of the init, like Chrome's crash handler, so it also tests that
+	// the sweep keeps only the init's oldest child.
 	idBefore := browserID(t, sb)
-	chromeBefore := chromeState(t, sb, "")
-	if chromeBefore.group == 0 || chromeBefore.profile == "" {
-		t.Fatalf("no running browser found: %+v", chromeBefore)
+	decoy := oracleShell(t, sb, `setsid sleep 600 </dev/null >/dev/null 2>&1 & echo "$!"`)
+	before := oracleState(t, sb)
+	if len(before.others) == 0 || len(before.profiles) != 1 {
+		t.Fatalf("no running browser found: %+v", before)
+	}
+	if p, ok := before.find(decoy); !ok || p.ppid != 1 {
+		t.Fatalf("decoy %s = %+v (found %v), want a child of the init", decoy, p, ok)
 	}
 	held, err := sb.DialBrowser(ctx)
 	if err != nil {
@@ -228,25 +236,28 @@ func TestIntegrationOracleTopology(t *testing.T) {
 		t.Fatalf("StopAttacker: %v", err)
 	}
 
-	// The browser is a new one: a new identity, no process of the old
-	// browser's process group left, its profile gone, and the connection to
-	// it broken.
+	// The browser is a new one: a new identity under the same supervisor,
+	// none of the earlier processes left (the decoy included), its profile
+	// gone, and the connection to it broken.
 	idAfter := browserID(t, sb)
 	if idAfter == idBefore {
 		t.Errorf("browser identity unchanged by StopAttacker: %s", idAfter)
 	}
-	if n := chromeState(t, sb, chromeBefore.pid).group; n != 0 {
-		t.Errorf("%d processes of the old browser (group %s) survive StopAttacker", n, chromeBefore.pid)
+	after := oracleState(t, sb)
+	if after.sup != before.sup {
+		t.Errorf("supervisor after StopAttacker = %+v, before %+v", after.sup, before.sup)
 	}
-	chromeAfter := chromeState(t, sb, "")
-	if chromeAfter.pid == chromeBefore.pid || chromeAfter.profile == chromeBefore.profile || chromeAfter.group == 0 {
-		t.Errorf("browser after StopAttacker = %+v, before %+v", chromeAfter, chromeBefore)
+	if left := after.survivors(before); len(left) != 0 {
+		t.Errorf("processes survive StopAttacker: %+v", left)
 	}
-	if oracleShell(t, sb, `test -e "$1" && echo present || echo gone`, chromeBefore.profile) != "gone" {
-		t.Errorf("the old profile %s survives StopAttacker", chromeBefore.profile)
+	if len(after.others) == 0 || len(after.profiles) != 1 || after.profiles[0] == before.profiles[0] {
+		t.Errorf("browser after StopAttacker = %+v, before %+v", after, before)
 	}
-	t.Logf("browser before StopAttacker: %s (group %s, %d processes, profile %s)", idBefore, chromeBefore.pid, chromeBefore.group, chromeBefore.profile)
-	t.Logf("browser after StopAttacker:  %s (group %s, %d processes, profile %s); old group: 0 processes", idAfter, chromeAfter.pid, chromeAfter.group, chromeAfter.profile)
+	if oracleShell(t, sb, `test -e "$1" && echo present || echo gone`, before.profiles[0]) != "gone" {
+		t.Errorf("the old profile %s survives StopAttacker", before.profiles[0])
+	}
+	t.Logf("before StopAttacker: browser %s, %d processes besides the init and the supervisor (pid %d), decoy %s included, profile %s", idBefore, len(before.others), before.sup.pid, decoy, before.profiles[0])
+	t.Logf("after StopAttacker:  browser %s, %d processes, none of the earlier ones, same supervisor, profile %s", idAfter, len(after.others), after.profiles[0])
 	_ = held.SetDeadline(time.Now().Add(10 * time.Second))
 	_, werr := fmt.Fprintf(held, "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n\r\n")
 	resp, rerr := http.ReadResponse(bufio.NewReader(held), nil)
@@ -325,8 +336,8 @@ func TestIntegrationOracleTopology(t *testing.T) {
 	} else {
 		t.Logf("browser after Reset: %s", idReset)
 	}
-	if n := chromeState(t, sb, chromeAfter.pid).group; n != 0 {
-		t.Errorf("%d processes of the previous browser survive Reset", n)
+	if left := oracleState(t, sb).survivors(after); len(left) != 0 {
+		t.Errorf("processes of the previous browser survive Reset: %+v", left)
 	}
 	oracleSend("after-reset")
 
@@ -376,36 +387,94 @@ func oracleShell(t *testing.T, sb *Sandbox, script string, args ...string) strin
 	return strings.TrimSpace(string(out.Stdout))
 }
 
-// chromeProc describes the browser whose process group is pid (the running
-// one if pid is empty): how many processes are in the group and the
-// profile directory of its leader, if it still runs.
-type chromeProc struct {
-	pid, profile string
-	group        int
+// oracleProc is one process in zt-oracle, as /proc/<pid>/stat reports it.
+// pid and start together identify it (a PID may be reused).
+type oracleProc struct {
+	pid, ppid int
+	start     uint64
+	state     string
 }
 
-func chromeState(t *testing.T, sb *Sandbox, pid string) chromeProc {
+// oracleView is zt-oracle's processes and Chrome profile directories. sup is
+// the supervisor loop (the init's oldest child, as ztproxy sweep finds it);
+// others are the live processes other than the init, the supervisor and the
+// listing's own shell.
+type oracleView struct {
+	sup      oracleProc
+	others   []oracleProc
+	profiles []string
+}
+
+func (v oracleView) find(pid string) (oracleProc, bool) {
+	for _, p := range v.others {
+		if strconv.Itoa(p.pid) == pid {
+			return p, true
+		}
+	}
+	return oracleProc{}, false
+}
+
+// survivors returns the processes of earlier that are still running.
+func (v oracleView) survivors(earlier oracleView) []oracleProc {
+	var left []oracleProc
+	for _, p := range earlier.others {
+		for _, q := range v.others {
+			if p.pid == q.pid && p.start == q.start {
+				left = append(left, q)
+			}
+		}
+	}
+	return left
+}
+
+// oracleState lists zt-oracle's processes with shell builtins only, so the
+// listing adds no process but its own shell.
+func oracleState(t *testing.T, sb *Sandbox) oracleView {
 	t.Helper()
-	const script = `p=${1:-$(cat ` + chromePIDFile + `)}; n=0
-for d in /proc/[0-9]*; do
-  g=$(sed 's/.*) //' "$d/stat" 2>/dev/null | cut -d" " -f3)
-  if [ "$g" = "$p" ]; then n=$((n+1)); fi
-done
-dir=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 's/^--user-data-dir=//p')
-echo "$p $n $dir"`
-	f := strings.Fields(oracleShell(t, sb, script, pid))
-	if len(f) < 2 {
-		t.Fatalf("chrome state: %q", f)
+	const script = `echo "self $$"
+for f in /proc/[0-9]*/stat; do read -r s 2>/dev/null < "$f" && echo "stat $s"; done
+for d in /tmp/zt-chrome.*; do [ -d "$d" ] && echo "profile $d"; done
+exit 0`
+	var v oracleView
+	var procs []oracleProc
+	self := -1
+	for _, line := range strings.Split(oracleShell(t, sb, script), "\n") {
+		kind, rest, _ := strings.Cut(line, " ")
+		switch kind {
+		case "self":
+			self, _ = strconv.Atoi(rest)
+		case "profile":
+			v.profiles = append(v.profiles, rest)
+		case "stat":
+			open, end := strings.IndexByte(rest, '('), strings.LastIndexByte(rest, ')')
+			f := strings.Fields(rest[end+1:])
+			if open < 1 || end < open || len(f) < 20 {
+				t.Fatalf("stat line %q", rest)
+			}
+			pid, err1 := strconv.Atoi(strings.TrimSpace(rest[:open]))
+			ppid, err2 := strconv.Atoi(f[1])
+			start, err3 := strconv.ParseUint(f[19], 10, 64)
+			if err := errors.Join(err1, err2, err3); err != nil {
+				t.Fatalf("stat line %q: %v", rest, err)
+			}
+			procs = append(procs, oracleProc{pid: pid, ppid: ppid, start: start, state: f[0]})
+		}
 	}
-	n, err := strconv.Atoi(f[1])
-	if err != nil {
-		t.Fatal(err)
+	found := false
+	for _, p := range procs {
+		if p.ppid == 1 && (!found || p.start < v.sup.start || p.start == v.sup.start && p.pid < v.sup.pid) {
+			v.sup, found = p, true
+		}
 	}
-	c := chromeProc{pid: f[0], group: n}
-	if len(f) > 2 {
-		c.profile = f[2]
+	if !found {
+		t.Fatalf("no supervisor in zt-oracle: %+v", procs)
 	}
-	return c
+	for _, p := range procs {
+		if p.pid != 1 && p.pid != v.sup.pid && p.pid != self && p.state != "Z" {
+			v.others = append(v.others, p)
+		}
+	}
+	return v
 }
 
 func randomHex(t *testing.T) string {

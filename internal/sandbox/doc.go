@@ -94,10 +94,14 @@
 // the agent's xss_check runs pages the agent wrote in it. The rule is one
 // fresh browser per confirmation phase, and one fresh browser context per
 // visit. The sandbox owns the first half: StopAttacker and every Reset kill
-// Chrome's whole process group and wait until DevTools answers with a
+// every process in zt-oracle except the init and the supervisor loop
+// (`ztproxy sweep`, which finds the loop from /proc rather than from any file
+// a process there could write) and wait until DevTools answers with a
 // browser of a different identity, so no process, profile or page state of
-// an earlier phase survives. The second half is the oracle's: each visit
-// opens its own browser context and disposes of it afterwards.
+// an earlier phase survives, including a process a page that compromised
+// Chrome left outside Chrome's process group. The second half is the
+// oracle's: each visit opens its own browser context and disposes of it
+// afterwards.
 //
 // After the attack stage the pipeline calls StopAttacker, the one step that
 // ends the agent's influence: the attacker container stops, so nothing the
@@ -120,6 +124,15 @@
 // and runs a freshly created one. The hook container that actually runs is
 // therefore guarded by the rewrite alone (it is built from the same
 // rewritten configuration), not by the runtime check.
+//
+// The victim browser's supervisor loop runs as Chrome's user, since the
+// container leaves no way to run them as different uids. A page that
+// compromised Chrome (which runs with --no-sandbox) can therefore kill the
+// loop, which stops zt-oracle and makes the next browser operation fail, or,
+// where the kernel lets a process trace another of the same uid, tamper with
+// it and so outlive a browser reset. Restarting zt-oracle per phase would
+// close this, at the cost of re-running its network setup outside the
+// boot-time checks.
 //
 // The OOB sink records the request line and Host only: request bodies are
 // not recorded, and for an absolute-form request target the Host header is

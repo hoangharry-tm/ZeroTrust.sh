@@ -97,19 +97,22 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 	return c, nil
 }
 
-// killBrowserCmd SIGKILLs the victim browser's process group (see
-// chromeCommand): Chrome and every helper process it started die at once,
-// and the supervisor loop starts a new Chrome on a fresh profile.
-var killBrowserCmd = []string{"/bin/sh", "-c", `read -r pid < ` + chromePIDFile + ` && kill -s KILL -- "-$pid"`}
+// sweepOracleCmd kills every process in zt-oracle except the init and the
+// supervisor loop (see `ztproxy sweep`): Chrome, every helper it started,
+// and anything else running there, whatever its process group or session.
+// The supervisor then starts a new Chrome on a fresh profile.
+var sweepOracleCmd = []string{toolboxBin, "sweep"}
 
-// resetBrowser replaces the victim browser with a new one: it kills Chrome's
-// process group, so the supervisor loop starts a new Chrome on a new, empty
+// resetBrowser replaces the victim browser with a new one: it sweeps
+// zt-oracle, so the supervisor loop starts a new Chrome on a new, empty
 // profile, waits until the browser answering on the DevTools port is a
 // different one from before, and checks again that the new one's DevTools
 // port is loopback-only. Nothing an earlier page ran (agent-written
-// JavaScript included) survives: not its processes, not its profile. Callers
-// hold mu exclusively, so no DialBrowser or oracle Send runs meanwhile;
-// connections DialBrowser returned earlier break with the old browser.
+// JavaScript included) survives: not its processes, not its profile, not a
+// process a page that compromised Chrome left behind outside Chrome's
+// process group. Callers hold mu exclusively, so no DialBrowser or oracle
+// Send runs meanwhile; connections DialBrowser returned earlier break (their
+// `ztproxy pipe` processes are swept too).
 func (s *Sandbox) resetBrowser(ctx context.Context) error {
 	before, err := s.browserIdentity(ctx)
 	switch {
@@ -118,12 +121,12 @@ func (s *Sandbox) resetBrowser(ctx context.Context) error {
 	case err != nil:
 		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
 	}
-	out, err := s.eng.exec(ctx, s.oracleID, execSpec{Cmd: killBrowserCmd, Limit: 4 << 10})
+	out, err := s.eng.exec(ctx, s.oracleID, execSpec{Cmd: sweepOracleCmd, Limit: 4 << 10})
 	if err != nil {
 		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
 	}
-	if before != "" && (out.Interrupted || out.ExitCode != 0) {
-		return fmt.Errorf("sandbox: reset the victim browser: kill failed (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
+	if out.Interrupted || out.ExitCode != 0 {
+		return fmt.Errorf("sandbox: reset the victim browser: sweep failed (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
 	}
 	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
 	defer cancel()
