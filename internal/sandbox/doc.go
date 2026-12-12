@@ -62,11 +62,13 @@
 //
 // zt-oob (ztproxy oob, proxy image) records every HTTP request it receives as
 // a core.OOBRecord JSON line and answers 200 "ok". Only target services can
-// reach it, so a recorded callback was made by the target. It keeps at most
-// 4096 records with every field cut to 2048 bytes, and keeps answering once
-// full, so a target cannot fill disk or memory through it. OOBRecords reads
-// the file with the archive API; records survive Reset. DNS callbacks are not
-// supported.
+// reach it, so a recorded callback was made by the target. A target cannot
+// fill disk or memory through it: every recorded field is cut so that its
+// JSON encoding is at most 1024 bytes (so a line is at most 4*1024+256
+// bytes), it records at most 4096 requests and keeps answering once full, and
+// it serves at most 64 connections at once, without keep-alive. OOBRecords
+// reads the file with the archive API; records survive Reset. DNS callbacks
+// are not supported.
 //
 // zt-oracle (toolbox image, which already carries chromium-headless-shell and
 // ztproxy) runs headless Chrome under a small shell supervisor loop that

@@ -14,6 +14,9 @@
 //   - ztproxy oob: the out-of-band sink. It sits alone on the target network,
 //     answers every HTTP request with 200 "ok" and appends a bounded record
 //     of it as a JSON line in the shape of core.OOBRecord.
+//   - ztproxy oob-rotate: run (via docker exec) in the sink's container to
+//     start a new epoch over the sink's Unix control socket, so its record
+//     cap starts over while seq keeps counting.
 //   - ztproxy pipe: relays stdin/stdout to one TCP address. The host runs it
 //     (via docker exec) in the oracle container to reach the victim browser's
 //     DevTools port, which listens only on that container's loopback.
@@ -37,7 +40,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ztproxy serve|send|probe|oob|pipe [flags]")
+		return fmt.Errorf("usage: ztproxy serve|send|probe|oob|oob-rotate|pipe [flags]")
 	}
 	switch args[0] {
 	case "serve":
@@ -48,10 +51,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runProbe(args[1:], stdout)
 	case "oob":
 		return runOOB(args[1:])
+	case "oob-rotate":
+		return runOOBRotate(args[1:], stdout)
 	case "pipe":
 		return runPipe(args[1:], stdin, stdout)
 	default:
-		return fmt.Errorf("unknown subcommand %q (want serve, send, probe, oob or pipe)", args[0])
+		return fmt.Errorf("unknown subcommand %q (want serve, send, probe, oob, oob-rotate or pipe)", args[0])
 	}
 }
 

@@ -438,7 +438,10 @@ func TestRewriteInjectsOracleTopology(t *testing.T) {
 	if a := oob.Networks[netTarget].Aliases; !slices.Equal(a, []string{oobAlias}) {
 		t.Errorf("oob aliases = %v", a)
 	}
-	wantCmd := []string{"oob", "-listen", ":8081", "-log", oobLogPath, "-max-records", "4096", "-max-field", "2048"}
+	wantCmd := []string{
+		"oob", "-listen", ":8081", "-log", oobLogPath, "-control", oobControlPath,
+		"-max-records", "4096", "-max-field", "1024", "-max-rotations", "1", "-max-conns", "64",
+	}
 	if !slices.Equal(oob.Command, wantCmd) {
 		t.Errorf("oob command = %v, want %v", oob.Command, wantCmd)
 	}

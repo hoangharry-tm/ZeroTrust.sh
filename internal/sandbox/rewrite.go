@@ -35,11 +35,18 @@ const (
 	oobAlias       = "zt-oob" // the OOB sink's name on the target network
 	oobPort        = 8081
 	oobLogPath     = "/var/log/ztproxy/oob.jsonl"
-	// oobMaxRecords and oobMaxField bound what a target can make the sink
-	// write: at most oobMaxRecords lines, each string field cut to
-	// oobMaxField bytes.
-	oobMaxRecords = 4096
-	oobMaxField   = 2048
+	oobControlPath = "/var/log/ztproxy/oob.sock"
+	// The OOB sink's bounds (see ztproxy/oob.go), which cap what a target
+	// can make it write or hold: per epoch at most oobMaxRecords records,
+	// each string field at most oobMaxField bytes once JSON-encoded (so a
+	// line is at most oobMaxLine bytes), oobMaxRotations new epochs over the
+	// sandbox's life, and oobMaxConns connections served at once.
+	oobMaxRecords   = 4096
+	oobMaxField     = 1024
+	oobLineOverhead = 256 // ztproxy's oobLineOverhead; a test pins the two
+	oobMaxLine      = 4*oobMaxField + oobLineOverhead
+	oobMaxRotations = 1
+	oobMaxConns     = 64
 	// devtoolsAddr is the victim browser's DevTools endpoint. It listens on
 	// zt-oracle's own loopback only, so no network peer can reach it.
 	devtoolsAddr = "127.0.0.1:9222"
@@ -845,8 +852,9 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	oob.Image = h.ProxyImage
 	oob.PullPolicy = types.PullPolicyNever
 	oob.Command = types.ShellCommand{
-		"oob", "-listen", ":" + strconv.Itoa(oobPort), "-log", oobLogPath,
+		"oob", "-listen", ":" + strconv.Itoa(oobPort), "-log", oobLogPath, "-control", oobControlPath,
 		"-max-records", strconv.Itoa(oobMaxRecords), "-max-field", strconv.Itoa(oobMaxField),
+		"-max-rotations", strconv.Itoa(oobMaxRotations), "-max-conns", strconv.Itoa(oobMaxConns),
 	}
 	_ = r.container("service "+svcOOB, &oob.ContainerSpec, h.ProxyLimits, nil)
 	oob.Networks = map[string]*types.ServiceNetworkConfig{netTarget: {Aliases: []string{oobAlias}}}

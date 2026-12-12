@@ -44,6 +44,22 @@ func TestPipeReadyLineMatchesHelper(t *testing.T) {
 	}
 }
 
+// TestOOBLineBoundMatchesHelper pins the host's copy of the sink's line
+// overhead, which the host uses to reject a record line longer than the sink
+// can write.
+func TestOOBLineBoundMatchesHelper(t *testing.T) {
+	src, err := buildFiles.ReadFile("ztproxy/oob.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "oobLineOverhead = " + strconv.Itoa(oobLineOverhead); !bytes.Contains(src, []byte(want)) {
+		t.Errorf("ztproxy/oob.go does not declare %s", want)
+	}
+	if want := "func oobMaxLine(maxField int) int { return 4*maxField + oobLineOverhead }"; !bytes.Contains(src, []byte(want)) {
+		t.Errorf("ztproxy/oob.go no longer declares %s", want)
+	}
+}
+
 // proxyVarNames are the variables the docker CLI fills from the operator's
 // proxy configuration. A Dockerfile that declares one as ARG makes the build
 // accept the operator's value (credentials included); an ENV bakes a value
