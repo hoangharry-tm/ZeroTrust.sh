@@ -850,6 +850,14 @@ func TestRewriteRejects(t *testing.T) {
 			compose: web("    links: [\"zt-proxy:db\"]\n    depends_on:\n      zt-proxy:\n        condition: service_started\n        required: false\n  zt-proxy:\n    image: busybox\n    profiles: [never]\n"),
 			wantErr: `"zt-proxy" uses the reserved`,
 		},
+		{name: "reserved name in another case", compose: web("  ZT-oob:\n    image: busybox\n"), wantErr: `"ZT-oob" uses the reserved`},
+		{name: "reserved hostname", compose: web("    hostname: zt-oob\n"), wantErr: `service web: hostname "zt-oob" uses the reserved "zt-" prefix`},
+		{name: "reserved hostname in another case", compose: web("    hostname: Zt-Oob\n"), wantErr: `hostname "Zt-Oob" uses the reserved`},
+		{name: "reserved domainname", compose: web("    domainname: zt-oob\n"), wantErr: `service web: domainname "zt-oob" uses the reserved "zt-" prefix`},
+		{name: "reserved hostname in a job", compose: web("jobs:\n  migrate:\n    image: busybox\n    hostname: zt-oracle\n    triggers:\n      manual: true\n"), wantErr: `hostname "zt-oracle" uses the reserved`},
+		{name: "reserved hostname in a pre_start hook", compose: web("    pre_start:\n      - image: busybox\n        hostname: zt-oob\n"), wantErr: `hostname "zt-oob" uses the reserved`},
+		{name: "reserved link alias", compose: web("    links: [\"db:zt-oob\"]\n  db:\n    image: postgres\n"), wantErr: `links "db:zt-oob" uses the reserved`},
+		{name: "reserved extra host", compose: web("    extra_hosts: [\"zt-oob=10.0.0.9\"]\n"), wantErr: `extra_hosts entry "zt-oob" uses the reserved`},
 		{name: "option-like service name", compose: web("  --remove-orphans:\n    image: busybox\n"), wantErr: `service name "--remove-orphans" must start with a letter or digit`},
 		{name: "ambiguous entrypoint", compose: web("  db:\n    image: postgres\n    ports: [\"5432:5432\"]\n"), wantErr: "services db, web all publish ports"},
 		{name: "no entrypoint", compose: "services:\n  web:\n    image: nginx\n", wantErr: "no service publishes a port"},
@@ -1025,5 +1033,16 @@ func TestLoadSkipsMissingOptionalEnvFile(t *testing.T) {
 	}
 	if len(web.EnvFiles) != 0 {
 		t.Fatalf("env_file references kept: %v", web.EnvFiles)
+	}
+}
+
+func TestReservedName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"zt-oob": true, "ZT-OOB": true, "Zt-target": true, "zt-": true,
+		"zt": false, "ztoob": false, "web": false, "": false, "a-zt-oob": false,
+	} {
+		if got := reservedName(name); got != want {
+			t.Errorf("reservedName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

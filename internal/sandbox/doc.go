@@ -19,8 +19,11 @@
 //     namespace or volume sharing with anything but the target's own
 //     services; reject what cannot be made safe (build contexts or secret
 //     files outside the source tree, secret or config names that are not a
-//     single path element, host-side provider plugins). Every container
-//     joins only the internal target network.
+//     single path element, host-side provider plugins) and any name a target
+//     claims in the harness's zt- namespace, in any letter case (service,
+//     job, alias, hostname, domain name, link alias, extra host); the
+//     runtime policy refuses a target container with such a DNS name too.
+//     Every container joins only the internal target network.
 //  3. Inject the harness containers (see below), built from Dockerfiles
 //     embedded in this package.
 //  4. `docker compose build` (builds keep network access), then

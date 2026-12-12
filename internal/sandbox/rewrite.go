@@ -17,9 +17,14 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-// Names the sandbox injects into every rewritten project. A target compose file
-// may not use the reserved prefix for its own services, jobs or aliases, so it
-// can never shadow a harness container on any network.
+// Names the sandbox injects into every rewritten project. Every harness name
+// starts with reservedPrefix, and no target may claim a name with that prefix
+// in any letter case (DNS names are case-insensitive): the rewrite refuses it
+// as a service or job name, depends_on entry, network alias, hostname, domain
+// name, link alias or extra_hosts entry, and the runtime check refuses a
+// target container that ends up with such a DNS name anyway. So a target can
+// never answer for zt-oob on the target network (the only network targets
+// join) or change where its own lookups of a harness name lead.
 const (
 	reservedPrefix = "zt-"
 	netAttack      = "attack"
@@ -60,6 +65,10 @@ var sandboxNetworks = []string{netAttack, netTarget, netOracle}
 var harnessServices = []string{svcProxy, svcAttacker, svcOOB, svcOracle}
 
 func isHarnessService(svc string) bool { return slices.Contains(harnessServices, svc) }
+
+// reservedName reports whether name is in the harness's namespace (see
+// reservedPrefix).
+func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), reservedPrefix) }
 
 // inhibitIPv4 stops Docker from giving the bridge (the Docker host's side of
 // the network) an address. `internal: true` alone removes the route out but
@@ -227,7 +236,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	// under that name: the reservation covers them too.
 	names := slices.Concat(sortedKeys(p.Services), sortedKeys(p.Jobs), sortedKeys(p.DisabledServices), sortedKeys(p.DisabledJobs))
 	for _, name := range names {
-		if strings.HasPrefix(name, reservedPrefix) {
+		if reservedName(name) {
 			return nil, fmt.Errorf("sandbox: %q uses the reserved %q prefix", name, reservedPrefix)
 		}
 		// Service names reach the docker compose command line (Reset);
@@ -307,8 +316,12 @@ func (r *rewriter) service(svc *types.ServiceConfig) error {
 		svc.ExternalLinks = nil
 	}
 	for _, l := range svc.Links {
-		if name, _, _ := strings.Cut(l, ":"); !r.services[name] {
+		name, alias, _ := strings.Cut(l, ":")
+		if !r.services[name] {
 			return fmt.Errorf("sandbox: %s: links %q does not name one of the target's services", where, l)
+		}
+		if reservedName(alias) {
+			return fmt.Errorf("sandbox: %s: links %q uses the reserved %q prefix", where, l, reservedPrefix)
 		}
 	}
 	if svc.Net != "" {
@@ -347,7 +360,7 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 // workload hardens the parts shared by services and jobs.
 func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec) error {
 	for _, dep := range sortedKeys(w.DependsOn) {
-		if strings.HasPrefix(dep, reservedPrefix) {
+		if reservedName(dep) {
 			return fmt.Errorf("sandbox: %s: depends_on %q names a sandbox harness service", where, dep)
 		}
 	}
@@ -381,6 +394,18 @@ func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.Workl
 func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, addCaps []string) error {
 	if len(c.Models) > 0 {
 		return fmt.Errorf("sandbox: %s: models run on the host's model runner and cannot be sandboxed", where)
+	}
+	// Names the container answers to or resolves locally stay out of the
+	// harness's namespace (see reservedPrefix).
+	for _, f := range [][2]string{{"hostname", c.Hostname}, {"domainname", c.DomainName}} {
+		if reservedName(f[1]) {
+			return fmt.Errorf("sandbox: %s: %s %q uses the reserved %q prefix", where, f[0], f[1], reservedPrefix)
+		}
+	}
+	for _, name := range sortedKeys(c.ExtraHosts) {
+		if reservedName(name) {
+			return fmt.Errorf("sandbox: %s: extra_hosts entry %q uses the reserved %q prefix", where, name, reservedPrefix)
+		}
 	}
 	if c.UseAPISocket {
 		r.changef(where, "removed use_api_socket (would mount the Docker API socket)")
@@ -793,7 +818,7 @@ func attachTarget(c *types.ContainerSpec, r *rewriter, where string) {
 			continue
 		}
 		for _, a := range n.Aliases {
-			if strings.HasPrefix(a, reservedPrefix) {
+			if reservedName(a) {
 				r.changef(where, "removed reserved alias %q", a)
 				continue
 			}

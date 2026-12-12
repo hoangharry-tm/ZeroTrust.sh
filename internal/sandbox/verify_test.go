@@ -80,6 +80,13 @@ func TestVerifyAcceptsCompliantProject(t *testing.T) {
 	side.HostConfig.NetworkMode = "container:web-id" // network_mode: service:web
 	side.HostConfig.PidMode = "container:web-id"
 	cs = append(cs, side)
+	// Ordinary target names pass, and harness containers carry the reserved
+	// names they are meant to.
+	cs[0].Config.Hostname, cs[0].Config.Domainname = "web", "example.internal"
+	cs[0].NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-web-1", "web", "1234567890ab"}
+	cs[0].HostConfig.ExtraHosts = []string{"api.local:10.0.0.9", "zt.example=10.0.0.10"}
+	cs[2].NetworkSettings.Networks[netName(netAttack)].Aliases = []string{svcProxy, proxyAlias}
+	cs[4].NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-zt-oob-1", svcOOB, oobAlias}
 	if err := verifyContainers(cs, testPolicy()); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +198,24 @@ func TestVerifyRejects(t *testing.T) {
 		{"oob device", svcOOB, func(c *container.InspectResponse) {
 			c.HostConfig.Devices = []container.DeviceMapping{{PathOnHost: "/dev/fuse"}}
 		}, "device access"},
+		{"target hostname in the harness namespace", "web", func(c *container.InspectResponse) { c.Config.Hostname = "zt-oob" },
+			`claims the name "zt-oob", which uses the reserved "zt-" prefix`},
+		{"target domain name in the harness namespace", "db", func(c *container.InspectResponse) { c.Config.Domainname = "zt-oracle" },
+			`claims the name "zt-oracle"`},
+		{"target alias in another case", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].Aliases = []string{"web", "ZT-OOB"}
+		}, `claims the name "ZT-OOB"`},
+		{"target DNS name", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].DNSNames = []string{"run-test-web-1", "zt-oob"}
+		}, `claims the name "zt-oob"`},
+		{"target link alias", "web", func(c *container.InspectResponse) {
+			c.NetworkSettings.Networks[netName(netTarget)].Links = []string{"run-test-db-1:zt-oob"}
+		}, `claims the name "zt-oob"`},
+		{"legacy link alias", "web", func(c *container.InspectResponse) {
+			c.HostConfig.Links = []string{"/run-test-db-1:/run-test-web-1/zt-target"}
+		}, `claims the name "zt-target"`},
+		{"target extra host", "web", func(c *container.InspectResponse) { c.HostConfig.ExtraHosts = []string{"zt-oob:10.0.0.9"} },
+			`claims the name "zt-oob"`},
 		{"oracle binds a host dir", svcOracle, func(c *container.InspectResponse) {
 			c.HostConfig.Binds = []string{"/var/run:/var/run:ro"}
 		}, "harness container has mounts"},
