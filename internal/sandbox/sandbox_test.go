@@ -400,6 +400,15 @@ func TestBootFailsClosed(t *testing.T) {
 			want: "gives the host an address on the bridge",
 		},
 		{
+			name: "network has IPv6",
+			setup: func(fe *fakeEngine) {
+				n := fe.nets[netName(netTarget)]
+				n.EnableIPv6 = true
+				fe.nets[netName(netTarget)] = n
+			},
+			want: "has IPv6 enabled",
+		},
+		{
 			name: "build fails",
 			setup: func(fe *fakeEngine) {
 				fe.composeFn = func(args []string) error {

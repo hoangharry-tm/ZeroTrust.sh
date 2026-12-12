@@ -21,9 +21,10 @@
 //     `up --no-start`, then check the created containers and networks against
 //     an independent runtime policy (verify.go) before anything starts.
 //  5. Start only the proxy and attacker and run the egress self-test from
-//     both: neither may reach the internet, public DNS or the host; the
-//     attacker must reach the proxy. Any failure tears everything down. Only
-//     then start the target's own services.
+//     both: neither may reach the internet (IPv4 or IPv6), public DNS,
+//     cloud metadata or the host; the attacker must reach the proxy. Any
+//     failure tears everything down. Only then start the target's own
+//     services.
 //
 // # Network topology and the proxy
 //

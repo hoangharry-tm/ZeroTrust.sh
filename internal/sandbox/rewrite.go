@@ -40,8 +40,13 @@ const (
 // the same network still reach each other over the bridge.
 const inhibitIPv4 = "com.docker.network.bridge.inhibit_ipv4"
 
+// sandboxNetwork is an internal network with no host address on the bridge.
+// IPv6 is pinned off: inhibit_ipv4 covers only the IPv4 side, and a daemon
+// configured to enable IPv6 by default would give the host a v6 address on
+// the bridge.
 func sandboxNetwork() types.NetworkConfig {
-	return types.NetworkConfig{Internal: true, DriverOpts: types.Options{inhibitIPv4: "true"}}
+	ipv6 := false
+	return types.NetworkConfig{Internal: true, EnableIPv6: &ipv6, DriverOpts: types.Options{inhibitIPv4: "true"}}
 }
 
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)

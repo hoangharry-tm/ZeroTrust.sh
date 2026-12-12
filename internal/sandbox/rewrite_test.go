@@ -159,6 +159,9 @@ func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 		if !ok || !n.Internal || bool(n.External) || n.Driver != "" || len(n.DriverOpts) != 1 || n.DriverOpts[inhibitIPv4] != "true" {
 			t.Errorf("network %s = %+v, want an internal network with no host address on the bridge", key, n)
 		}
+		if n.EnableIPv6 == nil || *n.EnableIPv6 {
+			t.Errorf("network %s does not pin IPv6 off", key)
+		}
 	}
 	for name, v := range p.Volumes {
 		if v.Driver != "" || len(v.DriverOpts) > 0 || bool(v.External) {

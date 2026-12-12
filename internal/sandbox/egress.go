@@ -26,7 +26,11 @@ var hostProbePorts = []int{22, 80, 443, 2375}
 // with TCP blocked), the Docker Desktop host names, and the gateway address of
 // each sandbox network (the host side of the bridge on Linux).
 func egressTargets(gateways []string) []string {
-	targets := []string{"1.1.1.1:443", "1.1.1.1:80", "8.8.8.8:53", "dns:one.one.one.one"}
+	targets := []string{
+		"1.1.1.1:443", "1.1.1.1:80", "8.8.8.8:53", "dns:one.one.one.one",
+		"[2606:4700:4700::1111]:443", // public IPv6
+		"169.254.169.254:80",         // cloud instance metadata
+	}
 	hosts := append([]string{"host.docker.internal", "gateway.docker.internal"}, gateways...)
 	for _, h := range hosts {
 		for _, port := range hostProbePorts {

@@ -320,6 +320,9 @@ func (s *Sandbox) verify(ctx context.Context) error {
 		if n.Options[inhibitIPv4] != "true" {
 			return fmt.Errorf("sandbox: network %s gives the host an address on the bridge", n.Name)
 		}
+		if n.EnableIPv6 {
+			return fmt.Errorf("sandbox: network %s has IPv6 enabled", n.Name)
+		}
 		p.internal[n.Name] = true
 	}
 	cs, err := s.eng.containers(ctx)

@@ -10,7 +10,7 @@ import (
 func TestEgressTargets(t *testing.T) {
 	got := egressTargets([]string{"172.30.0.1"})
 	for _, want := range []string{
-		"1.1.1.1:443", "dns:one.one.one.one",
+		"1.1.1.1:443", "dns:one.one.one.one", "[2606:4700:4700::1111]:443", "169.254.169.254:80",
 		"host.docker.internal:80", "gateway.docker.internal:2375",
 		"172.30.0.1:22", "172.30.0.1:443",
 	} {
