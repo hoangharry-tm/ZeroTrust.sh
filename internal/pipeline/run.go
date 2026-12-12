@@ -29,9 +29,12 @@ type runState struct {
 	in       report.Input
 	outDir   string
 
-	oracles  Oracles
-	attack   agent.Result
-	stage    core.Stage // the stage in progress, for panic attribution
+	oracles Oracles
+	attack  agent.Result
+	stage   core.Stage // the stage in progress, for panic attribution
+	// tornDown is set immediately before Runtime.Teardown is called, so a
+	// panic before that point (in the proxy-log snapshot, say) still leaves
+	// the sandbox to be removed during recovery.
 	tornDown bool
 }
 
@@ -237,10 +240,20 @@ func (s *runState) confirm(ctx context.Context) {
 // behind.
 func (s *runState) teardown(ctx context.Context) {
 	s.start(core.StageTeardown)
-	s.tornDown = true
-	base := context.WithoutCancel(ctx)
+	s.snapshotProxyLog(ctx)
+	if err := s.removeSandbox(ctx); err != nil {
+		s.end(core.StageTeardown, core.StatusFailed, "teardown failed: "+err.Error())
+		s.log.ErrorContext(ctx, "pipeline: teardown failed", "err", err)
+		return
+	}
+	s.end(core.StageTeardown, core.StatusComplete, "")
+}
 
-	pctx, pcancel := context.WithTimeout(base, proxySnapshotTimeout)
+// snapshotProxyLog takes the final proxy-log snapshot on a fresh, bounded
+// context detached from ctx.
+func (s *runState) snapshotProxyLog(ctx context.Context) {
+	pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), proxySnapshotTimeout)
+	defer pcancel()
 	if path, err := s.rt.ProxyLogPath(pctx); err == nil {
 		s.in.ProxyLogPath = path
 	} else {
@@ -248,16 +261,16 @@ func (s *runState) teardown(ctx context.Context) {
 		// means no proxy.jsonl in the output.
 		s.log.DebugContext(ctx, "pipeline: final proxy-log snapshot failed", "err", err)
 	}
-	pcancel()
+}
 
-	tctx, tcancel := context.WithTimeout(base, teardownTimeout)
+// removeSandbox calls Runtime.Teardown on a fresh, bounded context detached
+// from ctx. tornDown is set just before the call: from then on recovery must
+// not call Teardown again, and until then it must.
+func (s *runState) removeSandbox(ctx context.Context) error {
+	tctx, tcancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTimeout)
 	defer tcancel()
-	if err := s.rt.Teardown(tctx); err != nil {
-		s.end(core.StageTeardown, core.StatusFailed, "teardown failed: "+err.Error())
-		s.log.ErrorContext(ctx, "pipeline: teardown failed", "err", err)
-		return
-	}
-	s.end(core.StageTeardown, core.StatusComplete, "")
+	s.tornDown = true
+	return s.rt.Teardown(tctx)
 }
 
 // writeReport writes the run's output. The report stage is marked complete
@@ -283,15 +296,30 @@ func (s *runState) writeReport(ctx context.Context) (Result, error) {
 }
 
 // recoverPanic turns a panic into a failed stage and a failed run: the stage
-// that panicked is marked failed, the sandbox is torn down if it was not yet,
-// and the report is written if the panic did not come from writing it. Each
-// of those steps is itself guarded, so a second panic cannot escape.
+// that panicked is marked failed, the sandbox is torn down if Teardown was not
+// yet called, and the report is written if the panic did not come from writing
+// it. Each of those steps is itself guarded, so a second panic cannot escape.
+//
+// A panic inside the teardown stage before Teardown was called (in the
+// proxy-log snapshot) skips straight to removing the sandbox, as does a panic
+// in the snapshot of the teardown run here: retrying the step that panicked
+// would only panic again and leave the containers behind.
 func (s *runState) recoverPanic(ctx context.Context, p any) (Result, error) {
 	stage := s.stage
 	s.log.ErrorContext(ctx, "pipeline: panic", "stage", stage, "panic", p, "stack", string(debug.Stack()))
 	s.end(stage, core.StatusFailed, fmt.Sprintf("panic: %v", p))
-	if !s.tornDown {
-		s.guard(ctx, "teardown", func() { s.teardown(ctx) })
+	var teardownPanic any
+	if stage == core.StageTeardown {
+		teardownPanic = p
+	} else if !s.tornDown {
+		teardownPanic = s.guard(ctx, "teardown", func() { s.teardown(ctx) })
+	}
+	switch {
+	case !s.tornDown:
+		s.guard(ctx, "sandbox removal", func() { s.removeAfterPanic(ctx, teardownPanic) })
+	case teardownPanic != nil && stage != core.StageTeardown:
+		// Teardown itself panicked during recovery: not retried.
+		s.end(core.StageTeardown, core.StatusFailed, fmt.Sprintf("panic: %v", teardownPanic))
 	}
 	if stage != core.StageReport {
 		s.guard(ctx, "report", func() { _, _ = s.writeReport(ctx) })
@@ -299,14 +327,31 @@ func (s *runState) recoverPanic(ctx context.Context, p any) (Result, error) {
 	return s.result(core.StatusFailed), fmt.Errorf("pipeline: panic during %s stage: %v", stage, p)
 }
 
-// guard runs f, logging rather than propagating a panic from it.
-func (s *runState) guard(ctx context.Context, what string, f func()) {
+// removeAfterPanic removes the sandbox after the teardown stage panicked
+// before calling Teardown, and records the stage as failed with both the
+// panic and the removal outcome.
+func (s *runState) removeAfterPanic(ctx context.Context, p any) {
+	detail := fmt.Sprintf("panic: %v", p)
+	if err := s.removeSandbox(ctx); err != nil {
+		detail += "; teardown failed: " + err.Error()
+		s.log.ErrorContext(ctx, "pipeline: teardown after a panic failed", "err", err)
+	} else {
+		detail += "; sandbox removed after the panic"
+	}
+	s.end(core.StageTeardown, core.StatusFailed, detail)
+}
+
+// guard runs f, logging rather than propagating a panic from it, and returns
+// the recovered panic value (nil if f returned normally).
+func (s *runState) guard(ctx context.Context, what string, f func()) (recovered any) {
 	defer func() {
 		if p := recover(); p != nil {
 			s.log.ErrorContext(ctx, "pipeline: panic while recovering", "step", what, "panic", p)
+			recovered = p
 		}
 	}()
 	f()
+	return nil
 }
 
 // result builds the Result; overall is passed in because a failed write fails

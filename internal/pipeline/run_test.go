@@ -516,6 +516,82 @@ func TestRunPanicIsRecoveredAndTornDown(t *testing.T) {
 	}
 }
 
+// TestRunPanicBeforeTeardownStillRemovesSandbox: a panic in the teardown
+// stage before Runtime.Teardown is called (here, in the proxy-log snapshot)
+// must still remove the sandbox, exactly once, and a panic inside Teardown
+// must not be retried.
+func TestRunPanicBeforeTeardownStillRemovesSandbox(t *testing.T) {
+	newRT := func(cfg Config) *fakeRuntime {
+		return &fakeRuntime{
+			recon:   core.ContextPack{Mode: cfg.ContextMode},
+			oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+		}
+	}
+	check := func(t *testing.T, res Result, err error, rt *fakeRuntime, wantDetail ...string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "panic") {
+			t.Fatalf("runWith err = %v, want a recovered panic error", err)
+		}
+		if res.Overall != core.StatusFailed {
+			t.Errorf("overall = %s, want failed", res.Overall)
+		}
+		if rt.teardownCalls != 1 {
+			t.Errorf("teardown calls = %d, want exactly 1", rt.teardownCalls)
+		}
+		if got := stageStatus(t, res, core.StageTeardown); got != core.StatusFailed {
+			t.Errorf("teardown stage = %s, want failed", got)
+		}
+		d := stageDetail(t, res, core.StageTeardown)
+		for _, w := range wantDetail {
+			if !strings.Contains(d, w) {
+				t.Errorf("teardown detail = %q, want it to contain %q", d, w)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(res.Dir, "run.json")); err != nil {
+			t.Errorf("run.json should still be written: %v", err)
+		}
+	}
+
+	t.Run("snapshot panics in the teardown stage", func(t *testing.T) {
+		cfg := baseCfg(t)
+		rt := newRT(cfg)
+		rt.onProxyLog = func(context.Context) { panic("snapshot blew up") }
+		res, err := runWith(context.Background(), cfg, rt)
+		check(t, res, err, rt, "snapshot blew up", "sandbox removed after the panic")
+	})
+
+	t.Run("snapshot panics again while recovering from an attack panic", func(t *testing.T) {
+		cfg := baseCfg(t)
+		rt := newRT(cfg)
+		rt.onAttack = func(context.Context, core.ContextPack, Oracles) (agent.Result, error) {
+			panic("attack blew up")
+		}
+		rt.onProxyLog = func(context.Context) { panic("snapshot blew up") }
+		res, err := runWith(context.Background(), cfg, rt)
+		check(t, res, err, rt, "snapshot blew up", "sandbox removed after the panic")
+		if !strings.Contains(stageDetail(t, res, core.StageAttack), "attack blew up") {
+			t.Error("the attack stage must keep its own panic")
+		}
+	})
+
+	t.Run("removal after the panic fails", func(t *testing.T) {
+		cfg := baseCfg(t)
+		rt := newRT(cfg)
+		rt.onProxyLog = func(context.Context) { panic("snapshot blew up") }
+		rt.teardownErr = errors.New("compose down: exit 1")
+		res, err := runWith(context.Background(), cfg, rt)
+		check(t, res, err, rt, "snapshot blew up", "teardown failed: compose down: exit 1")
+	})
+
+	t.Run("a panic inside Teardown is not retried", func(t *testing.T) {
+		cfg := baseCfg(t)
+		rt := newRT(cfg)
+		rt.onTeardown = func(context.Context) { panic("teardown blew up") }
+		res, err := runWith(context.Background(), cfg, rt)
+		check(t, res, err, rt, "teardown blew up")
+	})
+}
+
 func TestConfirmUsesOracleHarnessAfterStopAttacker(t *testing.T) {
 	cfg := baseCfg(t)
 	oh := newFakeHarness()

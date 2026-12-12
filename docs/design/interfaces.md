@@ -299,7 +299,10 @@ Stages, each recorded in the `RunManifest` with start/end times:
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
    cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
-   teardown fails the run.
+   teardown fails the run. A panic in any stage is recovered: if teardown had
+   not yet called `Runtime.Teardown` (the panic came before it, or in the
+   snapshot), the sandbox is still removed, once, without retrying the step
+   that panicked.
 8. `report`: write `runs/<id>/`; `run.json` last.
 
 Exit status: 0 when every stage is complete, 2 when the worst stage is
