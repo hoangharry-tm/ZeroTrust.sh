@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -312,6 +313,47 @@ func TestBootRunAndTeardown(t *testing.T) {
 	}
 	if _, err := sb.Send(ctx, core.HTTPRequest{URL: "/"}); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("Send after Teardown = %v", err)
+	}
+}
+
+// TestConcurrentProxyLog: concurrent callers each get the full log and the
+// snapshot on disk is never torn. Run with -race.
+func TestConcurrentProxyLog(t *testing.T) {
+	ctx := context.Background()
+	fe := newFakeEngine()
+	sb, _ := newTestSandbox(t, fe)
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&log, `{"id":"px-a-%06d","time":"2026-01-01T00:00:00Z","request":{"method":"GET","url":"/%d"}}`+"\n", i, i)
+	}
+	fe.files["proxy-id:"+proxyLogPath] = []byte(log.String())
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for range 16 {
+		wg.Go(func() {
+			entries, err := sb.ProxyLog(ctx)
+			if err == nil && len(entries) != 200 {
+				err = fmt.Errorf("got %d entries", len(entries))
+			}
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(sb.StateDir(), "proxy.jsonl")); string(b) != log.String() {
+		t.Errorf("snapshot torn: %d bytes, want %d", len(b), log.Len())
+	}
+	if tmp, _ := filepath.Glob(filepath.Join(sb.StateDir(), "proxy.jsonl.tmp-*")); len(tmp) > 0 {
+		t.Errorf("temporary snapshots left behind: %v", tmp)
 	}
 }
 

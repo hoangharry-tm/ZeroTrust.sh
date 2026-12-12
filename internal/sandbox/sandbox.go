@@ -68,6 +68,7 @@ type Sandbox struct {
 	newEngine func(ctx context.Context, project, workDir string, log *slog.Logger) (engine, error)
 
 	mu          sync.RWMutex
+	snapMu      sync.Mutex // serialises proxy log snapshots (ProxyLog holds mu only for reading)
 	state       state
 	eng         engine
 	stateDir    string
@@ -786,8 +787,11 @@ func (s *Sandbox) ProxyLog(ctx context.Context) ([]core.ProxyLogEntry, error) {
 }
 
 // snapshotLocked reads and checks the proxy log and, only if it is intact,
-// writes it to StateDir.
+// writes it to StateDir. Snapshots are serialised, reading included, so a
+// later call never leaves an older log on disk.
 func (s *Sandbox) snapshotLocked(ctx context.Context) ([]core.ProxyLogEntry, error) {
+	s.snapMu.Lock()
+	defer s.snapMu.Unlock()
 	raw, err := s.eng.readFile(ctx, s.proxyID, proxyLogPath)
 	if err != nil {
 		return nil, err
@@ -802,9 +806,23 @@ func (s *Sandbox) snapshotLocked(ctx context.Context) ([]core.ProxyLogEntry, err
 	return entries, nil
 }
 
+// writeSnapshot replaces proxy.jsonl atomically: a reader never sees a
+// partly written snapshot.
 func (s *Sandbox) writeSnapshot(b []byte) error {
-	if err := os.WriteFile(filepath.Join(s.stateDir, "proxy.jsonl"), b, 0o600); err != nil {
+	f, err := os.CreateTemp(s.stateDir, "proxy.jsonl.tmp-*") // mode 0600
+	if err != nil {
 		return fmt.Errorf("sandbox: write proxy log snapshot: %w", err)
+	}
+	_, werr := f.Write(b)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(f.Name(), filepath.Join(s.stateDir, "proxy.jsonl"))
+	}
+	if werr != nil {
+		_ = os.Remove(f.Name())
+		return fmt.Errorf("sandbox: write proxy log snapshot: %w", werr)
 	}
 	return nil
 }
