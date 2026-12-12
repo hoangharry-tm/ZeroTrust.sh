@@ -191,7 +191,11 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	if len(p.Models) > 0 {
 		return nil, errors.New("sandbox: top-level models run on the host's model runner and cannot be sandboxed")
 	}
-	for _, name := range append(sortedKeys(p.Services), sortedKeys(p.Jobs)...) {
+	// Disabled (profile-gated) services and jobs are not written out, so a
+	// reference to one would resolve to whatever the rewritten file defines
+	// under that name: the reservation covers them too.
+	names := slices.Concat(sortedKeys(p.Services), sortedKeys(p.Jobs), sortedKeys(p.DisabledServices), sortedKeys(p.DisabledJobs))
+	for _, name := range names {
 		if strings.HasPrefix(name, reservedPrefix) {
 			return nil, fmt.Errorf("sandbox: %q uses the reserved %q prefix", name, reservedPrefix)
 		}
@@ -271,6 +275,11 @@ func (r *rewriter) service(svc *types.ServiceConfig) error {
 		r.changef(where, "removed external_links %v", svc.ExternalLinks)
 		svc.ExternalLinks = nil
 	}
+	for _, l := range svc.Links {
+		if name, _, _ := strings.Cut(l, ":"); !r.services[name] {
+			return fmt.Errorf("sandbox: %s: links %q does not name one of the target's services", where, l)
+		}
+	}
 	if svc.Net != "" {
 		r.changef(where, "removed legacy net %q", svc.Net)
 		svc.Net = ""
@@ -306,6 +315,11 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 
 // workload hardens the parts shared by services and jobs.
 func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec) error {
+	for _, dep := range sortedKeys(w.DependsOn) {
+		if strings.HasPrefix(dep, reservedPrefix) {
+			return fmt.Errorf("sandbox: %s: depends_on %q names a sandbox harness service", where, dep)
+		}
+	}
 	if len(w.Ports) > 0 {
 		r.changef(where, "removed %d published port(s)", len(w.Ports))
 		w.Ports = nil

@@ -624,6 +624,19 @@ func TestRewriteRejectsHarnessReferences(t *testing.T) {
 		}
 	}
 
+	// links resolve to the injected harness under its own name.
+	web := types.ServiceConfig{Name: "web", Links: []string{svcProxy + ":db"}}
+	web.Image = "nginx"
+	web.Ports = []types.ServicePortConfig{{Target: 80, Published: "8080"}}
+	if _, err := rewrite(&types.Project{Name: testProject, Services: types.Services{"web": web}}, opts); err == nil || !strings.Contains(err.Error(), "links") {
+		t.Errorf("link to the proxy: error %v, want a refusal", err)
+	}
+	web.Links = nil
+	web.DependsOn = types.DependsOnConfig{svcProxy: {Condition: types.ServiceConditionStarted, Required: false}}
+	if _, err := rewrite(&types.Project{Name: testProject, Services: types.Services{"web": web}}, opts); err == nil || !strings.Contains(err.Error(), "depends_on") {
+		t.Errorf("depends_on the proxy: error %v, want a refusal", err)
+	}
+
 	// The same through the loader: compose-go accepts these in a pre_start
 	// hook, so only the rewrite stands in the way.
 	for _, f := range []string{`pid: "service:zt-proxy"`, `network_mode: "service:zt-proxy"`, `ipc: "service:zt-attacker"`, `volumes_from: ["zt-proxy"]`} {
@@ -732,6 +745,12 @@ func TestRewriteRejects(t *testing.T) {
 		{name: "provider service", compose: web("  model:\n    provider:\n      type: model\n      options:\n        model: ai/smollm2\n"), wantErr: "provider services run a host-side plugin"},
 		{name: "top-level models", compose: web("models:\n  llm:\n    model: ai/smollm2\n"), wantErr: "top-level models run on the host's model runner"},
 		{name: "reserved service name", compose: web("  zt-proxy:\n    image: busybox\n"), wantErr: `"zt-proxy" uses the reserved`},
+		{name: "reserved name behind a profile", compose: web("  zt-proxy:\n    image: busybox\n    profiles: [never]\n"), wantErr: `"zt-proxy" uses the reserved`},
+		{
+			name:    "links and optional depends_on to a disabled harness name",
+			compose: web("    links: [\"zt-proxy:db\"]\n    depends_on:\n      zt-proxy:\n        condition: service_started\n        required: false\n  zt-proxy:\n    image: busybox\n    profiles: [never]\n"),
+			wantErr: `"zt-proxy" uses the reserved`,
+		},
 		{name: "option-like service name", compose: web("  --remove-orphans:\n    image: busybox\n"), wantErr: `service name "--remove-orphans" must start with a letter or digit`},
 		{name: "ambiguous entrypoint", compose: web("  db:\n    image: postgres\n    ports: [\"5432:5432\"]\n"), wantErr: "services db, web all publish ports"},
 		{name: "no entrypoint", compose: "services:\n  web:\n    image: nginx\n", wantErr: "no service publishes a port"},
