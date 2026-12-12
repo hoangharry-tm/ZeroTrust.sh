@@ -17,13 +17,16 @@ import (
 // stream.
 //
 // It lives for one visit and close tears down the listener, every spliced
-// connection and every goroutine it started. While it is open, any process on
-// the host could connect to the port; such a process already runs as the same
-// user with access to the container runtime, so it gains nothing it could not
-// reach directly.
+// connection and every goroutine it started. A loopback port is open to every
+// local user and process, not only this one, so the bridge accepts exactly the
+// connections a visit makes (visitConns) and then closes its listener: the
+// port is reachable only while the visit is attaching. A local process that
+// races in first takes a slot, and the visit then fails loudly instead of
+// attaching to a connection it does not own.
 type devtoolsBridge struct {
 	ln     net.Listener
 	host   core.BrowserHost
+	limit  int
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -34,15 +37,20 @@ type devtoolsBridge struct {
 	dialErr error
 }
 
-// startDevtoolsBridge binds the bridge on 127.0.0.1:0 and starts accepting.
-func startDevtoolsBridge(ctx context.Context, host core.BrowserHost) (*devtoolsBridge, error) {
+// visitConns is how many connections chromedp's remote allocator opens for one
+// visit: the HTTP request to /json/version, then the DevTools WebSocket.
+const visitConns = 2
+
+// startDevtoolsBridge binds the bridge on 127.0.0.1:0 and accepts at most
+// limit connections before closing its listener.
+func startDevtoolsBridge(ctx context.Context, host core.BrowserHost, limit int) (*devtoolsBridge, error) {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	bctx, cancel := context.WithCancel(ctx)
-	b := &devtoolsBridge{ln: ln, host: host, ctx: bctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
+	b := &devtoolsBridge{ln: ln, host: host, limit: limit, ctx: bctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
 	b.wg.Add(1)
 	go b.accept()
 	return b, nil
@@ -58,9 +66,11 @@ func (b *devtoolsBridge) err() error {
 	return b.dialErr
 }
 
+// accept takes up to limit connections, then closes the listener.
 func (b *devtoolsBridge) accept() {
 	defer b.wg.Done()
-	for {
+	defer func() { _ = b.ln.Close() }()
+	for range b.limit {
 		c, err := b.ln.Accept()
 		if err != nil {
 			return // listener closed

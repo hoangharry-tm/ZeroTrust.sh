@@ -24,50 +24,99 @@ func (s *Sandbox) OOBCallbackBase() string {
 }
 
 // OOBRecords returns every request the sink has recorded since Boot, in
-// arrival order. Records survive Reset (the sink is not a target service).
-// The sink stops recording after oobMaxRecords requests; when that cap is
-// reached a warning is logged, since later callbacks are then missing.
+// arrival order, across epochs (StopAttacker starts the second one). Records
+// survive Reset (the sink is not a target service). It fails if the sink's
+// container is not running, since callbacks sent to a dead sink are lost.
+// Once the current epoch holds oobMaxRecords records the sink stops
+// recording until the next epoch, and a warning is logged, since later
+// callbacks are then missing.
 func (s *Sandbox) OOBRecords(ctx context.Context) ([]core.OOBRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.state != stateRunning {
 		return nil, ErrNotRunning
 	}
+	c, err := s.eng.inspect(ctx, s.oobID)
+	if err != nil {
+		return nil, err
+	}
+	if c.State == nil || !c.State.Running {
+		return nil, fmt.Errorf("sandbox: the OOB sink %s is not running (%s); callbacks sent to it are lost", svcOOB, containerState(c))
+	}
 	raw, err := s.eng.readFile(ctx, s.oobID, oobLogPath)
 	if err != nil {
 		return nil, err
 	}
-	recs, err := parseOOBLog(raw)
+	recs, epochCount, err := parseOOBLog(raw)
 	if err != nil {
 		return nil, err
 	}
-	if len(recs) >= oobMaxRecords {
-		s.cfg.Logger.Warn("sandbox: the OOB sink reached its record cap; later callbacks were answered but not recorded",
+	if epochCount >= oobMaxRecords {
+		s.cfg.Logger.Warn("sandbox: the OOB sink reached its record cap for this epoch; later callbacks were answered but not recorded",
 			"project", s.project, "cap", oobMaxRecords)
 	}
 	return recs, nil
 }
 
-// parseOOBLog decodes the sink's JSONL file. A trailing line without a newline
-// is a record still being written and is left for the next read. The sink
-// numbers records 1, 2, 3... under its write lock (see ztproxy oobSink), so a
-// malformed complete line or a gap in the sequence means a record was lost or
-// corrupted, which is an error rather than a silently shorter list.
-func parseOOBLog(raw []byte) ([]core.OOBRecord, error) {
+// oobLine is one line of the sink's log: a record, or (Rotation set, no
+// seq) the boundary between two epochs (see ztproxy oobRotation).
+type oobLine struct {
+	core.OOBRecord
+	Rotation uint64 `json:"rotation"`
+}
+
+// parseOOBLog decodes the sink's JSONL file and returns its records and how
+// many of them are in the current epoch. A trailing line without a newline is
+// a record still being written and is left for the next read. The sink
+// numbers records 1, 2, 3... under its write lock, across epochs, and numbers
+// rotations 1, 2... (see ztproxy oobSink), so a malformed complete line, a
+// line longer than the sink can write, or a gap in either sequence means a
+// record was lost or corrupted, which is an error rather than a silently
+// shorter list.
+func parseOOBLog(raw []byte) (recs []core.OOBRecord, epochCount int, err error) {
 	complete := bytes.LastIndexByte(raw, '\n') + 1
-	recs := []core.OOBRecord{}
+	recs = []core.OOBRecord{}
+	var rotation uint64
 	for i, line := range bytes.Split(raw[:complete], []byte{'\n'}) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var r core.OOBRecord
-		if err := json.Unmarshal(line, &r); err != nil {
-			return nil, fmt.Errorf("sandbox: OOB record line %d is corrupt: %w", i+1, err)
+		if len(line)+1 > oobMaxLine {
+			return nil, 0, fmt.Errorf("sandbox: OOB log line %d is %d bytes, longer than the sink writes", i+1, len(line)+1)
 		}
-		if want := uint64(len(recs)) + 1; r.Seq != want {
-			return nil, fmt.Errorf("sandbox: OOB records are missing entries: line %d has seq %d, want %d", i+1, r.Seq, want)
+		var l oobLine
+		if err := json.Unmarshal(line, &l); err != nil {
+			return nil, 0, fmt.Errorf("sandbox: OOB log line %d is corrupt: %w", i+1, err)
 		}
-		recs = append(recs, r)
+		if l.Rotation != 0 {
+			if l.Seq != 0 || l.Rotation != rotation+1 {
+				return nil, 0, fmt.Errorf("sandbox: OOB log line %d is rotation %d (seq %d), want rotation %d", i+1, l.Rotation, l.Seq, rotation+1)
+			}
+			rotation, epochCount = l.Rotation, 0
+			continue
+		}
+		if want := uint64(len(recs)) + 1; l.Seq != want {
+			return nil, 0, fmt.Errorf("sandbox: OOB records are missing entries: line %d has seq %d, want %d", i+1, l.Seq, want)
+		}
+		recs = append(recs, l.OOBRecord)
+		epochCount++
 	}
-	return recs, nil
+	return recs, epochCount, nil
+}
+
+// rotateOOB starts the sink's next epoch (1, the only one): its record cap
+// starts over and seq keeps counting. It runs `ztproxy oob-rotate` inside
+// zt-oob, which asks the sink over its Unix control socket. Asking again for
+// an epoch the sink already reached succeeds, so a lost reply can be retried.
+// Callers hold mu exclusively.
+func (s *Sandbox) rotateOOB(ctx context.Context) error {
+	cmd := []string{proxyBin, "oob-rotate", "-control", oobControlPath, "-to", "1"}
+	out, err := s.eng.exec(ctx, s.oobID, execSpec{Cmd: cmd, Limit: 4 << 10})
+	if err != nil {
+		return fmt.Errorf("sandbox: rotate the OOB sink: %w", err)
+	}
+	if out.Interrupted || out.ExitCode != 0 {
+		return fmt.Errorf("sandbox: rotate the OOB sink (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
+	}
+	return nil
 }

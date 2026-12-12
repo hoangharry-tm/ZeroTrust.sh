@@ -174,10 +174,57 @@ func TestProbeRecorderNeverEchoesPayload(t *testing.T) {
 			t.Errorf("Detail leaks %q: %q", leak, res.Detail)
 		}
 	}
-	for _, want := range []string{"target origin " + target, "zt_canary cookie observed in its payload: true", `victim "alice"`, "Cookie, X-Forwarded-Host"} {
+	for _, want := range []string{"target origin " + target, "with the zt_canary cookie in its payload", `victim "alice"`, "Cookie, X-Forwarded-Host"} {
 		if !strings.Contains(res.Detail, want) {
 			t.Errorf("Detail %q should mention %q", res.Detail, want)
 		}
+	}
+}
+
+func TestBrowserVerdictNeedsTheCanary(t *testing.T) {
+	const target = "http://t:8080/comments"
+	if c := browserVerdict(core.BrowserResult{Detail: "the probe did not fire"}, target); c.Verdict != core.VerdictUnconfirmed {
+		t.Errorf("no execution confirmed: %+v", c)
+	}
+	// A same-origin gadget (a JSONP callback named after the probe) calls it
+	// with page data: execution without the canary must not confirm.
+	gadget := browserVerdict(core.BrowserResult{ScriptExecuted: true, Detail: "fired"}, target)
+	if gadget.Verdict != core.VerdictUnconfirmed || !strings.Contains(gadget.Evidence[0].Description, "document.cookie") {
+		t.Errorf("a probe call without the canary confirmed or was not explained: %+v", gadget)
+	}
+	ok := browserVerdict(core.BrowserResult{ScriptExecuted: true, CanaryObserved: true, Detail: "fired"}, target)
+	if ok.Verdict != core.VerdictConfirmed || len(ok.Evidence) != 1 {
+		t.Fatalf("want confirmed, got %+v", ok)
+	}
+	ev := ok.Evidence[0]
+	if ev.Request == nil || ev.Request.Method != "GET" || ev.Request.URL != target || ev.Request.Headers != nil || ev.Request.Body != nil {
+		t.Errorf("evidence should record the plain GET the browser sent: %+v", ev.Request)
+	}
+	if !strings.Contains(ev.Description, "never sent") {
+		t.Errorf("evidence should say the agent's method, body and headers were dropped: %q", ev.Description)
+	}
+}
+
+func TestProbeRecorderLoadNote(t *testing.T) {
+	r := newProbeRecorder(testOrigin, "c")
+	r.loadNote("did not load as a document (net::ERR_ABORTED)")
+	if res := r.result(); res.ScriptExecuted || !strings.Contains(res.Detail, "ERR_ABORTED") {
+		t.Errorf("a load note should appear in Detail: %+v", res)
+	}
+}
+
+func TestIgnoredParts(t *testing.T) {
+	if got := ignoredParts(core.HTTPRequest{Method: "get", URL: "/"}); got != nil {
+		t.Errorf("a GET without a body ignores nothing, got %v", got)
+	}
+	got := ignoredParts(core.HTTPRequest{Method: "POST", URL: "/", Body: []byte("x=1")})
+	if strings.Join(got, ",") != "method POST,body" {
+		t.Errorf("ignoredParts = %v", got)
+	}
+	r := newProbeRecorder(testOrigin, "c")
+	r.ignoredParts(got)
+	if d := r.result().Detail; !strings.Contains(d, "plain GET, ignoring the victim request's method POST and body") {
+		t.Errorf("Detail should name the ignored parts: %q", d)
 	}
 }
 

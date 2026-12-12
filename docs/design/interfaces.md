@@ -99,8 +99,11 @@ Contracts the slices left for wiring to honour:
   `WithSink` and `WithTargetOrigin` or an explicit `WithTrustedTopology()`.
   (Wave 2 removed the browser's `WithCanaries`; see "Oracle construction"
   below.)
-- **Agent prompts.** XSS payloads must call `oracle.ProbeJS()`; the victim
-  browser drops every header of the victim request (Wave 2).
+- **Agent prompts.** XSS payloads must call `oracle.ProbeJS()` (or otherwise
+  pass `document.cookie` to the probe): the browser oracle confirms only when
+  the probe's payload carries the visit's `zt_canary` cookie. The victim page
+  is loaded with a plain GET; every header of the victim request is dropped
+  and its method and body are ignored (Wave 2).
   `PoC.Expect` is the agent's note, not evidence: no
   oracle confirms on it. The OOB oracle uses it only to find which
   listener-issued tokens to swap for a fresh one, so the agent should list the
@@ -159,8 +162,12 @@ context. Without a victim account the victim is anonymous. The probe payload
 Every visit also carries a fresh, script-readable `zt_canary` cookie
 (`oracle.CanaryCookie`); `BrowserResult.CanaryObserved` is true only when the
 probe payload contained it, i.e. injected script read the victim's cookie
-jar. Confirmation itself rests on `ScriptExecuted` (the probe fired from the
-target origin), as before.
+jar. The browser oracle confirms only when both `ScriptExecuted` (the probe
+fired from the target origin) and `CanaryObserved` hold: the app's own code
+can call the probe (a same-origin JSONP endpoint with a caller-chosen
+callback name), but it cannot know the per-visit cookie value. The agent's
+`xss_check` reports both flags, so the agent can tell a gadget call from a
+confirmable payload.
 
 ### Oracle construction (Wave 2)
 
@@ -175,7 +182,8 @@ err := l.Start(ctx)                // after Boot; checks the sink answers
 oob := oracle.NewOOBOracle(l, oracle.WithOOBReseed(reseed))
 
 // Victim account (optional): password minted here, never shown to the agent.
-v, err := oracle.NewVictim(username, &oracle.VictimSeed{Service: s, Argv: argv}, loginTemplate)
+v, err := oracle.NewVictim(username, &oracle.VictimSeed{Service: s, Argv: argv}, loginTemplate,
+    oracle.VictimCheck(checkRequest)) // optional
 
 // Agent-facing browser (xss_check): logs in through the oracle harness.
 b, err := oracle.NewBrowser(oh.BaseURL(),
@@ -191,12 +199,19 @@ bo, err := oracle.NewBrowserOracle(oracle.WithBrowserHost(host), oracle.WithVict
   in-sandbox browser reaches it (the oracle harness's `BaseURL`).
 - A victim login that cannot be sent, answers outside 2xx/3xx, or sets no
   cookie is a Go error from `Visit`/`Confirm` (harness misconfiguration), not
-  an unconfirmed verdict. `Confirm` logs in before firing the PoC's planting
-  requests.
+  an unconfirmed verdict. With `VictimCheck`, the oracle then sends the check
+  request with the login's cookies through the same harness and requires an
+  exact 2xx (a redirect fails), so a failed login that still redirects and
+  sets a flash cookie is caught; a failed check is also a Go error. Without a
+  check the visit's Detail says the login is unverified. `Confirm` logs in
+  before firing the PoC's planting requests.
 - The seed command gets the password on stdin as its exact bytes (no trailing
   newline); `{{username}}` in its argv is replaced; `{{password}}` there is
   rejected. Login template placeholders are substituted literally, so the
-  username is restricted to letters, digits and `._@-`.
+  username is restricted to letters, digits and `._@-`. `{{password}}` may
+  appear only in the login's body or header values (never its URL, which
+  transport errors repeat), and never in the check; every login and seed
+  error is redacted before it can reach the agent.
 - The login request, and its response with the session cookie, cross the
   logging proxy, so the proxy log holds the victim's credentials: it must not
   be shown to the agent.
@@ -227,6 +242,7 @@ victim:                # the browser oracle's victim account
     path: /login
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
+  check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
 ```
 
 Seed and plant commands re-run after every Reset and at confirmation time with

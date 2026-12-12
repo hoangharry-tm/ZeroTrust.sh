@@ -35,6 +35,8 @@ type engine interface {
 	compose(ctx context.Context, args ...string) error
 	// containers inspects every container of the project, running or not.
 	containers(ctx context.Context) ([]container.InspectResponse, error)
+	// inspect inspects one container.
+	inspect(ctx context.Context, containerID string) (container.InspectResponse, error)
 	// network inspects a network by name.
 	network(ctx context.Context, name string) (network.Inspect, error)
 	// exec runs a command in a container and captures its output.
@@ -205,6 +207,14 @@ func (e *dockerEngine) containers(ctx context.Context) ([]container.InspectRespo
 		out = append(out, insp)
 	}
 	return out, nil
+}
+
+func (e *dockerEngine) inspect(ctx context.Context, id string) (container.InspectResponse, error) {
+	insp, err := e.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return insp, fmt.Errorf("sandbox: inspect container %s: %w", id, err)
+	}
+	return insp, nil
 }
 
 func (e *dockerEngine) network(ctx context.Context, name string) (network.Inspect, error) {

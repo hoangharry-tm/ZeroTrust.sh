@@ -95,10 +95,14 @@ type Sandbox struct {
 	harnessIPs map[string]string
 	baseURL    string
 	// agentClosed is set by the first StopAttacker call: from then on Exec
-	// and Send refuse, whether or not stopping the container succeeded.
-	// attackerStopped records that the daemon confirmed it stopped.
+	// and Send refuse, whether or not the rest of StopAttacker succeeded.
+	// attackerStopped and oobRotated record the steps StopAttacker has
+	// completed, so a retry does not repeat them; influenceEnded records that
+	// all of them have.
 	agentClosed     bool
 	attackerStopped bool
+	oobRotated      bool
+	influenceEnded  bool
 }
 
 var (
@@ -155,8 +159,9 @@ func (s *Sandbox) Changes() []string {
 // (with network access), creates every container without starting it, checks
 // the created containers and networks against the sandbox policy, starts the
 // harness containers, runs the egress self-test from each of them, waits for
-// the victim browser, starts the target's services and waits for the target
-// entrypoint to accept connections. Any failure tears down everything created
+// the victim browser and checks that its DevTools port is loopback-only,
+// starts the target's services and waits for the target entrypoint to accept
+// connections. Any failure tears down everything created
 // so far and is returned.
 func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	s.mu.Lock()
@@ -271,6 +276,9 @@ func (s *Sandbox) boot(ctx context.Context) error {
 		return err
 	}
 	if err := s.waitBrowser(ctx); err != nil {
+		return err
+	}
+	if err := s.checkDevtoolsLoopback(ctx); err != nil {
 		return err
 	}
 	log.Info("sandbox: starting target services")
@@ -785,9 +793,11 @@ func upper(ss []string) []string {
 
 // Reset recreates every target service container and its volumes from the
 // already-built images, leaving the networks and every harness container in
-// place (a stopped attacker stays stopped; the OOB sink keeps its records).
-// The recreated containers go through the same create, check and start
-// sequence as Boot.
+// place (a stopped attacker stays stopped; the OOB sink keeps its records and
+// its epoch). The recreated containers go through the same create, check and
+// start sequence as Boot. Then the victim browser is replaced with a fresh
+// one (see resetBrowser), so every replay against the clean target also
+// starts on a clean browser.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -809,7 +819,10 @@ func (s *Sandbox) Reset(ctx context.Context) error {
 	if err := s.start(ctx, svcs...); err != nil {
 		return err
 	}
-	return s.waitReady(ctx)
+	if err := s.waitReady(ctx); err != nil {
+		return err
+	}
+	return s.resetBrowser(ctx)
 }
 
 // Teardown removes every container, network, volume and locally built image of
@@ -857,7 +870,7 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	s.eng = nil
 	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
 	s.harnessIPs = nil
-	s.agentClosed, s.attackerStopped = false, false
+	s.agentClosed, s.attackerStopped, s.oobRotated, s.influenceEnded = false, false, false, false
 	s.state = stateIdle
 	return snapErr
 }

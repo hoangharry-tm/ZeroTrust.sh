@@ -369,10 +369,27 @@ func TestDialBrowserHonoursCancellation(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("cancellation took %s", d)
 	}
+
+	// One attempt's wait for the ready line ends at the overall dial
+	// deadline, not pipeReadyWait after the attempt started.
+	sb.mu.RLock()
+	start = time.Now()
+	_, err := sb.dialBrowserOnce(context.Background(), start.Add(100*time.Millisecond))
+	sb.mu.RUnlock()
+	if err == nil {
+		t.Fatal("dial without a ready line succeeded")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("an attempt ran %s past a 100ms dial deadline", d)
+	}
 }
 
-func oobLine(seq int, uri string) string {
+func oobRecordLine(seq int, uri string) string {
 	return fmt.Sprintf(`{"seq":%d,"time":"2026-01-01T00:00:00Z","protocol":"http","method":"GET","uri":%q,"host":"zt-oob:8081","src_ip":"172.31.0.2"}`+"\n", seq, uri)
+}
+
+func rotationLine(n int) string {
+	return fmt.Sprintf(`{"rotation":%d,"time":"2026-01-01T00:00:00Z"}`+"\n", n)
 }
 
 func TestOOBSink(t *testing.T) {
@@ -399,7 +416,7 @@ func TestOOBSink(t *testing.T) {
 		t.Errorf("empty sink = %#v, %v; want an empty, non-nil list", recs, err)
 	}
 
-	fe.files["oob-id:"+oobLogPath] = []byte(oobLine(1, "/cb/a") + oobLine(2, "/cb/b") + `{"seq":3,"ti`)
+	fe.files["oob-id:"+oobLogPath] = []byte(oobRecordLine(1, "/cb/a") + oobRecordLine(2, "/cb/b") + `{"seq":3,"ti`)
 	recs, err := sb.OOBRecords(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -412,12 +429,24 @@ func TestOOBSink(t *testing.T) {
 		t.Errorf("records = %+v\nwant %+v (the trailing partial line is left for the next read)", recs, want)
 	}
 
+	// Records run on across a rotation line, which is not a record.
+	fe.files["oob-id:"+oobLogPath] = []byte(oobRecordLine(1, "/a") + rotationLine(1) + oobRecordLine(2, "/b"))
+	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != 2 || recs[1].Seq != 2 || recs[1].URI != "/b" {
+		t.Errorf("records across a rotation = %+v, %v", recs, err)
+	}
+
 	for name, raw := range map[string]string{
-		"gap":           oobLine(1, "/a") + oobLine(3, "/c"),
-		"not from 1":    oobLine(2, "/b"),
-		"corrupt line":  oobLine(1, "/a") + "not json\n",
-		"repeated seq":  oobLine(1, "/a") + oobLine(1, "/a"),
-		"wrong id type": `{"seq":"1"}` + "\n",
+		"gap":               oobRecordLine(1, "/a") + oobRecordLine(3, "/c"),
+		"not from 1":        oobRecordLine(2, "/b"),
+		"corrupt line":      oobRecordLine(1, "/a") + "not json\n",
+		"repeated seq":      oobRecordLine(1, "/a") + oobRecordLine(1, "/a"),
+		"wrong id type":     `{"seq":"1"}` + "\n",
+		"gap at a rotation": oobRecordLine(1, "/a") + rotationLine(1) + oobRecordLine(3, "/c"),
+		"seq restarts":      oobRecordLine(1, "/a") + rotationLine(1) + oobRecordLine(1, "/c"),
+		"rotation skipped":  oobRecordLine(1, "/a") + rotationLine(2),
+		"rotation repeated": rotationLine(1) + rotationLine(1),
+		"rotation with seq": `{"rotation":1,"seq":1}` + "\n",
+		"overlong line":     oobRecordLine(1, "/"+strings.Repeat("a", oobMaxLine)),
 	} {
 		fe.files["oob-id:"+oobLogPath] = []byte(raw)
 		if _, err := sb.OOBRecords(ctx); err == nil {
@@ -425,10 +454,18 @@ func TestOOBSink(t *testing.T) {
 		}
 	}
 
-	// At the cap the records are returned and the gap is logged.
+	// At the cap the records are returned and the gap is logged; a cap
+	// reached in an earlier epoch is not the current epoch's problem.
 	var full strings.Builder
 	for i := 1; i <= oobMaxRecords; i++ {
-		full.WriteString(oobLine(i, "/x"))
+		full.WriteString(oobRecordLine(i, "/x"))
+	}
+	fe.files["oob-id:"+oobLogPath] = []byte(full.String() + rotationLine(1))
+	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != oobMaxRecords {
+		t.Fatalf("rotated sink = %d records, %v", len(recs), err)
+	}
+	if strings.Contains(logBuf.String(), "record cap") {
+		t.Errorf("warned about an earlier epoch's cap: %s", logBuf.String())
 	}
 	fe.files["oob-id:"+oobLogPath] = []byte(full.String())
 	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != oobMaxRecords {
@@ -437,6 +474,15 @@ func TestOOBSink(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "record cap") {
 		t.Errorf("no warning logged at the record cap: %s", logBuf.String())
 	}
+
+	// A sink that died has lost every callback since: an error, not an
+	// incomplete list.
+	oob := slices.IndexFunc(fe.cs, func(c container.InspectResponse) bool { return c.ID == "oob-id" })
+	fe.cs[oob].State = &container.State{Status: "exited", ExitCode: 2}
+	if _, err := sb.OOBRecords(ctx); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("OOBRecords with the sink exited = %v", err)
+	}
+	fe.cs[oob].State = &container.State{Running: true, Status: "running"}
 
 	if err := sb.Teardown(ctx); err != nil {
 		t.Fatal(err)
@@ -532,13 +578,41 @@ func TestStopAttacker(t *testing.T) {
 	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "still running") {
 		t.Fatalf("StopAttacker with the container still running = %v", err)
 	}
+	// The attacker stops, then rotating the OOB sink fails: a retry rotates
+	// without stopping the attacker again.
 	fe.composeFn = stopWorks
+	rotate := []string{proxyBin, "oob-rotate", "-control", oobControlPath, "-to", "1"}
+	rotations := 0
+	fe.execFn = func(id string, s execSpec) (execOutput, error) {
+		if !slices.Equal(s.Cmd, rotate) {
+			return fe.isolated(id, s)
+		}
+		if id != "oob-id" {
+			t.Errorf("oob-rotate ran in %s", id)
+		}
+		rotations++
+		if rotations == 1 {
+			return execOutput{ExitCode: 1, Stderr: []byte("ztproxy: oob-rotate: dial unix: connection refused\n")}, nil
+		}
+		return execOutput{Stdout: []byte("ok rotation 1 seq 0\n")}, nil
+	}
+	if err := sb.StopAttacker(ctx); err == nil || !strings.Contains(err.Error(), "rotate the OOB sink (exit 1): ztproxy: oob-rotate") {
+		t.Fatalf("StopAttacker with the rotation failing = %v", err)
+	}
 	if err := sb.StopAttacker(ctx); err != nil {
 		t.Fatalf("StopAttacker = %v", err)
 	}
 	file := sb.composeFile
 	if got := fe.callsMatching("compose -f " + file + " stop --timeout 5 -- zt-attacker"); len(got) != 3 {
-		t.Errorf("stop calls = %v", got)
+		t.Errorf("stop calls = %v, want none after the attacker was confirmed stopped", got)
+	}
+	if rotations != 2 {
+		t.Errorf("rotations = %d, want 2 (one failed, one retried)", rotations)
+	}
+	// The browser was replaced on each call that got past the attacker
+	// stop, after that stop.
+	if got := fe.generation(); got != 2 {
+		t.Errorf("browser generation = %d, want 2", got)
 	}
 
 	// The agent's API is closed; the oracle's keeps working.
@@ -551,15 +625,15 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.OracleHarness().Send(ctx, core.HTTPRequest{URL: "/"}); err != nil {
 		t.Errorf("oracle Send after StopAttacker = %v", err)
 	}
-	fe.files["oob-id:"+oobLogPath] = []byte(oobLine(1, "/cb"))
+	fe.files["oob-id:"+oobLogPath] = []byte(oobRecordLine(1, "/cb"))
 	if recs, err := sb.OOBRecords(ctx); err != nil || len(recs) != 1 {
 		t.Errorf("OOBRecords after StopAttacker = %v, %v", recs, err)
 	}
 
 	// Idempotent, and Reset leaves the attacker alone.
-	n := len(fe.calls)
-	if err := sb.StopAttacker(ctx); err != nil || len(fe.calls) != n {
-		t.Errorf("second StopAttacker = %v, calls %v", err, fe.calls[n:])
+	n, execs := len(fe.calls), len(fe.execs)
+	if err := sb.StopAttacker(ctx); err != nil || len(fe.calls) != n || len(fe.execs) != execs {
+		t.Errorf("StopAttacker after success = %v, calls %v, %d execs", err, fe.calls[n:], len(fe.execs)-execs)
 	}
 	if err := sb.Reset(ctx); err != nil {
 		t.Fatal(err)
@@ -585,6 +659,120 @@ func TestStopAttacker(t *testing.T) {
 	if _, err := sb.Exec(ctx, core.ExecRequest{Argv: []string{"id"}}); err != nil {
 		t.Errorf("Exec after a fresh Boot = %v", err)
 	}
+}
+
+func countExecs(fe *fakeEngine, id string, cmd []string) int {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	n := 0
+	for _, e := range fe.execs {
+		if e.id == id && slices.Equal(e.spec.Cmd, cmd) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestBrowserReset: Reset ends with a new victim browser, and a reset that
+// cannot show a new browser answering is an error.
+func TestBrowserReset(t *testing.T) {
+	defer func(d time.Duration) { browserReadyWait = d }(browserReadyWait)
+	browserReadyWait = 300 * time.Millisecond
+	ctx := context.Background()
+	boot := func(t *testing.T) (*Sandbox, *fakeEngine) {
+		t.Helper()
+		fe := newFakeEngine()
+		sb, _ := newTestSandbox(t, fe)
+		if err := sb.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+			t.Error("Boot must not reset the browser it just started")
+		}
+		return sb, fe
+	}
+
+	t.Run("reset", func(t *testing.T) {
+		sb, fe := boot(t)
+		for i := 1; i <= 2; i++ {
+			if err := sb.Reset(ctx); err != nil {
+				t.Fatalf("Reset %d: %v", i, err)
+			}
+			if got := countExecs(fe, "oracle-id", killBrowserCmd); got != i || fe.generation() != i {
+				t.Errorf("after Reset %d: %d kills, generation %d", i, got, fe.generation())
+			}
+		}
+	})
+
+	t.Run("the old browser survives the kill", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{}, nil // reports success, kills nothing
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "the old browser still answers") {
+			t.Errorf("Reset = %v, want the reset to fail", err)
+		}
+	})
+
+	t.Run("the kill fails", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("sh: 1: cannot open /tmp/zt-chrome-pid: No such file\n")}, nil
+			}
+			return fe.isolated(id, s)
+		}
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "kill failed (exit 1): sh: 1: cannot open") {
+			t.Errorf("Reset = %v", err)
+		}
+	})
+
+	t.Run("the browser is between two runs", func(t *testing.T) {
+		sb, fe := boot(t)
+		refused := true
+		fe.attachFn = func(id string, cmd []string) (execStream, error) {
+			if refused {
+				refused = false
+				return fakeDaemon(t, true, func(c *net.TCPConn) {
+					frame(c, stdcopy.Stderr, "ztproxy: dial tcp 127.0.0.1:9222: connect: connection refused\n")
+				}), nil
+			}
+			return fe.browser(id, cmd)
+		}
+		fe.execFn = func(id string, s execSpec) (execOutput, error) {
+			if slices.Equal(s.Cmd, killBrowserCmd) {
+				return execOutput{ExitCode: 1, Stderr: []byte("kill: No such process\n")}, nil
+			}
+			return fe.isolated(id, s)
+		}
+		// Nothing to kill and nothing to compare with: the next browser
+		// to answer is a new one.
+		if err := sb.Reset(ctx); err != nil {
+			t.Errorf("Reset = %v", err)
+		}
+	})
+
+	t.Run("the new browser's DevTools is open to the network", func(t *testing.T) {
+		sb, fe := boot(t)
+		probeAnswer("proxy-id", testOracleIP+":9222", connected)(fe)
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "accepts connections") {
+			t.Errorf("Reset = %v, want the loopback check to fail", err)
+		}
+	})
+
+	t.Run("the browser answers garbage", func(t *testing.T) {
+		sb, fe := boot(t)
+		fe.attachFn = func(string, []string) (execStream, error) { return fakeDaemon(t, true, pipeDaemon), nil }
+		if err := sb.Reset(ctx); err == nil || !strings.Contains(err.Error(), "no webSocketDebuggerUrl") {
+			t.Errorf("Reset = %v", err)
+		}
+		if countExecs(fe, "oracle-id", killBrowserCmd) != 0 {
+			t.Error("a browser that cannot be identified must not be killed blind")
+		}
+	})
 }
 
 func TestEntry(t *testing.T) {

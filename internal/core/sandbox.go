@@ -7,10 +7,11 @@ import (
 
 // Sandbox is the isolated environment the target runs in and the only place the
 // agent may act. The implementation (internal/sandbox) loads and safety-rewrites
-// the compose file, runs it on two internal Docker networks bridged only by a
-// Go logging proxy, and gives the agent a separate attacker container to run
-// tools from. The interface is deliberately small so the agent and oracle slices
-// can drive a fake: they never see Docker, only this surface.
+// the compose file, runs it on three internal Docker networks (attack, target
+// and oracle) bridged only by a Go logging proxy, and gives the agent a separate
+// attacker container to run tools from. The interface is deliberately small so
+// the agent and oracle slices can drive a fake: they never see Docker, only this
+// surface.
 //
 // Why the HTTP surface lives here: on Docker Desktop a host process cannot reach
 // an `internal: true` network, so the agent cannot talk to the target directly —

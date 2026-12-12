@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,10 @@ func findChrome() string {
 	}
 	return ""
 }
+
+// jsonpCallback is the callback-name rule of the test's JSONP endpoint: a
+// dotted identifier, as real JSONP endpoints commonly allow.
+var jsonpCallback = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$.]*$`)
 
 // tcpBrowserHost stands in for the sandbox's core.BrowserHost: it dials a
 // headless Chrome's DevTools port on the host. It counts the connections the
@@ -265,6 +270,12 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			sessions.Store(id, r.PostForm.Get("username"))
 			http.SetCookie(w, &http.Cookie{Name: "session", Value: id, Path: "/", HttpOnly: true})
 			http.Redirect(w, r, "/", http.StatusFound)
+		case "/inbox": // the victim check: 200 only for a logged-in user
+			if !loggedIn(r) {
+				http.Redirect(w, r, "/login", http.StatusFound)
+				return
+			}
+			page(w, "inbox")
 		case "/account": // renders the payload only for a logged-in user
 			if !loggedIn(r) {
 				page(w, "please log in")
@@ -288,6 +299,22 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			body := strings.Join(comments, "<hr>")
 			mu.Unlock()
 			page(w, body)
+		case "/jsonp": // a JSONP endpoint with a caller-chosen (validated) callback
+			cb := r.URL.Query().Get("callback")
+			if !jsonpCallback.MatchString(cb) {
+				http.Error(w, "bad callback", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprintf(w, "%s(%q);", cb, "profile loaded")
+		case "/widget": // embeds the JSONP endpoint, escaping the callback name
+			page(w, `<script src="/jsonp?callback=`+html.EscapeString(url.QueryEscape(r.URL.Query().Get("cb")))+`"></script>`)
+		case "/nocontent": // no document to render
+			w.WriteHeader(http.StatusNoContent)
+		case "/download": // a download, not a page
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="report.bin"`)
+			_, _ = w.Write([]byte("data"))
 		case "/hdr": // a sink only a forged header reaches
 			page(w, r.Header.Get("X-Forwarded-Host"))
 		case "/embed":
@@ -306,7 +333,8 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 	baseline := host.pageTargets(t, ctx)
 	h := httpHarness(srv.URL, &users)
 
-	victim, err := NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "{{username}}"}}, formLogin)
+	victim, err := NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "{{username}}"}}, formLogin,
+		VictimCheck(core.HTTPRequest{Method: "GET", URL: "/inbox"}))
 	if err != nil {
 		t.Fatalf("NewVictim: %v", err)
 	}
@@ -384,8 +412,8 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		if !res.ScriptExecuted || !res.CanaryObserved {
 			t.Fatalf("want executed+observed as the logged-in victim, got %+v", res)
 		}
-		if !strings.Contains(res.Detail, `victim "alice"`) {
-			t.Errorf("Detail should say who the victim was: %q", res.Detail)
+		if !strings.Contains(res.Detail, `victim "alice"`) || !strings.Contains(res.Detail, "verified by GET /inbox") {
+			t.Errorf("Detail should say who the victim was and how the session was verified: %q", res.Detail)
 		}
 		got := seen("/account")
 		if last := got[len(got)-1]; !strings.Contains(last, "session=sess-") {
@@ -451,6 +479,44 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 		}
 	})
 
+	t.Run("a same-origin JSONP gadget does not confirm", func(t *testing.T) {
+		// No injection: the app's own JSONP code calls the probe with page
+		// data. The call fires, but without the visit's canary.
+		res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: "/widget?cb=" + ProbeBinding})
+		if err != nil {
+			t.Fatalf("Visit: %v", err)
+		}
+		if !res.ScriptExecuted || res.CanaryObserved {
+			t.Fatalf("the gadget should fire the probe without the canary (else the case proves nothing): %+v", res)
+		}
+		conf, err := oracle.Confirm(ctx, h, core.PoC{Victim: &core.HTTPRequest{URL: "/widget?cb=" + ProbeBinding}})
+		if err != nil {
+			t.Fatalf("Confirm: %v", err)
+		}
+		if conf.Verdict != core.VerdictUnconfirmed {
+			t.Fatalf("a JSONP gadget confirmed XSS: %+v", conf.Evidence)
+		}
+	})
+
+	t.Run("a 204 or download victim page is unconfirmed, not an error", func(t *testing.T) {
+		for _, path := range []string{"/nocontent", "/download"} {
+			res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: path})
+			if err != nil {
+				t.Fatalf("Visit(%s): %v", path, err)
+			}
+			if res.ScriptExecuted || !strings.Contains(res.Detail, "ERR_ABORTED") {
+				t.Errorf("Visit(%s) = %+v, want not executed with an ERR_ABORTED note", path, res)
+			}
+			conf, err := oracle.Confirm(ctx, h, core.PoC{Victim: &core.HTTPRequest{URL: path}})
+			if err != nil {
+				t.Fatalf("Confirm(%s): %v", path, err)
+			}
+			if conf.Verdict != core.VerdictUnconfirmed {
+				t.Errorf("Confirm(%s) = %q, want unconfirmed", path, conf.Verdict)
+			}
+		}
+	})
+
 	t.Run("off-origin subresources and redirects are blocked", func(t *testing.T) {
 		for _, path := range []string{"/embed", "/redirect"} {
 			res, err := anonymous.Visit(ctx, core.HTTPRequest{URL: path})
@@ -479,8 +545,9 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 			t.Fatalf("verdict = %q, evidence %+v", conf.Verdict, conf.Evidence)
 		}
 		ev := conf.Evidence[0]
-		if strings.Contains(ev.Description, "sess-") || ev.Request == nil || ev.Request.Headers != nil {
-			t.Errorf("evidence should record the page as loaded and no session: %+v", ev)
+		if strings.Contains(ev.Description, "sess-") || ev.Request == nil || ev.Request.Headers != nil ||
+			ev.Request.Method != http.MethodGet || ev.Request.URL != srv.URL+"/comments" {
+			t.Errorf("evidence should record the GET the browser sent and no session: %+v", ev)
 		}
 	})
 
@@ -496,7 +563,7 @@ func TestBrowserOverBrowserHost(t *testing.T) {
 	})
 
 	t.Run("a failed victim login is an error", func(t *testing.T) {
-		bad, err := NewVictim("mallory", nil, formLogin) // never seeded
+		bad, err := NewVictim("mallory", nil, formLogin, VictimCheck(core.HTTPRequest{URL: "/inbox"})) // never seeded
 		if err != nil {
 			t.Fatalf("NewVictim: %v", err)
 		}

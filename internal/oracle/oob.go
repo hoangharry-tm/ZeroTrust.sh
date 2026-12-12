@@ -159,7 +159,7 @@ func (l *Listener) NewToken(_ context.Context) (core.Canary, error) {
 // issued, ordered by the sink's arrival sequence. A token the listener never
 // issued has no hits. A sink that cannot be read is an error.
 func (l *Listener) Hits(ctx context.Context, token string) ([]core.OOBHit, error) {
-	recs, err := l.recordsFor(ctx, token, 0)
+	recs, err := l.recordsFor(ctx, token, oobMark{})
 	if err != nil {
 		return nil, err
 	}
@@ -170,28 +170,42 @@ func (l *Listener) Hits(ctx context.Context, token string) ([]core.OOBHit, error
 	return out, nil
 }
 
-// mark returns the highest sequence number the sink has recorded so far;
+// oobMark is a point in the sink's record stream. When set, records with a
+// sequence number above seq arrived after it. The zero mark means the sink
+// held no records when it was taken, so every record counts as later; this
+// holds whatever number the sink starts counting from.
+type oobMark struct {
+	seq uint64
+	set bool
+}
+
+// after reports whether a record with sequence number seq arrived after m.
+func (m oobMark) after(seq uint64) bool { return !m.set || seq > m.seq }
+
+// mark returns the current end of the sink's record stream;
 // recordsFor(token, mark) then returns only records that arrived after it.
-func (l *Listener) mark(ctx context.Context) (uint64, error) {
+func (l *Listener) mark(ctx context.Context) (oobMark, error) {
 	if err := l.usable(); err != nil {
-		return 0, err
+		return oobMark{}, err
 	}
 	recs, err := l.sink.OOBRecords(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("oracle: read OOB sink records: %w", err)
+		return oobMark{}, fmt.Errorf("oracle: read OOB sink records: %w", err)
 	}
-	var top uint64
+	var m oobMark
 	for _, r := range recs {
-		top = max(top, r.Seq)
+		if !m.set || r.Seq > m.seq {
+			m = oobMark{seq: r.Seq, set: true}
+		}
 	}
-	return top, nil
+	return m, nil
 }
 
-// recordsFor returns the sink records with a sequence number above after that
-// count for token, sorted by sequence number. A record counts only if the
-// listener issued the token, the token is a path segment of the record's URI
-// or a label of its Host, and any target-origin predicate accepts its source.
-func (l *Listener) recordsFor(ctx context.Context, token string, after uint64) ([]core.OOBRecord, error) {
+// recordsFor returns the sink records that arrived after the mark and count
+// for token, sorted by sequence number. A record counts only if the listener
+// issued the token, the token is a path segment of the record's URI or a
+// label of its Host, and any target-origin predicate accepts its source.
+func (l *Listener) recordsFor(ctx context.Context, token string, after oobMark) ([]core.OOBRecord, error) {
 	if err := l.usable(); err != nil {
 		return nil, err
 	}
@@ -205,7 +219,7 @@ func (l *Listener) recordsFor(ctx context.Context, token string, after uint64) (
 	}
 	var out []core.OOBRecord
 	for _, r := range recs {
-		if r.Seq <= after || !recordCarries(r, token) {
+		if !after.after(r.Seq) || !recordCarries(r, token) {
 			continue
 		}
 		if l.targetOK != nil && !l.targetOK(r.SrcIP) {

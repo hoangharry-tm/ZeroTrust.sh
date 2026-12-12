@@ -17,9 +17,14 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-// Names the sandbox injects into every rewritten project. A target compose file
-// may not use the reserved prefix for its own services, jobs or aliases, so it
-// can never shadow a harness container on any network.
+// Names the sandbox injects into every rewritten project. Every harness name
+// starts with reservedPrefix, and no target may claim a name with that prefix
+// in any letter case (DNS names are case-insensitive): the rewrite refuses it
+// as a service or job name, depends_on entry, network alias, hostname, domain
+// name, link alias or extra_hosts entry, and the runtime check refuses a
+// target container that ends up with such a DNS name anyway. So a target can
+// never answer for zt-oob on the target network (the only network targets
+// join) or change where its own lookups of a harness name lead.
 const (
 	reservedPrefix = "zt-"
 	netAttack      = "attack"
@@ -35,11 +40,18 @@ const (
 	oobAlias       = "zt-oob" // the OOB sink's name on the target network
 	oobPort        = 8081
 	oobLogPath     = "/var/log/ztproxy/oob.jsonl"
-	// oobMaxRecords and oobMaxField bound what a target can make the sink
-	// write: at most oobMaxRecords lines, each string field cut to
-	// oobMaxField bytes.
-	oobMaxRecords = 4096
-	oobMaxField   = 2048
+	oobControlPath = "/var/log/ztproxy/oob.sock"
+	// The OOB sink's bounds (see ztproxy/oob.go), which cap what a target
+	// can make it write or hold: per epoch at most oobMaxRecords records,
+	// each string field at most oobMaxField bytes once JSON-encoded (so a
+	// line is at most oobMaxLine bytes), oobMaxRotations new epochs over the
+	// sandbox's life, and oobMaxConns connections served at once.
+	oobMaxRecords   = 4096
+	oobMaxField     = 1024
+	oobLineOverhead = 256 // ztproxy's oobLineOverhead; a test pins the two
+	oobMaxLine      = 4*oobMaxField + oobLineOverhead
+	oobMaxRotations = 1
+	oobMaxConns     = 64
 	// devtoolsAddr is the victim browser's DevTools endpoint. It listens on
 	// zt-oracle's own loopback only, so no network peer can reach it.
 	devtoolsAddr = "127.0.0.1:9222"
@@ -53,6 +65,10 @@ var sandboxNetworks = []string{netAttack, netTarget, netOracle}
 var harnessServices = []string{svcProxy, svcAttacker, svcOOB, svcOracle}
 
 func isHarnessService(svc string) bool { return slices.Contains(harnessServices, svc) }
+
+// reservedName reports whether name is in the harness's namespace (see
+// reservedPrefix).
+func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), reservedPrefix) }
 
 // inhibitIPv4 stops Docker from giving the bridge (the Docker host's side of
 // the network) an address. `internal: true` alone removes the route out but
@@ -220,7 +236,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	// under that name: the reservation covers them too.
 	names := slices.Concat(sortedKeys(p.Services), sortedKeys(p.Jobs), sortedKeys(p.DisabledServices), sortedKeys(p.DisabledJobs))
 	for _, name := range names {
-		if strings.HasPrefix(name, reservedPrefix) {
+		if reservedName(name) {
 			return nil, fmt.Errorf("sandbox: %q uses the reserved %q prefix", name, reservedPrefix)
 		}
 		// Service names reach the docker compose command line (Reset);
@@ -300,8 +316,12 @@ func (r *rewriter) service(svc *types.ServiceConfig) error {
 		svc.ExternalLinks = nil
 	}
 	for _, l := range svc.Links {
-		if name, _, _ := strings.Cut(l, ":"); !r.services[name] {
+		name, alias, _ := strings.Cut(l, ":")
+		if !r.services[name] {
 			return fmt.Errorf("sandbox: %s: links %q does not name one of the target's services", where, l)
+		}
+		if reservedName(alias) {
+			return fmt.Errorf("sandbox: %s: links %q uses the reserved %q prefix", where, l, reservedPrefix)
 		}
 	}
 	if svc.Net != "" {
@@ -340,7 +360,7 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 // workload hardens the parts shared by services and jobs.
 func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec) error {
 	for _, dep := range sortedKeys(w.DependsOn) {
-		if strings.HasPrefix(dep, reservedPrefix) {
+		if reservedName(dep) {
 			return fmt.Errorf("sandbox: %s: depends_on %q names a sandbox harness service", where, dep)
 		}
 	}
@@ -374,6 +394,18 @@ func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.Workl
 func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, addCaps []string) error {
 	if len(c.Models) > 0 {
 		return fmt.Errorf("sandbox: %s: models run on the host's model runner and cannot be sandboxed", where)
+	}
+	// Names the container answers to or resolves locally stay out of the
+	// harness's namespace (see reservedPrefix).
+	for _, f := range [][2]string{{"hostname", c.Hostname}, {"domainname", c.DomainName}} {
+		if reservedName(f[1]) {
+			return fmt.Errorf("sandbox: %s: %s %q uses the reserved %q prefix", where, f[0], f[1], reservedPrefix)
+		}
+	}
+	for _, name := range sortedKeys(c.ExtraHosts) {
+		if reservedName(name) {
+			return fmt.Errorf("sandbox: %s: extra_hosts entry %q uses the reserved %q prefix", where, name, reservedPrefix)
+		}
 	}
 	if c.UseAPISocket {
 		r.changef(where, "removed use_api_socket (would mount the Docker API socket)")
@@ -786,7 +818,7 @@ func attachTarget(c *types.ContainerSpec, r *rewriter, where string) {
 			continue
 		}
 		for _, a := range n.Aliases {
-			if strings.HasPrefix(a, reservedPrefix) {
+			if reservedName(a) {
 				r.changef(where, "removed reserved alias %q", a)
 				continue
 			}
@@ -845,8 +877,9 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	oob.Image = h.ProxyImage
 	oob.PullPolicy = types.PullPolicyNever
 	oob.Command = types.ShellCommand{
-		"oob", "-listen", ":" + strconv.Itoa(oobPort), "-log", oobLogPath,
+		"oob", "-listen", ":" + strconv.Itoa(oobPort), "-log", oobLogPath, "-control", oobControlPath,
 		"-max-records", strconv.Itoa(oobMaxRecords), "-max-field", strconv.Itoa(oobMaxField),
+		"-max-rotations", strconv.Itoa(oobMaxRotations), "-max-conns", strconv.Itoa(oobMaxConns),
 	}
 	_ = r.container("service "+svcOOB, &oob.ContainerSpec, h.ProxyLimits, nil)
 	oob.Networks = map[string]*types.ServiceNetworkConfig{netTarget: {Aliases: []string{oobAlias}}}
@@ -890,16 +923,27 @@ var chromeFlags = []string{
 	"--disable-extensions",
 }
 
-// chromeCommand runs Chrome under a minimal supervisor loop: if the browser
-// exits or crashes, it is restarted a second later on a fresh, throwaway
-// profile directory, so the browser is always there for the next DialBrowser
-// and no state carries over from a crashed run. A loop is used rather than a
-// container restart policy because a restart would cut every open DevTools
-// stream and re-run the container's network setup outside the boot-time
-// checks. init: true (tini) reaps Chrome's helper processes. The profile
-// directory is removed only when mktemp created it.
+// chromePIDFile is where the supervisor loop records the running Chrome's
+// PID. Chrome runs in a session of its own, so the PID is also the process
+// group ID of Chrome and every helper process it starts (see
+// killBrowserCmd).
+const chromePIDFile = "/tmp/zt-chrome-pid"
+
+// chromeCommand runs Chrome under a minimal supervisor loop: whenever the
+// browser exits, crashes or is killed (resetBrowser), it is started again a
+// second later on a fresh, empty profile directory, which is also its HOME,
+// so nothing a page did (cookies, storage, service workers, cache) carries
+// over to the next browser. A loop is used rather than a container restart
+// because a restart would cut every open DevTools stream and re-run the
+// container's network setup outside the boot-time checks. Chrome runs under
+// setsid so that killing its process group ends every Chrome process at
+// once; init: true (tini) reaps them. The profile directory is removed only
+// when mktemp created it.
 func chromeCommand() types.ShellCommand {
-	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then chromium-headless-shell "$@" --user-data-dir="$d" about:blank; rm -rf -- "$d"; fi; sleep 1; done`
+	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then ` +
+		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank & ` +
+		`echo "$!" > ` + chromePIDFile + `.new && mv -f ` + chromePIDFile + `.new ` + chromePIDFile + `; ` +
+		`wait "$!"; rm -rf -- "$d"; fi; sleep 1; done`
 	return append(types.ShellCommand{"/bin/sh", "-c", loop, "zt-chrome"}, chromeFlags...)
 }
 

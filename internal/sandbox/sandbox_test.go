@@ -1,11 +1,15 @@
 package sandbox
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +38,9 @@ type fakeEngine struct {
 	attachFn  func(id string, cmd []string) (execStream, error)
 	composeFn func(args []string) error
 	closed    bool
+	// browserGen numbers the victim browser the fake DevTools endpoint
+	// plays; killBrowserCmd starts the next one.
+	browserGen int
 }
 
 type fakeExec struct {
@@ -53,7 +60,44 @@ func newFakeEngine() *fakeEngine {
 		files: map[string][]byte{"proxy-id:" + proxyLogPath: {}, "oob-id:" + oobLogPath: {}},
 	}
 	fe.execFn = fe.isolated
+	fe.attachFn = fe.browser
 	return fe
+}
+
+// pipeStream is an in-memory execStream: raw (not multiplexed), with a no-op
+// CloseWrite.
+type pipeStream struct{ net.Conn }
+
+func (pipeStream) CloseWrite() error { return nil }
+func (pipeStream) Multiplexed() bool { return false }
+
+// browser plays `ztproxy pipe -announce` connected to Chrome's DevTools
+// endpoint: it announces readiness and answers one request. /json/version
+// names the browser generation current at attach time.
+func (fe *fakeEngine) browser(string, []string) (execStream, error) {
+	fe.mu.Lock()
+	gen := fe.browserGen
+	fe.mu.Unlock()
+	client, server := net.Pipe()
+	go func() {
+		defer func() { _ = server.Close() }()
+		if _, err := io.WriteString(server, pipeReadyLine); err != nil {
+			return
+		}
+		req, err := http.ReadRequest(bufio.NewReader(server))
+		if err != nil {
+			return
+		}
+		body := fmt.Sprintf(`{"Browser":"HeadlessChrome/test","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/browser/gen-%d","path":%q}`, gen, req.URL.Path)
+		_, _ = fmt.Fprintf(server, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	}()
+	return pipeStream{client}, nil
+}
+
+func (fe *fakeEngine) generation() int {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	return fe.browserGen
 }
 
 // isolatedReach is what each container reaches in a correct sandbox: the
@@ -65,6 +109,12 @@ var isolatedReach = map[string][]string{
 	"oracle-id":   {"zt-target:8080", devtoolsAddr},
 }
 
+// isolatedRefused is what answers with a refusal: zt-oracle's network
+// address, where nothing listens, from the proxy, its one network peer.
+var isolatedRefused = map[string][]string{
+	"proxy-id": devtoolsLoopbackTargets(testOracleIP),
+}
+
 // isolated answers like a correct sandbox (see isolatedReach).
 func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 	switch {
@@ -72,13 +122,21 @@ func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 		var res []probeResult
 		for _, target := range s.Cmd[4:] {
 			r := probeResult{Target: target, Detail: "i/o timeout"}
-			if slices.Contains(isolatedReach[id], target) {
+			switch {
+			case slices.Contains(isolatedReach[id], target):
 				r = probeResult{Target: target, Reachable: true, Connected: true, Detail: "connected"}
+			case slices.Contains(isolatedRefused[id], target):
+				r = probeResult{Target: target, Reachable: true, Detail: "refused (destination answered)"}
 			}
 			res = append(res, r)
 		}
 		b, _ := json.Marshal(res)
 		return execOutput{Stdout: b}, nil
+	case slices.Equal(s.Cmd, killBrowserCmd):
+		fe.mu.Lock()
+		fe.browserGen++
+		fe.mu.Unlock()
+		return execOutput{}, nil
 	case len(s.Cmd) > 1 && s.Cmd[1] == "send":
 		var in sendInput
 		if err := json.Unmarshal(s.Stdin, &in); err != nil {
@@ -107,6 +165,15 @@ func (fe *fakeEngine) compose(_ context.Context, args ...string) error {
 
 func (fe *fakeEngine) containers(context.Context) ([]container.InspectResponse, error) {
 	return fe.cs, nil
+}
+
+func (fe *fakeEngine) inspect(_ context.Context, id string) (container.InspectResponse, error) {
+	for _, c := range fe.cs {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return container.InspectResponse{}, errors.New("no such container " + id)
 }
 
 func (fe *fakeEngine) network(_ context.Context, name string) (network.Inspect, error) {
@@ -539,8 +606,9 @@ func probeAnswer(id, target string, r probeResult) func(fe *fakeEngine) {
 }
 
 var (
-	answered = probeResult{Reachable: true, Detail: "refused (destination answered)"}
-	silent   = probeResult{Detail: "i/o timeout"}
+	answered  = probeResult{Reachable: true, Detail: "refused (destination answered)"}
+	connected = probeResult{Reachable: true, Connected: true, Detail: "connected"}
+	silent    = probeResult{Detail: "i/o timeout"}
 )
 
 // TestBootFailsClosed covers every way Boot must refuse to hand out a sandbox,
@@ -662,6 +730,9 @@ func TestBootFailsClosed(t *testing.T) {
 		{name: "oracle cannot reach the target", setup: probeAnswer("oracle-id", "zt-target:8080", silent), want: "inconclusive: zt-oracle cannot reach the expected zt-target:8080", started: true},
 		{name: "proxy cannot reach the OOB sink", setup: probeAnswer("proxy-id", "zt-oob:8081", silent), want: "inconclusive: zt-proxy cannot reach the expected zt-oob:8081", started: true},
 		{name: "browser never listens", setup: probeAnswer("oracle-id", devtoolsAddr, silent), want: "never opened its DevTools port", started: true},
+		{name: "DevTools open to the network", setup: probeAnswer("proxy-id", "zt-oracle:9222", connected), want: "DevTools loopback check from zt-proxy failed: zt-oracle:9222 accepts connections", started: true},
+		{name: "DevTools open on the oracle's address", setup: probeAnswer("proxy-id", testOracleIP+":9222", connected), want: testOracleIP + ":9222 accepts connections", started: true},
+		{name: "DevTools check unanswered", setup: probeAnswer("proxy-id", testOracleIP+":9222", silent), want: testOracleIP + ":9222 did not answer (i/o timeout), so the check proves nothing", started: true},
 		{
 			name: "oracle network not internal",
 			setup: func(fe *fakeEngine) {
