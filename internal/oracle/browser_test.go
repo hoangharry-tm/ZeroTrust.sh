@@ -1,7 +1,9 @@
 package oracle
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,6 +228,37 @@ func TestVisitRemovesProfileWhenChromeFails(t *testing.T) {
 	}
 }
 
+func TestCookieCarriesProbe(t *testing.T) {
+	probe := "<script>" + ProbeJS() + "</script>"
+	carries := map[string]string{
+		"literal":         "pref=" + probe,
+		"percent-encoded": "pref=" + url.QueryEscape(probe),
+		"base64":          "pref=" + base64.StdEncoding.EncodeToString([]byte(probe)),
+		"split name":      "pref=window['__zt_'+'xss_probe'](1)",
+		"name only":       "x=__ZT_XSS_PROBE",
+		"rest of probe":   "x=String(document.cookie)",
+	}
+	for name, cookie := range carries {
+		if !cookieCarriesProbe(map[string][]string{"cookie": {cookie}}) {
+			t.Errorf("%s: %q not recognised as carrying the probe", name, cookie)
+		}
+	}
+	clean := []string{
+		"session=3f9a1c0b7e2d4a6f8c1e5b9d0a2f4c6e",
+		"session=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2aWN0aW0ifQ.c2lnbmF0dXJl; theme=dark",
+	}
+	for _, cookie := range clean {
+		if cookieCarriesProbe(map[string][]string{"Cookie": {cookie}}) {
+			t.Errorf("session cookie %q flagged as carrying the probe", cookie)
+		}
+	}
+	// Only the Cookie header counts: the victim URL legitimately carries a
+	// reflected payload.
+	if cookieCarriesProbe(map[string][]string{"X-Other": {probe}}) {
+		t.Error("a non-Cookie header must not be inspected")
+	}
+}
+
 func TestVictimHeadersKeepOnlyCookie(t *testing.T) {
 	if h, dropped := victimHeaders(nil); h != nil || dropped != nil {
 		t.Errorf("no headers should yield nothing, got %v %v", h, dropped)
@@ -295,6 +328,7 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 		"NUL in victim Cookie":   victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"a=\x00"}}}),
 		"invalid victim header":  victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Bad Header": {"v"}}}),
 		"invalid victim method":  victim(core.HTTPRequest{Method: "GET /", URL: "/"}),
+		"probe in victim Cookie": victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"pref=<script>" + ProbeJS() + "</script>"}}}),
 		"bad planting request":   {Requests: []core.HTTPRequest{{URL: "//evil.example/x"}}, Victim: &core.HTTPRequest{URL: "/"}},
 	} {
 		conf, err := o.Confirm(t.Context(), h, poc)
@@ -308,6 +342,10 @@ func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
 	}
 	if n := proxyLen(t.Context(), h); n != 0 {
 		t.Errorf("a malformed PoC fired %d planting request(s)", n)
+	}
+	conf, _ := o.Confirm(t.Context(), h, victim(core.HTTPRequest{URL: "/", Headers: map[string][]string{"Cookie": {"x=" + ProbeJS()}}}))
+	if !strings.Contains(conf.Evidence[0].Description, "self-XSS") {
+		t.Errorf("a probe-carrying Cookie should be explained as self-XSS: %+v", conf.Evidence)
 	}
 	if o.Kind() != core.OracleBrowser {
 		t.Errorf("Kind() = %q, want browser", o.Kind())

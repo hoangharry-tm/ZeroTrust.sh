@@ -79,8 +79,9 @@ func ProbeJS() string {
 //
 // The victim carries only the agent-supplied Cookie header; every other header
 // is dropped (and reported), because a header no real victim's browser would
-// send — say a reflected X-Forwarded-Host — is not a victim-side XSS. Wave 2
-// moves the victim session under the oracle's control.
+// send — say a reflected X-Forwarded-Host — is not a victim-side XSS. For the
+// same reason [BrowserOracle] refuses a Cookie that carries the probe itself.
+// Wave 2 moves the victim session under the oracle's control.
 //
 // Wave-1 limitation: the browser is a local headless Chrome on the host, so its
 // traffic to the target does not pass through the sandbox's logging proxy and
@@ -463,6 +464,45 @@ func victimHeaders(h map[string][]string) (network.Headers, []string) {
 	return out, dropped
 }
 
+// cookieCarriesProbe reports whether an agent-supplied Cookie header carries the
+// XSS probe: the binding name (also when split by punctuation, as in
+// '__zt_'+'xss_probe') or a run of [ProbeJS], under the encodings the
+// reflection guard undoes. A page that reflects such a cookie is self-XSS:
+// a real victim's browser never carries a cookie the attacker chose. It is a
+// heuristic backstop until Wave 2 makes the oracle own the victim session.
+func cookieCarriesProbe(headers map[string][]string) bool {
+	binding := alnumOnly(strings.ToLower(ProbeBinding))
+	runs := tokenRuns(strings.ToLower(ProbeJS()))
+	for name, values := range headers {
+		if http.CanonicalHeaderKey(name) != "Cookie" {
+			continue
+		}
+		for _, v := range values {
+			for _, form := range decodedForms(v) {
+				if strings.Contains(alnumOnly(form), binding) {
+					return true
+				}
+				for _, run := range runs {
+					if strings.Contains(form, run) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// alnumOnly keeps only the ASCII letters and digits of s.
+func alnumOnly(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+}
+
 // victimProfilePrefs is the Preferences file of a victim browser profile. Chrome
 // honours the WebRTC IP-handling policy only as a profile preference (or
 // enterprise policy), not through its command-line switch. With an HTTP proxy
@@ -560,8 +600,9 @@ func (o *BrowserOracle) Seed(_ context.Context, _ core.Harness) ([]core.Canary, 
 
 // Confirm fires any planting requests, then loads the PoC's victim page in the
 // headless browser and confirms if injected script executed in the target
-// origin. A PoC with no victim page, a malformed or off-origin victim request,
-// or a malformed planting request is unconfirmed with a note, not an error.
+// origin. A PoC with no victim page, a malformed or off-origin victim request, a
+// victim Cookie carrying the probe (self-XSS), or a malformed planting request
+// is unconfirmed with a note, not an error.
 func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC) (core.Confirmation, error) {
 	if poc.Victim == nil {
 		return unconfirmed(core.OracleBrowser, "PoC has no victim page to load"), nil
@@ -575,6 +616,9 @@ func (o *BrowserOracle) Confirm(ctx context.Context, h core.Harness, poc core.Po
 	}
 	if note := checkRequest(h.BaseURL(), "victim request", *poc.Victim); note != "" {
 		return unconfirmed(core.OracleBrowser, note), nil
+	}
+	if cookieCarriesProbe(poc.Victim.Headers) {
+		return unconfirmed(core.OracleBrowser, "victim Cookie carries the XSS probe: a real victim's browser never sends an attacker-chosen cookie, so its reflection is self-XSS"), nil
 	}
 	if note := checkRequests(h.BaseURL(), poc.Requests); note != "" {
 		return unconfirmed(core.OracleBrowser, note), nil
