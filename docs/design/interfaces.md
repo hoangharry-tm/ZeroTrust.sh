@@ -46,7 +46,9 @@ these definitions alone and test against it.
 Implements `core.Sandbox` and `core.Harness`. compose-go v2 load + safety
 rewrite (strip published ports/privileged/host binds, `cap_drop: ALL`, resource
 limits), `docker compose` subprocess on the rewritten file, moby client for
-exec/lifecycle/reset, two internal networks bridged only by a Go logging proxy
+exec/lifecycle/reset, two internal networks (superseded by the Wave-2 "Topology"
+section below, which describes the three-network attack/target/oracle layout the
+code now uses) bridged only by a Go logging proxy
 that records each request as a `core.ProxyLogEntry` and backs `Send`/`BaseURL`,
 attacker toolbox image, `ExecService` into target containers (for oracle
 seeding), and the boot-time egress self-test that fails the run if the sandbox
