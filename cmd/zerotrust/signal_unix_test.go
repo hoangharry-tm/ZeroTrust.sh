@@ -35,7 +35,11 @@ func TestSignalHelperProcess(t *testing.T) {
 // SIGTERM must cancel its context (so teardown can run), and a later one must
 // kill it with the default action rather than be swallowed.
 func TestSignalContextSIGTERM(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSignalHelperProcess$") //nolint:gosec // re-executes this test binary
+	// The context only bounds a hung helper; it is far longer than the
+	// signal checks below, so it never decides the outcome.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSignalHelperProcess$") //nolint:gosec // re-executes this test binary
 	cmd.Env = append(os.Environ(), "ZT_SIGNAL_HELPER=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
