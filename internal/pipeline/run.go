@@ -323,9 +323,10 @@ func (s *runState) result(overall core.StageStatus) Result {
 }
 
 // classifyAttack turns the engine's run-ending error into an attack-stage
-// status. A clean finish is complete; a budget stop, a call-cap stop or the
-// attack timeout is partial (confirmation still runs on what was collected);
-// any other error is failed.
+// status. A clean finish is complete; a budget stop, a call-cap stop, a priced
+// model that reported no usage (the USD cap cannot be enforced) or the attack
+// timeout is partial (confirmation still runs on what was collected); any
+// other error is failed.
 func classifyAttack(err error, res agent.Result) (core.StageStatus, string, string) {
 	if err == nil {
 		return core.StatusComplete, "", res.Stopped
@@ -335,6 +336,8 @@ func classifyAttack(err error, res agent.Result) (core.StageStatus, string, stri
 		return core.StatusPartial, "budget exceeded", "budget"
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return core.StatusPartial, "LLM call cap reached", "max_llm_calls"
+	case errors.Is(err, agent.ErrUsageUnreported):
+		return core.StatusPartial, "USD cap cannot be enforced: the model reported no token usage", "usage_unreported"
 	case errors.Is(err, context.DeadlineExceeded):
 		return core.StatusPartial, "attack wall-clock timeout", "attack_timeout"
 	case errors.Is(err, context.Canceled):

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -764,6 +765,57 @@ func TestRunBudgetCapStopsRealEngine(t *testing.T) {
 	}
 	if rec.Settings.BudgetUSD != 0.1 || rec.Settings.PriceInputPerMTok != 1000 || rec.Settings.PriceOutputPerMTok != 1000 {
 		t.Errorf("settings = %+v, want the budget and prices used", rec.Settings)
+	}
+}
+
+// TestRunStopsWhenPricedUsageIsUnreported drives the real engine with a
+// priced model whose responses carry no token counts: the USD cap cannot be
+// enforced, so the attack stops as partial with a gap saying why.
+func TestRunStopsWhenPricedUsageIsUnreported(t *testing.T) {
+	cfg := baseCfg(t)
+	cfg.Provider = "openai"
+	cfg.ContextMode = core.ContextBlackbox
+	cfg.Budget = agent.BudgetConfig{MaxUSD: 5}
+	cfg.Price = agent.ModelPrice{InputPerMTok: 3, OutputPerMTok: 15}
+	cfg.MaxLLMCalls = 5 // backstop, as in TestRunBudgetCapStopsRealEngine
+	loop := agent.NewFakeModel("looping",
+		agent.FakeStep{Calls: []agent.FakeCall{{Name: "submit_plan", Args: map[string]any{
+			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+		}}}}, // no PromptTokens/OutputTokens: the usage is all zero
+	).RepeatLast(true)
+	cfg.LLM = loop
+
+	sb := newFakeHarness()
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: core.ContextBlackbox},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error) {
+		return attackWith(ctx, cfg, cfg.LLM, sb, o, pack)
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+		t.Errorf("attack stage = %s, want partial", got)
+	}
+	if d := stageDetail(t, res, core.StageAttack); !strings.Contains(d, "USD cap cannot be enforced") {
+		t.Errorf("attack detail = %q, want it to say the USD cap cannot be enforced", d)
+	}
+	if calls := loop.Calls(); calls != 1 {
+		t.Errorf("model calls = %d, want 1 before the next call was refused", calls)
+	}
+	var rec struct {
+		StopReason string   `json:"stop_reason"`
+		AttackGaps []string `json:"attack_gaps"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.StopReason != "usage_unreported" {
+		t.Errorf("stop_reason = %q, want usage_unreported", rec.StopReason)
+	}
+	if !slices.ContainsFunc(rec.AttackGaps, func(g string) bool { return strings.Contains(g, "USD cap cannot be enforced") }) {
+		t.Errorf("attack_gaps = %q, want the unenforceable-cap gap", rec.AttackGaps)
 	}
 }
 

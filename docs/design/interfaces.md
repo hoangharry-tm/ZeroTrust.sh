@@ -285,7 +285,11 @@ Stages, each recorded in the `RunManifest` with start/end times:
    `check` request ("victim login unverified"), makes it partial.
 5. `attack`: the agent engine with the plain `Sandbox`, the sink-backed
    listener, the in-sandbox browser, the seed canaries and `oracle.ProbeJS()`.
-   A budget or call-cap stop makes it partial.
+   A budget or call-cap stop makes it partial. So does a priced model that
+   answers without token usage (no metadata, or all counts zero): spend is
+   computed from usage, so the engine refuses the next call, records the gap
+   "USD cap cannot be enforced: the model reported no token usage" and the
+   stop reason `usage_unreported`. An unpriced model (ollama) is not metered.
 6. `confirm`: stop the attacker, then for every candidate finding try the
    replay-wrapped oracles of its class's module in order until one confirms.
    If `StopAttacker` reports only that the OOB sink is down, confirmation
