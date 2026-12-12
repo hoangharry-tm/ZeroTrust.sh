@@ -43,12 +43,12 @@ func runOOB(args []string) error {
 	fs := flag.NewFlagSet("oob", flag.ContinueOnError)
 	listen := fs.String("listen", ":8081", "address to listen on")
 	logPath := fs.String("log", "/var/log/ztproxy/oob.jsonl", "JSONL file to append records to")
-	maxRecords := fs.Int("max-records", defaultOOBMaxRecords, "stop recording (but keep answering) after this many records")
+	maxRecords := fs.Uint64("max-records", defaultOOBMaxRecords, "stop recording (but keep answering) after this many records")
 	maxField := fs.Int("max-field", defaultOOBMaxField, "max bytes kept of each recorded string field")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *maxRecords <= 0 || *maxField <= 0 {
+	if *maxRecords == 0 || *maxField <= 0 {
 		return fmt.Errorf("-max-records and -max-field must be positive")
 	}
 	f, err := os.OpenFile(*logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -88,13 +88,13 @@ type oobSink struct {
 	mu         sync.Mutex
 	w          io.Writer
 	seq        uint64
-	maxRecords int
+	maxRecords uint64
 	maxField   int
 	full       bool
 	now        func() time.Time
 }
 
-func newOOBSink(w io.Writer, maxRecords, maxField int) *oobSink {
+func newOOBSink(w io.Writer, maxRecords uint64, maxField int) *oobSink {
 	return &oobSink{w: w, maxRecords: maxRecords, maxField: maxField, now: time.Now}
 }
 
@@ -126,7 +126,7 @@ func (s *oobSink) record(r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.seq >= uint64(s.maxRecords) {
+	if s.seq >= s.maxRecords {
 		if !s.full {
 			s.full = true
 			fmt.Fprintf(os.Stderr, "ztproxy: oob: record cap of %d reached; later requests are answered but not recorded\n", s.maxRecords)

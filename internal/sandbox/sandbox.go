@@ -20,7 +20,8 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
-// Paths of the ztproxy helper inside the two harness images.
+// Paths of the ztproxy helper inside the two harness images. zt-oob runs the
+// proxy image and zt-oracle the toolbox image.
 const (
 	proxyBin   = "/ztproxy"
 	toolboxBin = "/usr/local/bin/ztproxy"
@@ -52,14 +53,17 @@ const (
 // Sandbox runs a target app from its compose file inside an isolated Docker
 // environment and implements core.Harness.
 //
-// Topology: two `internal: true` networks, attack and target. Target services
-// join only target; the attacker toolbox joins only attack; the logging proxy
-// is the single container on both and forwards to the one target entrypoint.
-// The proxy is a container (not a host process) because on Docker Desktop the
-// host cannot route into an internal network at all, and any network path
-// that let it would also be an egress path out of the sandbox. Host-side
-// callers reach the target by exec'ing the ztproxy helper inside the attacker
-// container, so even Send traffic crosses attack -> proxy -> target and is
+// Topology: three `internal: true` networks, attack, target and oracle.
+// Target services join only target; the attacker toolbox joins only attack;
+// the out-of-band sink (zt-oob) joins only target, so only target services
+// can reach it; the oracle container (zt-oracle: victim Chrome and the
+// oracle's request path) joins only oracle. The logging proxy is the single
+// container on more than one network and forwards to the one target
+// entrypoint. The proxy is a container (not a host process) because on Docker
+// Desktop the host cannot route into an internal network at all, and any
+// network path that let it would also be an egress path out of the sandbox.
+// Host-side callers reach the target by exec'ing the ztproxy helper inside
+// the attacker container, so that traffic too crosses the proxy and is
 // logged. The proxy log is read through the Docker archive API: no published
 // ports, no bind mounts, and nothing gets the Docker socket.
 type Sandbox struct {
@@ -77,7 +81,12 @@ type Sandbox struct {
 	roots       []string
 	attackerID  string
 	proxyID     string
-	baseURL     string
+	oobID       string
+	oracleID    string
+	// harnessIPs maps the attacker, OOB sink and oracle container to their
+	// address on their one network, for the cross-network egress probes.
+	harnessIPs map[string]string
+	baseURL    string
 }
 
 var _ core.Harness = (*Sandbox)(nil)
@@ -115,10 +124,11 @@ func (s *Sandbox) Changes() []string {
 
 // Boot loads and safety-rewrites the target's compose file, builds images
 // (with network access), creates every container without starting it, checks
-// the created containers and networks against the sandbox policy, starts
-// them, runs the egress self-test from the attacker and proxy containers, and
-// waits for the target entrypoint to accept connections. Any failure tears
-// down everything created so far and is returned.
+// the created containers and networks against the sandbox policy, starts the
+// harness containers, runs the egress self-test from each of them, waits for
+// the victim browser, starts the target's services and waits for the target
+// entrypoint to accept connections. Any failure tears down everything created
+// so far and is returned.
 func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -183,6 +193,7 @@ func (s *Sandbox) boot(ctx context.Context) error {
 			ToolboxImage:   "zerotrust-toolbox:" + hash,
 			ProxyLimits:    proxyLimits,
 			AttackerLimits: s.cfg.AttackerLimits,
+			OracleLimits:   oracleLimits,
 		},
 	})
 	if err != nil {
@@ -218,7 +229,7 @@ func (s *Sandbox) boot(ctx context.Context) error {
 	}
 	// Only the harness runs until the egress self-test passes: target code
 	// never executes before the networks are shown to be closed.
-	if err := s.start(ctx, svcProxy, svcAttacker); err != nil {
+	if err := s.start(ctx, harnessServices...); err != nil {
 		return err
 	}
 	if err := s.findHarness(ctx); err != nil {
@@ -228,6 +239,9 @@ func (s *Sandbox) boot(ctx context.Context) error {
 
 	log.Info("sandbox: running egress self-test")
 	if err := s.egressSelfTest(ctx); err != nil {
+		return err
+	}
+	if err := s.waitBrowser(ctx); err != nil {
 		return err
 	}
 	log.Info("sandbox: starting target services")
@@ -323,7 +337,7 @@ func (s *Sandbox) composeArgs(cmd, services []string) []string {
 
 func (s *Sandbox) verify(ctx context.Context) error {
 	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: upper(s.cfg.AddCaps), roots: s.roots, proxyEnv: declaredProxyEnv(s.rw.Project)}
-	for _, key := range []string{netAttack, netTarget} {
+	for _, key := range sandboxNetworks {
 		n, err := s.eng.network(ctx, p.net(key))
 		if err != nil {
 			return err
@@ -369,58 +383,38 @@ func declaredProxyEnv(p *types.Project) map[string]map[string]string {
 	return out
 }
 
+// findHarness records the harness containers' IDs and the addresses the
+// egress self-test probes them on.
 func (s *Sandbox) findHarness(ctx context.Context) error {
 	cs, err := s.eng.containers(ctx)
 	if err != nil {
 		return err
 	}
-	s.attackerID, s.proxyID = "", ""
+	ids := map[string]string{}
+	s.harnessIPs = map[string]string{}
+	home := map[string]string{svcAttacker: netAttack, svcOOB: netTarget, svcOracle: netOracle}
 	for _, c := range cs {
-		switch c.Config.Labels[labelService] {
-		case svcAttacker:
-			s.attackerID = c.ID
-		case svcProxy:
-			s.proxyID = c.ID
+		svc := c.Config.Labels[labelService]
+		if !isHarnessService(svc) {
+			continue
 		}
-	}
-	if s.attackerID == "" || s.proxyID == "" {
-		return errors.New("sandbox: attacker or proxy container not found after start")
-	}
-	return nil
-}
-
-// egressSelfTest probes from the attacker and the proxy (the only containers
-// carrying the probe helper; the proxy is also the one container on both
-// networks). The attacker must reach the proxy and nothing else.
-func (s *Sandbox) egressSelfTest(ctx context.Context) error {
-	var gateways []string
-	for _, key := range []string{netAttack, netTarget} {
-		n, err := s.eng.network(ctx, s.project+"_"+key)
-		if err != nil {
-			return err
-		}
-		for _, cfg := range n.IPAM.Config {
-			if cfg.Gateway != "" {
-				gateways = append(gateways, cfg.Gateway)
+		ids[svc] = c.ID
+		if key, ok := home[svc]; ok && c.NetworkSettings != nil {
+			if ep := c.NetworkSettings.Networks[s.project+"_"+key]; ep != nil {
+				s.harnessIPs[svc] = ep.IPAddress
 			}
 		}
 	}
-	negative := egressTargets(gateways)
-	positive := hostPort(proxyAlias, proxyPort)
-
-	attackerTargets := append(slices.Clone(negative), positive)
-	res, err := s.probe(ctx, s.attackerID, toolboxBin, attackerTargets)
-	if err != nil {
-		return err
+	for _, svc := range harnessServices {
+		if ids[svc] == "" {
+			return fmt.Errorf("sandbox: harness container %s not found after start", svc)
+		}
+		if _, ok := home[svc]; ok && s.harnessIPs[svc] == "" {
+			return fmt.Errorf("sandbox: harness container %s has no address on its network", svc)
+		}
 	}
-	if err := evaluateEgress(svcAttacker, res, []string{positive}); err != nil {
-		return err
-	}
-	res, err = s.probe(ctx, s.proxyID, proxyBin, negative)
-	if err != nil {
-		return err
-	}
-	return evaluateEgress(svcProxy, res, nil)
+	s.proxyID, s.attackerID, s.oobID, s.oracleID = ids[svcProxy], ids[svcAttacker], ids[svcOOB], ids[svcOracle]
+	return nil
 }
 
 func hostPort(host string, port int) string { return host + ":" + strconv.Itoa(port) }
@@ -461,6 +455,34 @@ func (s *Sandbox) waitReady(ctx context.Context) error {
 			return fmt.Errorf("sandbox: target entrypoint %s never accepted connections (last: %s; service %s: %s)",
 				upstream, last, s.rw.Entry.Service, s.entryState(context.WithoutCancel(ctx)))
 		case <-time.After(time.Second):
+		}
+	}
+}
+
+// browserReadyWait bounds Boot's wait for Chrome's DevTools port (a variable
+// so tests can shorten it).
+var browserReadyWait = time.Minute
+
+// waitBrowser polls from inside zt-oracle until Chrome's DevTools port
+// accepts connections, so DialBrowser works as soon as Boot returns.
+func (s *Sandbox) waitBrowser(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, browserReadyWait)
+	defer cancel()
+	last := "no probe ran"
+	for {
+		res, err := s.probe(ctx, s.oracleID, toolboxBin, []string{devtoolsAddr})
+		if err == nil && res[0].Connected {
+			return nil
+		}
+		if err != nil {
+			last = err.Error()
+		} else {
+			last = res[0].Detail
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("sandbox: the victim browser in %s never opened its DevTools port (last: %s)", svcOracle, last)
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }
@@ -712,9 +734,9 @@ func upper(ss []string) []string {
 }
 
 // Reset recreates every target service container and its volumes from the
-// already-built images, leaving the networks, proxy and attacker in place. The
-// recreated containers go through the same create, check and start sequence
-// as Boot.
+// already-built images, leaving the networks and every harness container in
+// place (the OOB sink keeps its records). The recreated containers go through
+// the same create, check and start sequence as Boot.
 func (s *Sandbox) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -782,7 +804,8 @@ func (s *Sandbox) teardownLocked(ctx context.Context) error {
 	}
 	_ = s.eng.close()
 	s.eng = nil
-	s.attackerID, s.proxyID, s.baseURL = "", "", ""
+	s.attackerID, s.proxyID, s.oobID, s.oracleID, s.baseURL = "", "", "", "", ""
+	s.harnessIPs = nil
 	s.state = stateIdle
 	return snapErr
 }

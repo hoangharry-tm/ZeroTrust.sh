@@ -25,6 +25,7 @@ func testHarness() harnessSpec {
 		ToolboxImage:   "zerotrust-toolbox:test",
 		ProxyLimits:    proxyLimits,
 		AttackerLimits: defaultAttackerLimits,
+		OracleLimits:   oracleLimits,
 	}
 }
 
@@ -152,10 +153,10 @@ func reload(t *testing.T, rw *rewriteResult) (*types.Project, string) {
 // assertHardened checks the sandbox invariants on a (reloaded) project.
 func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 	t.Helper()
-	if len(p.Networks) != 2 {
-		t.Errorf("project networks = %v, want only attack and target", sortedKeys(p.Networks))
+	if got := sortedKeys(p.Networks); !slices.Equal(got, []string{netAttack, netOracle, netTarget}) {
+		t.Errorf("project networks = %v, want only attack, oracle and target", got)
 	}
-	for _, key := range []string{netAttack, netTarget} {
+	for _, key := range sandboxNetworks {
 		n, ok := p.Networks[key]
 		if !ok || !n.Internal || bool(n.External) || n.Driver != "" || len(n.DriverOpts) != 1 || n.DriverOpts[inhibitIPv4] != "true" {
 			t.Errorf("network %s = %+v, want an internal network with no host address on the bridge", key, n)
@@ -203,9 +204,13 @@ func assertHardened(t *testing.T, p *types.Project, addCaps []string) {
 		wantNets := []string{netTarget}
 		switch name {
 		case svcProxy:
-			caps, lim, wantNets = nil, proxyLimits, []string{netAttack, netTarget}
+			caps, lim, wantNets = nil, proxyLimits, []string{netAttack, netOracle, netTarget}
 		case svcAttacker:
 			caps, lim, wantNets = nil, defaultAttackerLimits, []string{netAttack}
+		case svcOOB:
+			caps, lim, wantNets = nil, proxyLimits, []string{netTarget}
+		case svcOracle:
+			caps, lim, wantNets = nil, oracleLimits, []string{netOracle}
 		}
 		if svc.NetworkMode == "none" || strings.HasPrefix(svc.NetworkMode, "service:") {
 			wantNets = nil
@@ -407,6 +412,63 @@ func TestRewriteDangerousFixture(t *testing.T) {
 	}
 	if a := p.Services[svcAttacker]; a.Init == nil || !*a.Init || a.PullPolicy != types.PullPolicyNever {
 		t.Errorf("attacker init/pull_policy wrong: %+v", a)
+	}
+}
+
+// TestRewriteInjectsOracleTopology checks the harness containers the oracle
+// layer relies on, in the file docker compose actually runs.
+func TestRewriteInjectsOracleTopology(t *testing.T) {
+	dir := copyFixture(t, "benign")
+	writeFile(t, filepath.Join(dir, ".env"), "")
+	rw := mustRewrite(t, dir, nil)
+	p, raw := reload(t, rw)
+	assertHardened(t, p, nil)
+
+	proxy := p.Services[svcProxy]
+	for _, key := range []string{netAttack, netOracle} {
+		if a := proxy.Networks[key].Aliases; !slices.Equal(a, []string{proxyAlias}) {
+			t.Errorf("proxy aliases on %s = %v, want [%s]", key, a, proxyAlias)
+		}
+	}
+	if a := proxy.Networks[netTarget].Aliases; len(a) != 0 {
+		t.Errorf("proxy aliases on target = %v, want none", a)
+	}
+
+	oob := p.Services[svcOOB]
+	if a := oob.Networks[netTarget].Aliases; !slices.Equal(a, []string{oobAlias}) {
+		t.Errorf("oob aliases = %v", a)
+	}
+	wantCmd := []string{"oob", "-listen", ":8081", "-log", oobLogPath, "-max-records", "4096", "-max-field", "2048"}
+	if !slices.Equal(oob.Command, wantCmd) {
+		t.Errorf("oob command = %v, want %v", oob.Command, wantCmd)
+	}
+
+	oracle := p.Services[svcOracle]
+	if oracle.Init == nil || !*oracle.Init {
+		t.Error("zt-oracle needs init to reap Chrome's helpers")
+	}
+	if !slices.Equal(oracle.Command, chromeCommand()) {
+		t.Errorf("zt-oracle command changed in the round trip:\n got %q\nwant %q", oracle.Command, chromeCommand())
+	}
+	cmd := strings.Join(oracle.Command, " ")
+	for _, want := range []string{
+		"chromium-headless-shell", "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox",
+		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", "mktemp -d", "--user-data-dir=",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("zt-oracle command lacks %q: %s", want, cmd)
+		}
+	}
+	if !strings.Contains(raw, "$$(mktemp -d ") {
+		t.Error("the supervisor loop's $ must be escaped in the compose file, or compose interpolates it away")
+	}
+
+	// zt-oob and zt-oracle reuse the images the proxy and attacker build.
+	for svc, image := range map[string]string{svcOOB: testHarness().ProxyImage, svcOracle: testHarness().ToolboxImage} {
+		c := p.Services[svc]
+		if c.Image != image || c.Build != nil || c.PullPolicy != types.PullPolicyNever {
+			t.Errorf("%s = image %q build %v pull_policy %q, want %q, no build, never pull", svc, c.Image, c.Build, c.PullPolicy, image)
+		}
 	}
 }
 

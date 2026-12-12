@@ -2,12 +2,13 @@
 // images by internal/sandbox and never runs on the host:
 //
 //   - ztproxy serve: the logging reverse proxy. It is the only container
-//     attached to both the attack and target networks, forwards every request
-//     to the one target entrypoint, and appends each exchange as a JSON line in
-//     the shape of core.ProxyLogEntry.
-//   - ztproxy send: run (via docker exec) in the attacker container to carry
-//     one Sandbox.Send request through the proxy. Request and response travel
-//     as JSON on stdin/stdout so binary bodies survive intact.
+//     attached to more than one network (attack, target and oracle),
+//     forwards every request to the one target entrypoint, and appends each
+//     exchange as a JSON line in the shape of core.ProxyLogEntry.
+//   - ztproxy send: run (via docker exec) in the attacker container, or in
+//     the oracle container for the oracle's requests, to carry one Send
+//     request through the proxy. Request and response travel as JSON on
+//     stdin/stdout so binary bodies survive intact.
 //   - ztproxy probe: TCP/DNS reachability probes for the boot-time egress
 //     self-test and the target readiness check.
 //   - ztproxy oob: the out-of-band sink. It sits alone on the target network,
