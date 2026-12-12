@@ -43,6 +43,25 @@ var (
 // versionTimeout bounds the version probe on its own.
 const versionTimeout = 30 * time.Second
 
+// resolve returns the path of a usable binary. When explicit is non-empty it
+// is the caller-supplied path (e.g. doctor-resolved): it must exist and pass
+// the version check, with no fallback to the env override or PATH, so a run
+// cannot silently use a different install than the one preflight vetted. An
+// empty explicit falls back to locate's env-then-PATH discovery.
+func (t tool) resolve(ctx context.Context, explicit string) (string, error) {
+	if strings.TrimSpace(explicit) == "" {
+		return t.locate(ctx)
+	}
+	if _, err := exec.LookPath(explicit); err != nil {
+		return "", fmt.Errorf("%w: %s path %q is not an executable: %v", errUnavailable, t.name, explicit, err)
+	}
+	abs, err := filepath.Abs(explicit)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve %s path %q: %v", errUnavailable, t.name, explicit, err)
+	}
+	return t.verify(ctx, abs)
+}
+
 // locate returns the path of a usable binary, or an error wrapping
 // errUnavailable that says why not and how to fix it.
 func (t tool) locate(ctx context.Context) (string, error) {
@@ -65,8 +84,12 @@ func (t tool) locate(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: resolve %s path %q: %v", errUnavailable, t.name, bin, err)
 	}
-	bin = abs
+	return t.verify(ctx, abs)
+}
 
+// verify runs bin's version command and checks it against the pin. bin must
+// already be an absolute path.
+func (t tool) verify(ctx context.Context, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	out, err := runTool(ctx, "", bin, []int{0}, t.versionArgs...)

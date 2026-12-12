@@ -51,11 +51,41 @@ type Builder struct {
 	analyzers []analyzer
 }
 
-// New returns a Builder backed by the four pinned scanners. Each is located at
-// Build time via its environment variable (ZT_OPENGREP, ZT_ASTGREP, ZT_OSV,
-// ZT_GITLEAKS) or PATH.
-func New() *Builder {
-	return &Builder{analyzers: []analyzer{openGrep{}, astGrep{}, osvScanner{}, gitleaks{}}}
+// Option configures a Builder.
+type Option func(*Builder)
+
+// ToolPaths names explicit scanner binaries by tool name ("opengrep",
+// "ast-grep", "osv-scanner", "gitleaks"). The keys are the same names doctor
+// reports, so the pipeline can hand recon exactly the binaries preflight
+// resolved and version-checked. A named path must exist and pass recon's own
+// version check — there is no fallback to the ZT_* env override or PATH for a
+// tool whose path was given, so a run cannot silently use an older system
+// install. A tool absent from the map still falls back to env-then-PATH.
+func ToolPaths(paths map[string]string) Option {
+	return func(b *Builder) { b.setToolPaths(paths) }
+}
+
+// New returns a Builder backed by the four pinned scanners. Without options each
+// is located at Build time via its environment variable (ZT_OPENGREP,
+// ZT_ASTGREP, ZT_OSV, ZT_GITLEAKS) or PATH; pass ToolPaths to pin explicit
+// binaries instead.
+func New(opts ...Option) *Builder {
+	b := &Builder{analyzers: []analyzer{openGrep{}, astGrep{}, osvScanner{}, gitleaks{}}}
+	for _, opt := range opts {
+		opt(b)
+	}
+	return b
+}
+
+// setToolPaths rebuilds the pinned analyzers with the given explicit paths.
+// Analyzers whose tool is not named keep their env-then-PATH discovery.
+func (b *Builder) setToolPaths(paths map[string]string) {
+	b.analyzers = []analyzer{
+		openGrep{path: paths[toolOpenGrep.name]},
+		astGrep{path: paths[toolASTGrep.name]},
+		osvScanner{path: paths[toolOSV.name]},
+		gitleaks{path: paths[toolGitleaks.name]},
+	}
 }
 
 // analyzer is one static-analysis producer. run returns what it found, or an
