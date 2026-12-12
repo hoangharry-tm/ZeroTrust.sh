@@ -15,9 +15,9 @@ var ErrOracleExec = errors.New("sandbox: the oracle harness does not run command
 
 // ErrOracleNotReady is returned by the oracle harness's Send and by
 // DialBrowser from the start of a StopAttacker or Reset call until a
-// StopAttacker or Reset that replaces zt-oracle succeeds. After a failed call, zt-oracle may still be the previous phase's
-// container, or a new one that failed its checks; retrying the call that
-// failed replaces it.
+// StopAttacker or Reset that replaces zt-oracle succeeds. After a failed
+// call, zt-oracle may still be the previous phase's container, or a new one
+// that failed its checks; retrying the call that failed replaces it.
 var ErrOracleNotReady = errors.New("sandbox: " + svcOracle + " is not ready: the last StopAttacker or Reset failed; retry it")
 
 // OracleHarness returns the core.Harness the oracle layer confirms through.
