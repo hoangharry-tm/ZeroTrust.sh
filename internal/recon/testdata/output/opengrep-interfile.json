@@ -1,0 +1,159 @@
+{
+ "version": "2.1.0",
+ "results": [
+  {
+   "check_id": "rules.zt-js-sqli",
+   "path": "/src/users.js",
+   "start": {
+    "line": 4,
+    "col": 19,
+    "offset": 73
+   },
+   "end": {
+    "line": 4,
+    "col": 68,
+    "offset": 122
+   },
+   "extra": {
+    "metavars": {
+     "$DB": {
+      "start": {
+       "line": 4,
+       "col": 10,
+       "offset": 64
+      },
+      "end": {
+       "line": 4,
+       "col": 12,
+       "offset": 66
+      },
+      "abstract_content": "db"
+     },
+     "$Q": {
+      "start": {
+       "line": 4,
+       "col": 19,
+       "offset": 73
+      },
+      "end": {
+       "line": 4,
+       "col": 68,
+       "offset": 122
+      },
+      "abstract_content": "\"SELECT * FROM users WHERE name = '\"+name+\"'\""
+     },
+     "$REQ": {
+      "start": {
+       "line": 9,
+       "col": 12,
+       "offset": 288
+      },
+      "end": {
+       "line": 9,
+       "col": 15,
+       "offset": 291
+      },
+      "abstract_content": "req"
+     }
+    },
+    "message": "Request data reaches a SQL query string.",
+    "metadata": {
+     "zt_class": "injection",
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "fingerprint": "60fc956a55a54e63821a99e0c6cbc30c458675bca0ef4a022d49491a4af1e8ea3035256e9318929eb742492ac2fb7a782753d0b6c46b34acf0d18da22baa932b_0",
+    "lines": "  return db.query(\"SELECT * FROM users WHERE name = '\" + name + \"'\");",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/server.js",
+       "start": {
+        "line": 9,
+        "col": 12,
+        "offset": 288
+       },
+       "end": {
+        "line": 9,
+        "col": 21,
+        "offset": 297
+       }
+      },
+      "content": "req.query",
+      "children": []
+     },
+     {
+      "kind": "sink_in_call",
+      "location": {
+       "path": "/src/server.js",
+       "start": {
+        "line": 9,
+        "col": 3,
+        "offset": 279
+       },
+       "end": {
+        "line": 9,
+        "col": 11,
+        "offset": 287
+       }
+      },
+      "content": "findUser",
+      "children": [
+       {
+        "kind": "parameter",
+        "location": {
+         "path": "/src/users.js",
+         "start": {
+          "line": 3,
+          "col": 19,
+          "offset": 47
+         },
+         "end": {
+          "line": 3,
+          "col": 23,
+          "offset": 51
+         }
+        },
+        "content": "name",
+        "children": []
+       },
+       {
+        "kind": "sink",
+        "location": {
+         "path": "/src/users.js",
+         "start": {
+          "line": 4,
+          "col": 19,
+          "offset": 73
+         },
+         "end": {
+          "line": 4,
+          "col": 68,
+          "offset": 122
+         }
+        },
+        "content": "\"SELECT * FROM users WHERE name = '\" + name + \"'\"",
+        "children": []
+       }
+      ]
+     }
+    ],
+    "engine_kind": "Opengrep"
+   }
+  }
+ ],
+ "errors": [],
+ "paths": {
+  "scanned": [
+   "/src/server.js",
+   "/src/users.js"
+  ]
+ },
+ "interfile_languages_used": [
+  "JavaScript"
+ ],
+ "skipped_rules": []
+}

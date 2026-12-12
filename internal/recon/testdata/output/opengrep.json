@@ -1,8 +1,8 @@
 {
- "version": "1.22.0",
+ "version": "2.1.0",
  "results": [
   {
-   "check_id": "..zt-js-sqli",
+   "check_id": "rules.zt-js-sqli",
    "path": "/src/express/server.js",
    "start": {
     "line": 12,
@@ -27,20 +27,7 @@
        "col": 5,
        "offset": 341
       },
-      "abstract_content": "db",
-      "propagated_value": {
-       "svalue_start": {
-        "line": 6,
-        "col": 12,
-        "offset": 224
-       },
-       "svalue_end": {
-        "line": 6,
-        "col": 27,
-        "offset": 239
-       },
-       "svalue_abstract_content": "require('./db')"
-      }
+      "abstract_content": "db"
      },
      "$Q": {
       "start": {
@@ -75,56 +62,53 @@
      "cwe": "CWE-89"
     },
     "severity": "ERROR",
-    "fingerprint": "cd96d33a3c5ea58b2048ebbbc5c89d53ce02c4a8a4d4eb063f77e3995e29814ff4a7a0a72f0347746878c803414a328218ce6cbc37bd50c204e634ffe8026308_0",
+    "fingerprint": "0b9004d33dc583d0320cffeaf83dbfb145ef2cab6498c04737b1e52aa823e0fe1e4fa2f29a9d94c73a1e8fc0208b8eccdbc8c376a97a4bdd1f4170b63fe18cd7_0",
     "lines": "  db.query(`SELECT * FROM users WHERE id = ${req.params.id}`, (err, rows) => {",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 12,
-         "col": 46,
-         "offset": 382
-        },
-        "end": {
-         "line": 12,
-         "col": 56,
-         "offset": 392
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 12,
+        "col": 46,
+        "offset": 382
        },
-       "req.params"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 12,
-         "col": 12,
-         "offset": 348
-        },
-        "end": {
-         "line": 12,
-         "col": 61,
-         "offset": 397
-        }
+       "end": {
+        "line": 12,
+        "col": 56,
+        "offset": 392
+       }
+      },
+      "content": "req.params",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 12,
+        "col": 12,
+        "offset": 348
        },
-       "`SELECT * FROM users WHERE id = ${req.params.id}`"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 12,
+        "col": 61,
+        "offset": 397
+       }
+      },
+      "content": "`SELECT * FROM users WHERE id = ${req.params.id}`",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-js-cmdi",
+   "check_id": "rules.zt-js-cmdi",
    "path": "/src/express/server.js",
    "start": {
     "line": 18,
@@ -184,56 +168,53 @@
      "cwe": "CWE-78"
     },
     "severity": "ERROR",
-    "fingerprint": "0c12d313672699fef4ee7b8138da26fedec32e6c150f3e2fa5d60eb59c889173a0952418c58e28be94d6c05037276e22e76aaa1bd6451f18c2a5be5db7a2bb72_0",
+    "fingerprint": "d57f329cfcc1242d897c6563945927b4f13180ae6184b13f95140eb8695b8d2a6acacb7c2cac458712cb9ee2287ec285242883252dcda436ba33cfd5fa717a5d_0",
     "lines": "  exec('ping -c 1 ' + req.body.host, (err, out) => {",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 18,
-         "col": 23,
-         "offset": 516
-        },
-        "end": {
-         "line": 18,
-         "col": 31,
-         "offset": 524
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 18,
+        "col": 23,
+        "offset": 516
        },
-       "req.body"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 18,
-         "col": 8,
-         "offset": 501
-        },
-        "end": {
-         "line": 18,
-         "col": 36,
-         "offset": 529
-        }
+       "end": {
+        "line": 18,
+        "col": 31,
+        "offset": 524
+       }
+      },
+      "content": "req.body",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 18,
+        "col": 8,
+        "offset": 501
        },
-       "'ping -c 1 ' + req.body.host"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 18,
+        "col": 36,
+        "offset": 529
+       }
+      },
+      "content": "'ping -c 1 ' + req.body.host",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-js-ssrf",
+   "check_id": "rules.zt-js-ssrf",
    "path": "/src/express/server.js",
    "start": {
     "line": 24,
@@ -293,56 +274,53 @@
      "cwe": "CWE-918"
     },
     "severity": "WARNING",
-    "fingerprint": "baf22990f83e0180752ff9657c04981cc2b090ff0684fe94c22a568332fc1e55949e2d35c2e1a6d5027371383d8ef6a37c84671f1884c45cd2151eec7c9585ce_0",
+    "fingerprint": "07cad30860ccca719b0e3c98d4b8621d159d06d43e6d355c9bb5a228f5f544abfc7e1df002cf9a7f4945c01d73bd6c8751d23d539b499812eedf7924ea42a933_0",
     "lines": "  axios.get(req.query.url).then((r) => res.json(r.data));",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 24,
-         "col": 13,
-         "offset": 630
-        },
-        "end": {
-         "line": 24,
-         "col": 22,
-         "offset": 639
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 24,
+        "col": 13,
+        "offset": 630
        },
-       "req.query"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 24,
-         "col": 13,
-         "offset": 630
-        },
-        "end": {
-         "line": 24,
-         "col": 26,
-         "offset": 643
-        }
+       "end": {
+        "line": 24,
+        "col": 22,
+        "offset": 639
+       }
+      },
+      "content": "req.query",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 24,
+        "col": 13,
+        "offset": 630
        },
-       "req.query.url"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 24,
+        "col": 26,
+        "offset": 643
+       }
+      },
+      "content": "req.query.url",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-js-xss",
+   "check_id": "rules.zt-js-xss",
    "path": "/src/express/server.js",
    "start": {
     "line": 28,
@@ -402,56 +380,53 @@
      "cwe": "CWE-79"
     },
     "severity": "WARNING",
-    "fingerprint": "8225d165fd6a31153edde28bdaf0269d726097a3551481757e82cd7f5d1f3d5ea79763c7166a136be22f5ac2444c8c144555e1c7a1562e5f31723661dffc684f_0",
+    "fingerprint": "dc8f406897fdd24f3899d29439ac240718c342adcc45797f05e6307ac6293bc3470e7f52e8fc4ab06feb473c0df9f774088bb496932720482a4d651fdd85b526_0",
     "lines": "  res.send('<h1>Hello ' + req.query.name + '</h1>');",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 28,
-         "col": 27,
-         "offset": 741
-        },
-        "end": {
-         "line": 28,
-         "col": 36,
-         "offset": 750
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 28,
+        "col": 27,
+        "offset": 741
        },
-       "req.query"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 28,
-         "col": 12,
-         "offset": 726
-        },
-        "end": {
-         "line": 28,
-         "col": 51,
-         "offset": 765
-        }
+       "end": {
+        "line": 28,
+        "col": 36,
+        "offset": 750
+       }
+      },
+      "content": "req.query",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 28,
+        "col": 12,
+        "offset": 726
        },
-       "'<h1>Hello ' + req.query.name + '</h1>'"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 28,
+        "col": 51,
+        "offset": 765
+       }
+      },
+      "content": "'<h1>Hello ' + req.query.name + '</h1>'",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-js-ssti",
+   "check_id": "rules.zt-js-ssti",
    "path": "/src/express/server.js",
    "start": {
     "line": 34,
@@ -498,56 +473,53 @@
      "cwe": "CWE-1336"
     },
     "severity": "ERROR",
-    "fingerprint": "63cbe98fb7e5bfdc869e6001c3c56bff7964889750b60e73fa21f98ee16a4ee55d423cdca861bcbfcbb01d760fd718e3480f4077f1997593a555bee658feee40_0",
+    "fingerprint": "960495f8bece5d51938a9f071861f9caa5012fbbae00bfaed296c56c47648362bfb45504baa64523c73acaea135610529422988b15b27e72ce3520f646a1623c_0",
     "lines": "  res.json({ html: ejs.render(req.body.template) });",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 34,
-         "col": 31,
-         "offset": 877
-        },
-        "end": {
-         "line": 34,
-         "col": 39,
-         "offset": 885
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 34,
+        "col": 31,
+        "offset": 877
        },
-       "req.body"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/express/server.js",
-        "start": {
-         "line": 34,
-         "col": 31,
-         "offset": 877
-        },
-        "end": {
-         "line": 34,
-         "col": 48,
-         "offset": 894
-        }
+       "end": {
+        "line": 34,
+        "col": 39,
+        "offset": 885
+       }
+      },
+      "content": "req.body",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/express/server.js",
+       "start": {
+        "line": 34,
+        "col": 31,
+        "offset": 877
        },
-       "req.body.template"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 34,
+        "col": 48,
+        "offset": 894
+       }
+      },
+      "content": "req.body.template",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-py-sqli",
+   "check_id": "rules.zt-py-sqli",
    "path": "/src/flask/app.py",
    "start": {
     "line": 16,
@@ -620,73 +592,71 @@
      "cwe": "CWE-89"
     },
     "severity": "ERROR",
-    "fingerprint": "429ea5f0e447c2f779e4910983718396b0eb2c3f7b88a2383312617f9f0a2426703eea3891bef57699a25349ac5dd541c3301e9a82ed1855393830c659fc3ac4_0",
+    "fingerprint": "c8a3c653f27e9c264481111926795fff4adcfe25b92dacea66125c37cb1506b30b8a516f668fbd5e43c388550de3356a04c40d72c7a74124a2bb2b745fd047bd_0",
     "lines": "    cur.execute(\"SELECT * FROM items WHERE name = '%s'\" % name)",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 14,
-         "col": 12,
-         "offset": 311
-        },
-        "end": {
-         "line": 14,
-         "col": 24,
-         "offset": 323
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 14,
+        "col": 12,
+        "offset": 311
        },
-       "request.args"
-      ]
-     ],
-     "intermediate_vars": [
-      {
-       "location": {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 14,
-         "col": 5,
-         "offset": 304
-        },
-        "end": {
-         "line": 14,
-         "col": 9,
-         "offset": 308
-        }
+       "end": {
+        "line": 14,
+        "col": 24,
+        "offset": 323
+       }
+      },
+      "content": "request.args",
+      "children": []
+     },
+     {
+      "kind": "through",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 14,
+        "col": 5,
+        "offset": 304
        },
-       "content": "name"
-      }
-     ],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 16,
-         "col": 17,
-         "offset": 397
-        },
-        "end": {
-         "line": 16,
-         "col": 63,
-         "offset": 443
-        }
+       "end": {
+        "line": 14,
+        "col": 9,
+        "offset": 308
+       }
+      },
+      "content": "name",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 16,
+        "col": 17,
+        "offset": 397
        },
-       "\"SELECT * FROM items WHERE name = '%s'\" % name"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 16,
+        "col": 63,
+        "offset": 443
+       }
+      },
+      "content": "\"SELECT * FROM items WHERE name = '%s'\" % name",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-py-cmdi",
+   "check_id": "rules.zt-py-cmdi",
    "path": "/src/flask/app.py",
    "start": {
     "line": 23,
@@ -746,56 +716,53 @@
      "cwe": "CWE-78"
     },
     "severity": "ERROR",
-    "fingerprint": "023cca40cd8e0f6b9d50cb2b81c97c14bf5182ecfb2d74da1082e1f82cab8f0cc4aeb608bdcb48ea3ff5ff9998ff246ab7d718434e42f5ca91a85c2bcbf3718d_0",
+    "fingerprint": "e238d763ba7dfefa249ef722b358858c1b4e59e0b5ed804c0341a633b67a70411c867d73a0a4dc6b952110bb1c480b65dafa50542e868e894dbc34f1e3b515a2_0",
     "lines": "    subprocess.call(request.form[\"cmd\"], shell=True)",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 23,
-         "col": 21,
-         "offset": 568
-        },
-        "end": {
-         "line": 23,
-         "col": 33,
-         "offset": 580
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 23,
+        "col": 21,
+        "offset": 568
        },
-       "request.form"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 23,
-         "col": 21,
-         "offset": 568
-        },
-        "end": {
-         "line": 23,
-         "col": 40,
-         "offset": 587
-        }
+       "end": {
+        "line": 23,
+        "col": 33,
+        "offset": 580
+       }
+      },
+      "content": "request.form",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 23,
+        "col": 21,
+        "offset": 568
        },
-       "request.form[\"cmd\"]"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 23,
+        "col": 40,
+        "offset": 587
+       }
+      },
+      "content": "request.form[\"cmd\"]",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-py-ssrf",
+   "check_id": "rules.zt-py-ssrf",
    "path": "/src/flask/app.py",
    "start": {
     "line": 29,
@@ -855,56 +822,53 @@
      "cwe": "CWE-918"
     },
     "severity": "WARNING",
-    "fingerprint": "846200f138e113cc9814d40eb7fd4358749adcb006ccc9ff9da6145cff56a62255b495df81b6f746a34c2c9fcfc4333e15426735ad0197c5ad4a50cde46679c2_0",
+    "fingerprint": "34083a017d8209616196e4c0341b867a5051ddbbc7a82a0cacffdbe3bf20a92a4e0656e7e712f0c267683259165c8fcbff23b8c02a3cd9c494c043c1d14614a5_0",
     "lines": "    return {\"body\": requests.get(request.args[\"url\"]).text}",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 29,
-         "col": 34,
-         "offset": 692
-        },
-        "end": {
-         "line": 29,
-         "col": 46,
-         "offset": 704
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 29,
+        "col": 34,
+        "offset": 692
        },
-       "request.args"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 29,
-         "col": 34,
-         "offset": 692
-        },
-        "end": {
-         "line": 29,
-         "col": 53,
-         "offset": 711
-        }
+       "end": {
+        "line": 29,
+        "col": 46,
+        "offset": 704
+       }
+      },
+      "content": "request.args",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 29,
+        "col": 34,
+        "offset": 692
        },
-       "request.args[\"url\"]"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 29,
+        "col": 53,
+        "offset": 711
+       }
+      },
+      "content": "request.args[\"url\"]",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-py-ssti",
+   "check_id": "rules.zt-py-ssti",
    "path": "/src/flask/app.py",
    "start": {
     "line": 35,
@@ -964,73 +928,71 @@
      "cwe": "CWE-1336"
     },
     "severity": "ERROR",
-    "fingerprint": "ea1f7fe186168e7a09e50c5acb32072c378abf776c2ff95644f71faeff08d38ab9051152a2198072b3b498db4f337e6afc9395acda7fce17311bd5a4fcb8e878_0",
+    "fingerprint": "72d34e31780e26a8a388f0d559725a5a7ecf2fb54630928536b20255338892cd6b66b8142962e65dc6c5809326b42017b3e28364e3821c63ec5fc2565bdf8cad_0",
     "lines": "    return render_template_string(template)",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 34,
-         "col": 30,
-         "offset": 809
-        },
-        "end": {
-         "line": 34,
-         "col": 42,
-         "offset": 821
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 34,
+        "col": 30,
+        "offset": 809
        },
-       "request.args"
-      ]
-     ],
-     "intermediate_vars": [
-      {
-       "location": {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 34,
-         "col": 5,
-         "offset": 784
-        },
-        "end": {
-         "line": 34,
-         "col": 13,
-         "offset": 792
-        }
+       "end": {
+        "line": 34,
+        "col": 42,
+        "offset": 821
+       }
+      },
+      "content": "request.args",
+      "children": []
+     },
+     {
+      "kind": "through",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 34,
+        "col": 5,
+        "offset": 784
        },
-       "content": "template"
-      }
-     ],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/flask/app.py",
-        "start": {
-         "line": 35,
-         "col": 35,
-         "offset": 881
-        },
-        "end": {
-         "line": 35,
-         "col": 43,
-         "offset": 889
-        }
+       "end": {
+        "line": 34,
+        "col": 13,
+        "offset": 792
+       }
+      },
+      "content": "template",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/flask/app.py",
+       "start": {
+        "line": 35,
+        "col": 35,
+        "offset": 881
        },
-       "template"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 35,
+        "col": 43,
+        "offset": 889
+       }
+      },
+      "content": "template",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-go-cmdi",
+   "check_id": "rules.zt-go-cmdi",
    "path": "/src/gohttp/main.go",
    "start": {
     "line": 18,
@@ -1064,56 +1026,53 @@
      "cwe": "CWE-78"
     },
     "severity": "ERROR",
-    "fingerprint": "d62273de88c391a52068fafea2b6f9888aeb987cb82532811044f74d00163f9d5c7d885ffff8dbddb6ceaf0301b7cd7217fd06aa01ee2315affb972a465cbd92_0",
+    "fingerprint": "ded93bab506769a1d15daae4b2b6c5f85ceb53831477920f98eec1ca31b5bf95a953bade5d5fe351b585c92aea331d3914f4de878368bb6888fa81933b7d17f4_0",
     "lines": "\t\tout, _ := exec.Command(\"sh\", \"-c\", r.FormValue(\"cmd\")).Output()",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 18,
-         "col": 38,
-         "offset": 373
-        },
-        "end": {
-         "line": 18,
-         "col": 56,
-         "offset": 391
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 18,
+        "col": 38,
+        "offset": 373
        },
-       "r.FormValue(\"cmd\")"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 18,
-         "col": 13,
-         "offset": 348
-        },
-        "end": {
-         "line": 18,
-         "col": 57,
-         "offset": 392
-        }
+       "end": {
+        "line": 18,
+        "col": 56,
+        "offset": 391
+       }
+      },
+      "content": "r.FormValue(\"cmd\")",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 18,
+        "col": 13,
+        "offset": 348
        },
-       "exec.Command(\"sh\", \"-c\", r.FormValue(\"cmd\"))"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 18,
+        "col": 57,
+        "offset": 392
+       }
+      },
+      "content": "exec.Command(\"sh\", \"-c\", r.FormValue(\"cmd\"))",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-go-sqli",
+   "check_id": "rules.zt-go-sqli",
    "path": "/src/gohttp/main.go",
    "start": {
     "line": 28,
@@ -1173,73 +1132,71 @@
      "cwe": "CWE-89"
     },
     "severity": "ERROR",
-    "fingerprint": "cab0ce460f19398d999324d3fbb983e932edd830da6dace8abb135a9068f440577383075e8794df77f7f3a67e78854e65e8b9c512e634bd7d3a5018cd77d1b3b_0",
+    "fingerprint": "a621a51a771232cad8e8a926bd55a20dd4d08375e178926bce4f06c0d95083cee9183598107b94293e14eca9ce44252d27c66a11991382005e51178ba6b30724_0",
     "lines": "\trows, err := db.Query(fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\", id))",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 27,
-         "col": 8,
-         "offset": 620
-        },
-        "end": {
-         "line": 27,
-         "col": 25,
-         "offset": 637
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 27,
+        "col": 8,
+        "offset": 620
        },
-       "r.PathValue(\"id\")"
-      ]
-     ],
-     "intermediate_vars": [
-      {
-       "location": {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 27,
-         "col": 2,
-         "offset": 614
-        },
-        "end": {
-         "line": 27,
-         "col": 4,
-         "offset": 616
-        }
+       "end": {
+        "line": 27,
+        "col": 25,
+        "offset": 637
+       }
+      },
+      "content": "r.PathValue(\"id\")",
+      "children": []
+     },
+     {
+      "kind": "through",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 27,
+        "col": 2,
+        "offset": 614
        },
-       "content": "id"
-      }
-     ],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 28,
-         "col": 24,
-         "offset": 661
-        },
-        "end": {
-         "line": 28,
-         "col": 84,
-         "offset": 721
-        }
+       "end": {
+        "line": 27,
+        "col": 4,
+        "offset": 616
+       }
+      },
+      "content": "id",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 28,
+        "col": 24,
+        "offset": 661
        },
-       "fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\", id)"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 28,
+        "col": 84,
+        "offset": 721
+       }
+      },
+      "content": "fmt.Sprintf(\"SELECT name FROM accounts WHERE id = '%s'\", id)",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-go-xss",
+   "check_id": "rules.zt-go-xss",
    "path": "/src/gohttp/main.go",
    "start": {
     "line": 33,
@@ -1299,56 +1256,53 @@
      "cwe": "CWE-79"
     },
     "severity": "WARNING",
-    "fingerprint": "282d675c00d54aee745dea7488cc01179d357e544746ec6a619b582c10af76b7dede81d84ab757a417cbbd6886fc3d94ee4ad5e15761e4d46be9c6d5f4629de4_0",
+    "fingerprint": "8cb2390971881ea232c58e7574ffbc56ef028dd566ffba31682f0968643be2b0c68b5742ac820d0f192e7139e5e40b52a09c5aeb27ae627bb915fb9181ca4b23_0",
     "lines": "\tfmt.Fprintf(w, \"<p>%s</p>\", r.URL.Query().Get(\"q\"))",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 33,
-         "col": 30,
-         "offset": 801
-        },
-        "end": {
-         "line": 33,
-         "col": 43,
-         "offset": 814
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 33,
+        "col": 30,
+        "offset": 801
        },
-       "r.URL.Query()"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 33,
-         "col": 2,
-         "offset": 773
-        },
-        "end": {
-         "line": 33,
-         "col": 53,
-         "offset": 824
-        }
+       "end": {
+        "line": 33,
+        "col": 43,
+        "offset": 814
+       }
+      },
+      "content": "r.URL.Query()",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 33,
+        "col": 2,
+        "offset": 773
        },
-       "fmt.Fprintf(w, \"<p>%s</p>\", r.URL.Query().Get(\"q\"))"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 33,
+        "col": 53,
+        "offset": 824
+       }
+      },
+      "content": "fmt.Fprintf(w, \"<p>%s</p>\", r.URL.Query().Get(\"q\"))",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   },
   {
-   "check_id": "..zt-go-ssrf",
+   "check_id": "rules.zt-go-ssrf",
    "path": "/src/gohttp/main.go",
    "start": {
     "line": 37,
@@ -1395,52 +1349,49 @@
      "cwe": "CWE-918"
     },
     "severity": "WARNING",
-    "fingerprint": "f0958fc5636471217361c28a26a31a06600b71f2fb9485cc597759d7c9171414c089f671499bdabba10300b602d5741818ae029b81445cc5f746998712ab0cf4_0",
+    "fingerprint": "f099b9771acdb8059c4c77ad8132673ff607e205299e1a02328dafd67ddf5740112835b50f7a31d221cd870a504b1bdefdf06ac058db647aa0e3a7236ec69ce4_0",
     "lines": "\tresp, err := http.Get(r.FormValue(\"url\"))",
     "is_ignored": false,
     "validation_state": "NO_VALIDATOR",
-    "dataflow_trace": {
-     "taint_source": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 37,
-         "col": 24,
-         "offset": 911
-        },
-        "end": {
-         "line": 37,
-         "col": 42,
-         "offset": 929
-        }
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 37,
+        "col": 24,
+        "offset": 911
        },
-       "r.FormValue(\"url\")"
-      ]
-     ],
-     "intermediate_vars": [],
-     "taint_sink": [
-      "CliLoc",
-      [
-       {
-        "path": "/src/gohttp/main.go",
-        "start": {
-         "line": 37,
-         "col": 24,
-         "offset": 911
-        },
-        "end": {
-         "line": 37,
-         "col": 42,
-         "offset": 929
-        }
+       "end": {
+        "line": 37,
+        "col": 42,
+        "offset": 929
+       }
+      },
+      "content": "r.FormValue(\"url\")",
+      "children": []
+     },
+     {
+      "kind": "sink",
+      "location": {
+       "path": "/src/gohttp/main.go",
+       "start": {
+        "line": 37,
+        "col": 24,
+        "offset": 911
        },
-       "r.FormValue(\"url\")"
-      ]
-     ]
-    },
-    "engine_kind": "OSS"
+       "end": {
+        "line": 37,
+        "col": 42,
+        "offset": 929
+       }
+      },
+      "content": "r.FormValue(\"url\")",
+      "children": []
+     }
+    ],
+    "engine_kind": "Opengrep"
    }
   }
  ],
@@ -1452,6 +1403,10 @@
    "/src/gohttp/main.go"
   ]
  },
- "interfile_languages_used": [],
+ "interfile_languages_used": [
+  "Python",
+  "Go",
+  "JavaScript"
+ ],
  "skipped_rules": []
 }

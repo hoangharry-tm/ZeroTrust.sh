@@ -12,10 +12,12 @@ import (
 )
 
 // The fixtures under testdata/output are real tool output captured from
-// testdata/webapp (opengrep 1.22.0 with --taint-intrafile, ast-grep 0.44.0,
-// osv-scanner 2.4.0, gitleaks 8.30.1 with --redact), with the absolute fixture
-// path rewritten to fixtureRoot. osv.json's vulnerability records are trimmed
-// to the fields the mapper reads.
+// testdata/webapp — opengrep 2.1.0 with recon's flags (--taint-intrafile
+// --enable-interfile --dataflow-traces), ast-grep 0.44.0, osv-scanner 2.4.0,
+// gitleaks 8.30.1 with --redact — with the absolute fixture path rewritten to
+// fixtureRoot. opengrep-interfile.json is opengrep 2.1.0 on
+// testdata/interfile. osv.json's vulnerability records are trimmed to the
+// fields the mapper reads.
 const fixtureRoot = "/src"
 
 func readFixture(t *testing.T, name string) []byte {
@@ -66,8 +68,8 @@ func TestParseOpenGrep(t *testing.T) {
 	}
 }
 
-// TestParseOpenGrepErrorsBecomeGap uses the shape opengrep 1.22 really emits
-// for a per-file rule timeout: level "warn", exit 0, no results. Any error
+// TestParseOpenGrepErrorsBecomeGap uses the shape opengrep really emits (seen
+// with 1.22) for a per-file rule timeout: level "warn", exit 0, no results. Any error
 // entry, at any level, must make recon partial.
 func TestParseOpenGrepErrorsBecomeGap(t *testing.T) {
 	out := `{"results": [], "errors": [
@@ -111,25 +113,76 @@ func TestRuleName(t *testing.T) {
 	}
 }
 
-func TestFirstTraceLoc(t *testing.T) {
+// TestParseOpenGrepInterfile: under --enable-interfile the hit sits at the
+// sink in users.js, and the trace's source node — inside the route handler in
+// server.js — is what lets the plan pair it with GET /users.
+func TestParseOpenGrepInterfile(t *testing.T) {
+	f, err := parseOpenGrep(readFixture(t, "opengrep-interfile.json"), fixtureRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.signals) != 1 {
+		t.Fatalf("signals = %+v, want one interfile hit", f.signals)
+	}
+	s := f.signals[0]
+	if s.RuleID != "zt-js-sqli" || s.Location != (core.Location{File: "users.js", Line: 4}) {
+		t.Errorf("signal = %+v, want zt-js-sqli at users.js:4", s.ScannerSignal)
+	}
+	if s.source == nil || *s.source != (core.Location{File: "server.js", Line: 9}) {
+		t.Errorf("taint source = %+v, want server.js:9", s.source)
+	}
+}
+
+func TestTaintSource(t *testing.T) {
 	cases := []struct {
-		raw      string
-		file     string
-		line     int
-		ok       bool
-		describe string
+		describe, raw string
+		file          string
+		line          int
+		ok            bool
 	}{
-		{`["CliLoc", [{"path": "/src/a.js", "start": {"line": 3, "col": 1}}, "req.query"]]`, "/src/a.js", 3, true, "CliLoc"},
-		{`["CliCall", [[{"path": "/src/b.go", "start": {"line": 7}}, "f(x)"], [], ["CliLoc", [{"path": "/src/c.go", "start": {"line": 9}}, "r.Body"]]]]`, "/src/b.go", 7, true, "nested CliCall"},
-		{`{"kind": "source", "loc": {"path": "/src/d.py", "start": {"line": 2}}}`, "/src/d.py", 2, true, "object shape"},
-		{`["CliLoc", []]`, "", 0, false, "no location"},
-		{`garbage`, "", 0, false, "invalid JSON"},
-		{``, "", 0, false, "empty"},
+		{"source first",
+			`[{"kind":"source","location":{"path":"/src/a.js","start":{"line":3}},"children":[]},
+			  {"kind":"sink","location":{"path":"/src/a.js","start":{"line":5}},"children":[]}]`,
+			"/src/a.js", 3, true},
+		{"source after through nodes",
+			`[{"kind":"through","location":{"path":"/src/b.py","start":{"line":1}}},
+			  {"kind":"source","location":{"path":"/src/b.py","start":{"line":2}}}]`,
+			"/src/b.py", 2, true},
+		{"source nested in an interfile call",
+			`[{"kind":"sink_in_call","location":{"path":"/src/h.go","start":{"line":9}},
+			   "children":[{"kind":"source","location":{"path":"/src/lib.go","start":{"line":4}}}]}]`,
+			"/src/lib.go", 4, true},
+		{"no source node", `[{"kind":"sink","location":{"path":"/src/a.js","start":{"line":5}}}]`, "", 0, false},
+		{"source without a location", `[{"kind":"source"}]`, "", 0, false},
+		{"1.x object shape", `{"taint_source":["CliLoc",[{"path":"/src/a.js","start":{"line":3}},"x"]]}`, "", 0, false},
+		{"garbage", `garbage`, "", 0, false},
+		{"null", `null`, "", 0, false},
+		{"empty", ``, "", 0, false},
 	}
 	for _, c := range cases {
-		file, line, ok := firstTraceLoc(json.RawMessage(c.raw))
+		file, line, ok := taintSource(json.RawMessage(c.raw))
 		if ok != c.ok || file != c.file || line != c.line {
-			t.Errorf("%s: firstTraceLoc = %q, %d, %v; want %q, %d, %v", c.describe, file, line, ok, c.file, c.line, c.ok)
+			t.Errorf("%s: taintSource = %q, %d, %v; want %q, %d, %v", c.describe, file, line, ok, c.file, c.line, c.ok)
+		}
+	}
+}
+
+// TestParseOpenGrepToleratesTraceShape is the regression test for opengrep
+// 2.x changing dataflow_trace from an object to an array: an unexpected trace
+// shape must cost the source anchor, never the whole report.
+func TestParseOpenGrepToleratesTraceShape(t *testing.T) {
+	for _, trace := range []string{
+		`{"taint_source": ["CliLoc", []]}`, `"a string"`, `42`, `[1, 2]`,
+	} {
+		out := `{"results": [{"check_id": "rules.zt-js-xss", "path": "/src/a.js", "start": {"line": 7},
+			"extra": {"message": "m", "metadata": {"zt_class": "xss"}, "dataflow_trace": ` + trace + `}}], "errors": []}`
+		f, err := parseOpenGrep([]byte(out), fixtureRoot)
+		if err != nil {
+			t.Errorf("trace %s: %v", trace, err)
+			continue
+		}
+		if len(f.signals) != 1 || f.signals[0].source != nil || f.signals[0].Location != (core.Location{File: "a.js", Line: 7}) {
+			t.Errorf("trace %s: signals = %+v", trace, f.signals)
 		}
 	}
 }
