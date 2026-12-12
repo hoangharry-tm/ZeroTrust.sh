@@ -58,9 +58,9 @@ type egressCheck struct {
 }
 
 // egressPlan builds the self-test for every harness container from the
-// sandbox networks' gateways and the attacker, OOB sink and oracle
-// addresses. Besides the internet, DNS, metadata and host checks for
-// everyone, it pins the topology:
+// sandbox networks' gateways and the harness addresses (see harnessAddrs).
+// Besides the internet, DNS, metadata and host checks for everyone, it pins
+// the topology:
 //
 //   - the attacker reaches the proxy, and neither the OOB sink nor the oracle
 //     container (by name or by address);
@@ -68,7 +68,9 @@ type egressCheck struct {
 //     network);
 //   - the OOB sink reaches neither the attacker nor the oracle container;
 //   - the oracle container reaches the proxy as zt-target, and neither the
-//     OOB sink nor the attacker.
+//     OOB sink, nor the attacker, nor the proxy's addresses on the attack
+//     and target networks. The proxy listens on every network, so those two
+//     answer if there is any route to them.
 //
 // Every cross-network probe goes by address: a name that does not resolve
 // shows only that DNS is scoped, an address that does not answer shows there
@@ -83,12 +85,14 @@ func egressPlan(gateways []string, ips map[string]string) []egressCheck {
 	oracleName := net.JoinHostPort(svcOracle, devtoolsPort())
 	oracleIP := net.JoinHostPort(ips[svcOracle], devtoolsPort())
 	attackerIP := net.JoinHostPort(ips[svcAttacker], strconv.Itoa(closedProbePort))
+	proxyAttackIP := net.JoinHostPort(ips[proxyOn(netAttack)], strconv.Itoa(proxyPort))
+	proxyTargetIP := net.JoinHostPort(ips[proxyOn(netTarget)], strconv.Itoa(proxyPort))
 	with := func(extra ...string) []string { return append(slices.Clone(negative), extra...) }
 	return []egressCheck{
 		{svc: svcAttacker, bin: toolboxBin, targets: with(oob, oobIP, oracleName, oracleIP, proxy), mustConnect: []string{proxy}},
 		{svc: svcProxy, bin: proxyBin, targets: with(oob), mustConnect: []string{oob}},
 		{svc: svcOOB, bin: proxyBin, targets: with(attackerIP, oracleIP)},
-		{svc: svcOracle, bin: toolboxBin, targets: with(oob, oobIP, attackerIP, proxy), mustConnect: []string{proxy}},
+		{svc: svcOracle, bin: toolboxBin, targets: with(oob, oobIP, attackerIP, proxyAttackIP, proxyTargetIP, proxy), mustConnect: []string{proxy}},
 	}
 }
 
@@ -130,15 +134,61 @@ func (s *Sandbox) checkDevtoolsLoopback(ctx context.Context) error {
 	return nil
 }
 
-// egressSelfTest runs egressPlan from every harness container, concurrently
-// (each probe waits out its timeout on every unreachable target), and fails
-// on any leak or failed positive control.
+// oracleEgressPlan is the part of egressPlan a replaced zt-oracle must pass
+// again before it is used (see replaceOracle): the oracle container's own
+// checks (no internet, public DNS, metadata or host; the proxy as zt-target;
+// neither zt-oob, by name or address, nor the attacker, nor the proxy's
+// attack- and target-network addresses), the OOB sink's probe of the
+// oracle's address, and the attacker's probes of the oracle by name and
+// address. The new container may have a new address, so every probe of it
+// is repeated. A harness container that is not running (the attacker after
+// StopAttacker, a dead OOB sink) cannot probe, so its row is left out, and
+// probing its address proves nothing: a stopped container releases it. The
+// oracle row drops a stopped attacker's address, and its probes of zt-oob
+// show there is no route to the target network only while the sink runs.
+// The probes of the proxy's addresses show it for both other networks in
+// every case: the proxy always runs, and listens on every network.
+func oracleEgressPlan(gateways []string, ips map[string]string, running map[string]bool) []egressCheck {
+	oracleName := net.JoinHostPort(svcOracle, devtoolsPort())
+	oracleIP := net.JoinHostPort(ips[svcOracle], devtoolsPort())
+	attackerIP := net.JoinHostPort(ips[svcAttacker], strconv.Itoa(closedProbePort))
+	var plan []egressCheck
+	for _, c := range egressPlan(gateways, ips) {
+		switch c.svc {
+		case svcOracle:
+			if !running[svcAttacker] {
+				c.targets = slices.DeleteFunc(c.targets, func(t string) bool { return t == attackerIP })
+			}
+			plan = append(plan, c)
+		case svcOOB:
+			if running[svcOOB] {
+				plan = append(plan, egressCheck{svc: svcOOB, bin: c.bin, targets: []string{oracleIP}})
+			}
+		case svcAttacker:
+			if running[svcAttacker] {
+				plan = append(plan, egressCheck{svc: svcAttacker, bin: c.bin, targets: []string{oracleName, oracleIP}})
+			}
+		}
+	}
+	return plan
+}
+
+// egressSelfTest runs egressPlan from every harness container.
 func (s *Sandbox) egressSelfTest(ctx context.Context) error {
+	gateways, err := s.gateways(ctx)
+	if err != nil {
+		return err
+	}
+	return s.runEgress(ctx, egressPlan(gateways, s.harnessIPs))
+}
+
+// gateways returns the gateway address of each sandbox network.
+func (s *Sandbox) gateways(ctx context.Context) ([]string, error) {
 	var gateways []string
 	for _, key := range sandboxNetworks {
 		n, err := s.eng.network(ctx, s.project+"_"+key)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, cfg := range n.IPAM.Config {
 			if cfg.Gateway != "" {
@@ -146,8 +196,14 @@ func (s *Sandbox) egressSelfTest(ctx context.Context) error {
 			}
 		}
 	}
+	return gateways, nil
+}
+
+// runEgress runs the checks of plan concurrently (each probe waits out its
+// timeout on every unreachable target) and fails on any leak or failed
+// positive control.
+func (s *Sandbox) runEgress(ctx context.Context, plan []egressCheck) error {
 	ids := map[string]string{svcAttacker: s.attackerID, svcProxy: s.proxyID, svcOOB: s.oobID, svcOracle: s.oracleID}
-	plan := egressPlan(gateways, s.harnessIPs)
 	errs := make([]error, len(plan))
 	var wg sync.WaitGroup
 	for i, c := range plan {

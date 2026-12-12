@@ -148,6 +148,33 @@ Consequences the oracle layer relies on:
   `zt-oracle`. After the attack stage the pipeline calls
   `Sandbox.StopAttacker`, so nothing the agent left running in `zt-attacker`
   can interfere with confirmation.
+- Every browser reset replaces the `zt-oracle` container: `StopAttacker` does
+  it once, and every `Reset` does it again. Nothing that ran in the old
+  container survives (removing it ends its whole PID namespace and drops its
+  writable layer), and the new one passes the boot-time checks before it is
+  used: runtime policy, the egress checks that involve it, and DevTools on
+  loopback only. Consequences for callers: connections `DialBrowser`
+  returned earlier are closed when a reset starts (even one that then fails
+  before the replacement), and `zt-oracle`'s address can change,
+  so nothing may cache it. If any step fails, the call fails and the new
+  container is removed.
+- The oracle path is closed while a browser reset is not done: from the
+  start of a `StopAttacker` or `Reset` call until a `StopAttacker` or
+  `Reset` that replaces `zt-oracle` succeeds,
+  `OracleHarness().Send` and `DialBrowser` return
+  `sandbox.ErrOracleNotReady` without reaching any container. After a
+  failure `zt-oracle` may still be the previous phase's container, or a new
+  one that failed a check, so nothing is confirmed until the failed call has
+  been retried successfully.
+- `StopAttacker` returns nil once the agent's influence has ended: the
+  attacker is stopped, `zt-oracle` replaced and the OOB sink in its second
+  epoch. An error wrapping `sandbox.ErrOOBSinkDown` means the influence has
+  ended all the same, and only out-of-band confirmation is lost (the sink is
+  not running and nothing restarts it); the pipeline carries on with the
+  other oracles, and later calls return the same error. Any other error
+  means the influence has not ended: confirm nothing (a retry repeats only
+  the steps not yet done, and always the replacement of `zt-oracle`).
+  `OOBRecords` also wraps `ErrOOBSinkDown` when the sink is not running.
 
 ### Oracle-owned victim session
 

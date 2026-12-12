@@ -923,27 +923,23 @@ var chromeFlags = []string{
 	"--disable-extensions",
 }
 
-// chromePIDFile is where the supervisor loop records the running Chrome's
-// PID. Chrome runs in a session of its own, so the PID is also the process
-// group ID of Chrome and every helper process it starts (see
-// killBrowserCmd).
-const chromePIDFile = "/tmp/zt-chrome-pid"
-
 // chromeCommand runs Chrome under a minimal supervisor loop: whenever the
-// browser exits, crashes or is killed (resetBrowser), it is started again a
-// second later on a fresh, empty profile directory, which is also its HOME,
-// so nothing a page did (cookies, storage, service workers, cache) carries
-// over to the next browser. A loop is used rather than a container restart
-// because a restart would cut every open DevTools stream and re-run the
-// container's network setup outside the boot-time checks. Chrome runs under
-// setsid so that killing its process group ends every Chrome process at
-// once; init: true (tini) reaps them. The profile directory is removed only
+// browser exits or crashes, it is started again a second later on a fresh,
+// empty profile directory (also its HOME), so a page that crashes Chrome in
+// the middle of a phase costs that one visit, not the browser for the rest
+// of the phase. init: true (tini) reaps Chrome's helper processes. Chrome
+// runs in a session of its own (setsid), so a signal it sends to its own
+// process group cannot reach the loop. The profile directory is removed only
 // when mktemp created it.
+//
+// The loop is a convenience, not a security boundary: it runs as the same
+// user as Chrome (the image's only user), so a page that compromised Chrome
+// could kill it or tamper with it. Isolation between phases comes from
+// replacing the whole container at every browser reset (replaceOracle),
+// which nothing inside it can survive.
 func chromeCommand() types.ShellCommand {
 	const loop = `while :; do if d=$(mktemp -d /tmp/zt-chrome.XXXXXX); then ` +
-		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank & ` +
-		`echo "$!" > ` + chromePIDFile + `.new && mv -f ` + chromePIDFile + `.new ` + chromePIDFile + `; ` +
-		`wait "$!"; rm -rf -- "$d"; fi; sleep 1; done`
+		`HOME="$d" setsid -w chromium-headless-shell "$@" --user-data-dir="$d" about:blank; rm -rf -- "$d"; fi; sleep 1; done`
 	return append(types.ShellCommand{"/bin/sh", "-c", loop, "zt-chrome"}, chromeFlags...)
 }
 

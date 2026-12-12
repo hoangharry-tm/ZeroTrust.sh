@@ -457,7 +457,7 @@ func TestRewriteInjectsOracleTopology(t *testing.T) {
 	for _, want := range []string{
 		"chromium-headless-shell", "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox",
 		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", "mktemp -d", "--user-data-dir=",
-		`HOME="$d" setsid -w chromium-headless-shell`, "> " + chromePIDFile + ".new", `wait "$!"`,
+		`HOME="$d" setsid -w chromium-headless-shell`, `rm -rf -- "$d"`,
 	} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("zt-oracle command lacks %q: %s", want, cmd)

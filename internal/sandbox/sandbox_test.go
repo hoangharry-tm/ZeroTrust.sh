@@ -39,8 +39,19 @@ type fakeEngine struct {
 	composeFn func(args []string) error
 	closed    bool
 	// browserGen numbers the victim browser the fake DevTools endpoint
-	// plays; killBrowserCmd starts the next one.
+	// plays; starting a replaced zt-oracle starts the next one.
 	browserGen int
+	// oracleSeq numbers the zt-oracle containers compose has recreated
+	// (oracle-id-1, ...); nextOracleIP, if set, is the address they get
+	// instead of testOracleIP.
+	oracleSeq    int
+	nextOracleIP string
+	// oracleMut, if set, alters each recreated zt-oracle container.
+	oracleMut func(c *container.InspectResponse)
+	// events is every compose, attach and exec call in order.
+	events []string
+	// inspectErr, if set, is what inspecting that container ID returns.
+	inspectErr map[string]error
 }
 
 type fakeExec struct {
@@ -100,43 +111,39 @@ func (fe *fakeEngine) generation() int {
 	return fe.browserGen
 }
 
-// isolatedReach is what each container reaches in a correct sandbox: the
-// attacker and the oracle reach the proxy, the proxy reaches the entrypoint
-// and the OOB sink, and Chrome listens on the oracle's loopback.
+// isolatedReach is what each harness service reaches in a correct sandbox:
+// the attacker and the oracle reach the proxy, the proxy reaches the
+// entrypoint and the OOB sink, and Chrome listens on the oracle's loopback.
 var isolatedReach = map[string][]string{
-	"attacker-id": {"zt-target:8080"},
-	"proxy-id":    {"web:3000", "zt-oob:8081"},
-	"oracle-id":   {"zt-target:8080", devtoolsAddr},
+	svcAttacker: {"zt-target:8080"},
+	svcProxy:    {"web:3000", "zt-oob:8081"},
+	svcOracle:   {"zt-target:8080", devtoolsAddr},
 }
 
-// isolatedRefused is what answers with a refusal: zt-oracle's network
-// address, where nothing listens, from the proxy, its one network peer.
-var isolatedRefused = map[string][]string{
-	"proxy-id": devtoolsLoopbackTargets(testOracleIP),
-}
-
-// isolated answers like a correct sandbox (see isolatedReach).
+// isolated answers like a correct sandbox (see isolatedReach). The probes
+// that answer with a refusal are those of zt-oracle's network address, where
+// nothing listens, from the proxy, its one network peer.
 func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 	switch {
 	case len(s.Cmd) > 1 && s.Cmd[1] == "probe":
+		svc, oracleIP := fe.serviceOf(id), fe.oracleIP()
+		var refused []string
+		if svc == svcProxy {
+			refused = devtoolsLoopbackTargets(oracleIP)
+		}
 		var res []probeResult
 		for _, target := range s.Cmd[4:] {
 			r := probeResult{Target: target, Detail: "i/o timeout"}
 			switch {
-			case slices.Contains(isolatedReach[id], target):
+			case slices.Contains(isolatedReach[svc], target):
 				r = probeResult{Target: target, Reachable: true, Connected: true, Detail: "connected"}
-			case slices.Contains(isolatedRefused[id], target):
+			case slices.Contains(refused, target):
 				r = probeResult{Target: target, Reachable: true, Detail: "refused (destination answered)"}
 			}
 			res = append(res, r)
 		}
 		b, _ := json.Marshal(res)
 		return execOutput{Stdout: b}, nil
-	case slices.Equal(s.Cmd, killBrowserCmd):
-		fe.mu.Lock()
-		fe.browserGen++
-		fe.mu.Unlock()
-		return execOutput{}, nil
 	case len(s.Cmd) > 1 && s.Cmd[1] == "send":
 		var in sendInput
 		if err := json.Unmarshal(s.Stdin, &in); err != nil {
@@ -149,17 +156,94 @@ func (fe *fakeEngine) isolated(id string, s execSpec) (execOutput, error) {
 	}
 }
 
+// serviceOf is the compose service of container id.
+func (fe *fakeEngine) serviceOf(id string) string {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	for _, c := range fe.cs {
+		if c.ID == id {
+			return c.Config.Labels[labelService]
+		}
+	}
+	return ""
+}
+
+// oracleIP is the current zt-oracle container's address.
+func (fe *fakeEngine) oracleIP() string {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	for _, c := range fe.cs {
+		if c.Config.Labels[labelService] == svcOracle {
+			if ep := c.NetworkSettings.Networks[netName(netOracle)]; ep != nil {
+				return ep.IPAddress
+			}
+		}
+	}
+	return ""
+}
+
+// composeOracle plays compose commands aimed at zt-oracle alone: rm removes
+// its container, `up --no-start` creates a new one (oracle-id-N), and
+// starting it starts a new browser.
+func (fe *fakeEngine) composeOracle(args []string) {
+	i := slices.Index(args, "--")
+	if i < 0 || !slices.Equal(args[i+1:], []string{svcOracle}) {
+		return
+	}
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	switch {
+	case slices.Contains(args, "rm"):
+		fe.cs = slices.DeleteFunc(fe.cs, func(c container.InspectResponse) bool { return c.Config.Labels[labelService] == svcOracle })
+	case slices.Contains(args, "--no-start"):
+		fe.oracleSeq++
+		ip := fe.nextOracleIP
+		if ip == "" {
+			ip = testOracleIP
+		}
+		id := fmt.Sprintf("oracle-id-%d", fe.oracleSeq)
+		c := withIP(compliantContainer(id, svcOracle, netName(netOracle)), netName(netOracle), ip)
+		if fe.oracleMut != nil {
+			fe.oracleMut(&c)
+		}
+		fe.cs = append(fe.cs, c)
+	case slices.Contains(args, "--detach"):
+		fe.browserGen++
+	}
+}
+
+// currentOracle is the current zt-oracle container's ID.
+func (fe *fakeEngine) currentOracle() string {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	for _, c := range fe.cs {
+		if c.Config.Labels[labelService] == svcOracle {
+			return c.ID
+		}
+	}
+	return ""
+}
+
 func (fe *fakeEngine) record(call string) {
 	fe.mu.Lock()
 	defer fe.mu.Unlock()
 	fe.calls = append(fe.calls, call)
+	fe.events = append(fe.events, call)
 }
 
-func (fe *fakeEngine) compose(_ context.Context, args ...string) error {
+func (fe *fakeEngine) compose(ctx context.Context, args ...string) error {
+	// Like the docker CLI run under an ended context, do nothing.
+	if err := ctx.Err(); err != nil {
+		fe.record("compose (" + err.Error() + ") " + strings.Join(args, " "))
+		return err
+	}
 	fe.record("compose " + strings.Join(args, " "))
 	if fe.composeFn != nil {
-		return fe.composeFn(args)
+		if err := fe.composeFn(args); err != nil {
+			return err
+		}
 	}
+	fe.composeOracle(args)
 	return nil
 }
 
@@ -168,6 +252,9 @@ func (fe *fakeEngine) containers(context.Context) ([]container.InspectResponse, 
 }
 
 func (fe *fakeEngine) inspect(_ context.Context, id string) (container.InspectResponse, error) {
+	if err := fe.inspectErr[id]; err != nil {
+		return container.InspectResponse{}, err
+	}
 	for _, c := range fe.cs {
 		if c.ID == id {
 			return c, nil
@@ -187,7 +274,15 @@ func (fe *fakeEngine) network(_ context.Context, name string) (network.Inspect, 
 func (fe *fakeEngine) exec(_ context.Context, id string, s execSpec) (execOutput, error) {
 	fe.mu.Lock()
 	fe.execs = append(fe.execs, fakeExec{id, s})
+	fe.events = append(fe.events, "exec "+id+" "+strings.Join(s.Cmd, " "))
 	fn := fe.execFn
+	// Like the daemon, refuse a container that exists but does not run.
+	for _, c := range fe.cs {
+		if c.ID == id && (c.State == nil || !c.State.Running) {
+			fe.mu.Unlock()
+			return execOutput{}, errors.New("Error response from daemon: container " + id + " is not running")
+		}
+	}
 	fe.mu.Unlock()
 	return fn(id, s)
 }
@@ -726,6 +821,8 @@ func TestBootFailsClosed(t *testing.T) {
 		{name: "attacker routes to the oracle", setup: probeAnswer("attacker-id", testOracleIP+":9222", answered), want: "zt-attacker can reach " + testOracleIP + ":9222", started: true},
 		{name: "oracle reaches the OOB sink", setup: probeAnswer("oracle-id", "zt-oob:8081", answered), want: "zt-oracle can reach zt-oob:8081", started: true},
 		{name: "oracle routes to the attacker", setup: probeAnswer("oracle-id", testAttackerIP+":80", answered), want: "zt-oracle can reach " + testAttackerIP + ":80", started: true},
+		{name: "oracle routes to the attack network", setup: probeAnswer("oracle-id", testProxyAttackIP+":8080", connected), want: "zt-oracle can reach " + testProxyAttackIP + ":8080", started: true},
+		{name: "oracle routes to the target network", setup: probeAnswer("oracle-id", testProxyTargetIP+":8080", answered), want: "zt-oracle can reach " + testProxyTargetIP + ":8080", started: true},
 		{name: "OOB sink routes to the oracle", setup: probeAnswer("oob-id", testOracleIP+":9222", answered), want: "zt-oob can reach " + testOracleIP + ":9222", started: true},
 		{name: "oracle cannot reach the target", setup: probeAnswer("oracle-id", "zt-target:8080", silent), want: "inconclusive: zt-oracle cannot reach the expected zt-target:8080", started: true},
 		{name: "proxy cannot reach the OOB sink", setup: probeAnswer("proxy-id", "zt-oob:8081", silent), want: "inconclusive: zt-proxy cannot reach the expected zt-oob:8081", started: true},
@@ -758,6 +855,14 @@ func TestBootFailsClosed(t *testing.T) {
 				}
 			},
 			want:    "harness container zt-oob not found",
+			started: true,
+		},
+		{
+			name: "proxy without an address on the target network",
+			setup: func(fe *fakeEngine) {
+				fe.cs[2].NetworkSettings.Networks[netName(netTarget)].IPAddress = ""
+			},
+			want:    "harness container zt-proxy has no address on the target network",
 			started: true,
 		},
 	}

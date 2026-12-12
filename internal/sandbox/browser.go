@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -11,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +29,12 @@ const (
 	pipeReadyWait = 10 * time.Second
 	// stderrKeep is how much of a pipe's stderr is kept for error messages.
 	stderrKeep = 4 << 10
+	// maxVersionAnswer caps what browserIdentity reads of the browser's
+	// answer to /json/version.
+	maxVersionAnswer = 64 << 10
+	// oracleCleanupTimeout bounds the removal of a replacement zt-oracle
+	// that failed, which runs even when the caller's context has ended.
+	oracleCleanupTimeout = 30 * time.Second
 )
 
 // errBrowserNotListening marks a dial that failed because nothing listens on
@@ -47,16 +53,25 @@ var errBrowserNotListening = errors.New("sandbox: the victim browser is not list
 // retries for a bounded time. Chrome's DevTools HTTP endpoint accepts only a
 // Host header that is an IP address or "localhost", for example
 // "127.0.0.1:9222".
+//
+// From the start of a StopAttacker or Reset call until a call that replaces
+// zt-oracle succeeds, DialBrowser returns ErrOracleNotReady. Connections it
+// returned earlier are closed when such a call starts, whether or not it
+// gets as far as the replacement, and by Teardown.
 func (s *Sandbox) DialBrowser(ctx context.Context) (net.Conn, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.state != stateRunning {
 		return nil, ErrNotRunning
 	}
+	if !s.oracleReady {
+		return nil, ErrOracleNotReady
+	}
 	deadline := clipDeadline(ctx, browserDialWait)
 	for {
 		c, err := s.dialBrowserOnce(ctx, deadline)
 		if err == nil {
+			s.trackBrowserConn(c)
 			return c, nil
 		}
 		if !errors.Is(err, errBrowserNotListening) || time.Now().Add(250*time.Millisecond).After(deadline) {
@@ -97,58 +112,111 @@ func (s *Sandbox) dialBrowserOnce(ctx context.Context, deadline time.Time) (*exe
 	return c, nil
 }
 
-// killBrowserCmd SIGKILLs the victim browser's process group (see
-// chromeCommand): Chrome and every helper process it started die at once,
-// and the supervisor loop starts a new Chrome on a fresh profile.
-var killBrowserCmd = []string{"/bin/sh", "-c", `read -r pid < ` + chromePIDFile + ` && kill -s KILL -- "-$pid"`}
-
-// resetBrowser replaces the victim browser with a new one: it kills Chrome's
-// process group, so the supervisor loop starts a new Chrome on a new, empty
-// profile, waits until the browser answering on the DevTools port is a
-// different one from before, and checks again that the new one's DevTools
-// port is loopback-only. Nothing an earlier page ran (agent-written
-// JavaScript included) survives: not its processes, not its profile. Callers
-// hold mu exclusively, so no DialBrowser or oracle Send runs meanwhile;
-// connections DialBrowser returned earlier break with the old browser.
-func (s *Sandbox) resetBrowser(ctx context.Context) error {
-	before, err := s.browserIdentity(ctx)
-	switch {
-	case errors.Is(err, errBrowserNotListening):
-		before = "" // already between two browsers: whichever answers next is new
-	case err != nil:
-		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+// replaceOracle replaces the victim browser by replacing its container. It
+// removes zt-oracle, and with it every process inside (the kernel tears down
+// the container's PID namespace as a whole, whatever those processes did to
+// hide or to protect themselves) and its writable layer, then brings up a
+// new one through the steps Boot uses: create, runtime policy check, start,
+// lookup (the new container may have a new address), the egress checks that
+// involve zt-oracle (oracleEgressPlan), the wait for DevTools and the
+// loopback check. Last, the browser must answer DevTools' /json/version.
+// Nothing is read from the old container first: a new container cannot hold
+// the old browser, and the old one may be compromised. Any failure is
+// returned, and a retry starts over. A failure after the old container
+// is gone also removes the new one, whatever state it reached: one that
+// broke the policy would fail every later check of the project, and one
+// that failed a later check must not be left running. That removal runs
+// even if ctx has ended. Callers hold mu exclusively, so no DialBrowser or
+// oracle Send runs meanwhile, and they keep the oracle path closed until
+// the whole call has succeeded (see oracleReady); connections DialBrowser
+// returned earlier break with the old container.
+func (s *Sandbox) replaceOracle(ctx context.Context) (err error) {
+	old := s.oracleID
+	rm := s.composeArgs([]string{"rm", "--stop", "--force"}, []string{svcOracle})
+	if err := s.eng.compose(ctx, rm...); err != nil {
+		return fmt.Errorf("sandbox: remove %s: %w", svcOracle, err)
 	}
-	out, err := s.eng.exec(ctx, s.oracleID, execSpec{Cmd: killBrowserCmd, Limit: 4 << 10})
+	defer func() {
+		if err == nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), oracleCleanupTimeout)
+		defer cancel()
+		if rerr := s.eng.compose(cleanup, rm...); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("sandbox: remove the failed %s: %w", svcOracle, rerr))
+		}
+	}()
+	if err := s.createAndVerify(ctx, svcOracle); err != nil {
+		return fmt.Errorf("sandbox: recreate %s: %w", svcOracle, err)
+	}
+	if err := s.start(ctx, svcOracle); err != nil {
+		return fmt.Errorf("sandbox: start the new %s: %w", svcOracle, err)
+	}
+	running, err := s.findOracle(ctx)
 	if err != nil {
-		return fmt.Errorf("sandbox: reset the victim browser: %w", err)
+		return err
 	}
-	if before != "" && (out.Interrupted || out.ExitCode != 0) {
-		return fmt.Errorf("sandbox: reset the victim browser: kill failed (exit %d): %s", out.ExitCode, bytes.TrimSpace(out.Stderr))
+	if s.oracleID == old {
+		return fmt.Errorf("sandbox: %s was not replaced: container %s is still there", svcOracle, old)
 	}
+	gateways, err := s.gateways(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.runEgress(ctx, oracleEgressPlan(gateways, s.harnessIPs, running)); err != nil {
+		return err
+	}
+	if err := s.waitBrowser(ctx); err != nil {
+		return err
+	}
+	if err := s.checkDevtoolsLoopback(ctx); err != nil {
+		return err
+	}
+	return s.awaitBrowserVersion(ctx)
+}
+
+// awaitBrowserVersion waits until the browser answers /json/version with its
+// identity (see browserIdentity).
+func (s *Sandbox) awaitBrowserVersion(ctx context.Context) error {
 	wctx, cancel := context.WithTimeout(ctx, browserReadyWait)
 	defer cancel()
-	last := "no answer yet"
+	var last error
 	for {
-		id, err := s.browserIdentity(wctx)
-		switch {
-		case err == nil && id != before:
-			return s.checkDevtoolsLoopback(ctx)
-		case err == nil:
-			last = "the old browser still answers"
-		default:
-			last = err.Error()
+		_, err := s.browserIdentity(wctx)
+		if err == nil {
+			return nil
+		}
+		// An attempt the deadline cut short says less about the browser
+		// than an earlier one that finished.
+		if last == nil || !cutShort(wctx, err) {
+			last = err
 		}
 		select {
 		case <-wctx.Done():
-			return fmt.Errorf("sandbox: the victim browser did not come back after a reset (last: %s)", last)
+			return fmt.Errorf("sandbox: the victim browser in the new %s does not answer /json/version (last: %w)", svcOracle, last)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }
 
+// cutShort reports whether err ended an attempt because time ran out
+// rather than because of anything the browser did: ctx has ended, or err is
+// a timeout. Connection deadlines are set to ctx's deadline, so a read can
+// time out a moment before ctx reports that it has ended.
+func cutShort(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 // browserIdentity returns the webSocketDebuggerUrl the browser reports on
 // /json/version. Its path ends in an ID Chrome generates when it starts, so a
-// different value means a different browser. Callers hold mu.
+// different value means a different browser. The answer comes from a
+// container a page may have compromised, so at most maxVersionAnswer bytes
+// of it are read, headers included. Callers hold mu.
 func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	deadline := clipDeadline(ctx, pipeReadyWait)
 	c, err := s.dialBrowserOnce(ctx, deadline)
@@ -165,7 +233,7 @@ func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	if err := req.Write(c); err != nil {
 		return "", fmt.Errorf("sandbox: ask the browser for its version: %w", err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
+	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(c, maxVersionAnswer)), req)
 	if err != nil {
 		return "", fmt.Errorf("sandbox: read the browser's version: %w", err)
 	}
@@ -176,7 +244,7 @@ func (s *Sandbox) browserIdentity(ctx context.Context) (string, error) {
 	var v struct {
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
 		return "", fmt.Errorf("sandbox: decode the browser's version: %w", err)
 	}
 	if v.WebSocketDebuggerURL == "" {
@@ -202,6 +270,7 @@ type execConn struct {
 	demux  *demuxReader
 
 	closeOnce sync.Once
+	onClose   func() // if set, runs once, on the first Close
 }
 
 var _ net.Conn = (*execConn)(nil)
@@ -282,8 +351,43 @@ func (c *execConn) Close() error {
 	c.closeOnce.Do(func() {
 		_ = c.st.CloseWrite()
 		err = c.st.Close()
+		if c.onClose != nil {
+			c.onClose()
+		}
 	})
 	return err
+}
+
+// trackBrowserConn records a connection DialBrowser hands out, until it is
+// closed, so that revokeBrowserConns can close it. Callers hold mu (shared
+// is enough).
+func (s *Sandbox) trackBrowserConn(c *execConn) {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if s.browserConns == nil {
+		s.browserConns = map[*execConn]struct{}{}
+	}
+	s.browserConns[c] = struct{}{}
+	c.onClose = func() {
+		s.connMu.Lock()
+		defer s.connMu.Unlock()
+		delete(s.browserConns, c)
+	}
+}
+
+// revokeBrowserConns closes every connection DialBrowser handed out that is
+// still open, so none keeps driving a browser the caller is about to
+// replace. Callers hold mu exclusively, so no new one appears meanwhile.
+func (s *Sandbox) revokeBrowserConns() {
+	s.connMu.Lock()
+	conns := make([]*execConn, 0, len(s.browserConns))
+	for c := range s.browserConns {
+		conns = append(conns, c)
+	}
+	s.connMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 func (c *execConn) LocalAddr() net.Addr                { return execAddr("host") }

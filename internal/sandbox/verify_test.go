@@ -53,9 +53,11 @@ func testPolicy(roots ...string) runtimePolicy {
 
 // Addresses of the harness containers in compliantSet.
 const (
-	testAttackerIP = "172.30.0.3"
-	testOOBIP      = "172.31.0.4"
-	testOracleIP   = "172.32.0.3"
+	testAttackerIP    = "172.30.0.3"
+	testOOBIP         = "172.31.0.4"
+	testOracleIP      = "172.32.0.3"
+	testProxyAttackIP = "172.30.0.2"
+	testProxyTargetIP = "172.31.0.2"
 )
 
 func withIP(c container.InspectResponse, net, ip string) container.InspectResponse {
@@ -67,7 +69,8 @@ func compliantSet() []container.InspectResponse {
 	return []container.InspectResponse{
 		compliantContainer("web-id", "web", netName(netTarget)),
 		compliantContainer("db-id", "db", netName(netTarget)),
-		compliantContainer("proxy-id", svcProxy, netName(netAttack), netName(netTarget), netName(netOracle)),
+		withIP(withIP(compliantContainer("proxy-id", svcProxy, netName(netAttack), netName(netTarget), netName(netOracle)),
+			netName(netAttack), testProxyAttackIP), netName(netTarget), testProxyTargetIP),
 		withIP(compliantContainer("attacker-id", svcAttacker, netName(netAttack)), netName(netAttack), testAttackerIP),
 		withIP(compliantContainer("oob-id", svcOOB, netName(netTarget)), netName(netTarget), testOOBIP),
 		withIP(compliantContainer("oracle-id", svcOracle, netName(netOracle)), netName(netOracle), testOracleIP),
