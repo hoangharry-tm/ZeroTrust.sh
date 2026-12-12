@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,6 +62,42 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 	// /redirect bounces the victim off the target origin.
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, outside.URL+"/landing", http.StatusFound)
+	})
+	// beacons counts same-origin "I ran" pings by channel, so an escape case
+	// proves its script actually executed rather than passing vacuously.
+	var beaconMu sync.Mutex
+	beacons := map[string]int{}
+	mux.HandleFunc("/beacon", func(w http.ResponseWriter, r *http.Request) {
+		beaconMu.Lock()
+		beacons[r.URL.Query().Get("c")]++
+		beaconMu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	beaconCount := func(c string) int {
+		beaconMu.Lock()
+		defer beaconMu.Unlock()
+		return beacons[c]
+	}
+	page := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, "<!doctype html><html><body>%s</body></html>", body)
+		}
+	}
+	// Escape attempts into browser contexts the page's own Fetch interception
+	// does not cover: a popup, a target=_blank navigation, and a SharedWorker.
+	// Each pings a beacon afterwards so the test knows the script ran.
+	mux.HandleFunc("/popup", page(fmt.Sprintf(
+		`<script>window.open(%[1]q);window.open("/child");fetch("/beacon?c=popup")</script>`, outside.URL+"/popup")))
+	mux.HandleFunc("/child", page(fmt.Sprintf(
+		`<script>fetch(%[1]q,{mode:"no-cors"}).finally(()=>fetch("/beacon?c=child"))</script>`, outside.URL+"/child")))
+	mux.HandleFunc("/blank", page(fmt.Sprintf(
+		`<a id="a" href=%[1]q target="_blank">x</a><script>document.getElementById("a").click();fetch("/beacon?c=blank")</script>`,
+		outside.URL+"/blank")))
+	mux.HandleFunc("/shared", page(`<script>new SharedWorker("/worker.js")</script>`))
+	mux.HandleFunc("/worker.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprintf(w, `fetch(%q,{mode:"no-cors"}).catch(()=>{}).finally(()=>fetch("/beacon?c=sw"))`, outside.URL+"/sw")
 	})
 	// /hdr reflects X-Forwarded-Host unescaped, a sink only a forged header
 	// reaches, and records the Cookie it was sent.
@@ -125,6 +162,30 @@ func TestBrowserDetectsRealXSS(t *testing.T) {
 			}
 			if res.ScriptExecuted {
 				t.Errorf("Visit(%s) reported execution: %+v", path, res)
+			}
+		}
+		if n := outsideHits.Load(); n != 0 {
+			t.Fatalf("victim browser reached an off-origin server %d time(s)", n)
+		}
+	})
+
+	t.Run("popups, target=_blank and SharedWorkers cannot leave the target origin", func(t *testing.T) {
+		for _, tc := range []struct{ path, beacon string }{
+			{"/popup", "popup"},
+			{"/blank", "blank"},
+			{"/shared", "sw"},
+		} {
+			b := newBrowser(t)
+			b.settleDelay = 2 * time.Second
+			res, err := b.Visit(ctx, core.HTTPRequest{URL: tc.path})
+			if err != nil {
+				t.Fatalf("Visit(%s): %v", tc.path, err)
+			}
+			if res.ScriptExecuted {
+				t.Errorf("Visit(%s) reported execution: %+v", tc.path, res)
+			}
+			if beaconCount(tc.beacon) == 0 {
+				t.Errorf("Visit(%s): the escape script never ran (no %q beacon), so the case proves nothing", tc.path, tc.beacon)
 			}
 		}
 		if n := outsideHits.Load(); n != 0 {

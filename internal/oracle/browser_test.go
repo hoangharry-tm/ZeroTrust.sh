@@ -186,29 +186,6 @@ func TestVictimHeadersKeepOnlyCookie(t *testing.T) {
 	}
 }
 
-func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
-	o := NewBrowserOracle()
-	h := &fakeHarness{baseURL: "http://127.0.0.1:8080"}
-	for name, poc := range map[string]core.PoC{
-		"no victim":         {},
-		"bad victim URL":    {Victim: &core.HTTPRequest{URL: "http://[::1"}},
-		"off-origin victim": {Victim: &core.HTTPRequest{URL: "http://169.254.169.254/"}},
-		"javascript victim": {Victim: &core.HTTPRequest{URL: "javascript:alert(1)"}},
-	} {
-		conf, err := o.Confirm(t.Context(), h, poc)
-		if err != nil {
-			t.Errorf("%s: want unconfirmed, got error %v", name, err)
-			continue
-		}
-		if conf.Verdict != core.VerdictUnconfirmed || len(conf.Evidence) == 0 {
-			t.Errorf("%s: want unconfirmed with a note, got %+v", name, conf)
-		}
-	}
-	if o.Kind() != core.OracleBrowser {
-		t.Errorf("Kind() = %q, want browser", o.Kind())
-	}
-}
-
 func TestOriginOfNormalisesDefaultPorts(t *testing.T) {
 	same := [][2]string{
 		{"http://t:80", "http://t"},
@@ -236,5 +213,28 @@ func TestOriginOfNormalisesDefaultPorts(t *testing.T) {
 	}
 	if !sameOrigin("http://t", origin) {
 		t.Error("Chrome's portless origin should match a :80 target")
+	}
+}
+
+func TestBrowserOracleMalformedPoCIsUnconfirmed(t *testing.T) {
+	o := NewBrowserOracle()
+	h := &fakeHarness{baseURL: "http://127.0.0.1:8080"}
+	for name, poc := range map[string]core.PoC{
+		"no victim":         {},
+		"bad victim URL":    {Victim: &core.HTTPRequest{URL: "http://[::1"}},
+		"off-origin victim": {Victim: &core.HTTPRequest{URL: "http://169.254.169.254/"}},
+		"javascript victim": {Victim: &core.HTTPRequest{URL: "javascript:alert(1)"}},
+	} {
+		conf, err := o.Confirm(t.Context(), h, poc)
+		if err != nil {
+			t.Errorf("%s: want unconfirmed, got error %v", name, err)
+			continue
+		}
+		if conf.Verdict != core.VerdictUnconfirmed || len(conf.Evidence) == 0 {
+			t.Errorf("%s: want unconfirmed with a note, got %+v", name, conf)
+		}
+	}
+	if o.Kind() != core.OracleBrowser {
+		t.Errorf("Kind() = %q, want browser", o.Kind())
 	}
 }

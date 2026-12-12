@@ -56,11 +56,20 @@ func ProbeJS() string {
 //   - javascript:, data: and any URL off the target origin are refused before
 //     navigation.
 //
-// How it stays inside the target: it navigates only to the target origin, and
-// it intercepts every request the page makes (subresources, redirects, iframes)
-// through the Fetch domain, failing any that is not to the target origin, so a
-// payload cannot use the browser for SSRF or host access. Script dialogs are
-// accepted so an alert() cannot stall the page load.
+// How it stays inside the target, so a payload cannot use it for SSRF or host
+// access:
+//
+//   - It navigates only to the target origin.
+//   - All of Chrome's traffic goes through an in-process egress proxy (loopback
+//     included) that forwards only plain-HTTP requests to the target origin and
+//     refuses everything else, CONNECT tunnels included. Being browser-wide, it
+//     also covers popups, new tabs and workers.
+//   - As defence in depth, the page's own requests are intercepted through the
+//     Fetch domain and failed unless they are to the target origin.
+//   - The popup blocker and Chrome's sandbox stay on, and non-proxied WebRTC
+//     UDP and DNS prefetching are disabled.
+//
+// Script dialogs are accepted so an alert() cannot stall the page load.
 //
 // The victim carries only the agent-supplied Cookie header; every other header
 // is dropped (and reported), because a header no real victim's browser would
@@ -69,9 +78,9 @@ func ProbeJS() string {
 //
 // Wave-1 limitation: the browser is a local headless Chrome on the host, so its
 // traffic to the target does not pass through the sandbox's logging proxy and
-// its isolation rests on the interception above. Wave-2 wiring moves it into
-// the attacker container (chromedp's remote allocator), where the sandbox's
-// network isolation applies as well.
+// its isolation rests on the controls above. Wave-2 wiring moves it into the
+// attacker container (chromedp's remote allocator), where the sandbox's network
+// isolation applies as well.
 type Browser struct {
 	baseURL     string
 	origin      string
@@ -138,8 +147,30 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 		return core.BrowserResult{Detail: "refused to visit: " + err.Error()}, nil
 	}
 
+	rec := newProbeRecorder(b.origin, b.canaries)
+	headers, dropped := victimHeaders(req.Headers)
+	rec.droppedHeaders(dropped)
+
+	proxy, err := startEgressProxy(ctx, b.origin, rec.blockedRequest)
+	if err != nil {
+		return core.BrowserResult{}, fmt.Errorf("oracle: start victim browser egress proxy: %w", err)
+	}
+	defer proxy.close()
+
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	allocOpts = append(allocOpts, chromedp.Headless, chromedp.DisableGPU)
+	allocOpts = append(allocOpts,
+		chromedp.Headless,
+		chromedp.DisableGPU,
+		// Undo chromedp defaults that weaken containment: it disables the popup
+		// blocker, and adds --no-sandbox when run as root.
+		chromedp.Flag("disable-popup-blocking", false),
+		chromedp.Flag("no-sandbox", false),
+		// Every request, loopback included, goes through the egress proxy.
+		chromedp.ProxyServer(proxy.url()),
+		chromedp.Flag("proxy-bypass-list", "<-loopback>"),
+		chromedp.Flag("force-webrtc-ip-handling-policy", "disable_non_proxied_udp"),
+		chromedp.Flag("dns-prefetch-disable", true),
+	)
 	if b.execPath != "" {
 		allocOpts = append(allocOpts, chromedp.ExecPath(b.execPath))
 	}
@@ -150,15 +181,12 @@ func (b *Browser) Visit(ctx context.Context, req core.HTTPRequest) (core.Browser
 	runCtx, cancelRun := context.WithTimeout(browserCtx, b.navTimeout)
 	defer cancelRun()
 
-	rec := newProbeRecorder(b.origin, b.canaries)
 	// Subscribe before navigating so no event is missed. The listener fn must
 	// return fast and must not issue commands (chromedp rule); it only records.
 	if err := chromedp.Listen(runCtx, rec.handle); err != nil {
 		return core.BrowserResult{}, fmt.Errorf("oracle: attach victim browser listener: %w", err)
 	}
 
-	headers, dropped := victimHeaders(req.Headers)
-	rec.droppedHeaders(dropped)
 	setup := chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		// Subscribe to paused requests and dialogs before enabling interception,
 		// and answer them off the event loop (commands may not run inside it).
