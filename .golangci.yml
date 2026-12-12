@@ -11,23 +11,20 @@ linters:
     - bodyclose
     - noctx
   settings:
-    gosec:
-      excludes:
-        - G304 # file path from variable — expected in scanner context
     revive:
       rules:
         - name: exported
           severity: warning
         - name: unused-parameter
           severity: warning
+  exclusions:
+    rules:
+      # Test helpers deliberately ignore errors and use fixed inputs.
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
 
 formatters:
   enable:
     - gofmt
-
-issues:
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gosec
-        - errcheck
