@@ -3,7 +3,9 @@ package oracle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +58,10 @@ func TestNewVictimValidates(t *testing.T) {
 		"password on the seed command line": func() (*Victim, error) {
 			return NewVictim("alice", &VictimSeed{Service: "web", Argv: []string{"seed", "--pw={{password}}"}}, formLogin)
 		},
-		"login without URL":   func() (*Victim, error) { return NewVictim("alice", nil, core.HTTPRequest{Method: "POST"}) },
+		"login without URL": func() (*Victim, error) { return NewVictim("alice", nil, core.HTTPRequest{Method: "POST"}) },
+		"password in the login URL": func() (*Victim, error) {
+			return NewVictim("alice", nil, core.HTTPRequest{Method: "POST", URL: "/login?p={{password}}"})
+		},
 		"login with bad verb": func() (*Victim, error) { return NewVictim("alice", nil, core.HTTPRequest{Method: "PO ST", URL: "/l"}) },
 		"login with bad header": func() (*Victim, error) {
 			return NewVictim("alice", nil, core.HTTPRequest{URL: "/l", Headers: map[string][]string{"X": {"a\nb"}}})
@@ -93,7 +98,7 @@ func TestVictimPasswordIsRandomPerVictimAndFixed(t *testing.T) {
 func TestVictimLoginSubstitutesPlaceholders(t *testing.T) {
 	tmpl := core.HTTPRequest{
 		Method:  "POST",
-		URL:     "/login?u={{username}}&p={{password}}",
+		URL:     "/login?u={{username}}",
 		Headers: map[string][]string{"X-User": {"{{username}}"}, "Authorization": {"Basic {{username}}:{{password}}"}},
 		Body:    []byte(`{"user":"{{username}}","pass":"{{password}}"}`),
 	}
@@ -102,7 +107,7 @@ func TestVictimLoginSubstitutesPlaceholders(t *testing.T) {
 		t.Fatalf("NewVictim: %v", err)
 	}
 	got := v.loginRequest()
-	if got.URL != "/login?u=alice&p="+v.password {
+	if got.URL != "/login?u=alice" {
 		t.Errorf("URL = %q", got.URL)
 	}
 	if got.Headers["X-User"][0] != "alice" || got.Headers["Authorization"][0] != "Basic alice:"+v.password {
@@ -145,12 +150,14 @@ func TestVictimPlantPutsPasswordOnStdin(t *testing.T) {
 	}
 
 	failing := &fakeHarness{execService: func(_ context.Context, _ string, req core.ExecRequest) (core.ExecResult, error) {
-		return core.ExecResult{ExitCode: 1, Stderr: []byte("bad password " + string(req.Stdin))}, nil
+		// The password straddles the snippet cap, so truncating before
+		// redacting would leave a prefix of it behind.
+		return core.ExecResult{ExitCode: 1, Stderr: []byte(strings.Repeat("x", 177) + "pw=" + string(req.Stdin))}, nil
 	}}
 	if err := v.plant(t.Context(), failing); err == nil {
 		t.Error("a seed that exits non-zero must fail")
-	} else if strings.Contains(err.Error(), v.password) {
-		t.Errorf("the seed error leaks the password: %v", err)
+	} else if strings.Contains(err.Error(), v.password[:20]) {
+		t.Errorf("the seed error leaks (a prefix of) the password: %v", err)
 	}
 
 	quiet := &fakeHarness{}
@@ -295,7 +302,7 @@ func TestNewVictimSessionLoginFailures(t *testing.T) {
 		}
 	}
 
-	offOrigin, err := NewVictim("alice", nil, core.HTTPRequest{Method: "POST", URL: "http://evil.example/login?p={{password}}"})
+	offOrigin, err := NewVictim("alice", nil, core.HTTPRequest{Method: "POST", URL: "http://evil.example/login"})
 	if err != nil {
 		t.Fatalf("NewVictim: %v", err)
 	}
@@ -309,6 +316,38 @@ func TestNewVictimSessionLoginFailures(t *testing.T) {
 	}
 	if _, err := newVictimSession(t.Context(), v, nil, "http://zt-target:5000"); err == nil {
 		t.Error("a victim without a login harness must fail")
+	}
+}
+
+// TestVictimLoginErrorsNeverCarryThePassword is the regression for a
+// transport error that repeats the request (a *url.Error, or a helper that
+// echoes the body): its text reaches the agent through xss_check.
+func TestVictimLoginErrorsNeverCarryThePassword(t *testing.T) {
+	v := mustVictim(t, nil)
+	echoing := &fakeHarness{send: func(_ context.Context, req core.HTTPRequest) (core.HTTPResponse, error) {
+		return core.HTTPResponse{}, &url.Error{Op: "Post", URL: "http://zt-target:5000" + req.URL,
+			Err: fmt.Errorf("connection reset while sending %s", req.Body)}
+	}}
+	_, err := newVictimSession(t.Context(), v, echoing, "http://zt-target:5000")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), v.password) || strings.Contains(err.Error(), v.password[:12]) {
+		t.Fatalf("the login error leaks the password: %v", err)
+	}
+	if !strings.Contains(err.Error(), redactedPassword) {
+		t.Errorf("the error should show where the password was redacted: %v", err)
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		t.Error("the redacted error must not unwrap to the original, which still holds the password")
+	}
+
+	cancelled := &fakeHarness{send: func(context.Context, core.HTTPRequest) (core.HTTPResponse, error) {
+		return core.HTTPResponse{}, fmt.Errorf("send: %w", context.Canceled)
+	}}
+	if _, err := newVictimSession(t.Context(), v, cancelled, "http://zt-target:5000"); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled login should still match context.Canceled: %v", err)
 	}
 }
 

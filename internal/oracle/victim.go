@@ -63,9 +63,11 @@ type VictimSeed struct {
 // NewVictim builds a victim account with a fresh random password. username may
 // use only letters, digits and "._@-". seed is optional; without one, the
 // login cannot depend on the password, since nothing else knows it. login is
-// the request template that logs the account in; "{{username}}" and
-// "{{password}}" in its URL, header values and body are substituted. The login
-// must answer 2xx or 3xx and set at least one cookie.
+// the request template that logs the account in: "{{username}}" in its URL,
+// header values and body, and "{{password}}" in its header values and body,
+// are substituted. "{{password}}" may not appear in the URL, which transport
+// errors and logs repeat. The login must answer 2xx or 3xx and set at least
+// one cookie.
 func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest) (*Victim, error) {
 	if !victimUsername.MatchString(username) {
 		return nil, fmt.Errorf("oracle: victim username %q must be non-empty and use only letters, digits and ._@-", username)
@@ -83,6 +85,9 @@ func NewVictim(username string, seed *VictimSeed, login core.HTTPRequest) (*Vict
 	}
 	if strings.TrimSpace(login.URL) == "" {
 		return nil, fmt.Errorf("oracle: victim login request needs a URL")
+	}
+	if strings.Contains(login.URL, passwordPlaceholder) {
+		return nil, fmt.Errorf("oracle: victim login request must carry %s in its body or a header, not its URL", passwordPlaceholder)
 	}
 	if note := checkRequest("", "victim login request", withoutURL(login)); note != "" {
 		return nil, fmt.Errorf("oracle: %s", note)
@@ -107,13 +112,19 @@ func (v *Victim) Username() string { return v.username }
 
 // plant runs the seed command, if any, with the password on stdin. A failure
 // is an error whose message cannot carry the password, even if the command
-// echoed it to stderr.
+// echoed it to stderr: stderr is redacted before it is truncated, so no
+// prefix of the password survives either.
 func (v *Victim) plant(ctx context.Context, h core.Harness) error {
 	if v.seed == nil {
 		return nil
 	}
-	if err := execServiceOK(ctx, h, v.seed.Service, v.seedRequest()); err != nil {
-		return v.redact(err)
+	res, err := h.ExecService(ctx, v.seed.Service, v.seedRequest())
+	if err != nil {
+		return v.redact(fmt.Errorf("oracle: exec victim seed in service %q: %w", v.seed.Service, err))
+	}
+	if res.ExitCode != 0 {
+		stderr := strings.ReplaceAll(string(res.Stderr), v.password, redactedPassword)
+		return v.redact(fmt.Errorf("oracle: victim seed in service %q exited %d: %s", v.seed.Service, res.ExitCode, snippet([]byte(stderr))))
 	}
 	return nil
 }
@@ -143,9 +154,31 @@ func (v *Victim) loginRequest() core.HTTPRequest {
 	return r
 }
 
-// redact replaces the password in an error's message with a placeholder.
+// redactedPassword stands in for the victim password in error messages.
+const redactedPassword = "<password>"
+
+// redact returns err with the password replaced in its message. The result
+// does not unwrap to err (whose own message, a *url.Error's URL for instance,
+// may still hold the password); it only still matches context cancellation,
+// so callers can tell an aborted run apart.
 func (v *Victim) redact(err error) error {
-	return errors.New(strings.ReplaceAll(err.Error(), v.password, "<password>"))
+	if err == nil {
+		return nil
+	}
+	return &redactedError{msg: strings.ReplaceAll(err.Error(), v.password, redactedPassword), cause: err}
+}
+
+// redactedError is an error whose message had the victim password removed.
+type redactedError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+
+// Is matches only context cancellation of the cause.
+func (e *redactedError) Is(target error) bool {
+	return (target == context.Canceled || target == context.DeadlineExceeded) && errors.Is(e.cause, target)
 }
 
 // victimSession is what one visit installs in its fresh browser context.
@@ -181,14 +214,14 @@ func newVictimSession(ctx context.Context, v *Victim, h core.Harness, baseURL st
 		}
 		resp, err := h.Send(ctx, req)
 		if err != nil {
-			return victimSession{}, fmt.Errorf("oracle: send victim login: %w", err)
+			return victimSession{}, v.redact(fmt.Errorf("oracle: send victim login: %w", err))
 		}
 		if resp.Status < 200 || resp.Status >= 400 {
-			return victimSession{}, fmt.Errorf("oracle: victim login answered status %d, want 2xx or 3xx (check the harness spec's victim login and seed)", resp.Status)
+			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login answered status %d, want 2xx or 3xx (check the harness spec's victim login and seed)", resp.Status))
 		}
 		cookies := sessionCookies(loginURL, resp.Headers, time.Now())
 		if len(cookies) == 0 {
-			return victimSession{}, fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)")
+			return victimSession{}, v.redact(fmt.Errorf("oracle: victim login set no cookie (check the harness spec's victim login)"))
 		}
 		s.cookies = cookies
 		s.who = fmt.Sprintf("victim %q (logged in by the oracle)", v.username)
