@@ -164,7 +164,9 @@ place, with mode `0600`. It fails only if `run.json` is missing or invalid or
 the page cannot be written; any other missing or unreadable input becomes a
 note in the page. The same rules apply to every file the tui and `--html`
 read from `RUN_DIR`: symlinks and FIFOs are refused, and a file over its size
-cap is reported in a note, never cut short silently.
+cap is reported in a note, never cut short silently. Only `RUN_DIR` itself,
+the path you name, may be a symlink; nothing inside it is followed, the
+`pocs/` directory included.
 
 ## `zerotrust doctor`
 

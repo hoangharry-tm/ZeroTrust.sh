@@ -91,8 +91,11 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 	if dir == "" {
 		return a
 	}
-	a.loadRunJSON(filepath.Join(dir, "run.json"))
-	a.loadPoCs(filepath.Join(dir, "pocs"))
+	pocs := a.pocsDir(dir)
+	a.loadRunJSON(filepath.Join(dir, "run.json"), pocs)
+	if pocs != "" {
+		a.loadPoCs(pocs)
+	}
 	want := map[string]bool{}
 	for _, e := range evs {
 		if e.Route != "" {
@@ -107,7 +110,33 @@ func (a *artifacts) note(text string) {
 	a.notes = append(a.notes, note{Kind: "display", Text: body(text)})
 }
 
-func (a *artifacts) loadRunJSON(path string) {
+// pocsDir returns dir/pocs if it may be looked into: a real directory, or
+// absent (a lookup inside it then fails harmlessly). A symlink is not
+// followed out of the run directory, and anything else that is not a
+// directory is refused; either returns "" with a note.
+func (a *artifacts) pocsDir(dir string) string {
+	p := filepath.Join(dir, "pocs")
+	st, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return p
+	case err != nil:
+		a.note("pocs/ unreadable: " + err.Error())
+		return ""
+	case !st.IsDir():
+		what := runfs.DescribeType(st.Mode())
+		if st.Mode().IsRegular() {
+			what = "a file, not a directory"
+		}
+		a.note("pocs/ is " + what + ": no oracle evidence was read")
+		return ""
+	}
+	return p
+}
+
+// loadRunJSON reads run.json at path. pocs is the evidence directory as
+// pocsDir returned it; "" skips the per-candidate evidence check.
+func (a *artifacts) loadRunJSON(path, pocs string) {
 	b, err := runfs.ReadFile(path, maxRunJSON)
 	if errors.Is(err, fs.ErrNotExist) {
 		a.note("run.json not found: verdicts come from events only")
@@ -142,8 +171,8 @@ func (a *artifacts) loadRunJSON(path string) {
 		a.final[key(c.ID)] = f
 	}
 	for id, f := range a.final {
-		if f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
-			if st, err := os.Lstat(filepath.Join(filepath.Dir(path), "pocs", id+".json")); err != nil || !st.Mode().IsRegular() {
+		if pocs != "" && f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
+			if st, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil || !st.Mode().IsRegular() {
 				a.note("pocs/" + id + ".json missing or not a regular file: no oracle evidence for this confirmed candidate")
 			}
 		}
