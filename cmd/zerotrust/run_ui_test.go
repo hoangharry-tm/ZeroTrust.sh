@@ -50,6 +50,9 @@ func (f *fakeEngine) run(ctx context.Context, cfg pipeline.Config) (pipeline.Res
 		select {
 		case <-f.block:
 		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			// A broken cancel path must fail fast, not hang the suite.
+			f.t.Error("fake engine: neither released nor cancelled within 5s")
 		}
 	}
 	f.mu.Lock()
