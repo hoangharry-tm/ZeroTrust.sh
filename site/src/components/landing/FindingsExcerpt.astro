@@ -19,7 +19,7 @@ const rows = [...frame.candidates].sort(
 ---
 
 <div class="excerpt">
-<div class="scroll" role="region" tabindex="0" aria-label="Findings excerpt, scrolls sideways">
+<div class="scroll" role="region" tabindex="0" aria-label="Findings excerpt">
 	<table class="findings">
 		<caption>Illustrative excerpt; synthetic data, not a recorded run.</caption>
 		<thead>
@@ -56,6 +56,9 @@ const rows = [...frame.candidates].sort(
 <style>
 	.excerpt {
 		min-width: 0;
+		/* Its width comes from the band's grid column, never from the table,
+		   so the table can ask how much room it has (below). */
+		container: excerpt / inline-size;
 	}
 	.scroll {
 		overflow-x: auto;
@@ -149,4 +152,68 @@ const rows = [...frame.candidates].sort(
 	.v-error { color: var(--zt-accent); }
 	.v-unconfirmed { color: var(--zt-text-muted); }
 	.v-not_evaluated { color: var(--zt-text-faint); }
+
+	/* Narrower than the table's columns need (725px with these fonts), the
+	   rows stack instead of scrolling out of sight: verdict, number, class
+	   and oracle on one line, the route and the reason below at full width.
+	   The header row stays for screen readers only. */
+	@container excerpt (max-width: 724px) {
+		tbody,
+		td {
+			display: block;
+		}
+		table {
+			display: flex;
+			flex-direction: column;
+		}
+		thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+			white-space: nowrap;
+		}
+		caption {
+			display: block;
+			order: 1;
+		}
+		tbody {
+			border-top: 1px solid var(--zt-line-strong);
+		}
+		tr {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: baseline;
+			gap: var(--zt-space-4) var(--zt-space-12);
+			padding: var(--zt-space-8) var(--zt-space-12);
+			border-bottom: 1px solid var(--zt-line);
+			border-left: 2px solid transparent;
+		}
+		tr.confirmed {
+			border-left-color: var(--zt-alarm);
+		}
+		td,
+		td:first-child {
+			padding: 0;
+			border: 0;
+		}
+		.vcol {
+			width: auto;
+			flex: 0 0 15ch;
+		}
+		td.num::before {
+			content: '#';
+			color: var(--zt-text-faint);
+		}
+		td.mono:nth-child(5) {
+			margin-left: auto;
+		}
+		.mono.route,
+		.why {
+			flex-basis: 100%;
+			min-width: 0;
+			order: 1;
+		}
+	}
 </style>

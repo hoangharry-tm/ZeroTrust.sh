@@ -121,6 +121,7 @@ const summary = frame.candidates.map((k) => {
 		{/* One expression, no template whitespace: inside <pre> every space counts. */}
 		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class="ln">{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
 	</div>
+	<p class="cue" aria-hidden="true">scroll →</p>
 	<figcaption>
 		<p>Illustrative frame from a synthetic fixture; a recorded run replaces this before launch.</p>
 		<details>
@@ -186,6 +187,23 @@ const summary = frame.candidates.map((k) => {
 	.tui :global(.t-sel.t-m) { color: var(--zt-text-muted); }
 	.tui :global(.t-sel.t-f) { color: var(--zt-text-faint); }
 
+	/* A terminal frame cannot reflow, so where it is cut off it says so. The
+	   frame needs 585px (73 cells of 13px Plex Mono, its padding and border);
+	   the query asks the hero, whose width the frame takes when stacked. */
+	.cue {
+		display: none;
+		margin-top: var(--zt-space-4);
+		text-align: right;
+		color: var(--zt-text-faint);
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-text-xs);
+		line-height: var(--zt-text-xs-lh);
+	}
+	@container hero (max-width: 584px) {
+		.cue {
+			display: block;
+		}
+	}
 	figcaption {
 		margin-top: var(--zt-space-12);
 		color: var(--zt-text-faint);

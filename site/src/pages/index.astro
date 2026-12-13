@@ -94,8 +94,8 @@ const commands = [
 							<span class="lab">Quickstart</span>
 							<button type="button" data-copy={commands.join('\n')} hidden>Copy commands</button>
 						</div>
-						<pre><span class="c"># in a clone, on the v2 branch, with Ollama serving qwen3:8b</span>
-{commands.join('\n')}</pre>
+						{/* One line per command. A line too long for the box wraps between words, never inside one (so never inside a flag), under a hanging indent. */}
+						<pre><span class="l c"># in a clone, on the v2 branch, with Ollama serving qwen3:8b</span>{commands.map((c) => <span class="l">{c.split(' ').map((w, i) => <Fragment>{i ? ' ' : ''}<span class="w">{w}</span></Fragment>)}</span>)}</pre>
 					</div>
 
 					<p class="after">

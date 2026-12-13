@@ -74,9 +74,12 @@ pre,
 	font-variant-ligatures: none;
 }
 
+/* Inline code names one thing (zt-proxy, --no-sandbox): it never breaks
+   at its hyphens. Every such name on this page is short. */
 code {
 	font-size: 0.875em;
 	color: var(--zt-text-emph);
+	white-space: nowrap;
 }
 
 .lab {
@@ -163,6 +166,8 @@ code {
 /* ---- first screen: text left, the product right, offset down ----------- */
 
 .hero {
+	/* The terminal frame's scroll cue asks how wide this is. */
+	container: hero / inline-size;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: var(--zt-space-48);
@@ -232,6 +237,21 @@ code {
 	font-size: 13px;
 	line-height: 1.7;
 	color: var(--zt-text-body);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* A command too long for a phone wraps between its words, and its
+   continuation is indented so it does not read as a second command. Copy
+   commands copies the unwrapped text. */
+.qs pre .l {
+	display: block;
+	padding-left: 2ch;
+	text-indent: -2ch;
+}
+
+.qs pre .w {
+	white-space: nowrap;
 }
 
 .qs pre .c {
