@@ -14,9 +14,9 @@ Report it privately through GitHub's private vulnerability reporting on the
 open a public issue for a security problem.
 
 :::note
-Private vulnerability reporting will be enabled on the repository when the
-project launches publicly. Until then the reporting form may not be
-available.
+Private vulnerability reporting will be enabled when the repository goes
+public. Until then, open an ordinary issue that asks for a private contact,
+and leave every detail of the problem out of it.
 :::
 
 Include what you can: the affected commit or version, the host platform and
