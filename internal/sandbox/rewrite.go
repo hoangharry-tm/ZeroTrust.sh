@@ -89,13 +89,36 @@ func sandboxNetwork() types.NetworkConfig {
 
 var serviceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
-// safeAddCaps is the closed set of capabilities a caller may re-grant to
-// target services after cap_drop: ALL. These are the ones common images need
-// to start as root and drop to an app user (chown data dirs, setuid/setgid).
-// None of them crosses the container boundary.
+// safeAddCaps is the closed allowlist of capabilities a per-service opt-in may
+// re-grant after cap_drop: ALL (names are matched without the CAP_ prefix,
+// case-insensitively). These are the ones stock images need to start as root
+// and drop to an app user, and none of them crosses the container boundary:
+//
+//   - SETGID, SETUID, CHOWN: the core a privilege-dropping entrypoint needs
+//     (a setuid helper such as gosu/su-exec, plus chown of the data dir).
+//   - DAC_OVERRIDE, FOWNER, FSETID: let that same entrypoint read, traverse
+//     and fix ownership/modes on a mode-0750 data dir that a capless uid-0
+//     process cannot otherwise touch. The measured corpus's mysql:5.7 db
+//     service needs exactly SETGID/SETUID/CHOWN + DAC_OVERRIDE/FOWNER: without
+//     DAC_OVERRIDE its entrypoint aborts on "find: '/var/lib/mysql-files/':
+//     Permission denied".
+//   - NET_BIND_SERVICE: bind a port below 1024 before dropping (apache/nginx).
+//   - KILL: signal the dropped-to process from the root supervisor.
+//
+// Everything outside this set is refused, including every capability that can
+// reach past the container — NET_ADMIN, NET_RAW, SYS_ADMIN, SYS_PTRACE,
+// SYS_MODULE and the rest — so an opt-in can never open a network or host
+// escape, whatever a harness spec asks for.
 var safeAddCaps = map[string]bool{
 	"CHOWN": true, "DAC_OVERRIDE": true, "FOWNER": true, "FSETID": true,
 	"SETUID": true, "SETGID": true, "NET_BIND_SERVICE": true, "KILL": true,
+}
+
+// normalizeCap upper-cases a capability name and drops a leading CAP_, so
+// "cap_setgid", "CAP_SETGID" and "SETGID" all match the safeAddCaps keys and
+// what the daemon reports.
+func normalizeCap(c string) string {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(c)), "CAP_")
 }
 
 // loadProject loads the target's compose file with compose-go. Interpolation
@@ -176,13 +199,16 @@ type harnessSpec struct {
 
 // rewriteOptions controls rewrite.
 type rewriteOptions struct {
-	ProjectName  string
-	Roots        []string // local build/secret/env paths must stay inside one of these
-	Limits       Limits   // per-container cap for target services
-	AddCaps      []string // re-granted to target services; must be in safeAddCaps
-	EntryService string   // optional; detected from published ports if empty
-	EntryPort    int      // optional; detected if zero
-	SecretsDir   string   // where environment-backed secrets are materialised
+	ProjectName string
+	Roots       []string // local build/secret/env paths must stay inside one of these
+	Limits      Limits   // per-container cap for target services
+	// AddCaps opts individual target services/jobs into re-granted
+	// capabilities and a relaxed no-new-privileges, keyed by name. Every
+	// capability must be in safeAddCaps; see Config.AddCaps.
+	AddCaps      map[string][]string
+	EntryService string // optional; detected from published ports if empty
+	EntryPort    int    // optional; detected if zero
+	SecretsDir   string // where environment-backed secrets are materialised
 	Harness      harnessSpec
 }
 
@@ -204,6 +230,11 @@ type rewriteResult struct {
 	Entry          entrypoint
 	TargetServices []string // the target's own services, sorted (excludes the harness)
 	Changes        []string // human-readable record of every dangerous setting removed
+	// CapGrants records every per-service capability opt-in the rewrite
+	// applied (which service, which allowlisted caps, and that
+	// no-new-privileges was relaxed for it), so a reviewer can see exactly
+	// where the default hardening was weakened. Empty when no service opted in.
+	CapGrants []string
 	// SecretFiles maps a path under SecretsDir to the value of an
 	// environment-backed secret; the caller writes them before compose
 	// runs.
@@ -223,11 +254,34 @@ type rewriteResult struct {
 // silent change, because dropping them would boot something other than the
 // app the operator pointed at.
 func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
-	for _, c := range o.AddCaps {
-		if !safeAddCaps[strings.ToUpper(c)] {
-			return nil, fmt.Errorf("sandbox: capability %q may not be re-added (allowed: %s)", c, strings.Join(sortedKeys(safeAddCaps), ", "))
+	// Validate the per-service capability opt-in before anything else: every
+	// named target must exist (a typo in the harness spec fails loudly rather
+	// than silently granting nothing), and every capability must be in the
+	// safeAddCaps allowlist (a dangerous cap is refused even if named). The
+	// normalised, sorted result is what the rewrite and the record use.
+	addCaps := map[string][]string{}
+	for _, name := range sortedKeys(o.AddCaps) {
+		if _, okS := p.Services[name]; !okS {
+			if _, okJ := p.Jobs[name]; !okJ {
+				return nil, fmt.Errorf("sandbox: capability opt-in names %q, which is not a target service or job", name)
+			}
+		}
+		caps := make([]string, 0, len(o.AddCaps[name]))
+		for _, c := range o.AddCaps[name] {
+			n := normalizeCap(c)
+			if !safeAddCaps[n] {
+				return nil, fmt.Errorf("sandbox: capability %q may not be re-added to service %q (allowed: %s)", c, name, strings.Join(sortedKeys(safeAddCaps), ", "))
+			}
+			if !slices.Contains(caps, n) {
+				caps = append(caps, n)
+			}
+		}
+		slices.Sort(caps)
+		if len(caps) > 0 {
+			addCaps[name] = caps
 		}
 	}
+	o.AddCaps = addCaps
 	if len(p.Models) > 0 {
 		return nil, errors.New("sandbox: top-level models run on the host's model runner and cannot be sandboxed")
 	}
@@ -266,7 +320,11 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	}
 	for _, name := range sortedKeys(p.Jobs) {
 		job := p.Jobs[name]
-		if err := r.workload("job "+name, &job.ContainerSpec, &job.WorkloadSpec); err != nil {
+		caps, optedIn := r.capsFor(name)
+		if optedIn {
+			r.grant("job", name, caps)
+		}
+		if err := r.workload("job "+name, &job.ContainerSpec, &job.WorkloadSpec, caps, optedIn); err != nil {
 			return nil, err
 		}
 		p.Jobs[name] = job
@@ -284,7 +342,7 @@ func rewrite(p *types.Project, o rewriteOptions) (*rewriteResult, error) {
 	}
 	injectHarness(p, o.Harness, entry)
 
-	return &rewriteResult{Project: p, Entry: entry, TargetServices: targets, Changes: r.changes, SecretFiles: secretFiles}, nil
+	return &rewriteResult{Project: p, Entry: entry, TargetServices: targets, Changes: r.changes, CapGrants: r.grants, SecretFiles: secretFiles}, nil
 }
 
 type rewriter struct {
@@ -294,10 +352,28 @@ type rewriter struct {
 	workDir  string
 	images   map[string]string // built image name -> project-scoped name
 	changes  []string
+	grants   []string // per-service capability opt-ins applied (see rewriteResult.CapGrants)
 }
 
 func (r *rewriter) changef(where, format string, args ...any) {
 	r.changes = append(r.changes, where+": "+fmt.Sprintf(format, args...))
+}
+
+// capsFor returns the normalised, sorted capabilities opted in for a service
+// or job name, and whether that name opted in at all. An opted-in workload
+// gets those caps re-added and no-new-privileges relaxed; every other workload
+// keeps cap_drop: ALL and no-new-privileges.
+func (r *rewriter) capsFor(name string) (caps []string, optedIn bool) {
+	caps, optedIn = r.o.AddCaps[name]
+	return caps, optedIn && len(caps) > 0
+}
+
+// grant records one applied opt-in for the run record. kind is "service" or
+// "job".
+func (r *rewriter) grant(kind, name string, caps []string) {
+	r.grants = append(r.grants, fmt.Sprintf(
+		"%s %s: granted cap_add %v and relaxed no-new-privileges via the harness-spec opt-in "+
+			"(network, port, mount and resource isolation unchanged)", kind, name, caps))
 }
 
 func (r *rewriter) service(svc *types.ServiceConfig) error {
@@ -338,15 +414,19 @@ func (r *rewriter) service(svc *types.ServiceConfig) error {
 	for i := range svc.PreStop {
 		r.hook(where+" pre_stop", &svc.PreStop[i])
 	}
+	caps, optedIn := r.capsFor(svc.Name)
+	if optedIn {
+		r.grant("service", svc.Name, caps)
+	}
 	for i := range svc.PreStart {
 		hw := where + " pre_start"
-		if err := r.container(hw, &svc.PreStart[i].ContainerSpec, r.o.Limits, r.o.AddCaps); err != nil {
+		if err := r.container(hw, &svc.PreStart[i].ContainerSpec, r.o.Limits, caps, optedIn); err != nil {
 			return err
 		}
 		attachTarget(&svc.PreStart[i].ContainerSpec, r, hw)
 	}
 	r.deploy(where, svc)
-	return r.workload(where, &svc.ContainerSpec, &svc.WorkloadSpec)
+	return r.workload(where, &svc.ContainerSpec, &svc.WorkloadSpec, caps, optedIn)
 }
 
 func (r *rewriter) hook(where string, h *types.ServiceHook) {
@@ -357,8 +437,10 @@ func (r *rewriter) hook(where string, h *types.ServiceHook) {
 	h.Environment = r.environment(where, h.Environment)
 }
 
-// workload hardens the parts shared by services and jobs.
-func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec) error {
+// workload hardens the parts shared by services and jobs. addCaps and relaxNNP
+// carry the workload's per-service opt-in (empty/false for a workload that did
+// not opt in).
+func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.WorkloadSpec, addCaps []string, relaxNNP bool) error {
 	for _, dep := range sortedKeys(w.DependsOn) {
 		if reservedName(dep) {
 			return fmt.Errorf("sandbox: %s: depends_on %q names a sandbox harness service", where, dep)
@@ -382,7 +464,7 @@ func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.Workl
 	} else if renamed, ok := r.images[c.Image]; ok {
 		c.Image = renamed
 	}
-	if err := r.container(where, c, r.o.Limits, r.o.AddCaps); err != nil {
+	if err := r.container(where, c, r.o.Limits, addCaps, relaxNNP); err != nil {
 		return err
 	}
 	attachTarget(c, r, where)
@@ -390,8 +472,11 @@ func (r *rewriter) workload(where string, c *types.ContainerSpec, w *types.Workl
 }
 
 // container applies the per-container rules. It is shared by services, jobs,
-// pre_start hooks and the injected harness containers.
-func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, addCaps []string) error {
+// pre_start hooks and the injected harness containers. addCaps are the
+// allowlisted capabilities re-granted after cap_drop: ALL (nil for a
+// non-opted-in workload and for every harness container); relaxNNP drops
+// no-new-privileges for an opted-in service only.
+func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, addCaps []string, relaxNNP bool) error {
 	if len(c.Models) > 0 {
 		return fmt.Errorf("sandbox: %s: models run on the host's model runner and cannot be sandboxed", where)
 	}
@@ -415,18 +500,29 @@ func (r *rewriter) container(where string, c *types.ContainerSpec, lim Limits, a
 		r.changef(where, "removed privileged")
 		c.Privileged = false
 	}
+	// cap_drop: ALL always holds; an opted-in service then gets back exactly
+	// the allowlisted caps (already normalised and validated in rewrite). Any
+	// cap the compose file itself asked for is discarded first, so the only
+	// caps a container can hold are the ones the opt-in re-grants.
 	if len(c.CapAdd) > 0 {
 		r.changef(where, "removed cap_add %v", c.CapAdd)
 	}
-	c.CapAdd = nil
-	for _, cp := range addCaps {
-		c.CapAdd = append(c.CapAdd, strings.ToUpper(cp))
-	}
+	c.CapAdd = slices.Clone(addCaps)
 	c.CapDrop = []string{"ALL"}
+
+	// security_opt is rebuilt from scratch, so a target can never keep
+	// seccomp=unconfined, apparmor=unconfined or a custom label. A non-opted-in
+	// workload gets no-new-privileges; an opted-in service gets no security_opt
+	// at all, which drops no-new-privileges (so a setuid-helper entrypoint can
+	// run) while the daemon's default seccomp and AppArmor profiles still apply.
 	if len(c.SecurityOpt) > 0 && !slices.Equal(c.SecurityOpt, []string{"no-new-privileges:true"}) {
 		r.changef(where, "replaced security_opt %v", c.SecurityOpt)
 	}
-	c.SecurityOpt = []string{"no-new-privileges:true"}
+	if relaxNNP {
+		c.SecurityOpt = nil
+	} else {
+		c.SecurityOpt = []string{"no-new-privileges:true"}
+	}
 
 	// A service-scoped mode or volumes_from shares another container's
 	// namespace or volumes. It may only name one of the target's own
@@ -857,7 +953,7 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 		"serve", "-listen", ":" + strconv.Itoa(proxyPort),
 		"-upstream", entry.upstreamURL(), "-log", proxyLogPath,
 	}
-	_ = r.container("service "+svcProxy, &proxy.ContainerSpec, h.ProxyLimits, nil)
+	_ = r.container("service "+svcProxy, &proxy.ContainerSpec, h.ProxyLimits, nil, false)
 	proxy.Networks = map[string]*types.ServiceNetworkConfig{
 		netAttack: {Aliases: []string{proxyAlias}},
 		netTarget: {},
@@ -870,7 +966,7 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	attacker.Build = &types.BuildConfig{Context: h.BuildDir, Dockerfile: "toolbox/Dockerfile"}
 	attacker.Command = types.ShellCommand{"sleep", "infinity"}
 	attacker.Init = &initTrue // reap exec'd tool processes, forward SIGTERM
-	_ = r.container("service "+svcAttacker, &attacker.ContainerSpec, h.AttackerLimits, nil)
+	_ = r.container("service "+svcAttacker, &attacker.ContainerSpec, h.AttackerLimits, nil, false)
 	attacker.Networks = map[string]*types.ServiceNetworkConfig{netAttack: {}}
 
 	oob := types.ServiceConfig{Name: svcOOB}
@@ -881,7 +977,7 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 		"-max-records", strconv.Itoa(oobMaxRecords), "-max-field", strconv.Itoa(oobMaxField),
 		"-max-rotations", strconv.Itoa(oobMaxRotations), "-max-conns", strconv.Itoa(oobMaxConns),
 	}
-	_ = r.container("service "+svcOOB, &oob.ContainerSpec, h.ProxyLimits, nil)
+	_ = r.container("service "+svcOOB, &oob.ContainerSpec, h.ProxyLimits, nil, false)
 	oob.Networks = map[string]*types.ServiceNetworkConfig{netTarget: {Aliases: []string{oobAlias}}}
 
 	oracle := types.ServiceConfig{Name: svcOracle}
@@ -889,7 +985,7 @@ func injectHarness(p *types.Project, h harnessSpec, entry entrypoint) {
 	oracle.PullPolicy = types.PullPolicyNever
 	oracle.Command = chromeCommand()
 	oracle.Init = &initTrue // reap Chrome's children and exec'd pipes
-	_ = r.container("service "+svcOracle, &oracle.ContainerSpec, h.OracleLimits, nil)
+	_ = r.container("service "+svcOracle, &oracle.ContainerSpec, h.OracleLimits, nil, false)
 	oracle.Networks = map[string]*types.ServiceNetworkConfig{netOracle: {}}
 
 	for _, svc := range []types.ServiceConfig{proxy, attacker, oob, oracle} {

@@ -180,7 +180,7 @@ func writeUnconfirmed(b *strings.Builder, unconfirmed []Unconfirmed) {
 		return
 	}
 	fmt.Fprintf(b, "\n## Unconfirmed candidates (%d)\n\n", len(unconfirmed))
-	b.WriteString("These were submitted by the agents but not confirmed by any oracle, so they are not reported as findings. Only \"unconfirmed\" means every applicable oracle ran without confirming; \"error\" means confirmation could not be completed and \"not_evaluated\" means an applicable oracle never ran (the notes say why). Neither means the candidate was refuted.\n\n")
+	b.WriteString("These were submitted by the agents but not confirmed by any oracle, so they are not reported as findings. \"unconfirmed\" means at least one applicable oracle ran and none saw the exploit (a refutation); \"error\" means confirmation could not be completed; \"not_evaluated\" means no applicable oracle could run (the notes say why). Neither \"error\" nor \"not_evaluated\" means the candidate was refuted.\n\n")
 	for _, u := range unconfirmed {
 		fmt.Fprintf(b, "- **%s** (%s, %s): %s\n", mdText(u.ID), mdText(string(u.Class)), mdText(orNone(u.Verdict)), mdText(orNone(u.Title)))
 		for _, n := range u.Notes {
@@ -220,6 +220,13 @@ func writeArtifacts(b *strings.Builder, in Input) {
 		b.WriteString("\n## Compose safety rewrite\n\nThe sandbox removed these settings from the target's compose file before booting it:\n\n")
 		for _, c := range in.SafetyChanges {
 			fmt.Fprintf(b, "- %s\n", mdText(c))
+		}
+	}
+	if len(in.CapGrants) > 0 {
+		b.WriteString("\n## Per-service capability opt-ins\n\nThe harness spec opted these target services into a relaxed hardening " +
+			"(allowlisted capabilities re-granted and no-new-privileges relaxed). Network, port, mount and resource isolation are unchanged:\n\n")
+		for _, g := range in.CapGrants {
+			fmt.Fprintf(b, "- %s\n", mdText(g))
 		}
 	}
 }

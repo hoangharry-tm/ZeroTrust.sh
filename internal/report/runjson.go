@@ -22,6 +22,7 @@ type runRecord struct {
 	OracleNotes      []string          `json:"oracle_notes,omitempty"`
 	AttackGaps       []string          `json:"attack_gaps,omitempty"`
 	SafetyChanges    []string          `json:"safety_rewrite_changes,omitempty"`
+	CapabilityOptIns []string          `json:"capability_opt_ins,omitempty"`
 	CandidateCount   int               `json:"candidate_count"`
 	ConfirmedCount   int               `json:"confirmed_count"`
 	Confirmed        []confirmedRecord `json:"confirmed,omitempty"`
@@ -67,20 +68,21 @@ func buildRunJSON(in Input) runRecord {
 			ComposeVersion: in.ComposeVersion,
 			Scanners:       in.Scanners,
 		},
-		Provider:       in.Provider,
-		Model:          in.Model,
-		ContextMode:    in.ContextMode,
-		Settings:       in.Settings,
-		Usage:          in.Usage,
-		StopReason:     in.StopReason,
-		Entry:          entryRecord{Service: in.EntryService, Port: in.EntryPort},
-		ReconGaps:      in.ReconGaps,
-		OracleNotes:    in.OracleNotes,
-		AttackGaps:     in.AttackGaps,
-		SafetyChanges:  in.SafetyChanges,
-		CandidateCount: in.CandidateCount,
-		ConfirmedCount: in.confirmedCount(),
-		Unconfirmed:    in.Unconfirmed,
+		Provider:         in.Provider,
+		Model:            in.Model,
+		ContextMode:      in.ContextMode,
+		Settings:         in.Settings,
+		Usage:            in.Usage,
+		StopReason:       in.StopReason,
+		Entry:            entryRecord{Service: in.EntryService, Port: in.EntryPort},
+		ReconGaps:        in.ReconGaps,
+		OracleNotes:      in.OracleNotes,
+		AttackGaps:       in.AttackGaps,
+		SafetyChanges:    in.SafetyChanges,
+		CapabilityOptIns: in.CapGrants,
+		CandidateCount:   in.CandidateCount,
+		ConfirmedCount:   in.confirmedCount(),
+		Unconfirmed:      in.Unconfirmed,
 	}
 	for _, f := range in.Confirmed {
 		rec.Confirmed = append(rec.Confirmed, confirmedRecord{

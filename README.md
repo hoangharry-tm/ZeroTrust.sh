@@ -144,9 +144,13 @@ both are hostile.
 - **Compose is rewritten, not trusted.** Published ports, privileged mode,
   added capabilities, host namespaces, host and device mounts, and paths
   outside the source tree are stripped or refused; every container gets
-  `cap_drop: ALL`, `no-new-privileges` and memory and process limits. The
-  created containers are checked against an independent runtime policy
-  before they start.
+  `cap_drop: ALL`, `no-new-privileges` and memory and process limits. A named
+  target service can opt (through `zerotrust.yaml`) into re-granting a minimal,
+  allowlisted set of capabilities and a relaxed `no-new-privileges` — for stock
+  images whose entrypoint starts as root and drops privilege — without changing
+  any other protection (dangerous caps are refused; the service keeps its
+  network, port, mount and resource isolation). The created containers are
+  checked against an independent runtime policy before they start.
 - **Nothing gets the Docker socket.** Lifecycle runs through the docker CLI
   and exec/inspection through the Docker API, both from the host.
 - **Keys stay on the host.** LLM credentials never enter the sandbox; the

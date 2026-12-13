@@ -18,9 +18,9 @@ import (
 // unsafe sandbox.
 type runtimePolicy struct {
 	project  string
-	internal map[string]bool // network name -> Internal flag, as inspected
-	addCaps  []string        // capabilities target services may hold
-	roots    []string        // read-only bind sources (compose file secrets) must be inside these
+	internal map[string]bool     // network name -> Internal flag, as inspected
+	addCaps  map[string][]string // service name -> capabilities that service may hold (opted-in services only)
+	roots    []string            // read-only bind sources (compose file secrets) must be inside these
 	// proxyEnv holds, per compose service, the non-empty proxy variables
 	// (proxyEnvKeys) the rewritten compose file declares. Any other
 	// non-empty value was injected by the docker CLI from the operator's
@@ -131,16 +131,33 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 	if !slices.ContainsFunc(h.CapDrop, func(s string) bool { return strings.EqualFold(s, "ALL") }) {
 		fail("does not drop all capabilities")
 	}
-	allowedCaps := p.addCaps
+	// Only a target service named in the per-service opt-in may hold caps, and
+	// only the ones it opted into; harness containers never may. A missing or
+	// empty entry means the service did not opt in. The grant is intersected
+	// with the safeAddCaps allowlist here, independently of rewrite.go, so the
+	// allowlist is enforced a second time: even if a dangerous capability
+	// reached cfg.AddCaps and slipped past the rewrite's gate, this post-boot
+	// check still rejects any cap outside the allowlist.
+	var allowedCaps []string
+	for _, c := range p.addCaps[svc] {
+		if n := normalizeCap(c); safeAddCaps[n] {
+			allowedCaps = append(allowedCaps, n)
+		}
+	}
+	optedIn := len(allowedCaps) > 0
 	if isHarness {
-		allowedCaps = nil
+		allowedCaps, optedIn = nil, false
 	}
 	for _, cp := range h.CapAdd {
-		if !slices.Contains(allowedCaps, strings.TrimPrefix(strings.ToUpper(cp), "CAP_")) {
+		if !slices.Contains(allowedCaps, normalizeCap(cp)) {
 			fail("adds capability %s", cp)
 		}
 	}
-	if !slices.ContainsFunc(h.SecurityOpt, func(s string) bool { return strings.HasPrefix(s, "no-new-privileges") }) {
+	// no-new-privileges is required for every container except an opted-in
+	// target service, which relaxes it on purpose. Dropping it never weakens
+	// anything else: seccomp, the dropped caps and the network/mount isolation
+	// are all enforced independently and checked above.
+	if !optedIn && !slices.ContainsFunc(h.SecurityOpt, func(s string) bool { return strings.HasPrefix(s, "no-new-privileges") }) {
 		fail("missing no-new-privileges")
 	}
 	if h.Memory <= 0 || h.PidsLimit == nil || *h.PidsLimit <= 0 {
