@@ -104,10 +104,10 @@ const keys: Seg[] = [
 	{ t: ' quit', c: 't-m' },
 ];
 
-const lines: { segs: Seg[]; row?: number }[] = [
+const lines: { segs: Seg[] }[] = [
 	{ segs: top },
 	{ segs: header },
-	...frame.candidates.map((k, i) => ({ segs: row(k), row: i })),
+	...frame.candidates.map((k) => ({ segs: row(k) })),
 	{ segs: blank },
 	{ segs: bottom },
 	{ segs: keys },
@@ -124,7 +124,7 @@ const summary = frame.candidates.map((k) => {
 	<div class="term">
 		<div class="bar"><span>{frame.command}</span></div>
 		{/* One expression, no template whitespace: inside <pre> every space counts. */}
-		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class:list={['ln', l.row !== undefined && 'frame-row']} style={l.row !== undefined ? `--i:${l.row}` : undefined}>{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
+		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class="ln">{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
 	</div>
 	<figcaption>
 		<p>Illustrative frame from a synthetic fixture; a recorded run replaces this before launch.</p>
@@ -182,20 +182,6 @@ const summary = frame.candidates.map((k) => {
 	.tui :global(.t-sel.t-a) { color: var(--zt-accent); }
 	.tui :global(.t-sel.t-m) { color: var(--zt-text-muted); }
 	.tui :global(.t-sel.t-f) { color: var(--zt-text-faint); }
-
-	/* The page's one load sequence: candidate rows arrive in order, as the
-	   confirm stage lists them. Off under prefers-reduced-motion. */
-	@media (prefers-reduced-motion: no-preference) {
-		.frame-row {
-			animation: zt-row-in 1ms steps(1, end) backwards;
-			animation-delay: calc(200ms + var(--i) * 90ms);
-		}
-	}
-	@keyframes zt-row-in {
-		from {
-			visibility: hidden;
-		}
-	}
 
 	figcaption {
 		margin-top: var(--zt-space-12);
