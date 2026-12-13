@@ -6,8 +6,9 @@ sidebar:
   order: 2
 ---
 
-**Status:** Accepted. Implemented in `internal/oracle` and the `confirm` stage
-of `internal/pipeline`.
+**Status:** Accepted. Amended by
+[ADR 0004](/design/adr/0004-split-unconfirmed-verdict/). Implemented in
+`internal/oracle` and the `confirm` stage of `internal/pipeline`.
 
 ## Context
 
@@ -46,12 +47,8 @@ recorded in `run.json` with a verdict: `unconfirmed` when every applicable
 oracle ran, `error` when the check failed, and `not_evaluated` when an
 applicable oracle never ran.
 
-**Amended 2026-12-12:** the split between `unconfirmed` and `not_evaluated`
-was refined. A refutation by an oracle that did run is no longer discarded
-because another applicable oracle kind was skipped: `unconfirmed` now means at
-least one applicable oracle ran and none confirmed (the notes name any that did
-not run), and `not_evaluated` means no applicable oracle could run. `error` is
-unchanged.
+The meaning of `unconfirmed` and `not_evaluated` was later refined; see
+[ADR 0004](/design/adr/0004-split-unconfirmed-verdict/).
 
 ## Consequences
 
