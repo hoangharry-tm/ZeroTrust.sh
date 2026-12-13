@@ -47,6 +47,11 @@ type Options struct {
 	// BudgetUSD is the run's USD cap for the header gauge. 0 means use the
 	// cap the engine reports in its budget ticks, if any.
 	BudgetUSD float64
+	// Shown, when set, is called on the UI goroutine with the highest event
+	// Seq the TUI has folded into its view, each time that rises. A caller
+	// that takes over the display if the TUI leaves early uses it to print
+	// only the events the TUI never showed.
+	Shown func(seq uint64)
 }
 
 // replayMaxGap caps each wait between replayed events, so a long model call

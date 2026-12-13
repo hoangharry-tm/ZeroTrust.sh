@@ -105,6 +105,8 @@ behind.
 
 If the tui fails or exits early while the run is still going, the error goes
 to stderr, the run continues with plain output, and the exit status is `1`.
+The plain output starts with the first event the tui had not drawn, so the
+switch neither drops nor repeats events.
 
 ### Preflight
 

@@ -108,9 +108,10 @@ type model struct {
 	ctl    *replayCtl // replay pause and speed; nil live
 	// busDropped reports the Bus subscription's own drops (live only).
 	busDropped func() uint64
-	done       bool // the run ended (live) or the replay finished
-	cancelled  bool // the run was cancelled (by a quit press or ctx) before it ended
-	pressed    bool // a quit press (q, ctrl+c, SIGINT, SIGTERM) already cancelled
+	done       bool   // the run ended (live) or the replay finished
+	cancelled  bool   // the run was cancelled (by a quit press or ctx) before it ended
+	pressed    bool   // a quit press (q, ctrl+c, SIGINT, SIGTERM) already cancelled
+	shownSeq   uint64 // highest event Seq folded into the view (Options.Shown)
 	quitting   bool
 	dropped    int
 
@@ -162,8 +163,16 @@ func (m *model) Init() tea.Cmd {
 
 // absorb folds a drained batch into the state.
 func (m *model) absorb(d drained) tea.Cmd {
+	seq := m.shownSeq
 	for _, e := range d.evs {
 		m.st.apply(e)
+		seq = max(seq, e.Seq)
+	}
+	if seq > m.shownSeq {
+		m.shownSeq = seq
+		if m.opts.Shown != nil {
+			m.opts.Shown(seq)
+		}
 	}
 	if d.dropped > 0 {
 		m.dropped += d.dropped

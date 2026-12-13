@@ -15,6 +15,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/pipeline"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/tui"
 )
 
@@ -429,9 +430,9 @@ func TestTUIFailureFallsBackToPlain(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		callStart  bool
-		wantEvents bool // the fallback saw the whole run
+		wantEvents bool // the fallback printed the whole run
 	}{
-		{"fails after start", true, false},
+		{"fails after start", true, true}, // the standby kept what the tui never showed
 		{"fails before start", false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -467,6 +468,52 @@ func TestTUIFailureFallsBackToPlain(t *testing.T) {
 				t.Errorf("summary missing: %q", out.String())
 			}
 		})
+	}
+}
+
+// TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow: when the tui leaves early,
+// the plain fallback starts exactly after the last event the tui folded into
+// its view (tui.Options.Shown) — nothing lost in the switch, nothing shown
+// twice.
+func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
+	evs := fixtureEvents(t)
+	cut := len(evs) / 2
+	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
+	install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, bus *events.Bus, _ <-chan struct{}, start func(), opts tui.Options) error {
+		seen := make(chan struct{})
+		var n atomic.Int32
+		sub := bus.Subscribe(func(events.Event) {
+			if int(n.Add(1)) == len(evs) {
+				close(seen)
+			}
+		})
+		start() // the fake engine emits the whole run now
+		select {
+		case <-seen:
+		case <-time.After(5 * time.Second):
+			t.Error("the tui's subscription never received the run")
+		}
+		sub.Unsubscribe()
+		opts.Shown(evs[cut-1].Seq) // the tui drew the first half, then failed
+		return errors.New("terminal lost")
+	})
+	var out, errOut bytes.Buffer
+	err := executeRunWithin(t, context.Background(), &out, &errOut, runUI{mode: uiTUI})
+	if code := exitOf(err); code != 1 {
+		t.Errorf("exit %d, want 1 for a failed tui", code)
+	}
+	var want bytes.Buffer
+	r := plain.New(&want, false)
+	for _, e := range evs[cut:] {
+		r.Handle(e)
+	}
+	r.Close()
+	got, _, _ := strings.Cut(out.String(), "\nrun 20261212-153000-a1b2:")
+	if strings.TrimRight(got, "\n") != strings.TrimRight(want.String(), "\n") {
+		t.Errorf("fallback output is not exactly the events after the tui's last frame:\n--- got\n%s\n--- want\n%s", got, want.String())
+	}
+	if strings.Contains(errOut.String(), "could not be kept") {
+		t.Errorf("events reported lost: %q", errOut.String())
 	}
 }
 

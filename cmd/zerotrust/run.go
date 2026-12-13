@@ -263,11 +263,13 @@ const drainTimeout = 5 * time.Second
 // shows it as ui.mode says. The engine starts only once its observer is
 // subscribed, so no event is missed:
 //
-//   - tui: the tui subscribes to the event bus, then calls start. Its quit
-//     key is the only path from input to the engine, through cancel. If the
-//     tui fails or returns early, before or after calling start, the run
-//     goes on: a plain renderer is subscribed and the engine started (a
-//     no-op if it already was), so nothing waits on a run that never began.
+//   - tui: a standby plain fallback subscribes to the bus, then the tui
+//     subscribes and calls start. Its quit key is the only path from input
+//     to the engine, through cancel. If the tui fails or returns early,
+//     before or after calling start, the run goes on: the standby prints
+//     the events the tui never showed and every later one, and the engine
+//     is started (a no-op if it already was), so nothing waits on a run that
+//     never began.
 //     If the run was cancelled and the tui left before teardown finished,
 //     tearingDownNotice goes to errOut first.
 //   - plain: a plain.Renderer is subscribed to the bus, then the engine
@@ -319,8 +321,13 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 		plainSub = bus.Subscribe(renderer.Handle)
 		startEngine()
 	case uiTUI:
+		// The fallback subscribes before the engine can start, so if the
+		// tui leaves early it can print what the tui never showed.
+		sb := &standby{}
+		sbSub := bus.Subscribe(sb.handle)
 		tuiErr = runTUISafely(func() error {
-			return runTUILive(runCtx, cancel, bus, done, startEngine, tui.Options{Title: ui.title, BudgetUSD: ui.budget})
+			return runTUILive(runCtx, cancel, bus, done, startEngine,
+				tui.Options{Title: ui.title, BudgetUSD: ui.budget, Shown: sb.setShown})
 		})
 		select {
 		case <-done:
@@ -347,8 +354,14 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 				_, _ = fmt.Fprintln(errOut, tearingDownNotice)
 			}
 			renderer = plain.New(out, ui.color)
-			plainSub = bus.Subscribe(renderer.Handle)
+			if lost := sb.takeOver(renderer, sbSub.Dropped()); lost > 0 {
+				_, _ = fmt.Fprintf(errOut, "zerotrust: %d event(s) the tui did not show could not be kept; events.jsonl has every event\n", lost)
+			}
+			plainSub = sbSub
 			startEngine()
+		}
+		if plainSub == nil {
+			sbSub.Unsubscribe() // the tui showed the whole run
 		}
 	default:
 		startEngine()
