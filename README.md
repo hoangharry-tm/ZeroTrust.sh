@@ -1,10 +1,10 @@
-<picture>
+<h1><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
   <img src="docs/brand/logo-light.svg" alt="ZeroTrust.sh" width="187" height="32">
-</picture>
+</picture></h1>
 
-White-box agentic pentester for web apps: reports only exploits a
-deterministic oracle confirmed against a reset copy.
+A white-box agentic pentester for web apps. It reports a vulnerability only
+when a deterministic oracle confirms the exploit against a freshly reset copy.
 
 [Docs](site/src/content/docs/docs/index.md) ·
 [Quickstart](#quickstart) ·
@@ -22,34 +22,40 @@ boots the application inside an isolated Docker sandbox, a team of LLM agents
 attacks the running app, and every claimed vulnerability is replayed against
 a freshly reset copy while Go code, not the model, decides whether the
 exploit worked. A claim without a working, replayable proof of concept is
-dropped, not downgraded.
+never reported as a finding, not even a low-severity one; it stays in
+`run.json` as an unconfirmed candidate.
 
-This is the `v2` branch, a from-scratch rewrite. It runs end to end, but it
-is early and there are no benchmark results yet, so this README makes no
-claim about how many vulnerabilities it finds or how often it is wrong.
+The code is a from-scratch rewrite. It runs end to end, but it is early and
+there are no benchmark results yet, so this README makes no claim about how
+many vulnerabilities it finds or how often it is wrong.
 
-<!-- demo: docs/demo/demo.gif (generated from docs/demo/demo.tape; caption will state model and date of the recorded run) -->
+<!-- demo: docs/demo/demo.gif, to be recorded with docs/demo/demo.tape from a real run directory; its caption will state that run's model and date -->
 
 ## Quickstart
 
 You need Docker Engine with the compose v2 plugin, Go 1.26, and
 [Ollama](https://ollama.com) serving a model that supports tool calling
-(`ollama pull qwen3:8b`). From a clone, on the `v2` branch, run `make tools`
-once to download the pinned, checksum-verified scanners into `.tools/bin`.
-Then:
+(`ollama pull qwen3:8b`). From a clone:
 
 ```sh
-make build                   # build/zerotrust
-./build/zerotrust doctor     # checks Docker, compose and the scanners
+make tools                # scanners: macOS arm64, Linux amd64
+make build                # build/zerotrust
+./build/zerotrust doctor  # checks Docker, compose, scanners
 ./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
 ```
 
+`make tools` downloads the pinned, checksum-verified scanners into
+`.tools/bin`; [`tools/tools.lock`](tools/tools.lock) pins them for those two
+platforms only.
+
 `testdata/vulnapp` is a small Flask app with seeded vulnerabilities and
 decoys. The run writes `runs/<id>/` and prints its path; replay it with
-`./build/zerotrust view runs/<id>`. Expect a small local model to confirm few
-findings or none. The pipeline itself is checked by an end-to-end test with
-a scripted model; [Getting started](site/src/content/docs/docs/getting-started.md)
-shows how to run it. Hosted providers need an API key and an explicit spend
+`./build/zerotrust view runs/<id>`. What a small local model confirms here has
+not been measured; an empty result is possible and proves nothing (see
+[below](#why-you-might-not-want-it)). The pipeline itself is checked by an
+end-to-end test with a scripted model;
+[Getting started](site/src/content/docs/docs/getting-started.md) shows how to
+run it. Hosted providers need an API key and an explicit spend
 cap; see the [CLI reference](site/src/content/docs/docs/cli.md).
 
 ## How it works
@@ -63,32 +69,34 @@ A run is a fixed sequence of stages. Each records `complete`, `partial` or
 `failed` in `run.json`, and the exit status is 0 only when all of them
 completed, 2 when the worst was partial, and 1 when one failed.
 
-- **sandbox.** Load the compose file, rewrite it into a safe form, build the
-  images, inject the harness containers and run the egress self-test. The
-  target's own code starts only after every harness container has failed to
-  reach the outside.
+- **sandbox.** Load the compose file, rewrite it into a safe form, inject the
+  harness containers, build the images, check the created containers against
+  the runtime policy and run the egress self-test. The target's own code
+  starts only after every harness container has failed to reach the outside.
 - **recon.** Build the static context the agents start from: routes,
   dangerous sinks and scanner leads from opengrep, ast-grep, osv-scanner and
   gitleaks. `--context-mode` sets how much of this they get, from nothing
   (`blackbox`) to a planned attack queue; comparing those modes is the
   experiment the project is built to run.
 - **oracle.** Plant per-run canary secrets where `zerotrust.yaml` says the
-  app keeps them, create a victim account for the browser, and start the
-  out-of-band sink.
+  app keeps them, set up the victim account when it declares a victim recipe,
+  and start the out-of-band listener.
 - **attack.** A planner and one specialist agent per class (injection, XSS,
   SSRF, broken access control/IDOR, SSTI) work against the running app
   through typed tools. A finding is a `submit_finding` call carrying a
   replayable proof of concept; until confirmed it is only a candidate.
-- **confirm.** Stop the attacker container and replace the victim browser's.
-  Then, for each candidate: reset the target, re-seed it with fresh canaries
-  the agent has never seen, replay the PoC from `zt-oracle`, and let the
-  class's oracle decide.
+- **confirm.** Stop the attacker container and replace the victim browser's
+  container. Then, for each candidate: reset the target, re-seed it with
+  fresh canaries the agent has never seen, replay the PoC from `zt-oracle`,
+  and let the class's oracle decide.
 - **teardown.** Remove every container, network and volume the run created.
   It runs on its own bounded context, so it still happens after Ctrl-C.
-- **report.** Write `runs/<id>/`: `findings.sarif` and `report.md` (confirmed
-  findings only), `run.json` (every candidate with its verdict, stage
-  statuses, settings, token use), `proxy.jsonl`, `events.jsonl`, `pocs/` and a
-  self-contained `report.html`. See [Run output](site/src/content/docs/docs/run-output.md).
+- **report.** Write `runs/<id>/`: `findings.sarif` (confirmed findings only),
+  `report.md` (confirmed findings, then unconfirmed candidates with their
+  verdicts), `run.json` (every candidate with its verdict, stage statuses,
+  settings, token use), `proxy.jsonl`, `events.jsonl`, `pocs/` and a
+  self-contained `report.html`. See
+  [Run output](site/src/content/docs/docs/run-output.md).
 
 The reasoning behind this shape is written up as decision records:
 [three networks bridged by one logging proxy](site/src/content/docs/design/adr/0001-three-network-sandbox.md),
@@ -104,23 +112,27 @@ The oracles are Go code; none of them takes the model's word for anything.
   At confirmation it plants fresh values the agent has never seen and
   confirms only if one surfaces in a response to the PoC, and was not sent in
   the PoC's own requests under a common encoding.
-- **Out-of-band** (SSRF, blind injection): the agent embeds a token the
+- **Out-of-band** (SSRF, blind injection, SSTI): the agent embeds a token the
   harness issued. At confirmation the harness swaps in a fresh token and
   confirms only if a target service calls it back. The callback sink sits on
-  the target network, where nothing but target services can reach it.
+  the target network, where the only container besides the target's own
+  services is `zt-proxy`, which forwards only to the app; a recorded callback
+  therefore came from the target.
 - **Browser** (reflected and stored XSS): a headless Chrome inside the
-  sandbox loads the victim page in a fresh browser context, logged in as a
-  victim account the harness created with a per-run password. The agent never
-  supplies the victim's cookies or headers. It confirms only if injected
-  script ran in the target's origin and read a per-visit cookie, which rules
-  out reflection that never executes and the app's own code calling the probe.
+  sandbox loads the victim page in a fresh browser context. When
+  `zerotrust.yaml` declares a victim recipe, the oracle first logs in as that
+  account with a password minted for the run; otherwise the victim browses
+  anonymously. The agent never supplies the victim's cookies or headers. It
+  confirms only if injected script ran in the target's origin and read a
+  per-visit cookie, which rules out reflection that never executes and the
+  app's own code calling the probe.
 - **Replay**: every oracle above runs against a target that was reset to a
   just-booted state and re-seeded, so a finding that depended on state left
   over from the attack does not reproduce.
 
 A candidate that is not confirmed is kept in `run.json` with a verdict:
-`unconfirmed` (an applicable oracle ran and did not confirm it), `error` or
-`not_evaluated`. Only `unconfirmed` is a refutation; the other two mean the
+`unconfirmed` (at least one applicable oracle ran and none saw the exploit),
+`error` or `not_evaluated`. Only `unconfirmed` is a refutation; the other two mean the
 candidate was neither confirmed nor refuted. See
 [Oracles](site/src/content/docs/docs/oracles.md) and
 [Verdicts](site/src/content/docs/docs/concepts.md#verdicts).
@@ -144,13 +156,14 @@ both are hostile.
 - **Compose is rewritten, not trusted.** Published ports, privileged mode,
   added capabilities, host namespaces, host and device mounts, and paths
   outside the source tree are stripped or refused; every container gets
-  `cap_drop: ALL`, `no-new-privileges` and memory and process limits. A named
-  target service can opt (through `zerotrust.yaml`) into re-granting a minimal,
-  allowlisted set of capabilities and a relaxed `no-new-privileges` — for stock
-  images whose entrypoint starts as root and drops privilege — without changing
-  any other protection (dangerous caps are refused; the service keeps its
-  network, port, mount and resource isolation). The created containers are
-  checked against an independent runtime policy before they start.
+  `cap_drop: ALL`, `no-new-privileges` and memory and process limits. The one
+  exception is opt-in: `zerotrust.yaml` can let a named target service
+  re-gain capabilities from a fixed allowlist (for stock images whose
+  entrypoint starts as root and drops privilege), which also relaxes
+  `no-new-privileges` for that service. It keeps every other restriction, and
+  `run.json` records the grant (`capability_opt_ins`). The created containers
+  are checked against an independent runtime policy, which enforces the
+  allowlist a second time, before they start.
 - **Nothing gets the Docker socket.** Lifecycle runs through the docker CLI
   and exec/inspection through the Docker API, both from the host.
 - **Keys stay on the host.** LLM credentials never enter the sandbox; the
@@ -166,14 +179,14 @@ both are hostile.
   stopped before confirmation. The container holding the victim browser is
   destroyed and recreated, and passes its egress checks again, before
   confirmation and before every candidate. Until that succeeds the oracle
-  path refuses to run. Oracle traffic originates from that container, which
-  the agent never controls.
+  path refuses to run. Oracle traffic originates from that freshly created
+  container. The agent's `xss_check` used the previous one during the
+  attack; nothing the agent ran there survives the replacement.
 
-Two things this does not cover: image **builds** run with network access
-(the target's Dockerfile `RUN` steps can reach the internet while the image is
-built; only the running app is isolated), and the isolation is Docker's, not
-a VM's: a container escape in the kernel or the runtime is out of scope. The
-full threat model is in [Sandbox](site/src/content/docs/docs/sandbox.md).
+The isolation is Docker's, not a VM's: a container escape in the kernel or
+the runtime is out of scope, and image builds are not isolated at all (see
+the [known gaps](#status-and-limitations)). The full threat model is in
+[Sandbox](site/src/content/docs/docs/sandbox.md).
 
 ## Why you might not want it
 
@@ -200,8 +213,9 @@ full threat model is in [Sandbox](site/src/content/docs/docs/sandbox.md).
 - **Hosted models cost money.** Any provider other than Ollama needs
   `--budget-usd` and the model's per-token prices; there is no built-in price
   table, and a run will not start without them.
-- **It is not a penetration test.** It does not replace a human tester or a
-  code review, and it says nothing about the classes it does not cover.
+- **It does not replace a penetration test.** It is no substitute for a human
+  tester or a code review, and it says nothing about the classes it does not
+  cover.
 
 ## Status and limitations
 
@@ -216,7 +230,13 @@ Known gaps:
 - Not supported: https targets, WebSocket and h2c upgrades through the
   proxy, compose `include` and `extends.file`, and DNS out-of-band callbacks
   (HTTP callbacks only).
-- Image builds keep network access; only the running app is isolated.
+- Image builds keep network access: the target's Dockerfile `RUN` steps can
+  reach the internet while the image is built. Only the running app is
+  isolated.
+- The capability opt-in weakens the default hardening for the services it
+  names: they run with the granted capabilities and without
+  `no-new-privileges`. It is off unless `zerotrust.yaml` asks for it, and
+  every grant is recorded in `run.json` and `report.md`.
 - `runs/<id>/proxy.jsonl` contains the victim's per-run password and session
   cookie, the canary values and whatever data the target returned. Treat
   `runs/` as sensitive.
@@ -242,3 +262,6 @@ page.
 - [Security](SECURITY.md): reporting a vulnerability in ZeroTrust.sh itself.
 - [Contributing](CONTRIBUTING.md): building, testing and commit style.
 - [License](LICENSE): Apache License 2.0.
+
+The pages under `site/` are written for the docs site; links from one page to
+another resolve only there, not when the files are read on GitHub.
