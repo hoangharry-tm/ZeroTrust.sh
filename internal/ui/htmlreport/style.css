@@ -128,7 +128,7 @@ table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
   table.stages td:nth-child(6) { order: 6; flex-basis: 100%; }
   table.stages td.none { display: none; }
   table.trace tr { grid-template-columns: auto minmax(0, 1fr); }
-  table.trace td.time { width: auto; }
+  table.trace td.time, table.trace td.stage { width: auto; }
   table.trace td.ev .lead { white-space: normal; overflow-wrap: anywhere; }
   table.trace tr.new-stage { border-top: 1px solid var(--zt-line-strong); }
   table.trace tr.new-stage td { border-top: 0; }
