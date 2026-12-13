@@ -109,3 +109,47 @@ func TestCheckContrastFailsLoudly(t *testing.T) {
 		t.Fatal("CheckContrast accepted text-faint at ~1:1")
 	}
 }
+
+// The 4.5:1 floor for text, accent and alarm lives in code, so editing the
+// data cannot switch it off: neither lowering a pair's min nor deleting the
+// pair lets an illegible colour through.
+func TestTextFloorCannotBeBypassedByData(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot, srcPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, edits := range map[string][][2]string{
+		"faint min lowered": {
+			{`{ "fg": "text-faint", "min": 4.5,`, `{ "fg": "text-faint", "min": 0,`},
+			{`"dark": "#84868A"`, `"dark": "#2A2B2D"`},
+		},
+		"faint pair deleted": {
+			{`    { "fg": "text-faint", "min": 4.5, "why": "metadata, NOT EVALUATED" },` + "\n", ``},
+			{`"dark": "#84868A"`, `"dark": "#2A2B2D"`},
+		},
+		"accent min lowered": {
+			{`{ "fg": "accent", "min": 4.5,`, `{ "fg": "accent", "min": 1,`},
+			{`"light": "#8C5A00"`, `"light": "#E8C48A"`},
+		},
+		"alarm min lowered": {
+			{`{ "fg": "alarm", "min": 4.5,`, `{ "fg": "alarm", "min": 0,`},
+			{`"light": "#BF2A16"`, `"light": "#FFB0A6"`},
+		},
+	} {
+		mutated := string(src)
+		for _, e := range edits {
+			next := strings.Replace(mutated, e[0], e[1], 1)
+			if next == mutated {
+				t.Fatalf("%s: edit %q did not apply", name, e[0])
+			}
+			mutated = next
+		}
+		tok, err := Parse([]byte(mutated))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := CheckContrast(tok); err == nil {
+			t.Errorf("%s: CheckContrast accepted an illegible colour", name)
+		}
+	}
+}

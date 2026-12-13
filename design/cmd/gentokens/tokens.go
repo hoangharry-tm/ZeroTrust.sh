@@ -209,10 +209,46 @@ type Ratio struct {
 	Value   float64
 }
 
+// TextFloor is the contrast every text role, the accent and the alarm must
+// reach on every surface, in both modes. It is enforced here in code: a pair's
+// min in tokens.json can raise the requirement but never lower it, and a
+// floored role missing from the contrast list is still checked.
+const TextFloor = 4.5
+
+// floored reports whether a role is drawn as text and so carries TextFloor.
+func floored(name string) bool {
+	return strings.HasPrefix(name, "text-") || name == "accent" || name == "alarm" || strings.HasPrefix(name, "accent-")
+}
+
+// Required is the effective requirement for a pair: its min, raised to
+// TextFloor for floored roles.
+func Required(p Pair) float64 {
+	if floored(p.Fg) {
+		return max(p.Min, TextFloor)
+	}
+	return p.Min
+}
+
+// pairs is the contrast list plus a floor pair for every floored role the
+// list leaves out.
+func (t *Tokens) pairs() []Pair {
+	out := append([]Pair{}, t.Contrast...)
+	listed := map[string]bool{}
+	for _, p := range t.Contrast {
+		listed[p.Fg] = true
+	}
+	for _, r := range append(append([]Role{}, t.Color.Roles...), t.Color.Alternates...) {
+		if floored(r.Name) && !listed[r.Name] {
+			out = append(out, Pair{Fg: r.Name, Min: TextFloor, Why: "text floor"})
+		}
+	}
+	return out
+}
+
 // Ratios computes every contrast pair against every surface in both modes.
 func (t *Tokens) Ratios() []Ratio {
 	var out []Ratio
-	for _, p := range t.Contrast {
+	for _, p := range t.pairs() {
 		fg := t.role(p.Fg)
 		for _, mode := range []string{"dark", "light"} {
 			for _, s := range surfaces {

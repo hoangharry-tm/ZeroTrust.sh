@@ -162,7 +162,7 @@ func ContrastTable(t *Tokens) string {
 	for _, r := range t.Ratios() {
 		byFg[r.Pair.Fg] = append(byFg[r.Pair.Fg], r)
 	}
-	for _, p := range t.Contrast {
+	for _, p := range t.pairs() {
 		rs := byFg[p.Fg]
 		role := t.role(p.Fg)
 		fmtR := func(mode string) string {
@@ -175,8 +175,8 @@ func ContrastTable(t *Tokens) string {
 			return strings.Join(v, " / ")
 		}
 		req := "none"
-		if p.Min > 0 {
-			req = fmt.Sprintf("≥ %s:1", num(p.Min))
+		if need := Required(p); need > 0 {
+			req = fmt.Sprintf("≥ %s:1", num(need))
 		}
 		fmt.Fprintf(&b, "| `%s` | `%s` | %s | `%s` | %s | %s | %s |\n",
 			p.Fg, role.Dark, fmtR("dark"), role.Light, fmtR("light"), req, p.Why)

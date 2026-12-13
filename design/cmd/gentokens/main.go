@@ -82,13 +82,14 @@ func Generate(root string) (map[string][]byte, error) {
 	return map[string][]byte{cssPath: CSS(t), goPath: goSrc, readmePath: readme}, nil
 }
 
-// CheckContrast fails on the first pair below its required WCAG ratio.
+// CheckContrast reports every pair below its required WCAG ratio (see
+// Required: text roles, the accent and the alarm never go below TextFloor).
 func CheckContrast(t *Tokens) error {
 	var errs []error
 	for _, r := range t.Ratios() {
-		if r.Value < r.Pair.Min {
+		if need := Required(r.Pair); r.Value < need {
 			errs = append(errs, fmt.Errorf("%s %s on %s: %.2f:1 < %s:1 (%s)",
-				r.Mode, r.Pair.Fg, r.Surface, r.Value, num(r.Pair.Min), r.Pair.Why))
+				r.Mode, r.Pair.Fg, r.Surface, r.Value, num(need), r.Pair.Why))
 		}
 	}
 	return errors.Join(errs...)
