@@ -271,25 +271,53 @@ func (r leftRow) key() string {
 	return ""
 }
 
-func (m *model) notes() []note {
-	ns := append(append([]note{}, m.st.notes...), m.arts.notes...)
+// eachNote visits every note in order: the run's gaps and warnings, the
+// run directory's notes, then the display's own. It copies nothing, so a
+// frame can count or filter the notes without building a list.
+func (m *model) eachNote(fn func(note)) {
+	for _, n := range m.st.notes {
+		fn(n)
+	}
+	for _, n := range m.arts.notes {
+		fn(n)
+	}
 	if m.dropped > 0 {
-		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
+		fn(note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
 	}
 	for _, a := range m.st.agents {
 		if a.Trimmed > 0 {
-			ns = append(ns, note{Kind: "display", Text: a.Short + ": " + strconv.Itoa(a.Trimmed) + " earlier tool call(s) not shown (the last " + strconv.Itoa(maxAgentCalls) + " are kept)"})
+			fn(note{Kind: "display", Text: a.Short + ": " + strconv.Itoa(a.Trimmed) + " earlier tool call(s) not shown (the last " + strconv.Itoa(maxAgentCalls) + " are kept)"})
 		}
 	}
 	if m.busDropped != nil {
 		if n := m.busDropped(); n > 0 {
-			ns = append(ns, note{Kind: "display", Text: strconv.FormatUint(n, 10) + " event(s) dropped by the event bus before the display saw them; the run itself is unaffected"})
+			fn(note{Kind: "display", Text: strconv.FormatUint(n, 10) + " event(s) dropped by the event bus before the display saw them; the run itself is unaffected"})
 		}
 	}
 	if m.st.unknown > 0 {
-		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.st.unknown) + " event(s) of an unknown kind not shown"})
+		fn(note{Kind: "display", Text: strconv.Itoa(m.st.unknown) + " event(s) of an unknown kind not shown"})
 	}
+}
+
+// notes lists every note; only the notes pane, which shows them all, needs
+// the list.
+func (m *model) notes() []note {
+	var ns []note
+	m.eachNote(func(n note) { ns = append(ns, n) })
 	return ns
+}
+
+// hasNotes reports whether there is any note, without building them.
+func (m *model) hasNotes() bool {
+	if len(m.st.notes) > 0 || len(m.arts.notes) > 0 || m.dropped > 0 || m.st.unknown > 0 {
+		return true
+	}
+	for _, a := range m.st.agents {
+		if a.Trimmed > 0 {
+			return true
+		}
+	}
+	return m.busDropped != nil && m.busDropped() > 0
 }
 
 func (m *model) leftRows() []leftRow {
@@ -301,7 +329,7 @@ func (m *model) leftRows() []leftRow {
 		for _, st := range m.st.stages {
 			rows = append(rows, leftRow{kind: lkStage, stage: st})
 		}
-		if len(m.notes()) > 0 {
+		if m.hasNotes() {
 			rows = append(rows, leftRow{kind: lkNotes})
 		}
 	}
@@ -536,9 +564,8 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 			{text: fitRight(ds, durW), role: dr},
 		}, tw+2)
 	case lkNotes:
-		ns := m.notes()
 		gaps, warns, other := 0, 0, 0
-		for _, n := range ns {
+		m.eachNote(func(n note) {
 			switch n.Kind {
 			case "gap":
 				gaps++
@@ -547,7 +574,7 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 			default:
 				other++
 			}
-		}
+		})
 		var parts []string
 		if gaps > 0 {
 			parts = append(parts, plural(gaps, "gap"))

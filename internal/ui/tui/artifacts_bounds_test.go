@@ -1,0 +1,299 @@
+package tui
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
+)
+
+func mustWriteFile(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func noteTexts(a artifacts) string {
+	var b strings.Builder
+	for _, n := range a.notes {
+		b.WriteString(n.Text)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// refOnlyPoC is a pocs file whose evidence is n items that each cite a
+// proxy log entry nobody wrote, so none of them carries an exchange.
+func refOnlyPoC(id string, n int) string {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, `{"id":%q,"poc":{"requests":[{"method":"GET","url":"http://zt-target/poc-%s"}]},"confirmation":{"verdict":"confirmed","evidence":[`, id, id)
+	for i := range n {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"kind":"canary","proxy_log_ref":"px-%s-%07d"}`, id, i)
+	}
+	b.WriteString(`]}}`)
+	return b.String()
+}
+
+// TestPoCRefNotesAreBounded: PoC files of hundreds of thousands of evidence
+// items, each citing a proxy log entry that does not exist, cost one note
+// per file and a bounded amount of memory, not a note and a map entry per
+// item.
+func TestPoCRefNotesAreBounded(t *testing.T) {
+	dir := t.TempDir()
+	const files, items = 4, 90_000 // about 4 MiB per file
+	for i := range files {
+		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("%d.json", i)), refOnlyPoC(fmt.Sprint(i), items))
+	}
+	mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), `{"id":"px-other","request":{"method":"GET","url":"http://zt-target/"}}`+"\n")
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	a := loadArtifacts(dir, nil)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(a)
+
+	if len(a.notes) > maxNotes+1 {
+		t.Fatalf("%d notes, want at most %d", len(a.notes), maxNotes+1)
+	}
+	joined := noteTexts(a)
+	for i := range files {
+		file := fmt.Sprintf("pocs/%d.json: ", i)
+		if n := strings.Count(joined, file+fmt.Sprint(maxPoCLookups)+" proxy_log_refs were not found in proxy.jsonl (the first: px-"+fmt.Sprint(i)+"-0000000)"); n != 1 {
+			t.Errorf("%s: %d missing-ref notes, want 1:\n%s", file, n, joined)
+		}
+		if !strings.Contains(joined, file+"only its first "+fmt.Sprint(maxPoCLookups)+" evidence items were looked at") {
+			t.Errorf("%s: no note that the rest of its evidence was not looked at:\n%s", file, joined)
+		}
+		if x := a.evidence[fmt.Sprint(i)]; x == nil || !strings.HasPrefix(x.ReqHead, "GET /poc-") {
+			t.Errorf("%s: pane should fall back to the PoC request: %+v", file, x)
+		}
+	}
+	if a.refs != nil || a.pocs != nil {
+		t.Error("the proxy_log_ref index and the PoC evidence should be released once resolved")
+	}
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 8<<20 {
+		t.Errorf("loading kept %d MiB on the heap, want under 8", grew>>20)
+	}
+}
+
+// TestRunDirNotesAreCapped: past maxNotes, notes are counted on one line.
+func TestRunDirNotesAreCapped(t *testing.T) {
+	dir := t.TempDir()
+	for i := range maxNotes + 50 {
+		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("bad-%03d.json", i)), "{not json")
+	}
+	a := loadArtifacts(dir, nil)
+	if len(a.notes) != maxNotes+1 {
+		t.Fatalf("%d notes, want %d", len(a.notes), maxNotes+1)
+	}
+	// 150 corrupt files and the missing run.json: 51 past the cap.
+	if last := a.notes[maxNotes].Text; last != "+51 more run-directory notes not shown" {
+		t.Errorf("closing note = %q", last)
+	}
+}
+
+// TestPoCByteBudget: the PoC files share report.html's byte budget; the
+// files past it are not read, and a note says from which file on.
+func TestPoCByteBudget(t *testing.T) {
+	defer func(v int64) { maxPoCTotalBytes = v }(maxPoCTotalBytes)
+	dir := t.TempDir()
+	for _, id := range []string{"a", "b", "c"} {
+		mustWriteFile(t, filepath.Join(dir, "pocs", id+".json"), refOnlyPoC(id, 40)) // about 2 KiB each
+	}
+	fi, err := os.Stat(filepath.Join(dir, "pocs", "a.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxPoCTotalBytes = 2*fi.Size() + 1 // a and b fit; c's read would cross it
+	a := loadArtifacts(dir, nil)
+	if a.evidence["a"] == nil || a.evidence["b"] == nil {
+		t.Errorf("files within the budget were not read: %v", noteTexts(a))
+	}
+	if a.evidence["c"] != nil {
+		t.Error("c.json was read past the budget")
+	}
+	if !strings.Contains(noteTexts(a), "pocs/c.json unreadable") {
+		t.Errorf("no note for the file the budget cut:\n%s", noteTexts(a))
+	}
+	maxPoCTotalBytes = 2 * fi.Size()
+	a = loadArtifacts(dir, nil)
+	if want := "pocs/: the 0 MiB budget for PoC files was used up; 1 file(s) from c.json on were not read"; !strings.Contains(noteTexts(a), want) {
+		t.Errorf("notes lack %q:\n%s", want, noteTexts(a))
+	}
+}
+
+// TestRefNoteIsOneLine: a hostile proxy_log_ref or file name cannot start
+// a line of its own under the NOTES label, and neither can a proxy log ID
+// shown as an exchange's source.
+func TestRefNoteIsOneLine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	forged := "px-1\nNOTE       forged line\r\x1b[2K"
+	writeJSON(t, filepath.Join(dir, "pocs", "a.json"), core.Finding{
+		ID: "a",
+		Confirmation: core.Confirmation{Evidence: []core.Evidence{
+			{Kind: core.OracleCanary, ProxyLogRef: forged},
+			{Kind: core.OracleCanary, ProxyLogRef: "px-2\nNOTE       forged too"},
+		}},
+	})
+	mustWriteFile(t, filepath.Join(dir, "pocs", "b\nNOTE       forged name.json"), "{not json")
+	mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
+		`{"id":"px-2\nNOTE       forged too","request":{"method":"GET","url":"http://zt-target/x"}}`+"\n")
+	a := loadArtifacts(dir, nil)
+	if len(a.notes) != 3 { // run.json, b's name, a's missing ref
+		t.Fatalf("want 3 notes, got:\n%s", noteTexts(a))
+	}
+	for _, n := range a.notes {
+		if strings.ContainsAny(n.Text, "\n\r\x1b") {
+			t.Errorf("note spans lines or keeps a control: %q", n.Text)
+		}
+	}
+	if !strings.Contains(a.notes[1].Text, "pocs/b␤NOTE") {
+		t.Errorf("the file name should be shown with its line break visible: %q", a.notes[1].Text)
+	}
+	if !strings.Contains(a.notes[2].Text, "proxy_log_ref px-1␤NOTE") {
+		t.Errorf("the ref should be shown with its line break visible: %q", a.notes[2].Text)
+	}
+	x := a.evidence["a"]
+	if x == nil || strings.ContainsAny(x.Source, "\n\r") || !strings.Contains(x.Source, "request and response from proxy.jsonl px-2␤NOTE") {
+		t.Errorf("source caption: %+v", x)
+	}
+
+	m := newModel(Options{}, false, nil)
+	m.setMode(modeNone, true)
+	m.arts = a
+	dv := m.notesDetail(60)
+	labels := 0
+	for _, l := range dv.main {
+		if len(l) > 1 && strings.TrimSpace(l[1].text) != "" {
+			labels++
+		}
+		if strings.HasPrefix(strings.TrimSpace(lineText(l)), "NOTE       forged") {
+			t.Errorf("forged line under NOTES: %q", lineText(l))
+		}
+	}
+	if labels != len(a.notes) {
+		t.Errorf("%d labelled rows for %d notes", labels, len(a.notes))
+	}
+}
+
+func lineText(l line) string {
+	var b strings.Builder
+	for _, s := range l {
+		b.WriteString(s.text)
+	}
+	return b.String()
+}
+
+// parityRun is a run directory whose pocs repeat a finding ID and whose
+// proxy log repeats an entry ID and has a corrupt first copy of another.
+func parityRun(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{
+		"run_id": "r1",
+		"confirmed": []map[string]any{
+			{"id": "a", "class": "injection", "route": "GET /first"},
+			{"id": "b", "class": "injection", "route": "GET /b"},
+		},
+	})
+	poc := func(file, id, path, ref string) {
+		writeJSON(t, filepath.Join(dir, "pocs", file), core.Finding{
+			ID:  id,
+			PoC: core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "http://zt-target" + path}}},
+			Confirmation: core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: []core.Evidence{
+				{Kind: core.OracleCanary, Description: "seen", ProxyLogRef: ref}}},
+		})
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poc("1.json", "a", "/first", "px-1")
+	poc("2.json", "a", "/second", "px-1")
+	poc("3.json", "b", "/b", "px-2")
+	mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), strings.Join([]string{
+		`{"id":"px-1","request":{"method":"GET","url":"http://zt-target/first"},"response":{"status":201}}`,
+		`{"id":"px-2","request":5}`,
+		`{"id":"px-1","request":{"method":"GET","url":"http://zt-target/second"},"response":{"status":202}}`,
+		`{"id":"px-2","request":{"method":"GET","url":"http://zt-target/b"},"response":{"status":203}}`,
+	}, "\n")+"\n")
+	return dir
+}
+
+// TestFirstOccurrenceMatchesReport: for a finding ID two pocs files repeat,
+// the TUI and report.html both keep the first file and say so; for a proxy
+// log ID that repeats, both use its first entry; and an entry whose first
+// copy is corrupt comes from its first valid copy.
+func TestFirstOccurrenceMatchesReport(t *testing.T) {
+	dir := parityRun(t)
+	a := loadArtifacts(dir, nil)
+	if x := a.evidence["a"]; x == nil || !strings.HasPrefix(x.ReqHead, "GET /first") || !strings.HasPrefix(x.RespHead, "HTTP 201") {
+		t.Errorf("a: want the first file's evidence with the first px-1 entry, got %+v", x)
+	}
+	if x := a.evidence["b"]; x == nil || !strings.HasPrefix(x.RespHead, "HTTP 203") {
+		t.Errorf("b: want the first valid px-2 entry, got %+v", x)
+	}
+	if !strings.Contains(noteTexts(a), "pocs/2.json repeats finding id a; the first file, 1.json, was kept") {
+		t.Errorf("no note for the repeated finding id:\n%s", noteTexts(a))
+	}
+
+	path, err := htmlreport.Write(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	for _, want := range []string{"GET /first", "HTTP 201 Created", "HTTP 203 Non-Authoritative Information", "pocs/2.json repeats finding id a; the first file was kept"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("report.html lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"GET /second", "HTTP 202"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("report.html shows %q, from a later copy", bad)
+		}
+	}
+}
+
+// TestProxyReadCapIsNoted: past the shared proxy.jsonl read cap the TUI,
+// like report.html, stops reading and says so; an entry past the cap is
+// then "not found" in both.
+func TestProxyReadCapIsNoted(t *testing.T) {
+	defer func(v int64) { maxProxyBytes = v }(maxProxyBytes)
+	dir := parityRun(t)
+	b, err := os.ReadFile(filepath.Join(dir, "proxy.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxProxyBytes = int64(bytes.IndexByte(b, '\n') + 1) // only the first entry
+	a := loadArtifacts(dir, nil)
+	joined := noteTexts(a)
+	for _, want := range []string{"proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read", "pocs/3.json: proxy_log_ref px-2 was not found in proxy.jsonl"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("notes lack %q:\n%s", want, joined)
+		}
+	}
+	if x := a.evidence["a"]; x == nil || !strings.HasPrefix(x.RespHead, "HTTP 201") {
+		t.Errorf("the entry before the cap should still be used: %+v", x)
+	}
+}

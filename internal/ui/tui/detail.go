@@ -261,17 +261,18 @@ func (m *model) stageDetail(st *stage, iw int) detailView {
 	if st.Detail != "" {
 		main = append(main, labelRows(iw, "DETAIL", st.Detail, rBody, 0)...)
 	}
-	for _, n := range m.notes() {
+	m.eachNote(func(n note) {
 		if n.Stage == st.Name && n.Stage != "" {
 			main = append(main, labelRows(iw, strings.ToUpper(n.Kind), n.Text, rBody, 0)...)
 		}
-	}
+	})
 	return detailView{title: "STAGE  " + st.Name, main: main}
 }
 
 func (m *model) notesDetail(iw int) detailView {
 	var main []line
-	for _, n := range m.notes() {
+	ns := m.notes()
+	for _, n := range ns {
 		label := strings.ToUpper(n.Kind)
 		text := n.Text
 		if n.Stage != "" {
@@ -283,7 +284,7 @@ func (m *model) notesDetail(iw int) detailView {
 		}
 		main = append(main, labelRows(iw, label, text, r, 0)...)
 	}
-	return detailView{title: "NOTES  " + strconv.Itoa(len(m.notes())), main: main}
+	return detailView{title: "NOTES  " + strconv.Itoa(len(ns)), main: main}
 }
 
 func (m *model) agentDetail(a *agent, iw int) detailView {
