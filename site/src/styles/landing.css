@@ -171,10 +171,9 @@ code {
 }
 
 .hero h1 {
-	max-width: 26ch;
-	font-size: var(--zt-text-2xl);
-	line-height: var(--zt-text-2xl-lh);
-	letter-spacing: var(--zt-text-2xl-tracking);
+	font-size: var(--zt-text-3xl);
+	line-height: var(--zt-text-3xl-lh);
+	letter-spacing: var(--zt-text-3xl-tracking);
 	font-weight: var(--zt-weight-semibold);
 }
 
@@ -266,9 +265,11 @@ code {
 	.hero {
 		padding-block: var(--zt-space-32);
 	}
+	/* One step down on phones, never below the docs page titles' size. */
 	.hero h1 {
-		font-size: var(--zt-text-xl);
-		line-height: var(--zt-text-xl-lh);
+		font-size: var(--zt-text-2xl);
+		line-height: var(--zt-text-2xl-lh);
+		letter-spacing: var(--zt-text-2xl-tracking);
 	}
 }
 
