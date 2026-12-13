@@ -25,11 +25,14 @@ type ReplayOptions struct {
 // ErrBadSpeed reports a non-positive or NaN replay speed.
 var ErrBadSpeed = errors.New("events: replay speed must be > 0")
 
-// Replay calls yield for each event in order, waiting between consecutive
-// events for their original time difference divided by opts.Speed. The first
-// event is yielded at once. A negative or zero time difference (clock skew,
-// identical timestamps) means no wait. Replay stops early, returning nil,
-// when yield returns false, and returns ctx.Err() when ctx ends first.
+// Replay calls yield for each event in order, waiting before each event for
+// the time it is ahead of the latest timestamp seen so far, divided by
+// opts.Speed. The first event is yielded at once. An event at or behind that
+// high-water mark (identical timestamps, a clock that stepped backwards) is
+// yielded without waiting, and does not lower the mark, so a backwards jump
+// followed by small steps never replays the jump. Events with a zero Time
+// neither wait nor move the mark. Replay stops early, returning nil, when
+// yield returns false, and returns ctx.Err() when ctx ends first.
 func Replay(ctx context.Context, evs []Event, opts ReplayOptions, yield func(Event) bool) error {
 	if math.IsNaN(opts.Speed) || opts.Speed <= 0 {
 		return ErrBadSpeed
@@ -38,13 +41,15 @@ func Replay(ctx context.Context, evs []Event, opts ReplayOptions, yield func(Eve
 	if wait == nil {
 		wait = sleep
 	}
-	for i, e := range evs {
-		if i > 0 {
-			if d := scaledGap(evs[i-1].Time, e.Time, opts); d > 0 {
-				if err := wait(ctx, d); err != nil {
-					return err
-				}
+	var latest time.Time
+	for _, e := range evs {
+		if d := scaledGap(latest, e.Time, opts); d > 0 {
+			if err := wait(ctx, d); err != nil {
+				return err
 			}
+		}
+		if e.Time.After(latest) {
+			latest = e.Time
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -56,7 +61,8 @@ func Replay(ctx context.Context, evs []Event, opts ReplayOptions, yield func(Eve
 	return nil
 }
 
-// scaledGap is the wait before an event at cur that follows one at prev.
+// scaledGap is the wait before an event at cur when the latest timestamp
+// replayed so far is prev (zero before the first event).
 func scaledGap(prev, cur time.Time, opts ReplayOptions) time.Duration {
 	if prev.IsZero() || cur.IsZero() || math.IsInf(opts.Speed, 1) {
 		return 0

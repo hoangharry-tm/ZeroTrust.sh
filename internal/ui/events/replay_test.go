@@ -32,8 +32,8 @@ func TestReplayTiming(t *testing.T) {
 		opts ReplayOptions
 		want []time.Duration
 	}{
-		{"real time", ReplayOptions{Speed: 1}, []time.Duration{time.Second, 2 * time.Second, 2*time.Hour - 2*time.Second}},
-		{"double speed", ReplayOptions{Speed: 2}, []time.Duration{500 * time.Millisecond, time.Second, time.Hour - time.Second}},
+		{"real time", ReplayOptions{Speed: 1}, []time.Duration{time.Second, 2 * time.Second, 2*time.Hour - 3*time.Second}},
+		{"double speed", ReplayOptions{Speed: 2}, []time.Duration{500 * time.Millisecond, time.Second, time.Hour - 1500*time.Millisecond}},
 		{"max gap", ReplayOptions{Speed: 2, MaxGap: 800 * time.Millisecond}, []time.Duration{500 * time.Millisecond, 800 * time.Millisecond, 800 * time.Millisecond}},
 		{"instant", ReplayOptions{Speed: math.Inf(1)}, nil},
 		{"tiny speed does not overflow", ReplayOptions{Speed: 1e-300, MaxGap: time.Minute}, []time.Duration{time.Minute, time.Minute, time.Minute}},
@@ -62,6 +62,36 @@ func TestReplayTiming(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReplayClockStepsBack: a clock that jumps back an hour and then steps
+// forward a second must not wait an hour; the gap is measured from the
+// latest timestamp seen, and waiting resumes once the clock passes it.
+func TestReplayClockStepsBack(t *testing.T) {
+	base := time.Date(2026, 12, 12, 15, 30, 0, 0, time.UTC)
+	evs := at(base, 0, 10*time.Second, -time.Hour, -time.Hour+time.Second, 12*time.Second)
+	clk := &fakeClock{}
+	n := 0
+	err := Replay(context.Background(), evs, ReplayOptions{Speed: 1, wait: clk.wait}, func(Event) bool { n++; return true })
+	if err != nil || n != len(evs) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	want := []time.Duration{10 * time.Second, 2 * time.Second}
+	if len(clk.waits) != len(want) || clk.waits[0] != want[0] || clk.waits[1] != want[1] {
+		t.Fatalf("waits = %v, want %v", clk.waits, want)
+	}
+}
+
+func TestReplayZeroTimes(t *testing.T) {
+	base := time.Date(2026, 12, 12, 15, 30, 0, 0, time.UTC)
+	evs := []Event{{Time: base}, {}, {Time: base.Add(time.Second)}}
+	clk := &fakeClock{}
+	if err := Replay(context.Background(), evs, ReplayOptions{Speed: 1, wait: clk.wait}, func(Event) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if len(clk.waits) != 1 || clk.waits[0] != time.Second {
+		t.Fatalf("waits = %v, want [1s]", clk.waits)
 	}
 }
 
