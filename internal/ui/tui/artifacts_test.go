@@ -284,9 +284,16 @@ func TestViewRunDirEvidenceMatchesReport(t *testing.T) {
 		errc <- RunReplay(context.Background(), evs, Options{RunDir: dir, Speed: 1e6, Input: r, Output: io.Discard,
 			Shown: func(seq uint64) { shown.Store(seq) }})
 	}()
-	m := <-captured
+	var m *model
+	select {
+	case m = <-captured:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunReplay never handed over its model")
+	}
 	waitFor(t, "the replay to show every event", func() bool { return shown.Load() >= last })
-	time.Sleep(300 * time.Millisecond) // let the end-of-replay merge land
+	// The drain that carries the end of the replay also merges the run
+	// directory, in the same update, before any key is read.
+	waitFor(t, "the end-of-replay merge", m.in.doneDrained)
 	if _, err := w.WriteString("q"); err != nil {
 		t.Fatal(err)
 	}

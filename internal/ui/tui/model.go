@@ -32,6 +32,8 @@ type inbox struct {
 	dropped int
 	done    bool
 	ctxDone bool
+
+	doneTaken bool // a drain has handed done to the loop
 }
 
 func newInbox(max int) *inbox { return &inbox{max: max} }
@@ -81,7 +83,17 @@ func (q *inbox) drain() drained {
 	defer q.mu.Unlock()
 	d := drained{evs: q.evs, dropped: q.dropped, done: q.done, ctxDone: q.ctxDone}
 	q.evs, q.dropped = nil, 0
+	q.doneTaken = q.done
 	return d
+}
+
+// doneDrained reports whether the loop has drained the end of the run: the
+// model has then folded every event and, in a replay, merged the run
+// directory. Tests wait on it.
+func (q *inbox) doneDrained() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.doneTaken
 }
 
 type pane int
