@@ -10,7 +10,30 @@ linters:
     - unused
     - bodyclose
     - noctx
+    - depguard
   settings:
+    depguard:
+      rules:
+        # The events seam is one-way: the engine publishes, a UI observes.
+        # No engine package may depend on a UI package or a TUI library, so
+        # a UI can never reach into, or be required by, the engine.
+        engine-no-ui:
+          list-mode: lax
+          files:
+            - "**/internal/core/**"
+            - "**/internal/pipeline/**"
+            - "**/internal/agent/**"
+            - "**/internal/sandbox/**"
+            - "**/internal/oracle/**"
+            - "**/internal/recon/**"
+            - "**/internal/report/**"
+          deny:
+            - pkg: github.com/hoangharry-tm/ZeroTrust.sh/internal/ui
+              desc: the engine must not import the UI; publish core.Event through core.EventSink instead
+            - pkg: charm.land/
+              desc: TUI libraries belong to the UI layer, never the engine
+            - pkg: github.com/charmbracelet/
+              desc: TUI libraries belong to the UI layer, never the engine
     revive:
       rules:
         - name: exported
