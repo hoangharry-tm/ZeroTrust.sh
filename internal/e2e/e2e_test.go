@@ -115,6 +115,12 @@ func copyTree(t *testing.T, src string) string {
 // and the team's observations (e.g. the XSS probe the pipeline supplied).
 func runFixture(t *testing.T, fixture string) (pipeline.Result, *teamObs) {
 	t.Helper()
+	return runFixtureWithEvents(t, fixture, nil)
+}
+
+// runFixtureWithEvents is runFixture with an event sink attached (nil: none).
+func runFixtureWithEvents(t *testing.T, fixture string, events core.EventSink) (pipeline.Result, *teamObs) {
+	t.Helper()
 	dockerOrSkip(t)
 	root := repoRoot(t)
 	scanners := resolveScanners(t, root)
@@ -132,6 +138,7 @@ func runFixture(t *testing.T, fixture string) (pipeline.Result, *teamObs) {
 		MaxLLMCalls:   50,
 		BootTimeout:   30 * time.Minute,
 		AttackTimeout: 10 * time.Minute,
+		Events:        events,
 		Logger:        slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	}
 
