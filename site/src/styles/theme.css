@@ -1,0 +1,527 @@
+/*
+ * Starlight, re-tokened to the Containment system.
+ *
+ * Every colour, size and font here is a --zt-* token from tokens.css (a
+ * checked copy of design/tokens.css). Those tokens already switch between
+ * dark and light, so Starlight's properties are mapped once, here, and follow
+ * the theme. Unlayered rules win over Starlight's @layer rules, which is what
+ * lets this file restyle components without !important.
+ *
+ * House rules this file enforces: no cards, pills, dots or circles; radius at
+ * most 2px; no shadows, glass, gradients or glow; amber only as strokes,
+ * short text and links; red never used outside a CONFIRMED verdict.
+ */
+
+/* ---- property map ---------------------------------------------------- */
+
+:root,
+::backdrop {
+	--sl-font: var(--zt-font-sans);
+	--sl-font-mono: var(--zt-font-mono);
+
+	/* Starlight's grey ramp, strongest text first. */
+	--sl-color-white: var(--zt-text-emph);
+	--sl-color-gray-1: var(--zt-text-emph);
+	--sl-color-gray-2: var(--zt-text-body);
+	--sl-color-gray-3: var(--zt-text-muted);
+	--sl-color-gray-4: var(--zt-text-faint);
+	--sl-color-gray-5: var(--zt-line-strong);
+	--sl-color-gray-6: var(--zt-line);
+	--sl-color-gray-7: var(--zt-surface-1);
+	--sl-color-black: var(--zt-surface-0);
+
+	--sl-color-accent-low: var(--zt-surface-2);
+	--sl-color-accent: var(--zt-accent);
+	--sl-color-accent-high: var(--zt-accent);
+
+	--sl-color-text: var(--zt-text-body);
+	--sl-color-text-accent: var(--zt-accent);
+	--sl-color-text-invert: var(--zt-surface-0);
+	--sl-color-bg: var(--zt-surface-0);
+	--sl-color-bg-nav: var(--zt-surface-0);
+	--sl-color-bg-sidebar: var(--zt-surface-0);
+	--sl-color-bg-inline-code: var(--zt-surface-2);
+	--sl-color-bg-accent: var(--zt-surface-2);
+	--sl-color-hairline-light: var(--zt-line);
+	--sl-color-hairline: var(--zt-line);
+	--sl-color-hairline-shade: var(--zt-line);
+	--sl-color-backdrop-overlay: color-mix(in srgb, var(--zt-surface-0) 85%, transparent);
+
+	/* No hue Starlight ships is used: callouts and badges fall back to the
+	   neutral ramp and the accent. */
+	--sl-color-orange-low: var(--zt-surface-0);
+	--sl-color-orange: var(--zt-accent);
+	--sl-color-orange-high: var(--zt-accent);
+	--sl-color-blue-low: var(--zt-surface-0);
+	--sl-color-blue: var(--zt-line-strong);
+	--sl-color-blue-high: var(--zt-text-emph);
+	--sl-color-purple-low: var(--zt-surface-0);
+	--sl-color-purple: var(--zt-line-strong);
+	--sl-color-purple-high: var(--zt-text-emph);
+	--sl-color-green-low: var(--zt-surface-0);
+	--sl-color-green: var(--zt-line-strong);
+	--sl-color-green-high: var(--zt-text-emph);
+	--sl-color-red-low: var(--zt-surface-0);
+	--sl-color-red: var(--zt-accent);
+	--sl-color-red-high: var(--zt-accent);
+
+	--sl-shadow-sm: none;
+	--sl-shadow-md: none;
+	--sl-shadow-lg: none;
+
+	/* Type scale: 12 · 14 · 16 · 20 · 25 · 32 · 40. */
+	--sl-text-2xs: var(--zt-text-xs);
+	--sl-text-xs: 13px;
+	--sl-text-sm: var(--zt-text-sm);
+	--sl-text-base: var(--zt-text-base);
+	--sl-text-lg: var(--zt-text-base);
+	--sl-text-xl: var(--zt-text-lg);
+	--sl-text-2xl: var(--zt-text-lg);
+	--sl-text-3xl: var(--zt-text-xl);
+	--sl-text-4xl: var(--zt-text-2xl);
+	--sl-text-5xl: var(--zt-text-3xl);
+	--sl-text-code: var(--zt-text-sm);
+	--sl-text-code-sm: 0.875em;
+	--sl-text-h1: var(--zt-text-2xl);
+	--sl-text-h2: var(--zt-text-xl);
+	--sl-text-h3: var(--zt-text-lg);
+	--sl-text-h4: var(--zt-text-base);
+	--sl-text-h5: var(--zt-text-base);
+	--sl-line-height: 1.6;
+	--sl-line-height-headings: 1.2;
+
+	--sl-content-width: var(--zt-prose);
+}
+
+@media (min-width: 50em) {
+	:root {
+		--sl-text-h1: var(--zt-text-3xl);
+		--sl-text-h2: var(--zt-text-xl);
+		--sl-text-h3: var(--zt-text-lg);
+		--sl-text-h4: var(--zt-text-base);
+	}
+}
+
+/* ---- base ------------------------------------------------------------- */
+
+body {
+	font-variant-ligatures: no-common-ligatures;
+}
+
+::selection {
+	background-color: var(--zt-line-strong);
+	color: var(--zt-text-emph);
+}
+
+:focus-visible {
+	outline: 2px solid var(--zt-accent);
+	outline-offset: 2px;
+}
+
+a {
+	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
+}
+
+/* Bold is not a weight this system uses: emphasis is 500 plus the emph colour. */
+b,
+strong {
+	font-weight: var(--zt-weight-medium);
+	color: var(--zt-text-emph);
+}
+
+code,
+kbd,
+pre,
+samp {
+	font-variant-numeric: tabular-nums;
+	font-variant-ligatures: none;
+}
+
+/* The skip link is the first focus stop: an outlined box, not a filled one. */
+.sl-skip-link:focus {
+	background-color: var(--zt-surface-1);
+	color: var(--zt-text-emph);
+	outline: 2px solid var(--zt-accent);
+}
+
+/* ---- header ----------------------------------------------------------- */
+
+.page > .header,
+header.header {
+	background-color: var(--zt-surface-0);
+	border-bottom: 1px solid var(--zt-line);
+}
+
+.site-title img {
+	height: 24px;
+	width: auto;
+}
+
+.social-icons::after {
+	border-inline-end-color: var(--zt-line);
+}
+
+.social-icons a,
+starlight-theme-select label {
+	color: var(--zt-text-muted);
+}
+
+.social-icons a:hover,
+starlight-theme-select label:hover {
+	color: var(--zt-text-emph);
+}
+
+/* The mobile menu button: a square outline, not a filled circle. */
+.sl-menu-button {
+	border: 1px solid var(--zt-line-strong);
+	border-radius: var(--zt-radius-sm);
+	background-color: var(--zt-surface-0);
+	color: var(--zt-text-emph);
+	box-shadow: none;
+}
+
+.sl-menu-button:has(~ :popover-open) {
+	background-color: var(--zt-surface-2);
+	border-color: var(--zt-text-faint);
+}
+
+/* ---- search ----------------------------------------------------------- */
+
+site-search button[data-open-modal] {
+	border-radius: var(--zt-radius-sm);
+	color: var(--zt-text-muted);
+}
+
+@media (min-width: 50rem) {
+	site-search button[data-open-modal] {
+		border: 1px solid var(--zt-line-strong);
+		background-color: var(--zt-surface-0);
+		color: var(--zt-text-muted);
+	}
+	site-search button[data-open-modal]:hover {
+		border-color: var(--zt-text-faint);
+		color: var(--zt-text-emph);
+	}
+}
+
+site-search button > kbd {
+	border-radius: var(--zt-radius-sm);
+	background-color: var(--zt-surface-2);
+	color: var(--zt-text-faint);
+}
+
+site-search kbd {
+	font-family: var(--zt-font-mono);
+}
+
+site-search dialog {
+	background-color: var(--zt-surface-1);
+	border: 1px solid var(--zt-line-strong);
+	box-shadow: none;
+}
+
+@media (min-width: 50rem) {
+	site-search dialog {
+		border-radius: var(--zt-radius-sm);
+	}
+}
+
+site-search dialog::backdrop {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+#starlight__search {
+	--pagefind-ui-primary: var(--zt-text-emph);
+	--pagefind-ui-text: var(--zt-text-body);
+	--pagefind-ui-font: var(--zt-font-sans);
+	--pagefind-ui-background: var(--zt-surface-0);
+	--pagefind-ui-border: var(--zt-line-strong);
+	--pagefind-ui-border-width: 1px;
+	--pagefind-ui-border-radius: 2px;
+	--pagefind-ui-tag: var(--zt-surface-2);
+	--sl-search-corners: 0px;
+}
+
+#starlight__search .pagefind-ui__search-input,
+#starlight__search .pagefind-ui__result-title,
+#starlight__search .pagefind-ui__result-link,
+#starlight__search .pagefind-ui__message,
+#starlight__search .pagefind-ui__button,
+#starlight__search .pagefind-ui__filter-name {
+	font-weight: var(--zt-weight-medium);
+}
+
+#starlight__search .pagefind-ui__result-link {
+	--pagefind-ui-text: var(--zt-text-emph);
+}
+
+/* Highlighted matches: emph text with an amber underline, never a fill. */
+#starlight__search mark {
+	background-color: transparent;
+	color: var(--zt-text-emph);
+	font-weight: var(--zt-weight-medium);
+	text-decoration: underline 1px var(--zt-accent);
+	text-underline-offset: 3px;
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):focus-within,
+#starlight__search .pagefind-ui__result-nested:focus-within {
+	background-color: var(--zt-surface-2);
+}
+
+/* ---- sidebar ---------------------------------------------------------- */
+
+@media (min-width: 50rem) {
+	.sidebar-pane {
+		border-inline-end: 1px solid var(--zt-line);
+	}
+}
+
+.sidebar-content .large {
+	font-size: var(--zt-text-sm);
+	font-weight: var(--zt-weight-medium);
+	color: var(--zt-text-emph);
+}
+
+.sidebar-content a {
+	border-radius: 0;
+	color: var(--zt-text-muted);
+	border-inline-start: 2px solid transparent;
+}
+
+.sidebar-content a:hover,
+.sidebar-content a:focus-visible {
+	color: var(--zt-text-emph);
+}
+
+/* The current page: emph text with a 2px amber rule, not a filled bar. */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	background-color: transparent;
+	color: var(--zt-text-emph);
+	font-weight: var(--zt-weight-medium);
+	border-inline-start-color: var(--zt-accent);
+}
+
+.sidebar-content ul ul li {
+	border-inline-start-color: var(--zt-line);
+}
+
+/* ---- on this page ----------------------------------------------------- */
+
+.right-sidebar {
+	border-inline-start: 1px solid var(--zt-line);
+}
+
+.right-sidebar-panel h2 {
+	font-size: var(--zt-text-sm);
+	font-weight: var(--zt-weight-medium);
+	color: var(--zt-text-emph);
+}
+
+starlight-toc a,
+mobile-starlight-toc a {
+	border-radius: 0;
+	color: var(--zt-text-muted);
+	text-decoration: none;
+	font-size: var(--zt-text-sm);
+}
+
+starlight-toc a:hover {
+	color: var(--zt-text-emph);
+}
+
+starlight-toc a[aria-current='true'],
+mobile-starlight-toc a[aria-current='true'] {
+	color: var(--zt-accent);
+}
+
+mobile-starlight-toc nav {
+	border-top-color: var(--zt-line);
+}
+
+mobile-starlight-toc .toggle {
+	border-color: var(--zt-line-strong);
+	border-radius: var(--zt-radius-sm);
+	background-color: var(--zt-surface-0);
+}
+
+mobile-starlight-toc details[open] .toggle {
+	border-color: var(--zt-accent);
+}
+
+mobile-starlight-toc .dropdown {
+	box-shadow: none;
+	border-color: var(--zt-line);
+}
+
+/* ---- page content ----------------------------------------------------- */
+
+.content-panel + .content-panel {
+	border-top-color: var(--zt-line);
+}
+
+h1#_top {
+	font-weight: var(--zt-weight-semibold);
+	letter-spacing: var(--zt-text-3xl-tracking);
+	line-height: var(--zt-text-3xl-lh);
+	color: var(--zt-text-emph);
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5, h6):not(:where(.not-content *)) {
+	font-weight: var(--zt-weight-medium);
+	color: var(--zt-text-emph);
+}
+
+.sl-markdown-content h2:not(:where(.not-content *)) {
+	letter-spacing: var(--zt-text-xl-tracking);
+}
+
+/* Each section opens on a full-width hairline, except the first, which
+   already sits under the title's rule. */
+.sl-markdown-content > .sl-heading-wrapper.level-h2:not(:first-child) {
+	padding-top: var(--zt-space-16);
+	border-top: 1px solid var(--zt-line);
+}
+
+.sl-markdown-content h3:not(:where(.not-content *)) {
+	letter-spacing: var(--zt-text-lg-tracking);
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+	color: var(--zt-accent);
+}
+
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+	color: var(--zt-accent);
+	text-decoration-thickness: 2px;
+}
+
+.sl-markdown-content :is(dt, summary):not(:where(.not-content *)) {
+	font-weight: var(--zt-weight-medium);
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+	border-top: 1px solid var(--zt-line);
+}
+
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+	border-inline-start: 3px solid var(--zt-line-strong);
+	color: var(--zt-text-muted);
+}
+
+/* Inline code: surface-2, a hairline, radius 2. */
+.sl-markdown-content code:not(:where(.not-content *)) {
+	background-color: var(--zt-surface-2);
+	border: 1px solid var(--zt-line);
+	border-radius: var(--zt-radius-sm);
+	padding: 0 0.3em;
+	color: var(--zt-text-emph);
+}
+
+.sl-markdown-content pre:not(:where(.not-content *)) {
+	background-color: var(--zt-surface-2);
+	border: 1px solid var(--zt-line);
+	border-radius: var(--zt-radius-sm);
+}
+
+/* ---- tables: a hairline grid ------------------------------------------ */
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+	border-collapse: collapse;
+	font-size: var(--zt-text-sm);
+	line-height: var(--zt-text-sm-lh);
+	font-variant-numeric: tabular-nums;
+	margin-block: var(--zt-space-24);
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)),
+.sl-markdown-content :is(th:first-child, td:first-child):not(:where(.not-content *)),
+.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) {
+	border: 1px solid var(--zt-line);
+	padding: var(--zt-space-8) var(--zt-space-12);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+	height: 36px;
+	padding-block: 0;
+	vertical-align: middle;
+	background-color: var(--zt-surface-1);
+	border-bottom-color: var(--zt-line-strong);
+	color: var(--zt-text-faint);
+	font-family: var(--zt-font-mono);
+	font-size: var(--zt-label-size);
+	font-weight: var(--zt-label-weight);
+	letter-spacing: var(--zt-label-tracking);
+	line-height: var(--zt-label-lh);
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+
+.sl-markdown-content td code:not(:where(.not-content *)) {
+	white-space: nowrap;
+}
+
+/* ---- asides: a 3px left rule, no tint, no icon ------------------------ */
+
+.starlight-aside {
+	background: none;
+	border-inline-start: 3px solid var(--zt-line-strong);
+	padding: var(--zt-space-4) 0 var(--zt-space-4) var(--zt-space-16);
+	color: var(--zt-text-body);
+}
+
+.starlight-aside--caution,
+.starlight-aside--danger {
+	border-inline-start-color: var(--zt-accent);
+}
+
+.starlight-aside__icon {
+	display: none;
+}
+
+.starlight-aside__title {
+	font-size: var(--zt-text-base);
+	font-weight: var(--zt-weight-medium);
+	color: var(--zt-text-emph);
+}
+
+.starlight-aside__content a {
+	color: var(--zt-accent);
+}
+
+.sl-markdown-content .starlight-aside code:not(:where(.not-content *)) {
+	background-color: var(--zt-surface-2);
+}
+
+/* ---- footer: edit link and pagination --------------------------------- */
+
+.pagination-links {
+	border-top: 1px solid var(--zt-line);
+	padding-top: var(--zt-space-16);
+}
+
+.pagination-links a {
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	padding: var(--zt-space-8) 0;
+	color: var(--zt-text-muted);
+}
+
+.pagination-links a:hover .link-title {
+	text-decoration: underline 1px;
+	text-underline-offset: 3px;
+}
+
+.pagination-links .link-title {
+	color: var(--zt-accent);
+	font-size: var(--zt-text-base);
+}
+
+.sl-container a[href*='/edit/'] {
+	color: var(--zt-text-muted);
+}
