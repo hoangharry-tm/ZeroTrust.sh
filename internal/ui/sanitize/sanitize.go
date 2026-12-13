@@ -23,8 +23,11 @@
 //     point, and the bidi controls — are REPLACED with something visible
 //     rather than deleted, so the analyst can see that an injection was
 //     attempted: C0 and DEL become their Unicode Control Pictures (ESC → ␛,
-//     BEL → ␇, CR → ␍, NUL → ␀, DEL → ␡); C1, bidi, line/paragraph separator
-//     and Unicode tag characters become ⟦U+XXXX⟧.
+//     BEL → ␇, CR → ␍, NUL → ␀, DEL → ␡); C1 code points, every Unicode
+//     format character (category Cf: bidi controls, zero-width joiners and
+//     spaces, BOM, soft hyphen, tag characters …), the Hangul fillers and
+//     the line/paragraph separators become ⟦U+XXXX⟧, so "ad<ZWJ>min" can
+//     never pass for "admin".
 //
 // CR LF is folded to LF (a CR directly before LF cannot overwrite anything);
 // only a lone CR is shown as ␍. An unterminated or malformed sequence is not
@@ -33,13 +36,15 @@
 // response behind an unclosed OSC.
 //
 // The output is valid UTF-8 and contains no C0 control except \n and \t
-// (none at all from Line), no DEL, no C1 code point and no bidi control.
+// (none at all from Line), no DEL, no C1 code point and no invisible format
+// character (see IsUnsafe).
 // Sanitising is idempotent: Text(Text(s)) == Text(s).
 package sanitize
 
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -259,24 +264,32 @@ func codepointMarker(r rune) string {
 	return "⟦U+" + hex + "⟧"
 }
 
-// needsMarker reports printable-range code points that are invisible
-// formatting controls an attacker can use to disguise text:
-//   - bidi embeddings/overrides U+202A–U+202E and isolates U+2066–U+2069
-//     (Trojan Source, CVE-2021-42574), plus LRM, RLM and ALM;
+// needsMarker reports code points above C1 that are invisible or blank and
+// that an attacker can use to disguise text:
+//   - every format character (Unicode category Cf). This includes the bidi
+//     embeddings, overrides and isolates (Trojan Source, CVE-2021-42574), LRM,
+//     RLM and ALM, zero-width space/joiner/non-joiner, word joiner, BOM, soft
+//     hyphen, interlinear annotation marks U+FFF9–U+FFFB, the deprecated
+//     U+206A–U+206F and the Unicode tag characters (invisible text used to
+//     smuggle instructions past a human reader);
+//   - the rest of the tag block U+E0000–U+E007F, whatever its category;
+//   - the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, which render
+//     blank but are letters, so look-alike names can hide them;
 //   - the line and paragraph separators U+2028/U+2029, which some renderers
-//     treat as line breaks;
-//   - Unicode tag characters U+E0000–U+E007F, invisible text used to smuggle
-//     instructions past a human reader.
+//     treat as line breaks.
+//
+// Marking ZWJ also marks it inside emoji sequences; that is the accepted
+// price of never letting "ad<ZWJ>min" display as "admin".
 func needsMarker(r rune) bool {
 	switch {
-	case r >= 0x202a && r <= 0x202e,
-		r >= 0x2066 && r <= 0x2069,
-		r == 0x200e, r == 0x200f, r == 0x061c,
-		r == 0x2028, r == 0x2029,
-		r >= 0xe0000 && r <= 0xe007f:
+	case r < 0xa0:
+		return false
+	case r >= 0xe0000 && r <= 0xe007f,
+		r == 0x115f, r == 0x1160, r == 0x3164, r == 0xffa0,
+		r == 0x2028, r == 0x2029:
 		return true
 	}
-	return false
+	return unicode.Is(unicode.Cf, r)
 }
 
 // IsUnsafe reports whether r must never appear in sanitised output: any C0

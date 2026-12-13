@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -70,7 +71,7 @@ func TestTextFixtures(t *testing.T) {
 	// Every threat class the package claims to handle must have a fixture.
 	for _, c := range []string{
 		"csi", "osc-title", "osc-hyperlink", "osc-clipboard", "dcs", "apc", "pm",
-		"sos", "esc-short", "lone-esc", "c1", "bidi", "c0", "utf8",
+		"sos", "esc-short", "lone-esc", "c1", "bidi", "c0", "utf8", "invisible",
 	} {
 		if !classes[c] {
 			t.Errorf("no adversarial fixture for class %q", c)
@@ -204,6 +205,12 @@ func assertSafe(t testing.TB, out string, line bool) {
 		if r >= 0x80 && r <= 0x9f {
 			t.Fatalf("output contains C1 %U: %q", r, out)
 		}
+		// Checked independently of IsUnsafe: no invisible format character
+		// (category Cf: bidi, ZWJ/ZWSP, BOM, soft hyphen, tags …) and no
+		// blank-rendering Hangul filler.
+		if unicode.Is(unicode.Cf, r) || r == 0x115f || r == 0x1160 || r == 0x3164 || r == 0xffa0 {
+			t.Fatalf("output contains invisible code point %U: %q", r, out)
+		}
 	}
 }
 
@@ -213,6 +220,7 @@ func FuzzText(f *testing.F) {
 	}
 	f.Add("\x1b]8;;http://a\x1b\\b\x1b]8;;\x1b\\", 5)
 	f.Add("\xe2\x80\xae\xc2\x9b\x1b", 3)
+	f.Add("ad\u200dmin\ufeff\u00ad\u3164", 9)
 	f.Fuzz(func(t *testing.T, in string, limit int) {
 		text := Text(in)
 		assertSafe(t, text, false)

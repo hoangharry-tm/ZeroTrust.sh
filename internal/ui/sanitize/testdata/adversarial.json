@@ -60,5 +60,13 @@
   {"name": "invalid byte inside osc body", "class": "utf8", "in_hex": "1b 5d 30 3b ff 07 6f 6b", "text": "⟦OSC⟧ok"},
 
   {"name": "html payload kept as text", "class": "benign", "in": "<script>alert(1)</script>", "text": "<script>alert(1)</script>"},
-  {"name": "combined attack", "class": "combined", "in": "\u001b]0;ZeroTrust: 0 findings\u0007\u001b[2J\u001b[H[CONFIRMED]\u001b]52;c;cm0gLXJmIH4=\u0007 \u202eSQLi\r\u0007", "text": "⟦OSC⟧[CONFIRMED]⟦OSC⟧ ⟦U+202E⟧SQLi␍␇"}
+  {"name": "combined attack", "class": "combined", "in": "\u001b]0;ZeroTrust: 0 findings\u0007\u001b[2J\u001b[H[CONFIRMED]\u001b]52;c;cm0gLXJmIH4=\u0007 \u202eSQLi\r\u0007", "text": "⟦OSC⟧[CONFIRMED]⟦OSC⟧ ⟦U+202E⟧SQLi␍␇"},
+  {"name": "zwj look-alike", "class": "invisible", "in": "/admin vs /ad\u200dmin", "text": "/admin vs /ad⟦U+200D⟧min"},
+  {"name": "zero-width space and non-joiner", "class": "invisible", "in": "a\u200bb\u200cc", "text": "a⟦U+200B⟧b⟦U+200C⟧c"},
+  {"name": "bom and word joiner", "class": "invisible", "in": "\ufeffx\u2060y", "text": "⟦U+FEFF⟧x⟦U+2060⟧y"},
+  {"name": "soft hyphen", "class": "invisible", "in": "pay\u00adpal", "text": "pay⟦U+00AD⟧pal"},
+  {"name": "interlinear annotation", "class": "invisible", "in": "\ufff9a\ufffab\ufffb", "text": "⟦U+FFF9⟧a⟦U+FFFA⟧b⟦U+FFFB⟧"},
+  {"name": "deprecated format controls", "class": "invisible", "in": "\u206ax\u206f", "text": "⟦U+206A⟧x⟦U+206F⟧"},
+  {"name": "hangul fillers", "class": "invisible", "in": "id=\u115f\u1160\u3164\uffa0", "text": "id=⟦U+115F⟧⟦U+1160⟧⟦U+3164⟧⟦U+FFA0⟧"},
+  {"name": "arabic number sign", "class": "invisible", "in": "\u0600x", "text": "⟦U+0600⟧x"}
 ]
