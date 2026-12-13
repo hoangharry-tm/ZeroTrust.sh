@@ -64,7 +64,8 @@ func newRunCmd() *cobra.Command {
 		},
 	}
 	fs := cmd.Flags()
-	fs.StringVar(&f.compose, "compose", "", "path to the compose file (default: compose.yaml under the target dir)")
+	fs.StringVar(&f.compose, "compose", "", "path to the compose file (default: the first of compose.yaml, compose.yml,\n"+
+		"docker-compose.yaml, docker-compose.yml found under the target dir)")
 	fs.StringVar(&f.provider, "provider", string(agent.ProviderOllama),
 		"LLM provider ("+strings.Join(agent.ProviderNames(), "|")+")")
 	fs.StringVar(&f.model, "model", "", "model name for the chosen provider (required)")
@@ -73,7 +74,7 @@ func newRunCmd() *cobra.Command {
 	fs.Float64Var(&f.budgetUSD, "budget-usd", 0, "hard spend cap in USD (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceIn, "price-input-per-mtok", 0, "model price in USD per million input tokens (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceOut, "price-output-per-mtok", 0, "model price in USD per million output tokens (required > 0 for every provider except ollama)")
-	fs.IntVar(&f.maxLLMCalls, "max-llm-calls", 0, "cap on LLM calls per agent invocation (0 = project default)")
+	fs.IntVar(&f.maxLLMCalls, "max-llm-calls", 0, "cap on LLM calls per agent invocation (0 = the agent framework's own default)")
 	fs.StringVar(&f.harness, "harness", "", "path to the harness spec (default: zerotrust.yaml under the target dir, if present)")
 	fs.StringVar(&f.entryService, "entry-service", "", "override the target's HTTP entry compose service")
 	fs.IntVar(&f.entryPort, "entry-port", 0, "override the target's HTTP entry container port")
