@@ -382,9 +382,15 @@ func build(in *inputs) page {
 	}
 
 	u, s := r.Usage, r.Settings
-	calls := thousands(int64(u.LLMCalls))
-	if s.MaxLLMCalls > 0 {
-		calls += " of " + thousands(int64(s.MaxLLMCalls))
+	// The call cap bounds each agent invocation (the planner, or one exploit
+	// agent), not the run, so it is its own field: "22 of 200" would read as
+	// a run-wide limit.
+	callCap := "agent framework default"
+	switch {
+	case s.MaxLLMCalls > 0:
+		callCap = thousands(int64(s.MaxLLMCalls)) + " per agent invocation"
+	case s.MaxLLMCalls < 0:
+		callCap = "none"
 	}
 	spend := usd(u.USD)
 	if s.BudgetUSD > 0 {
@@ -395,7 +401,8 @@ func build(in *inputs) page {
 		price = fmt.Sprintf("%s in / %s out", priceUSD(s.PriceInputPerMTok), priceUSD(s.PriceOutputPerMTok))
 	}
 	p.Usage = []kv{
-		{Label: "LLM calls", Value: calls},
+		{Label: "LLM calls", Value: thousands(int64(u.LLMCalls))},
+		{Label: "Call cap", Value: callCap},
 		{Label: "Prompt tokens", Value: thousands(u.PromptTokens)},
 		{Label: "Output tokens", Value: thousands(u.OutputTokens)},
 		{Label: "Total tokens", Value: thousands(u.TotalTokens)},
