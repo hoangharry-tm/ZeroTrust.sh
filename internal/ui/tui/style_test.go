@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/colorprofile"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 )
 
 // selectedRow returns the rendered candidates row carrying the marker.
@@ -196,5 +198,42 @@ func TestVerdictCellUnknownWord(t *testing.T) {
 	}
 	if w, _ := verdictCell(""); w != "pending" {
 		t.Errorf("verdictCell(\"\") = %q, want pending", w)
+	}
+}
+
+// TestBudgetMeterFillIsNeutral: the header's budget meter fills with
+// neutral text (text-emph), never amber, which the design keeps for short
+// text and thin strokes. Over the cap, only the value turns amber. Without
+// colour the heavy glyph against the light track carries the fill.
+func TestBudgetMeterFillIsNeutral(t *testing.T) {
+	header := func(mode colorMode, usd float64) string {
+		m := replayModel(t, nil, 100, 30, mode, true)
+		m.opts.BudgetUSD = 1
+		m.st.usage = &events.Usage{USD: usd}
+		return lines(m.render())[0]
+	}
+	const emph, amber = "38;2;236;237;238", "38;2;232;163;61"
+	h := header(modeTrue, 0.5)
+	if !strings.Contains(h, emph+"m━━━━") {
+		t.Errorf("truecolor meter fill is not text-emph: %q", h)
+	}
+	if strings.Contains(h, amber) {
+		t.Errorf("truecolor header under the cap uses amber: %q", h)
+	}
+	over := header(modeTrue, 2)
+	if !strings.Contains(over, emph+"m━━━━━━━━") {
+		t.Errorf("truecolor meter fill over the cap is not text-emph: %q", over)
+	}
+	if !strings.Contains(over, amber+"m$2.00 / $1.00") {
+		t.Errorf("truecolor value over the cap is not amber text: %q", over)
+	}
+	for _, mode := range []colorMode{modeANSI, modeNone} {
+		h := header(mode, 0.5)
+		if strings.Contains(h, "[33m") || strings.Contains(h, ";33m") || strings.Contains(h, "[93m") {
+			t.Errorf("mode %d: meter uses ANSI yellow: %q", mode, h)
+		}
+		if p := plain(h); !strings.Contains(p, "━━━━────") || !strings.Contains(p, "$0.50 / $1.00") {
+			t.Errorf("mode %d: meter glyphs or value missing: %q", mode, p)
+		}
 	}
 }

@@ -130,8 +130,11 @@ func (m *model) header(lay layout) line {
 		if wide {
 			cells = 8
 		}
+		// The filled part is neutral text, never amber: amber is for short
+		// text and thin strokes, not fills. In 16 colours and NO_COLOR the
+		// heavy glyph against the light track and the value carry it.
 		f, t := gauge(usd/budget, cells)
-		right = append(right, seg{text: f, role: rAccent}, seg{text: t, role: rFaint})
+		right = append(right, seg{text: f, role: rEmph}, seg{text: t, role: rFaint})
 		val := money(usd) + "/" + money(budget)
 		sep := " "
 		if wide {
@@ -139,7 +142,7 @@ func (m *model) header(lay layout) line {
 		}
 		vr := rBody
 		if usd > budget {
-			vr = rAccent
+			vr = rAccent // over the cap: the value, short text, turns amber
 		}
 		right = append(right, seg{text: sep}, seg{text: val, role: vr})
 	} else {
