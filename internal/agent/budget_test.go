@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"math"
 	"slices"
 	"testing"
 
@@ -128,5 +129,58 @@ func TestEngineUnpricedModelIgnoresMissingUsage(t *testing.T) {
 	}
 	if got := fake.Calls(); got != 3 {
 		t.Errorf("model calls = %d, want 3", got)
+	}
+}
+
+// TestOverCapFailsClosedOnNonFinite is the defense-in-depth for the USD cap: a
+// non-finite spend or cap (NaN or ±Inf) defeats the >= comparison, so overCap
+// must treat the run as over budget and refuse the next call. The finite
+// behavior must be unchanged.
+func TestOverCapFailsClosedOnNonFinite(t *testing.T) {
+	nan, posInf, negInf := math.NaN(), math.Inf(1), math.Inf(-1)
+
+	finite := []struct {
+		name   string
+		maxUSD float64
+		spend  float64
+		want   bool
+	}{
+		{"disabled cap", 0, 100, false},
+		{"negative cap disabled", -1, 100, false},
+		{"under cap", 10, 5, false},
+		{"at cap", 10, 10, true},
+		{"over cap", 10, 11, true},
+	}
+	for _, c := range finite {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBudget(ModelPrice{}, c.maxUSD)
+			b.usage.USD = c.spend
+			if got := b.overCap(); got != c.want {
+				t.Errorf("overCap() = %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	nonFinite := []struct {
+		name   string
+		maxUSD float64
+		spend  float64
+	}{
+		{"NaN spend", 10, nan},
+		{"+Inf spend", 10, posInf},
+		{"-Inf spend", 10, negInf},
+		{"NaN cap", nan, 1},
+		{"+Inf cap", posInf, 1},
+		{"-Inf cap", negInf, 1},
+		{"NaN cap and spend", nan, nan},
+	}
+	for _, c := range nonFinite {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBudget(ModelPrice{}, c.maxUSD)
+			b.usage.USD = c.spend
+			if !b.overCap() {
+				t.Error("overCap() = false, want true (fail closed on non-finite)")
+			}
+		})
 	}
 }

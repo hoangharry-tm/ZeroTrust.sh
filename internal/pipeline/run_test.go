@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1074,6 +1075,56 @@ func TestPrepareEnforcesPricing(t *testing.T) {
 			_, err := cfg.prepare()
 			if (err == nil) != c.ok {
 				t.Errorf("prepare err = %v, want ok=%v", err, c.ok)
+			}
+		})
+	}
+}
+
+// TestPrepareRejectsNonFinitePricing is the safety-critical guard: a non-finite
+// budget or price (NaN or ±Inf) silently defeats the USD cap, because every
+// comparison with NaN is false and a NaN price yields a NaN spend. Each such
+// value must be rejected by Config validation with a clear error, while a
+// normal finite config still validates.
+func TestPrepareRejectsNonFinitePricing(t *testing.T) {
+	nan, posInf, negInf := math.NaN(), math.Inf(1), math.Inf(-1)
+
+	good := func() Config {
+		cfg := baseCfg(t)
+		cfg.Provider = "openai"
+		cfg.Budget.MaxUSD = 2
+		cfg.Price = agent.ModelPrice{InputPerMTok: 3, OutputPerMTok: 15}
+		return cfg
+	}
+
+	// Control: the finite baseline validates.
+	if _, err := good().prepare(); err != nil {
+		t.Fatalf("finite config: prepare err = %v, want nil", err)
+	}
+
+	cases := []struct {
+		name string
+		set  func(*Config)
+	}{
+		{"budget NaN", func(c *Config) { c.Budget.MaxUSD = nan }},
+		{"budget +Inf", func(c *Config) { c.Budget.MaxUSD = posInf }},
+		{"budget -Inf", func(c *Config) { c.Budget.MaxUSD = negInf }},
+		{"input price NaN", func(c *Config) { c.Price.InputPerMTok = nan }},
+		{"input price +Inf", func(c *Config) { c.Price.InputPerMTok = posInf }},
+		{"input price -Inf", func(c *Config) { c.Price.InputPerMTok = negInf }},
+		{"output price NaN", func(c *Config) { c.Price.OutputPerMTok = nan }},
+		{"output price +Inf", func(c *Config) { c.Price.OutputPerMTok = posInf }},
+		{"output price -Inf", func(c *Config) { c.Price.OutputPerMTok = negInf }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := good()
+			c.set(&cfg)
+			err := cfg.checkPricing()
+			if err == nil {
+				t.Fatalf("checkPricing err = nil, want a non-finite value rejected")
+			}
+			if !strings.Contains(err.Error(), "finite") {
+				t.Errorf("checkPricing err = %q, want it to mention \"finite\"", err)
 			}
 		})
 	}
