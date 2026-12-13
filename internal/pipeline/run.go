@@ -454,7 +454,7 @@ func classifyAttack(err error, res agent.Result) (core.StageStatus, string, stri
 func assignIDs(runID string, candidates []core.Finding) []core.Finding {
 	out := make([]core.Finding, len(candidates))
 	for i, c := range candidates {
-		c.ID = fmt.Sprintf("%s-%03d", runID, i+1)
+		c.ID = core.CandidateID(runID, i+1)
 		out[i] = c
 	}
 	return out
