@@ -22,6 +22,10 @@ Everyone taking part is expected to follow the
 - **Chrome or Chromium**, for the browser oracle's integration test.
 - **golangci-lint v2**, for `make lint`. CI pins the version in
   `.github/workflows/ci.yml`.
+- **Node.js 24**, only to build the documentation site in `site/`; the
+  version is in `site/.nvmrc`. Run `npm ci` and then `npm run build` in
+  `site/`; the build fails if a copied design file has drifted from
+  `design/` or `docs/brand/`, or if an internal link is broken.
 
 You do not need an LLM API key or a paid model to contribute. The unit tests
 and the end-to-end tests drive the agents with scripted models and never call
@@ -84,9 +88,10 @@ These apply to every change, including documentation.
   gap, a candidate that no applicable oracle could check is left
   `not_evaluated`, and a skipped step never looks like success.
 - **Engine packages do not depend on presentation code.** The pipeline,
-  sandbox, recon, agent, oracle and core packages must not import anything
-  whose job is rendering output for people. Presentation depends on the
-  engine, never the other way round.
+  sandbox, recon, agent, oracle, report and core packages must not import
+  anything whose job is rendering output for people (`internal/ui` or a TUI
+  library; depguard in `.golangci.yml` enforces this). Presentation depends
+  on the engine, never the other way round.
 - **Keys stay on the host.** No change may pass LLM credentials into a
   container, the agent's context or the run output.
 - **Isolation is not optional.** Changes to the compose rewrite, the

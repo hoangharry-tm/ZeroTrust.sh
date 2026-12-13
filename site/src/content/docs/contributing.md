@@ -68,7 +68,8 @@ before you push.
 
 ## Website
 
-This site lives in `site/` (Astro and Starlight). To work on it:
+This site lives in `site/` (Astro and Starlight). It builds with Node.js 24,
+the version `site/.nvmrc` names. To work on it:
 
 ```sh
 cd site
