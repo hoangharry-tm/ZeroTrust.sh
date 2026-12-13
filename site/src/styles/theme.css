@@ -488,15 +488,12 @@ h1#_top {
 	white-space: nowrap;
 }
 
-/* Code in a cell moves to the next line whole rather than splitting at a
-   hyphen (an inline block, at most the cell's width); only a token longer
-   than the cell itself wraps, between words where it can, and break-word
-   splits a word that still cannot fit. In the last column, usually the
-   prose, a long token may also give up width so the first column (below)
-   keeps its room. */
+/* Code in a cell may wrap between words; break-word only splits a token
+   that cannot fit. (An inline block would keep a token whole, but then a
+   comma or bracket after it can start the next line.) In the last column,
+   usually the prose, a long token may also give up width so the first
+   column (below) keeps its room. */
 .sl-markdown-content td code:not(:where(.not-content *)) {
-	display: inline-block;
-	max-width: 100%;
 	white-space: normal;
 	overflow-wrap: break-word;
 }
@@ -559,10 +556,8 @@ h1#_top {
 	.sl-markdown-content .flags td:nth-child(3) {
 		flex-basis: 100%;
 	}
-	/* The meaning now has the full width: its code reads as prose does,
-	   inline, so a comma after it never starts a line. */
+	/* The meaning now has the full width: its code reads as prose does. */
 	.sl-markdown-content .flags td code:not(:where(.not-content *)) {
-		display: inline;
 		white-space: nowrap;
 	}
 }
