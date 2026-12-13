@@ -445,40 +445,27 @@ func (m *model) leftPane(lay layout) []line {
 	if hint {
 		view--
 	}
-	// Rows cut off above or below the window are counted on a faint line
-	// in place of the first or last row, so a long list never just stops.
-	// Each counting line shrinks the window and may scroll it, which can
-	// hide a row on the other side, so this settles in at most two rounds.
-	// Scrolling only to keep the selection visible never un-hides a side
-	// once it is counted.
-	n := view
-	m.leftOff = scrollTo(m.leftOff, sel, n, len(rows))
-	up, down := false, false
-	for view >= 3 {
-		changed := false
-		if !down && n >= 2 && m.leftOff+n < len(rows) {
-			down, n, changed = true, n-1, true
-		}
-		if !up && n >= 2 && m.leftOff > 0 {
-			up, n, changed = true, n-1, true
-		}
-		if !changed {
-			break
-		}
-		m.leftOff = scrollTo(m.leftOff, sel, n, len(rows))
-	}
+	off, n, pins, up, down := leftWindow(rows, m.leftOff, sel, view)
+	m.leftOff = off
 	var inner []line
 	if up {
-		inner = append(inner, moreLine("↑", m.leftOff))
+		inner = append(inner, moreLine("↑", off-len(pins)))
 	}
-	for i := m.leftOff; i < len(rows) && i < m.leftOff+n; i++ {
+	for _, i := range pins {
 		inner = append(inner, m.leftRow(rows[i], tw, i == sel))
 	}
-	if down {
-		inner = append(inner, moreLine("↓", len(rows)-m.leftOff-n))
+	stagesShown := false
+	for i := off; i < len(rows) && i < off+n; i++ {
+		inner = append(inner, m.leftRow(rows[i], tw, i == sel))
+		stagesShown = stagesShown || rows[i].kind == lkStage || rows[i].kind == lkNotes
 	}
+	if down {
+		inner = append(inner, moreLine("↓", len(rows)-off-n))
+	}
+	// The title names what the pane shows: the stages, or only the agent
+	// tree (folded to it on a short terminal, or scrolled past the stages).
 	title := "STAGES"
-	if lay.Compact && m.showAgents {
+	if (lay.Compact && m.showAgents) || (!stagesShown && len(pins) > 0) {
 		title = "AGENTS"
 	}
 	if hint {
@@ -492,6 +479,77 @@ func (m *model) leftPane(lay layout) []line {
 		inner = append(inner, line{{text: " "}, {text: "a  " + word, role: rFaint}})
 	}
 	return box(w, h, title, focused, inner)
+}
+
+// leftWindow places the left pane's window of view lines over rows: the
+// first row shown (off), how many list rows follow (n), the rows pinned
+// above them, and whether a counting line sits above or below. It moves
+// the window from off only as far as the selection needs, then pulls it up
+// while it would end in blank lines.
+func leftWindow(rows []leftRow, off, sel, view int) (int, int, []int, bool, bool) {
+	total := len(rows)
+	off = clampInt(off, 0, max(0, total-1))
+	if sel >= 0 && sel < off {
+		off = sel
+	}
+	for sel >= 0 && off < sel {
+		if _, n, _, _ := leftLayout(rows, off, view); sel < off+n {
+			break
+		}
+		off++
+	}
+	for off > 0 {
+		if _, n, _, _ := leftLayout(rows, off, view); off+n <= total {
+			break
+		}
+		if _, n, _, _ := leftLayout(rows, off-1, view); sel >= off-1+n {
+			break
+		}
+		off--
+	}
+	pins, n, up, down := leftLayout(rows, off, view)
+	return off, n, pins, up, down
+}
+
+// leftLayout is the window of view lines that starts at row off.
+//
+// Rows cut off above or below the window are counted on a faint line in
+// place of the first or last row, so a long list never just stops. Once
+// the list is scrolled past the agent tree's column header, the header is
+// pinned at the top, and so are the planner and the agent whose tool calls
+// start the window, so a row never loses its column names or its parent.
+// A pane of fewer than three lines has neither.
+func leftLayout(rows []leftRow, off, view int) (pins []int, n int, up, down bool) {
+	n = view
+	if view >= 3 {
+		pins = leftPins(rows, off, view-2)
+		n -= len(pins)
+		if off-len(pins) > 0 {
+			up, n = true, n-1
+		}
+		if off+n < len(rows) {
+			down, n = true, n-1
+		}
+	}
+	return pins, max(1, n), up, down
+}
+
+// leftPins lists the rows above off that stay pinned, at most room of them:
+// the agent column header, the planner, and the agent whose tool calls
+// start the window.
+func leftPins(rows []leftRow, off, room int) []int {
+	var pins []int
+	var owner *agent
+	if off < len(rows) && rows[off].kind == lkCall {
+		owner = rows[off].agent
+	}
+	for i := 0; i < off && i < len(rows) && len(pins) < room; i++ {
+		r := rows[i]
+		if r.kind == lkHeader || (r.kind == lkAgent && (r.agent.isPlanner || r.agent == owner)) {
+			pins = append(pins, i)
+		}
+	}
+	return pins
 }
 
 // moreLine counts the rows a scrolled list hides on one side.
