@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -12,6 +14,63 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
+
+// TestHTTPRequestEncodesAndLogsAttempt drives a specialist that emits a
+// human-style SQLi URL with raw spaces and quotes through the real engine and
+// tool path. It proves (b) end to end — the sandbox receives a valid, encoded
+// request-target rather than the malformed one — and (a) — the probe attempt is
+// recorded in the run telemetry.
+func TestHTTPRequestEncodesAndLogsAttempt(t *testing.T) {
+	const messy = "/items?id=1' UNION SELECT secret FROM secrets--"
+	next := func(req *adkLLMRequest) FakeStep {
+		text := RequestText(req)
+		switch {
+		case strings.Contains(text, "You are the planner"):
+			return FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+				"items": []any{map[string]any{"class": "ssrf", "method": "GET", "path": "/items"}},
+			}}}, PromptTokens: 1}
+		case !HasToolResult(req, toolHTTPRequest):
+			return FakeStep{Calls: []FakeCall{{Name: toolHTTPRequest, Args: map[string]any{"method": "GET", "url": messy}}}, PromptTokens: 1}
+		default:
+			return FakeStep{Text: "done", PromptTokens: 1}
+		}
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	mdl := NewScriptedModel("scripted", next)
+	sb := &fakeSandbox{base: "http://zt-target:8080", resp: core.HTTPResponse{Status: 200, Body: []byte("ok")}}
+	e, err := NewEngine(EngineConfig{Model: mdl, Sandbox: sb, Mode: core.ContextBlackbox, Logger: logger})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	if _, err := e.Attack(context.Background(), core.ContextPack{Mode: core.ContextBlackbox}); err != nil {
+		t.Fatalf("Attack: %v", err)
+	}
+
+	// (b): the sandbox saw exactly one probe, and it is a valid request-target
+	// with the spaces encoded — not the raw, parser-rejectable line.
+	if len(sb.sent) != 1 {
+		t.Fatalf("sandbox sends = %d, want 1", len(sb.sent))
+	}
+	got := sb.sent[0].URL
+	if strings.ContainsRune(got, ' ') {
+		t.Errorf("a raw space reached the sandbox (would be rejected at the proxy parser): %q", got)
+	}
+	if got != encodeRequestTarget(messy) {
+		t.Errorf("sandbox URL = %q, want the encoded target %q", got, encodeRequestTarget(messy))
+	}
+
+	// (a): the probe attempt is observable in the run telemetry, carrying the
+	// outbound URL, regardless of whether it reached the target.
+	logs := buf.String()
+	if !strings.Contains(logs, "http_request attempt") {
+		t.Errorf("telemetry has no http_request attempt line:\n%s", logs)
+	}
+	if !strings.Contains(logs, got) {
+		t.Errorf("telemetry attempt line does not carry the outbound URL %q:\n%s", got, logs)
+	}
+}
 
 // newScriptedEngine builds an engine driven by a reactive ScriptedModel against
 // the agent-package fakes, with no caps, for the attack-loop hardening tests.

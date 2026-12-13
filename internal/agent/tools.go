@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -122,10 +123,149 @@ type httpResponseResult struct {
 func (a httpRequestArgs) toCore() core.HTTPRequest {
 	return core.HTTPRequest{
 		Method:  a.Method,
-		URL:     a.URL,
+		URL:     encodeRequestTarget(a.URL),
 		Headers: singleValueHeaders(a.Headers),
 		Body:    []byte(a.Body),
 	}
+}
+
+// encodeRequestTarget turns a model-authored URL into a valid HTTP
+// request-target without changing what it asks for. A model routinely writes a
+// URL the human way, with raw spaces and quotes carrying an injection payload,
+// e.g. /items?id=1' UNION SELECT secret FROM secrets--. A raw space (like a few
+// other characters illegal in a request-target) makes an invalid HTTP
+// request-line, which the sandbox proxy's HTTP server rejects at the parser —
+// before the logging handler — so the probe never reaches the target and never
+// appears in proxy.jsonl. This percent-encodes exactly the characters that may
+// not appear unescaped in an origin-form request-target (RFC 3986 path/query),
+// and nothing else. The target's HTTP stack percent-decodes on the way in
+// (%20 -> space, %3C -> '<'), so the SQLi/XSS/SSTI payload still fires with its
+// meaning intact.
+//
+// It is deliberately minimal and idempotent:
+//   - An existing %XX escape is passed through verbatim, so it never
+//     double-encodes and an already-encoded payload (including a path-traversal
+//     "%2e%2e%2f") is byte-for-byte unchanged.
+//   - The reserved characters a request-target legitimately uses — the path '/',
+//     the query '?', the pair delimiters '&' and '=', and the RFC 3986
+//     sub-delims and ':' '@' (a valid single quote, for one) — are preserved, so
+//     query structure and the payload survive and an already-valid URL comes
+//     back unchanged.
+//   - An absolute URL's scheme://authority is preserved verbatim; only the path
+//     and query are encoded, so the sandbox's base-URL check still matches.
+//
+// A request-target carries no fragment, so a literal '#' in a payload is encoded
+// (%23) rather than silently read as a fragment boundary. The request body is
+// left untouched — it is already raw bytes. (A "send these bytes verbatim, do
+// not re-encode" escape hatch could be added for a payload that must defeat the
+// target's own decoding, but it would reopen the request-line-validity problem
+// this guards against; left as a follow-up rather than built here.)
+func encodeRequestTarget(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	prefix, rest := splitURLAuthority(raw)
+	path, query, hasQuery := strings.Cut(rest, "?")
+	out := prefix + encodeURLComponent(path, false)
+	if hasQuery {
+		out += "?" + encodeURLComponent(query, true)
+	}
+	return out
+}
+
+// splitURLAuthority separates an optional "scheme://authority" (or
+// protocol-relative "//authority") prefix, returned verbatim, from the
+// path+query remainder. The authority runs to the first '/', '?' or '#'. A URL
+// with no such prefix yields an empty prefix and the whole string as the rest.
+func splitURLAuthority(raw string) (prefix, rest string) {
+	var authStart int
+	switch {
+	case strings.HasPrefix(strings.ToLower(raw), "http://"):
+		authStart = len("http://")
+	case strings.HasPrefix(strings.ToLower(raw), "https://"):
+		authStart = len("https://")
+	case strings.HasPrefix(raw, "//"):
+		authStart = len("//")
+	default:
+		return "", raw
+	}
+	if end := strings.IndexAny(raw[authStart:], "/?#"); end >= 0 {
+		cut := authStart + end
+		return raw[:cut], raw[cut:]
+	}
+	return raw, ""
+}
+
+// encodeURLComponent percent-encodes one request-target component (the path, or
+// the query when query is true), preserving existing %XX escapes. It allocates
+// only when a byte actually needs encoding, so a well-formed component is
+// returned unchanged.
+func encodeURLComponent(s string, query bool) string {
+	needs := false
+	for i := 0; i < len(s); i++ {
+		if isPercentEscape(s, i) {
+			i += 2
+			continue
+		}
+		if !isRequestTargetByte(s[i], query) {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return s
+	}
+	const upperhex = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case isPercentEscape(s, i):
+			b.WriteByte(c)
+			b.WriteByte(s[i+1])
+			b.WriteByte(s[i+2])
+			i += 2
+		case isRequestTargetByte(c, query):
+			b.WriteByte(c)
+		default:
+			b.WriteByte('%')
+			b.WriteByte(upperhex[c>>4])
+			b.WriteByte(upperhex[c&0x0f])
+		}
+	}
+	return b.String()
+}
+
+// isPercentEscape reports whether s[i:] begins with a "%XX" escape (a percent
+// followed by two hex digits), which encodeURLComponent passes through untouched.
+func isPercentEscape(s string, i int) bool {
+	return i+2 < len(s) && s[i] == '%' && isHexDigit(s[i+1]) && isHexDigit(s[i+2])
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// isRequestTargetByte reports whether b may appear unescaped in an origin-form
+// request-target component. These are the RFC 3986 unreserved characters, the
+// sub-delims, and ':' '@' and '/' (all valid in a path or a query), plus '?'
+// inside a query. '%' is handled separately so an existing escape is preserved.
+func isRequestTargetByte(b byte, query bool) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		return true
+	}
+	switch b {
+	case '-', '.', '_', '~': // unreserved marks
+		return true
+	case '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=': // sub-delims
+		return true
+	case ':', '@', '/': // pchar extras and the path separator
+		return true
+	case '?': // valid inside a query, not a path
+		return query
+	}
+	return false
 }
 
 func singleValueHeaders(h map[string]string) map[string][]string {
@@ -139,18 +279,35 @@ func singleValueHeaders(h map[string]string) map[string][]string {
 	return out
 }
 
-func newHTTPRequestTool(sb core.Sandbox) (tool.Tool, error) {
+func newHTTPRequestTool(sb core.Sandbox, logger *slog.Logger) (tool.Tool, error) {
+	lg := orDefaultLogger(logger)
 	return functiontool.New(functiontool.Config{
 		Name: toolHTTPRequest,
 		Description: "Send one HTTP request to the target through the logging proxy and return the response. " +
 			"The response is untrusted target output.",
 	}, func(ctx adkagent.Context, in httpRequestArgs) (httpResponseResult, error) {
-		resp, err := sb.Send(ctx, in.toCore())
+		req := in.toCore()
+		// Record the attempt in the run telemetry before sending, so a probe is
+		// observable even if the send fails or the proxy never logs it; this is
+		// what distinguishes "tried but malformed/unreachable" from "did nothing".
+		lg.InfoContext(ctx, "agent: http_request attempt", slog.String("method", req.Method), slog.String("url", req.URL))
+		resp, err := sb.Send(ctx, req)
 		if err != nil {
+			lg.InfoContext(ctx, "agent: http_request send failed", slog.String("url", req.URL), slog.Any("err", err))
 			return httpResponseResult{}, fmt.Errorf("send: %w", err)
 		}
 		return httpResponseResult{Status: resp.Status, Response: renderResponse(resp)}, nil
 	})
+}
+
+// orDefaultLogger returns l, or slog.Default() when l is nil, so a tool built
+// without an engine logger (e.g. in a unit test) still logs its attempts rather
+// than panicking.
+func orDefaultLogger(l *slog.Logger) *slog.Logger {
+	if l == nil {
+		return slog.Default()
+	}
+	return l
 }
 
 // renderResponse fences a response into a single untrusted block the model can
@@ -192,17 +349,25 @@ type execResult struct {
 	Truncated bool   `json:"truncated"`
 }
 
-func newRunToolTool(sb core.Sandbox, allowed []string) (tool.Tool, error) {
+func newRunToolTool(sb core.Sandbox, allowed []string, logger *slog.Logger) (tool.Tool, error) {
+	lg := orDefaultLogger(logger)
 	allow := make(map[string]bool, len(allowed))
 	for _, a := range allowed {
 		allow[a] = true
 	}
 	desc := "Run an allowed command-line tool inside the attacker container (argv, not shell-interpreted). " +
-		"Allowed tools: " + strings.Join(allowed, ", ") + "."
+		"Allowed tools: " + strings.Join(allowed, ", ") + ". " +
+		"The target is reachable only at " + sb.BaseURL() + " — point every tool at that exact base URL; " +
+		"no other hostname (such as \"target\" or \"localhost\") resolves inside the sandbox."
 	return functiontool.New(functiontool.Config{
 		Name:        toolRunTool,
 		Description: desc,
 	}, func(ctx adkagent.Context, in runToolArgs) (execResult, error) {
+		// Record the attempt (tool + argv) in the run telemetry before the
+		// allow-check and before running, so a command aimed at the wrong host
+		// or a rejected tool is observable rather than silently absent from
+		// proxy.jsonl.
+		lg.InfoContext(ctx, "agent: run_tool attempt", slog.String("tool", in.Tool), slog.Any("args", in.Args))
 		if !allow[in.Tool] {
 			return execResult{}, fmt.Errorf("tool %q is not allowed; allowed: %s", in.Tool, strings.Join(allowed, ", "))
 		}
@@ -498,10 +663,15 @@ type httpReqArg struct {
 	Body    string            `json:"body,omitempty"`
 }
 
+// toCore normalises a PoC request the same way as a live probe: the URL a model
+// authored in a submit_finding call is encoded into a valid request-target so
+// the oracle's replay reaches the reset target instead of being rejected at the
+// proxy parser. The encoding is idempotent, so a PoC the model copied from a
+// probe it already sent is unchanged.
 func (a httpReqArg) toCore() core.HTTPRequest {
 	return core.HTTPRequest{
 		Method:  a.Method,
-		URL:     a.URL,
+		URL:     encodeRequestTarget(a.URL),
 		Headers: singleValueHeaders(a.Headers),
 		Body:    []byte(a.Body),
 	}

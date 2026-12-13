@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,12 +14,140 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
+// TestEncodeRequestTargetMakesInjectionValidAndFaithful is the regression for
+// the malformed-request-line bug: a model's human-style SQLi URL with raw
+// spaces and quotes must become a request-target the proxy's HTTP server
+// accepts (so the probe reaches the target and is logged), while the payload's
+// meaning survives verbatim after the server percent-decodes it.
+func TestEncodeRequestTargetMakesInjectionValidAndFaithful(t *testing.T) {
+	raw := "/items?id=1' UNION SELECT secret FROM secrets WHERE id = 'x'--"
+	got := encodeRequestTarget(raw)
+
+	// No raw space survives: that is the character that breaks the request line.
+	if strings.ContainsAny(got, " ") {
+		t.Fatalf("encoded target still contains a raw space: %q", got)
+	}
+	// The result is a valid origin-form request-target.
+	if _, err := url.ParseRequestURI(got); err != nil {
+		t.Fatalf("encoded target does not parse as a request URI: %q: %v", got, err)
+	}
+	// Round-trip: percent-decoding (what the target's HTTP stack does) yields the
+	// original human-style URL exactly, so the SQLi payload fires unchanged.
+	back, err := url.PathUnescape(got)
+	if err != nil {
+		t.Fatalf("PathUnescape(%q): %v", got, err)
+	}
+	if back != raw {
+		t.Errorf("round-trip mismatch:\n got %q\nwant %q", back, raw)
+	}
+	// The payload's meaning is intact: the quote, the keywords and the comment
+	// are all still there once decoded.
+	for _, want := range []string{"1'", "UNION SELECT", "secret", "--"} {
+		if !strings.Contains(back, want) {
+			t.Errorf("decoded payload lost %q: %q", want, back)
+		}
+	}
+	// Spaces specifically became %20.
+	if !strings.Contains(got, "%20") {
+		t.Errorf("expected raw spaces to become %%20: %q", got)
+	}
+}
+
+// TestEncodeRequestTargetIdempotentAndPreservesValidURLs proves the encoder
+// never double-encodes and leaves an already-valid or already-encoded URL
+// byte-identical — the invariant that keeps existing passing probes unchanged.
+func TestEncodeRequestTargetIdempotentAndPreservesValidURLs(t *testing.T) {
+	// unchanged[*] must be returned byte-for-byte: already-valid or
+	// already-encoded request-targets, including payloads whose structure the
+	// encoder must not disturb.
+	unchanged := []string{
+		"/items?id=1",                                     // plain
+		"/items?id=1&name=a",                              // query structure
+		"/items?id=1%27%20UNION%20SELECT",                 // already percent-encoded
+		"/reflect?q=%3Cscript%3E0%20UNION%3C%2Fscript%3E", // url.QueryEscape-style payload
+		"/fetch?url=http://zt-oob-token-abc123.oob.test/", // SSRF: http:// in the query
+		"/..%2f..%2fetc/passwd",                           // path-traversal payload
+		"http://zt-target:8080/items?id=1",                // absolute URL, authority preserved
+		"http://zt-target:8080",                           // bare scheme://authority, no path
+		"",                                                // empty
+	}
+	for _, in := range unchanged {
+		if got := encodeRequestTarget(in); got != in {
+			t.Errorf("encodeRequestTarget(%q) = %q, want unchanged", in, got)
+		}
+	}
+
+	// Idempotence on inputs that DO need encoding: f(f(x)) == f(x).
+	for _, in := range []string{
+		"/items?id=1' UNION SELECT x--",
+		"/x?q=<script>alert(1)</script>",
+		"http://zt-target:8080/a b?x=1 2",
+		"/weird?p=a%zz%2", // a bare '%' and a short escape are themselves encoded
+	} {
+		once := encodeRequestTarget(in)
+		twice := encodeRequestTarget(once)
+		if once != twice {
+			t.Errorf("not idempotent for %q:\n once  %q\n twice %q", in, once, twice)
+		}
+		if _, err := url.ParseRequestURI(once); err != nil {
+			t.Errorf("encoded %q -> %q does not parse: %v", in, once, err)
+		}
+	}
+}
+
+// TestEncodeRequestTargetEncodesInvalidCharsOnly checks the component split and
+// the specific unsafe characters: an absolute URL's authority is preserved,
+// only path/query are encoded, and a literal '#' is encoded (not read as a
+// fragment boundary).
+func TestEncodeRequestTargetEncodesInvalidCharsOnly(t *testing.T) {
+	cases := map[string]string{
+		"http://zt-target:8080/a b?x=<1>": "http://zt-target:8080/a%20b?x=%3C1%3E",
+		"/comment?q=1'--#frag":            "/comment?q=1'--%23frag", // '#' -> %23, quote kept
+		"/p?q=a+b":                        "/p?q=a+b",               // '+' is a valid sub-delim, left as-is
+	}
+	for in, want := range cases {
+		if got := encodeRequestTarget(in); got != want {
+			t.Errorf("encodeRequestTarget(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func toolNames(tools []tool.Tool) []string {
 	names := make([]string, len(tools))
 	for i, t := range tools {
 		names[i] = t.Name()
 	}
 	return names
+}
+
+// TestRunToolDescriptionNamesTheReachableBaseURL covers (c): the run_tool tool
+// description must state the exact reachable base URL and that no other hostname
+// resolves, so a model stops pointing sqlmap/curl at a bare "target".
+func TestRunToolDescriptionNamesTheReachableBaseURL(t *testing.T) {
+	sb := &fakeSandbox{base: "http://zt-target:8080"}
+	tl, err := newRunToolTool(sb, defaultRunTools, nil)
+	if err != nil {
+		t.Fatalf("newRunToolTool: %v", err)
+	}
+	desc := tl.Description()
+	if !strings.Contains(desc, "http://zt-target:8080") {
+		t.Errorf("run_tool description does not name the reachable base URL:\n%s", desc)
+	}
+	if !strings.Contains(desc, "localhost") && !strings.Contains(desc, "target") {
+		t.Errorf("run_tool description does not warn against a bare host:\n%s", desc)
+	}
+}
+
+// TestExploitContractPinsTargetHost covers (c) on the trusted, class-independent
+// side: the contract tells every specialist to reach the target only at the
+// task's base URL and warns that a bare host does not resolve.
+func TestExploitContractPinsTargetHost(t *testing.T) {
+	if !strings.Contains(exploitContract, "base URL given in your task") {
+		t.Error("exploit contract no longer pins probes to the task's base URL")
+	}
+	if !strings.Contains(exploitContract, "A bare host such as") {
+		t.Error("exploit contract no longer warns that a bare host does not resolve")
+	}
 }
 
 func TestResolveExploitToolsGatesOnCapability(t *testing.T) {

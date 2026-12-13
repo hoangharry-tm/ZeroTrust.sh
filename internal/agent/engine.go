@@ -228,6 +228,7 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 			mode:      e.mode,
 			runTools:  e.runTools,
 			findings:  findings,
+			logger:    e.logger,
 		}
 		name := fmt.Sprintf("exploit-%s-%d", item.Class, i)
 		a, agaps, berr := buildExploitAgent(name, m, e.model, deps)
