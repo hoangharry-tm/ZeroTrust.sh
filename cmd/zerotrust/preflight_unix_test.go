@@ -70,7 +70,7 @@ func TestRunRefusesToolsFromTargetTree(t *testing.T) {
 		t.Chdir(t.TempDir())
 		cfg := staticRunConfig(target, t.TempDir())
 		cfg.toolsDir = filepath.Join(target, ".tools", "bin")
-		err := runPipeline(context.Background(), io.Discard, cfg, false)
+		err := runPipeline(context.Background(), io.Discard, io.Discard, cfg, runUI{mode: uiNone})
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 
@@ -85,7 +85,7 @@ func TestRunRefusesToolsFromTargetTree(t *testing.T) {
 		t.Setenv("ZT_OPENGREP", filepath.Join(parent, "caseapp", "bin", "opengrep"))
 		t.Setenv("PATH", t.TempDir())
 		t.Chdir(t.TempDir())
-		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
+		err := runPipeline(context.Background(), io.Discard, io.Discard, staticRunConfig(target, t.TempDir()), runUI{mode: uiNone})
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 
@@ -97,7 +97,7 @@ func TestRunRefusesToolsFromTargetTree(t *testing.T) {
 		t.Setenv("ZT_GITLEAKS", tool)
 		t.Setenv("PATH", t.TempDir())
 		t.Chdir(t.TempDir())
-		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
+		err := runPipeline(context.Background(), io.Discard, io.Discard, staticRunConfig(target, t.TempDir()), runUI{mode: uiNone})
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 
@@ -113,7 +113,7 @@ func TestRunRefusesToolsFromTargetTree(t *testing.T) {
 		t.Setenv("ZT_ASTGREP", link)
 		t.Setenv("PATH", t.TempDir())
 		t.Chdir(t.TempDir())
-		err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, t.TempDir()), false)
+		err := runPipeline(context.Background(), io.Discard, io.Discard, staticRunConfig(target, t.TempDir()), runUI{mode: uiNone})
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 
@@ -125,7 +125,7 @@ func TestRunRefusesToolsFromTargetTree(t *testing.T) {
 		t.Chdir(t.TempDir())
 		cfg := staticRunConfig(target, t.TempDir())
 		cfg.contextMode = core.ContextBlackbox // docker only
-		err := runPipeline(context.Background(), io.Discard, cfg, false)
+		err := runPipeline(context.Background(), io.Discard, io.Discard, cfg, runUI{mode: uiNone})
 		assertRefused(t, err, "inside the target source tree", marker)
 	})
 }
@@ -141,7 +141,7 @@ func TestRunChecksPathsBeforeAnyTool(t *testing.T) {
 	markerTool(t, filepath.Join(bin, "opengrep"), marker)
 	t.Setenv("PATH", bin)
 	t.Chdir(t.TempDir())
-	err := runPipeline(context.Background(), io.Discard, staticRunConfig(target, filepath.Join(target, "runs")), false)
+	err := runPipeline(context.Background(), io.Discard, io.Discard, staticRunConfig(target, filepath.Join(target, "runs")), runUI{mode: uiNone})
 	assertRefused(t, err, "inside the target source tree", marker)
 }
 

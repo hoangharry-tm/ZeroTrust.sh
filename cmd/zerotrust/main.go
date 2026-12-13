@@ -84,12 +84,15 @@ func guardPanics(stderr io.Writer, f func() int) (code int) {
 }
 
 // exitStatus prints err (if any) and maps it to the process exit status: the
-// code an exitCodeError carries, otherwise 1.
+// code an exitCodeError carries, otherwise 1. An exitCodeError without an
+// inner error is silent: its command already printed why it failed.
 func exitStatus(stderr io.Writer, err error) int {
 	if err == nil {
 		return 0
 	}
-	_, _ = fmt.Fprintln(stderr, "zerotrust: "+err.Error())
+	if bare, ok := err.(exitCodeError); !ok || bare.err != nil { // only an unwrapped bare code is silent
+		_, _ = fmt.Fprintln(stderr, "zerotrust: "+err.Error())
+	}
 	var ec exitCodeError
 	if errors.As(err, &ec) && ec.code != 0 {
 		return ec.code

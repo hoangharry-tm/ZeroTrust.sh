@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -14,6 +16,9 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/pipeline"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/tui"
 )
 
 // runFlags holds the parsed `run` flags. Keeping them in a struct makes the
@@ -33,6 +38,7 @@ type runFlags struct {
 	out           string
 	attackTimeout time.Duration
 	verbose       bool
+	ui            string
 }
 
 func newRunCmd() *cobra.Command {
@@ -44,9 +50,11 @@ func newRunCmd() *cobra.Command {
 			"file) and runs the full pipeline against it: boot the target in an isolated\n" +
 			"sandbox, build the static context, seed the oracles, let the agent team attack,\n" +
 			"then confirm every candidate against a freshly reset target. Only findings a\n" +
-			"deterministic oracle confirmed are reported. Output is written to runs/<id>/.\n\n" +
+			"deterministic oracle confirmed are reported. Output is written to runs/<id>/,\n" +
+			"including report.html and events.jsonl; `zerotrust view runs/<id>` replays it.\n\n" +
 			"Exit status: 0 when every stage completed, 2 when the worst stage was partial,\n" +
-			"1 when a stage failed or the run could not start.\n\n" +
+			"1 when a stage failed, the run could not start, report.html could not be\n" +
+			"written, or the tui failed.\n\n" +
 			"Any provider other than ollama needs --budget-usd, --price-input-per-mtok and\n" +
 			"--price-output-per-mtok (USD per million tokens, from the provider's price\n" +
 			"list); the run refuses to start without them, since there is no built-in price\n" +
@@ -59,8 +67,18 @@ func newRunCmd() *cobra.Command {
 			if err != nil {
 				return exitCode(1, err)
 			}
+			requested, err := parseUIMode(f.ui, true)
+			if err != nil {
+				return exitCode(1, fmt.Errorf("run: %w", err))
+			}
+			env := detectTermEnv(cmd.InOrStdin(), cmd.OutOrStdout(), os.Getenv)
+			mode, err := resolveUIMode(requested, env)
+			if err != nil {
+				return exitCode(1, fmt.Errorf("run: %w", err))
+			}
 			cfg.toolsDir = pinnedToolsDir()
-			return runPipeline(cmd.Context(), cmd.OutOrStdout(), cfg, f.verbose)
+			ui := runUI{mode: mode, color: env.plainColor(), verbose: f.verbose}
+			return runPipeline(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), cfg, ui)
 		},
 	}
 	fs := cmd.Flags()
@@ -80,7 +98,10 @@ func newRunCmd() *cobra.Command {
 	fs.IntVar(&f.entryPort, "entry-port", 0, "override the target's HTTP entry container port")
 	fs.StringVar(&f.out, "out", "runs", "directory to write runs/<id>/ under (must not be inside the target source tree)")
 	fs.DurationVar(&f.attackTimeout, "attack-timeout", pipeline.DefaultAttackTimeout, "wall-clock cap on the attack stage; on expiry the attack is partial and confirmation still runs")
-	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr")
+	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr (not shown in the tui, which shows the stages itself)")
+	fs.StringVar(&f.ui, "ui", string(uiAuto), "how to show the run: auto (tui when stdin and stdout are terminals\n"+
+		"and TERM is not dumb, else plain), tui, plain (one line per event; NO_COLOR\n"+
+		"turns colour off) or none (only the final summary)")
 	return cmd
 }
 
@@ -175,16 +196,26 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 	return cfg, nil
 }
 
+// runUI is how a run is shown: the resolved mode (tui, plain or none, never
+// auto), whether plain output is coloured, and --verbose.
+type runUI struct {
+	mode    uiMode
+	color   bool
+	verbose bool
+	title   string  // tui header; set by runPipeline
+	budget  float64 // tui budget cap; set by runPipeline
+}
+
 // runPipeline validates the target and output root, resolves the toolchain
-// through preflight, hands the resolved paths to the pipeline, runs it, prints
-// a short summary, and maps the run's overall status to the process exit
-// status.
+// through preflight, hands the resolved paths to the pipeline, runs it (see
+// executeRun), prints a short summary, and maps the run's overall status to
+// the process exit status.
 //
 // The order is a security property: the target and output root are checked
 // before any tool is resolved or executed, and preflight then refuses every
 // tool binary that resolves into the target's source tree, so running
 // zerotrust from inside an untrusted checkout cannot execute code it ships.
-func runPipeline(ctx context.Context, out io.Writer, cfg runConfig, verbose bool) error {
+func runPipeline(ctx context.Context, out, errOut io.Writer, cfg runConfig, ui runUI) error {
 	sourceRoot, outRoot, err := pipeline.CheckTarget(cfg.target.SourceDir, cfg.out)
 	if err != nil {
 		return exitCode(1, fmt.Errorf("run: %w", err))
@@ -198,22 +229,169 @@ func runPipeline(ctx context.Context, out io.Writer, cfg runConfig, verbose bool
 		return exitCode(1, err)
 	}
 
-	logger := slog.New(slog.DiscardHandler)
-	if verbose {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ui.title = fmt.Sprintf("%s / %s %s", sourceRoot, cfg.provider, cfg.model)
+	ui.budget = cfg.budgetUSD
+	pcfg := buildPipelineConfig(cfg, tc, os.Getenv, runLogger(ui, errOut))
+	return executeRun(ctx, out, errOut, pcfg, ui)
+}
+
+// runLogger is the pipeline's slog logger. --verbose logs to stderr in plain
+// and none modes. In the tui it is discarded: the full-screen UI owns the
+// terminal, stderr lines would corrupt it, and every stage transition the
+// logger reports is already shown by the tui and recorded in events.jsonl.
+func runLogger(ui runUI, errOut io.Writer) *slog.Logger {
+	if !ui.verbose || ui.mode == uiTUI {
+		return slog.New(slog.DiscardHandler)
+	}
+	return slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{Level: slog.LevelInfo}))
+}
+
+// drainTimeout bounds how long the plain renderer may take to print the
+// events queued when the run ends, so a blocked stdout cannot hang the exit.
+const drainTimeout = 5 * time.Second
+
+// executeRun runs the pipeline in a goroutine under a cancellable child of
+// ctx (so SIGINT and SIGTERM, which cancel ctx, reach it in every mode) and
+// shows it as ui.mode says:
+//
+//   - tui: the tui reads the event bus, and its quit key is the only path
+//     from input to the engine, through cancel. If the tui fails, the run
+//     goes on and the rest of it is shown as plain lines.
+//   - plain: a plain.Renderer subscribed to the bus writes to out.
+//   - none: no event sink at all (Config.Events stays nil). The engine
+//     records events.jsonl whatever the sink, so a bus nobody reads would
+//     only copy and drop events.
+//
+// Once the pipeline returns, report.html is written from the run directory.
+// After the UI is done, any report.html or tui error goes to errOut and the
+// summary to out. The exit status is the engine's, except that a report.html
+// or tui failure makes it 1. run.json is never touched here.
+func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config, ui runUI) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var bus *events.Bus
+	if ui.mode != uiNone {
+		bus = events.NewBus(0)
+		pcfg.Events = bus
 	}
 
-	res, runErr := pipeline.Run(ctx, buildPipelineConfig(cfg, tc, os.Getenv, logger))
+	var plainSub *events.Subscription
+	var renderer *plain.Renderer
+	if ui.mode == uiPlain {
+		renderer = plain.New(out, ui.color)
+		plainSub = bus.Subscribe(renderer.Handle)
+	}
+
+	var (
+		res     pipeline.Result
+		runErr  error
+		htmlErr error
+		done    = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		res, runErr = runEngineSafely(runCtx, pcfg)
+		if res.Dir != "" {
+			_, htmlErr = writeHTMLReport(res.Dir)
+		}
+		if bus != nil {
+			bus.Close() // subscribers deliver what is queued, then stop
+		}
+	}()
+
+	var tuiErr error
+	tuiReported := false
+	if ui.mode == uiTUI {
+		tuiErr = runTUISafely(func() error {
+			return runTUILive(runCtx, cancel, bus, done, tui.Options{Title: ui.title, BudgetUSD: ui.budget})
+		})
+		select {
+		case <-done:
+		default:
+			// The tui is gone (it failed, or ctx ended and it returned
+			// early) but the run, at least its teardown, goes on: show
+			// the rest of it as plain lines.
+			if tuiErr != nil {
+				_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v; continuing with plain output\n", tuiErr)
+				tuiReported = true
+			}
+			renderer = plain.New(out, ui.color)
+			plainSub = bus.Subscribe(renderer.Handle)
+		}
+	}
+	<-done
+	if plainSub != nil {
+		select {
+		case <-plainSub.Done():
+		case <-time.After(drainTimeout):
+		}
+		renderer.Close()
+	}
+
+	appFailed := false
+	if htmlErr != nil {
+		_, _ = fmt.Fprintf(errOut, "zerotrust: report.html: %v\n", htmlErr)
+		appFailed = true
+	}
+	if tuiErr != nil {
+		if !tuiReported {
+			_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v\n", tuiErr)
+		}
+		appFailed = true
+	}
+	if ui.verbose && ui.mode == uiTUI && res.Dir != "" {
+		_, _ = fmt.Fprintf(errOut, "zerotrust: --verbose logs are not shown with the tui; the stage events are in %s\n",
+			filepath.Join(res.Dir, "events.jsonl"))
+	}
 	printSummary(out, res)
+	return runExit(res, runErr, appFailed)
+}
+
+// runExit maps the engine's result to the command's error: the engine's exit
+// status (0/2/1), raised to 1 when the application layer failed (report.html
+// or the tui). Its message was printed already, so a run that otherwise
+// succeeded exits 1 without a second line.
+func runExit(res pipeline.Result, runErr error, appFailed bool) error {
 	if runErr != nil {
 		// The run could not start, its output could not be written, or it
 		// panicked.
 		return exitCode(1, runErr)
 	}
-	if code := res.ExitCode(); code != 0 {
+	code := res.ExitCode()
+	if code != 0 {
+		if appFailed {
+			code = 1
+		}
 		return exitCode(code, fmt.Errorf("run %s ended %s", res.RunID, res.Overall))
 	}
+	if appFailed {
+		return exitCode(1, nil)
+	}
 	return nil
+}
+
+// runEngineSafely runs the pipeline, turning a panic into an error: the
+// pipeline runs off the main goroutine, where guardPanics cannot see it.
+func runEngineSafely(ctx context.Context, cfg pipeline.Config) (res pipeline.Result, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			res = pipeline.Result{Overall: core.StatusFailed}
+			err = fmt.Errorf("internal error: pipeline panicked: %v\n%s", p, debug.Stack())
+		}
+	}()
+	return runEngine(ctx, cfg)
+}
+
+// runTUISafely runs f, turning a panic into an error, so a tui crash cannot
+// take the process (and with it the sandbox teardown) down.
+func runTUISafely(f func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("internal error: tui panicked: %v", p)
+		}
+	}()
+	return f()
 }
 
 // buildPipelineConfig maps the validated flags and the preflight toolchain
