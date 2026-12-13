@@ -16,6 +16,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/oracle"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/sandbox"
 )
 
@@ -772,12 +773,17 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 	}
 }
 
-// TestConfirmVerdictsDistinguishSkippedFromRefuted: "unconfirmed" only when
-// every applicable oracle ran; a not-wired oracle makes it not_evaluated.
-func TestConfirmVerdictsDistinguishSkippedFromRefuted(t *testing.T) {
+// TestConfirmRefutationSurvivesSkippedKind: a refutation by an oracle that
+// actually ran stays "unconfirmed" even when another listed oracle kind was
+// never wired; not_evaluated is reserved for when no applicable oracle ran at
+// all. Both candidates here are refuted by the OOB oracle that ran, so both are
+// unconfirmed; the injection candidate also records that its canary oracle was
+// never wired (this is the XBEN-037 regression, driven end to end).
+func TestConfirmRefutationSurvivesSkippedKind(t *testing.T) {
 	cfg := baseCfg(t)
 	// Only OOB is wired: the SSRF candidate (OOB only) is fully evaluated,
-	// the injection candidate (canary, then OOB) is missing its canary oracle.
+	// the injection candidate (canary, then OOB) is missing its canary oracle
+	// but is still refuted by the OOB oracle that did run.
 	oob := &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictUnconfirmed}}}
 	rt := &fakeRuntime{
 		recon:   core.ContextPack{Mode: cfg.ContextMode},
@@ -799,7 +805,7 @@ func TestConfirmVerdictsDistinguishSkippedFromRefuted(t *testing.T) {
 		} `json:"unconfirmed_candidates"`
 	}
 	readRunJSON(t, res, &rec)
-	want := map[string]string{"ssrf": "unconfirmed", "injection": "not_evaluated"}
+	want := map[string]string{"ssrf": "unconfirmed", "injection": "unconfirmed"}
 	if len(rec.Unconfirmed) != 2 {
 		t.Fatalf("unconfirmed = %+v, want 2", rec.Unconfirmed)
 	}
@@ -809,8 +815,93 @@ func TestConfirmVerdictsDistinguishSkippedFromRefuted(t *testing.T) {
 		}
 	}
 	if n := strings.Join(rec.Unconfirmed[1].Notes, " "); !strings.Contains(n, "canary oracle not wired") {
-		t.Errorf("injection notes = %q, want the not-wired reason", n)
+		t.Errorf("injection notes = %q, want the not-wired reason recorded alongside the refutation", n)
 	}
+}
+
+// TestConfirmCandidatesVerdictResolution is the focused, Docker-free table test
+// for the confirm stage's verdict resolution. not_evaluated is reserved for the
+// case where no applicable oracle ran at all: a refutation by an oracle that did
+// run stays unconfirmed even when another listed oracle kind was skipped.
+func TestConfirmCandidatesVerdictResolution(t *testing.T) {
+	const injection = core.ClassInjection // oracle kinds [canary, oob, replay]
+	const ssrf = core.ClassSSRF           // oracle kinds [oob, replay]
+
+	cases := []struct {
+		name      string
+		class     core.VulnClass
+		oracles   map[core.OracleKind]core.Oracle
+		want      string   // confirmed | unconfirmed | error | not_evaluated
+		wantNotes []string // substrings that must all appear in the candidate's notes
+	}{
+		{
+			// (a) XBEN-037 regression: the OOB oracle ran and refuted, while the
+			// canary oracle was never wired. The skipped canary must not downgrade
+			// the real refutation to not_evaluated.
+			name:      "oracle ran and refuted while another listed kind is unwired",
+			class:     injection,
+			oracles:   map[core.OracleKind]core.Oracle{core.OracleOOB: &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictUnconfirmed}}}},
+			want:      report.VerdictUnconfirmed,
+			wantNotes: []string{"canary oracle not wired", "oob oracle: unconfirmed"},
+		},
+		{
+			// (b) No applicable oracle ran at all: not_evaluated, not a refutation.
+			name:      "no applicable oracle ran",
+			class:     ssrf,
+			oracles:   map[core.OracleKind]core.Oracle{},
+			want:      report.VerdictNotEvaluated,
+			wantNotes: []string{"oob oracle not wired"},
+		},
+		{
+			// (c) A wired oracle failed with an infrastructure error: error.
+			name:    "oracle infrastructure error",
+			class:   injection,
+			oracles: map[core.OracleKind]core.Oracle{core.OracleCanary: &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{err: errors.New("exec failed")}}}},
+			want:    report.VerdictError,
+		},
+		{
+			// (d) A wired oracle confirmed: confirmed.
+			name:    "oracle confirmed",
+			class:   injection,
+			oracles: map[core.OracleKind]core.Oracle{core.OracleCanary: &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}},
+			want:    string(core.VerdictConfirmed),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := candidate(tc.class, tc.name)
+			confirmed, unconfirmed, _, _ := confirmCandidates(
+				context.Background(), newFakeHarness(),
+				Oracles{Confirmers: tc.oracles}, nil, []core.Finding{cand},
+			)
+			got, notes := verdictOf(t, confirmed, unconfirmed)
+			if got != tc.want {
+				t.Fatalf("verdict = %q, want %q (notes %q)", got, tc.want, notes)
+			}
+			joined := strings.Join(notes, " | ")
+			for _, substr := range tc.wantNotes {
+				if !strings.Contains(joined, substr) {
+					t.Errorf("notes %q missing %q", joined, substr)
+				}
+			}
+		})
+	}
+}
+
+// verdictOf collapses confirmCandidates' two result lists into the single
+// verdict string of the one candidate they describe, plus that candidate's
+// notes. It fails the test unless the lists hold exactly one candidate between
+// them.
+func verdictOf(t *testing.T, confirmed []core.Finding, unconfirmed []report.Unconfirmed) (string, []string) {
+	t.Helper()
+	if n := len(confirmed) + len(unconfirmed); n != 1 {
+		t.Fatalf("want exactly one candidate result, got %d confirmed + %d unconfirmed", len(confirmed), len(unconfirmed))
+	}
+	if len(confirmed) == 1 {
+		return string(confirmed[0].Confirmation.Verdict), nil
+	}
+	return unconfirmed[0].Verdict, unconfirmed[0].Notes
 }
 
 // panicOracle panics on Confirm.
