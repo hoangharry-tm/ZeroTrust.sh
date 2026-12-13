@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="676" viewBox="0 0 1000 676" role="img" aria-labelledby="t d">
+<title id="t">ZeroTrust.sh sandbox perimeter</title>
+<desc id="d">The zerotrust process, holding the agent runtime, the LLM API key and the oracles, runs on the host outside the sandbox. The sandbox has three internal Docker networks: attack, holding zt-attacker; target, holding the app under test and the zt-oob callback sink; and oracle, holding zt-oracle, the victim Chrome. The logging proxy zt-proxy is the only container on all three and forwards only to the app. The highlighted path is the one a candidate takes at confirmation: from the agent to the oracles, into zt-oracle, through zt-proxy, to a reset copy of the app.</desc>
+<defs>
+<marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M1 1L9 5L1 9" fill="none" stroke="#66686C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="mh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M1 1L9 5L1 9" fill="none" stroke="#111213" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+</defs>
+<rect width="1000" height="676" rx="2" fill="#F7F7F7"/>
+<rect x="120" y="12" width="204" height="56" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="222" y="37" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="500" fill="#111213" text-anchor="middle">LLM provider</text>
+<text x="222" y="57" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">Ollama or a hosted API</text>
+<rect x="24" y="100" width="276" height="500" rx="2" fill="#F7F7F7" stroke="#C6C7C9" stroke-width="2"/>
+<text x="40" y="124" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#111213" text-anchor="start">zerotrust</text>
+<text x="130" y="124" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">on the host</text>
+<rect x="44" y="138" width="236" height="96" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="60" y="162" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="500" fill="#111213" text-anchor="start">agent runtime</text>
+<text x="60" y="184" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">planner, specialists, typed tools</text>
+<text x="60" y="204" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">LLM API key</text>
+<text x="60" y="222" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#66686C" text-anchor="start">(never enters the sandbox)</text>
+<path d="M250 134L250 74" fill="none" stroke="#66686C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ma)"/>
+<text x="240" y="90" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="end">model calls</text>
+<rect x="44" y="470" width="236" height="104" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="60" y="494" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="500" fill="#111213" text-anchor="start">oracles</text>
+<text x="60" y="516" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">canary, out-of-band, browser</text>
+<text x="60" y="538" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">decide from observed effects;</text>
+<text x="60" y="558" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">agent text is never evidence</text>
+<path d="M110 238L110 464" fill="none" stroke="#111213" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#mh)"/>
+<text x="124" y="340" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#2E3033" text-anchor="start">candidate</text>
+<text x="124" y="358" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#2E3033" text-anchor="start">PoCs</text>
+<text x="124" y="378" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="start">submit_finding</text>
+<line x1="342" y1="236" x2="982" y2="236" stroke="#C6C7C9" stroke-width="1"/>
+<line x1="342" y1="440" x2="982" y2="440" stroke="#C6C7C9" stroke-width="1"/>
+<path d="M340 92L340 600L984 600L984 92" fill="none" stroke="#8C5A00" stroke-width="2" stroke-dasharray="8 6"/>
+<rect x="340" y="56" width="644" height="36" rx="2" fill="#EDEDEE" stroke="#8C5A00" stroke-width="2"/>
+<text x="356" y="79" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="500" letter-spacing="0.52" fill="#8C5A00">SANDBOX</text>
+<text x="440" y="79" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4D4F53" text-anchor="start">three internal Docker networks: no route out, no host address, no IPv6</text>
+<text x="360" y="116" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="start">attack network</text>
+<text x="360" y="260" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="start">target network</text>
+<text x="360" y="464" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="start">oracle network</text>
+<rect x="364" y="128" width="196" height="88" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="380" y="152" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#111213" text-anchor="start">zt-attacker</text>
+<text x="380" y="174" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">attacker toolbox</text>
+<text x="380" y="194" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">where agent tools run</text>
+<rect x="364" y="478" width="196" height="96" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="380" y="502" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#111213" text-anchor="start">zt-oracle</text>
+<text x="380" y="524" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">victim Chrome and</text>
+<text x="380" y="544" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">the oracle's requests</text>
+<text x="380" y="562" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#66686C" text-anchor="start">replaced before confirm</text>
+<rect x="776" y="272" width="188" height="76" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="792" y="296" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="500" fill="#111213" text-anchor="start">app under test</text>
+<text x="792" y="318" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">your compose services,</text>
+<text x="792" y="336" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">reset per candidate</text>
+<rect x="776" y="376" width="188" height="52" rx="2" fill="#FFFFFF" stroke="#66686C" stroke-width="2"/>
+<text x="792" y="398" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#111213" text-anchor="start">zt-oob</text>
+<text x="792" y="418" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="start">callback sink</text>
+<path d="M944 352L944 370" fill="none" stroke="#66686C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ma)"/>
+<text x="936" y="366" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#66686C" text-anchor="end">callback</text>
+<path d="M284 176L358 176" fill="none" stroke="#66686C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ma)"/>
+<path d="M284 526L358 526" fill="none" stroke="#111213" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#mh)"/>
+<path d="M564 176L594 176" fill="none" stroke="#66686C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ma)"/>
+<rect x="600" y="128" width="112" height="446" rx="2" fill="#FFFFFF" stroke="#8C5A00" stroke-width="2"/>
+<text x="656" y="300" font-family="'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#111213" text-anchor="middle">zt-proxy</text>
+<text x="656" y="322" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">logging proxy</text>
+<text x="656" y="352" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">the only</text>
+<text x="656" y="370" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">container on</text>
+<text x="656" y="388" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">all three</text>
+<text x="656" y="406" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">networks</text>
+<text x="656" y="436" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">forwards only</text>
+<text x="656" y="454" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4D4F53" text-anchor="middle">to the app</text>
+<path d="M564 526L594 526" fill="none" stroke="#111213" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#mh)"/>
+<path d="M716 310L770 310" fill="none" stroke="#111213" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#mh)"/>
+<path d="M24 630L64 630" stroke="#111213" stroke-width="3" stroke-linecap="round"/>
+<text x="76" y="635" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#2E3033" text-anchor="start">Confirmation: a candidate is replayed from zt-oracle through zt-proxy against a reset copy of the app, and an oracle decides.</text>
+<path d="M24 656L64 656" stroke="#66686C" stroke-width="2" stroke-linecap="round"/>
+<text x="76" y="661" font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#2E3033" text-anchor="start">Arrows that cross the perimeter are docker exec calls from the host; nothing inside can reach the host or the internet.</text>
+</svg>
