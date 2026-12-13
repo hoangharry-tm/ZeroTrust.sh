@@ -111,3 +111,9 @@ type Finding struct {
 
 // Confirmed reports whether the finding's oracle confirmed the exploit.
 func (f Finding) Confirmed() bool { return f.Confirmation.Verdict == VerdictConfirmed }
+
+// CandidateID is the run-unique ID of the n-th candidate (1-based, in
+// submission order) a run's agents submitted: <run-id>-NNN. The pipeline
+// assigns it before confirmation; the agent layer uses the same rule so its
+// candidate_submitted events carry the ID the oracle_verdict events will.
+func CandidateID(runID string, n int) string { return fmt.Sprintf("%s-%03d", runID, n) }
