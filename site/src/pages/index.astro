@@ -1,0 +1,293 @@
+---
+// The landing page. A custom page, not the docs layout: an asymmetric first
+// screen (the claim and the quickstart on the left, the product on the
+// right), then full-width bands. No numbers, no cards, no button pairs.
+import '../styles/fonts.css';
+import '../styles/tokens.css';
+import '../styles/landing.css';
+import TerminalFrame from '../components/landing/TerminalFrame.astro';
+import FindingsExcerpt from '../components/landing/FindingsExcerpt.astro';
+import Perimeter from '../components/landing/Perimeter.astro';
+import logoRaw from '../assets/brand/logo-dark.svg?raw';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const to = (path: string) => `${base}${path}`;
+const REPO = 'https://github.com/hoangharry-tm/ZeroTrust.sh';
+const MAINTAINER = 'https://github.com/hoangharry-tm';
+
+const title = 'ZeroTrust.sh: a white-box agentic pentester for web apps';
+const description =
+	'A white-box agentic penetration tester for web applications that reports only exploits a deterministic oracle confirmed against a reset copy.';
+const canonical = new URL(import.meta.env.BASE_URL, Astro.site).href;
+const socialCard = new URL(`${base}/social-card.png`, Astro.site).href;
+
+// The lockup from docs/brand, recoloured with tokens so one inline copy
+// follows the theme: amber perimeter, text-colour core and wordmark.
+const logo = logoRaw
+	.replace(/<title>.*?<\/title>/, '')
+	.replace(/fill="#E8A33D"/g, 'style="fill:var(--zt-accent)"')
+	.replace(/fill="#ECEDEE"/g, 'style="fill:var(--zt-text-emph)"')
+	.replace(/ role="img" aria-label="[^"]*"/, ' aria-hidden="true" focusable="false"');
+
+// Verified against the Makefile (tools, build) and cmd/zerotrust (doctor,
+// run --model; --provider defaults to ollama) on this branch.
+const commands = [
+	'make tools && make build',
+	'./build/zerotrust doctor',
+	'./build/zerotrust run testdata/vulnapp --model qwen3:8b',
+];
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={canonical} />
+		<link rel="icon" href={to('/favicon.svg')} type="image/svg+xml" />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={canonical} />
+		<meta property="og:image" content={socialCard} />
+		<meta property="og:image:width" content="1280" />
+		<meta property="og:image:height" content="640" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:image" content={socialCard} />
+		<!-- Follow the theme chosen in the docs (Starlight stores it under this key). -->
+		<script is:inline>
+			try {
+				const t = localStorage.getItem('starlight-theme');
+				if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+			} catch {}
+		</script>
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to content</a>
+
+		<header class="wrap">
+			<nav class="site-nav" aria-label="Site">
+				<a class="home" href={to('/')} aria-label="ZeroTrust.sh home"><Fragment set:html={logo} /></a>
+				<ul>
+					<li><a href={to('/docs/')}>Docs</a></li>
+					<li><a href={to('/design/')}>Design</a></li>
+					<li><a href={REPO}>GitHub</a></li>
+				</ul>
+			</nav>
+		</header>
+
+		<main id="main">
+			<section class="wrap hero" aria-labelledby="claim">
+				<div>
+					<h1 id="claim">Reports only the exploits<br />it can prove.</h1>
+					<p class="lede">
+						White-box agentic pentester for web apps: reports only exploits a deterministic oracle
+						confirmed against a reset copy. It boots your app from its source tree and compose file in
+						a Docker sandbox with no route out, lets a team of LLM agents attack it, and keeps a finding
+						only when an oracle that ignores the agent's own claims reproduces the exploit.
+					</p>
+
+					<div class="qs">
+						<div class="qs-bar">
+							<span class="lab">Quickstart</span>
+							<button type="button" data-copy={commands.join('\n')} hidden>Copy commands</button>
+						</div>
+						<pre><span class="c"># in a clone, on the v2 branch, with Ollama serving qwen3:8b</span>
+{commands.join('\n')}</pre>
+					</div>
+
+					<p class="after">
+						<a href={to('/docs/getting-started/')}>Getting started</a>
+						<a href={to('/docs/')}>Docs</a>
+						<a href={REPO}>Source on GitHub</a>
+					</p>
+					<p class="early">
+						Early: no benchmark results yet, so this page makes no claims about detection rates.
+					</p>
+				</div>
+				<div class="shot">
+					<TerminalFrame />
+				</div>
+			</section>
+
+			<section class="bleed raised" aria-labelledby="perimeter">
+				<div class="wrap band">
+					<header>
+						<h2 id="perimeter">The sandbox perimeter</h2>
+						<p>
+							Three internal networks with no route out. The attacker, the target and the victim
+							browser meet only through <code>zt-proxy</code>, which logs every request. Model keys stay
+							on the host.
+						</p>
+						<p><a href={to('/design/adr/0001-three-network-sandbox/')}>Why three networks</a></p>
+					</header>
+					<div><Perimeter /></div>
+				</div>
+			</section>
+
+			<section class="bleed" aria-labelledby="confirmed">
+				<div class="wrap band">
+					<header>
+						<h2 id="confirmed">What counts as confirmed</h2>
+						<p>
+							A candidate is reported only when an oracle reproduces it against a freshly reset
+							target. The oracle decides on its own evidence: a canary planted at confirm time, a
+							callback the out-of-band sink recorded, or a probe that ran in the victim browser.
+						</p>
+						<p>
+							The agent's title, severity and explanation are never evidence. Anything else keeps its
+							verdict, and only <code>unconfirmed</code> is a refutation.
+						</p>
+						<p><a href={to('/docs/oracles/')}>How the oracles decide</a></p>
+					</header>
+					<FindingsExcerpt />
+				</div>
+			</section>
+
+			<section class="bleed raised" aria-labelledby="safety">
+				<div class="wrap band">
+					<header>
+						<h2 id="safety">Safety model</h2>
+						<p>
+							The target is code you did not write, and the agent can be steered by text in it. The
+							sandbox assumes both are hostile.
+						</p>
+						<p><a href={to('/docs/sandbox/')}>Sandbox and threat model</a></p>
+					</header>
+					<ul class="cols">
+						<li>
+							<h3>Keys never enter the sandbox</h3>
+							<p>
+								The model is called from the host process. The agent acts only through typed tools,
+								and LLM credentials are never passed into a container.
+							</p>
+						</li>
+						<li>
+							<h3>No internet egress</h3>
+							<p>
+								The attack, target and oracle networks are Docker internal networks: no route out, no
+								host address on the bridge, no IPv6.
+							</p>
+						</li>
+						<li>
+							<h3>One way in, logged</h3>
+							<p>
+								The attacker reaches the target only through <code>zt-proxy</code>, which forwards to the
+								one entrypoint and records every request and response.
+							</p>
+						</li>
+						<li>
+							<h3>Egress self-test first</h3>
+							<p>
+								Before any target code starts, every harness container probes the network. If any of
+								them reaches the internet, cloud metadata or the host, everything is torn down.
+							</p>
+						</li>
+					</ul>
+				</div>
+			</section>
+
+			<section class="bleed" aria-labelledby="limits">
+				<div class="wrap band">
+					<header>
+						<h2 id="limits">Limitations</h2>
+						<p>What it does not do yet, or does not isolate. Read these before relying on a run.</p>
+					</header>
+					<div>
+						<ul class="rules">
+							<li>
+								https targets, WebSocket and h2c upgrades through the proxy, compose <code>include</code> and <code>extends.file</code>, and DNS out-of-band callbacks are not supported.
+							</li>
+							<li>
+								Image builds keep network access. Only the running app is isolated, and isolation is
+								container-level, not a virtual machine.
+							</li>
+							<li>
+								The canary oracle needs <code>canaries</code> declared in <code>zerotrust.yaml</code>;
+								stored XSS behind a login needs its victim recipe.
+							</li>
+							<li>
+								The victim Chrome runs with <code>--no-sandbox</code> inside <code>zt-oracle</code>,
+								which is replaced at every phase.
+							</li>
+							<li>
+								<code>proxy.jsonl</code> holds the victim's per-run credentials and session. Treat <code>runs/</code> as sensitive.
+							</li>
+						</ul>
+						<p class="more"><a href={to('/docs/limitations/')}>All limitations</a></p>
+					</div>
+				</div>
+			</section>
+
+			<section class="bleed" aria-labelledby="decisions">
+				<div class="wrap band">
+					<header>
+						<h2 id="decisions">Design decisions</h2>
+						<p>
+							Each record states the problem, the decision, what it costs and the alternatives that
+							were considered.
+						</p>
+					</header>
+					<div>
+						<ul class="rules">
+							<li>
+								<span class="mono">0001</span><a href={to('/design/adr/0001-three-network-sandbox/')}
+									>Three internal networks bridged by a logging proxy</a
+								>
+							</li>
+							<li>
+								<span class="mono">0002</span><a href={to('/design/adr/0002-oracle-only-confirmation/')}
+									>Only deterministic oracles confirm findings</a
+								>
+							</li>
+							<li>
+								<span class="mono">0003</span><a href={to('/design/adr/0003-provider-agnostic-llm/')}
+									>Provider-agnostic LLM access, keys outside the sandbox</a
+								>
+							</li>
+						</ul>
+						<p class="byline">
+							Designed and maintained by <a href={MAINTAINER}>hoangharry-tm</a>.
+						</p>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<footer class="site-foot">
+			<div class="wrap">
+				<nav aria-label="Footer">
+					<ul>
+						<li><a href={to('/docs/')}>Docs</a></li>
+						<li><a href={to('/security/')}>Security</a></li>
+						<li><a href={to('/contributing/')}>Contributing</a></li>
+						<li><a href={to('/contact/')}>Contact</a></li>
+						<li><a href={REPO}>GitHub</a></li>
+						<li><a href={`${REPO}/blob/v2/LICENSE`}>License (Apache-2.0)</a></li>
+					</ul>
+				</nav>
+				<small>IBM Plex is under the SIL Open Font License.</small>
+			</div>
+		</footer>
+
+		<script>
+			// The copy control appears only where the clipboard API exists.
+			for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+				if (!navigator.clipboard) continue;
+				button.hidden = false;
+				const label = button.textContent;
+				button.addEventListener('click', async () => {
+					try {
+						await navigator.clipboard.writeText(button.dataset.copy ?? '');
+						button.textContent = 'Copied';
+					} catch {
+						button.textContent = 'Copy failed';
+					}
+					setTimeout(() => (button.textContent = label), 1600);
+				});
+			}
+		</script>
+	</body>
+</html>

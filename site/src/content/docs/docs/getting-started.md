@@ -1,0 +1,102 @@
+---
+title: Getting started
+description: Build zerotrust, install the pinned scanners, check the environment, and run it against the bundled test app with a local model.
+---
+
+This page takes you from a clone to a first run against the bundled
+vulnerable app, `testdata/vulnapp`, using a local model through Ollama. No API
+key or paid account is needed.
+
+## Requirements
+
+- **Docker Engine with the compose v2 plugin.** Development and testing have
+  been on Docker Desktop for macOS on Apple silicon; the CI workflow targets
+  native Docker on Ubuntu. Other engines may work but are untested.
+- **Go 1.26** to build the binary. The `go` directive in `go.mod` selects the
+  exact toolchain; with the default `GOTOOLCHAIN=auto`, `go` fetches it on
+  demand.
+- **The pinned scanners**: opengrep, ast-grep, osv-scanner and gitleaks.
+  `make tools` installs them (below). They are needed only in the static
+  context modes, which include the default.
+- **An LLM.** Local [Ollama](https://ollama.com) with a model that supports
+  tool calling needs no key and costs nothing. Hosted providers are covered
+  in the [CLI reference](/docs/cli/#providers-and-spend).
+
+`make tools` uses `bash`, `curl`, `unzip`, `tar` and `sha256sum` or `shasum`.
+
+## Build
+
+From a clone of the repository, on the `v2` branch:
+
+```sh
+git clone https://github.com/hoangharry-tm/ZeroTrust.sh
+cd ZeroTrust.sh
+git switch v2
+
+make tools                   # pinned scanners into .tools/bin
+make build                   # build/zerotrust
+./build/zerotrust doctor     # every line must say "ok"
+```
+
+`make tools` downloads the scanner versions listed in `tools/tools.lock` into
+`.tools/bin` and verifies each against its pinned SHA-256. It knows macOS on
+arm64 and Linux on amd64. On another platform, install the versions listed in
+`tools/tools.lock` yourself and set `ZT_OPENGREP`, `ZT_ASTGREP`, `ZT_OSV` and
+`ZT_GITLEAKS` to their absolute paths.
+
+The binary looks for the scanners in the `.tools/bin` beside its own `build/`
+directory (`<binary dir>/../.tools/bin`), never in the working directory, so
+it can be run from anywhere. After that it tries the `ZT_*` variables, then
+`PATH`. A binary started with `go run` lives in the build cache, so it sees
+only the `ZT_*` variables and `PATH`.
+
+`zerotrust doctor` checks the Docker daemon, the compose plugin and each
+scanner, prints what it found, and exits non-zero if anything required is
+missing, unusable or older than the pinned minimum.
+
+## Check the pipeline without a model
+
+The end-to-end test drives a full run against the bundled vulnerable app with
+a scripted stand-in for the model, so the result is deterministic. It expects
+the seeded vulnerabilities to be confirmed, and every decoy endpoint and the
+patched twin (`testdata/vulnapp-patched`) to produce nothing.
+`ZT_REQUIRE_INTEGRATION=1` turns a missing dependency into a failure instead
+of a skip:
+
+```sh
+ZT_REQUIRE_INTEGRATION=1 go test -tags integration -timeout 45m -run TestE2E -v ./internal/e2e/
+```
+
+## Run it with a local model
+
+In a second terminal, start Ollama with `ollama serve`. Then:
+
+```sh
+ollama pull qwen3:8b
+./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
+```
+
+`--provider` defaults to `ollama`, and `--model` is always required. Ollama is
+reached at `http://localhost:11434/v1` unless `ZT_LLM_BASE_URL` says
+otherwise.
+
+The first run builds the harness images (ffuf and nuclei compiled from source,
+plus sqlmap and Chromium from Debian), so it is slower than later runs, which
+reuse the cached images.
+
+The run prints each stage's status and the path of its output directory,
+`runs/<id>/`. Expect a small local model to confirm few findings or none: the
+end-to-end test above is what checks the pipeline; this step shows what one
+model does with it. `report.md` and `run.json` show what the model tried and
+why each candidate was or was not confirmed. See [Run output](/docs/reports/).
+
+`testdata/vulnapp/zerotrust.yaml` is a complete example of the harness spec
+that tells the oracles where the app keeps its secrets and how its users log
+in. To point zerotrust at your own app, read
+[zerotrust.yaml](/docs/configuration/) next.
+
+:::caution
+`runs/<id>/proxy.jsonl` contains the victim account's per-run password and
+session cookie, the canary values, and whatever data the target returned.
+Treat `runs/` as sensitive and do not publish it unredacted.
+:::
