@@ -525,3 +525,10 @@ h1#_top {
 .sl-container a[href*='/edit/'] {
 	color: var(--zt-text-muted);
 }
+
+/* Code in a heading is set in mono at the heading's size, without the well. */
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6) code:not(:where(.not-content *)) {
+	background: none;
+	border: 0;
+	padding: 0;
+}
