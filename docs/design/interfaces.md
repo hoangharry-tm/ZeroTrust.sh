@@ -436,6 +436,13 @@ back.
   for the sink only and counts it; dropped events and sink panics are noted
   as `warning` events in the record. `Close` waits at most one second for the
   queue to drain, so a sink that blocks forever is abandoned, not waited on.
+  An abandoned sink keeps its drain goroutine for the life of the process:
+  harmless for the one-shot CLI, but a long-lived host running many runs must
+  not attach a sink that can block forever.
+- **Memory.** The in-memory record keeps every event of the run until the
+  report stage writes it. It has no cap of its own; in practice it is bounded
+  by the run's LLM-call and USD caps, which bound the agent turns and tool
+  calls that produce most events.
 - **Sources.** The pipeline emits stage, gap, warning and per-candidate
   `oracle_verdict` events; the agent engine emits `invoke_agent`, and an
   observe-only ADK plugin registered after the budget plugin emits
