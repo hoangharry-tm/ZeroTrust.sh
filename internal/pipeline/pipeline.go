@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -263,6 +264,12 @@ func (cfg Config) prepare() (Config, error) {
 // the cap could never fire); ollama is local and costs nothing.
 func (cfg Config) checkPricing() error {
 	p := cfg.Price
+	// A non-finite value (NaN or ±Inf) defeats the USD cap: every comparison
+	// with NaN is false, so the spend ceiling would never fire and a NaN price
+	// yields a NaN spend. Reject it before any other pricing check.
+	if nonFinite(cfg.Budget.MaxUSD) || nonFinite(p.InputPerMTok) || nonFinite(p.OutputPerMTok) {
+		return errors.New("pipeline: budget and prices must be finite (not NaN or Inf)")
+	}
 	if cfg.Budget.MaxUSD < 0 || p.InputPerMTok < 0 || p.OutputPerMTok < 0 {
 		return errors.New("pipeline: budget and prices must not be negative")
 	}
@@ -276,6 +283,13 @@ func (cfg Config) checkPricing() error {
 		return fmt.Errorf("pipeline: provider %q needs a USD budget and both token prices (USD per million tokens), all > 0", cfg.Provider)
 	}
 	return nil
+}
+
+// nonFinite reports whether x is NaN or an infinity. Such a value silently
+// defeats the budget guard, so the money/float fields in the cost contract are
+// rejected when non-finite.
+func nonFinite(x float64) bool {
+	return math.IsNaN(x) || math.IsInf(x, 0)
 }
 
 // generateRunID builds a sortable, pattern-valid run ID from the clock plus a

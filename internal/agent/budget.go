@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 
 	"google.golang.org/adk/v2/agent"
@@ -134,11 +135,18 @@ func (b *budget) record(md *genai.GenerateContentResponseUsageMetadata) {
 // overCap reports whether the USD ceiling has been reached. A disabled cap
 // (maxUSD <= 0) is never over.
 func (b *budget) overCap() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Fail closed: a non-finite cap or spend (NaN or ±Inf) defeats the
+	// comparison below, since every comparison with NaN is false. Treat the run
+	// as over budget and refuse the next call rather than let it run unbounded.
+	if math.IsNaN(b.maxUSD) || math.IsInf(b.maxUSD, 0) ||
+		math.IsNaN(b.usage.USD) || math.IsInf(b.usage.USD, 0) {
+		return true
+	}
 	if b.maxUSD <= 0 {
 		return false
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	return b.usage.USD >= b.maxUSD
 }
 
