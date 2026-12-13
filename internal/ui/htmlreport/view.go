@@ -2,11 +2,14 @@ package htmlreport
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
@@ -27,19 +30,20 @@ const (
 // HTML.
 
 type page struct {
-	Heading    string
-	Subheading string
-	Summary    []kv
-	Usage      []kv
-	Notes      []string
-	Findings   []findingView
-	Stages     []stageView
-	Env        []kv
-	HasTrace   bool
-	Trace      []traceView
-	TraceNote  string
-	Gaps       []gapGroup
-	Version    string
+	Heading      string
+	Subheading   string
+	Summary      []kv
+	Usage        []kv
+	Notes        []string
+	Findings     []findingView
+	AnyConfirmed bool
+	Stages       []stageView
+	Env          []kv
+	HasTrace     bool
+	Trace        []traceView
+	TraceNote    string
+	Gaps         []gapGroup
+	Version      string
 }
 
 // kv is one labelled value. An empty Value renders as a faint em dash.
@@ -54,9 +58,8 @@ type findingView struct {
 	Word    string // CONFIRMED, ERROR, ...
 	Short   string // the candidate number within the run
 	Class   string
-	Route   string
+	Route   string // method and path only, from one source for every row
 	Oracle  string
-	Replay  string
 	Why     string
 
 	Title    string
@@ -65,6 +68,7 @@ type findingView struct {
 	Evidence []evidenceView
 	Panes    []paneGroup
 	PoC      []pane
+	PoCDup   []string // PoC requests left out because they repeat an evidence request
 	Expect   []string
 	PoCNotes string
 	Notes    []string
@@ -74,10 +78,12 @@ type evidenceView struct {
 	Kind        string
 	Description string
 	Ref         string
+	Anchor      string // in-page id of this evidence's panes; "" when it has none
 }
 
 // paneGroup is one evidence exchange: two equal panes, request and response.
 type paneGroup struct {
+	ID      string // in-page anchor target, ev-<candidate>-<n>
 	Caption string
 	Note    string
 	Req     pane
@@ -87,7 +93,8 @@ type paneGroup struct {
 type pane struct {
 	Label     string // REQUEST, RESPONSE, POC REQUEST 1 OF 2 ...
 	Aside     string // right-hand caption: where it came from, or UNTRUSTED
-	Untrusted bool
+	Untrusted bool   // a target response: captioned UNTRUSTED
+	Agent     bool   // written by the agent (a PoC request): captioned AGENT-WRITTEN
 	Text      string
 	Empty     string // shown instead of Text when there is nothing to show
 	Truncated int    // body bytes not shown
@@ -195,24 +202,49 @@ func thousands(n int64) string {
 	return b.String()
 }
 
-func usd(v float64) string {
-	if v == 0 {
-		return "$0"
+// absurdUSD is where a dollar figure stops being shown in full: run.json is
+// pipeline-written, but a corrupt value must not print 300 digits.
+const absurdUSD = 1e9
+
+// money formats a dollar value: a sign before the "$", and %g for a value
+// too large to be real.
+func money(v float64, format func(float64) string) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "invalid"
 	}
-	if v < 1 {
-		return fmt.Sprintf("$%.4f", v)
+	sign := ""
+	if v < 0 {
+		sign, v = "-", -v
 	}
-	return fmt.Sprintf("$%.2f", v)
+	if v >= absurdUSD {
+		return sign + "$" + strconv.FormatFloat(v, 'g', 4, 64)
+	}
+	return sign + "$" + format(v)
 }
 
-// priceUSD shows a configured price with at least two decimals and no
-// rounding away of the caller's precision.
+// usd formats spend and budgets: four decimals under a dollar, two above.
+func usd(v float64) string {
+	return money(v, func(a float64) string {
+		switch {
+		case a == 0:
+			return "0"
+		case a < 1:
+			return fmt.Sprintf("%.4f", a)
+		}
+		return fmt.Sprintf("%.2f", a)
+	})
+}
+
+// priceUSD shows a configured price with at least two decimals and none of
+// the caller's precision rounded away.
 func priceUSD(v float64) string {
-	s := strconv.FormatFloat(v, 'f', -1, 64)
-	if two := fmt.Sprintf("%.2f", v); len(two) >= len(s) {
-		s = two
-	}
-	return "$" + s
+	return money(v, func(a float64) string {
+		s := strconv.FormatFloat(a, 'f', -1, 64)
+		if two := fmt.Sprintf("%.2f", a); len(two) >= len(s) {
+			s = two
+		}
+		return s
+	})
 }
 
 // shortID strips the run-ID prefix from a candidate ID ("<run>-007" -> "007").
@@ -246,6 +278,52 @@ func (ix eventIndex) add(e events.Event) {
 	case events.EventOracleVerdict:
 		ix.verdict[e.CandidateID] = e
 	}
+}
+
+// splitRoute splits "GET /items" into its method and target. A target
+// without a leading method returns method "".
+func splitRoute(r string) (method, target string) {
+	r = strings.TrimSpace(r)
+	if m, t, ok := strings.Cut(r, " "); ok && m != "" && strings.ToUpper(m) == m && !strings.ContainsAny(m, "/:") {
+		return m, strings.TrimSpace(t)
+	}
+	return "", r
+}
+
+// pathOnly reduces a route target or URL to its path: no scheme, host,
+// query or fragment.
+func pathOnly(target string) string {
+	if strings.Contains(target, "://") {
+		if u, err := url.Parse(target); err == nil {
+			if p := u.EscapedPath(); p != "" {
+				return p
+			}
+			return "/"
+		}
+	}
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		target = target[:i]
+	}
+	return target
+}
+
+func methodPath(method, target string) string {
+	p := pathOnly(target)
+	if p == "" {
+		return ""
+	}
+	return strings.TrimSpace(method + " " + p)
+}
+
+// safeSlug keeps only [A-Za-z0-9_-] so a candidate ID can name an anchor.
+func safeSlug(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 128 && (r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func eventRoute(e events.Event) string {
@@ -325,6 +403,7 @@ func build(in *inputs) page {
 
 	ix := in.ix
 	p.Findings = buildFindings(in, ix)
+	p.AnyConfirmed = len(r.Confirmed) > 0
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
 	p.HasTrace = in.hasEvents
@@ -380,14 +459,28 @@ func texts(ss []string) []string {
 func buildFindings(in *inputs, ix eventIndex) []findingView {
 	r := in.run
 	var out []findingView
-	for _, c := range r.Confirmed {
+	used := map[string]bool{}
+	slug := func(id string, n int) string {
+		s := safeSlug(shortID(r.RunID, id))
+		if s == "" || used[s] {
+			s = fmt.Sprintf("c%d", n)
+		}
+		used[s] = true
+		return s
+	}
+	for n, c := range r.Confirmed {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(c.Class)}
 		fv.Verdict, fv.Word = verdictView(string(core.VerdictConfirmed))
-		route := c.Route
-		if sub, ok := ix.submitted[c.ID]; ok && route == "" {
-			route = eventRoute(sub)
+		// The table's route has one source for every row: the submitted
+		// request in events.jsonl. Without events, run.json's route.
+		sub, haveSub := ix.submitted[c.ID]
+		full := ""
+		if haveSub {
+			fv.Route = line(methodPath(sub.Method, sub.Route))
+			full = eventRoute(sub)
+		} else {
+			fv.Route = line(methodPath(splitRoute(c.Route)))
 		}
-		fv.Route = line(route)
 		fv.Title = text(c.Title)
 		loc := c.File
 		if loc != "" && c.Line > 0 {
@@ -402,6 +495,15 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			{Label: "PoC file", Value: line(c.PoCPath)},
 		}
 		f, havePoC := in.pocs[c.ID]
+		if full == "" && havePoC && len(f.PoC.Requests) > 0 {
+			full = f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL
+		}
+		if full != "" {
+			fv.Meta = append(fv.Meta, kv{Label: "Submitted request", Value: line(full)})
+		}
+		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {
+			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})
+		}
 		if !havePoC {
 			fv.Callout = "pocs/" + line(c.ID) + ".json was not readable, so this finding's PoC and oracle evidence cannot be shown. See the report notes."
 			if v, ok := ix.verdict[c.ID]; ok {
@@ -409,15 +511,17 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 				fv.Why = line(v.Detail)
 			}
 		} else {
-			fillConfirmed(&fv, f, in)
+			fillConfirmed(&fv, f, in, slug(c.ID, n))
 		}
 		out = append(out, fv)
 	}
 	for _, c := range r.Unconfirmed {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(string(c.Class)), Title: text(c.Title)}
 		fv.Verdict, fv.Word = verdictView(c.Verdict)
+		full := ""
 		if sub, ok := ix.submitted[c.ID]; ok {
-			fv.Route = line(eventRoute(sub))
+			fv.Route = line(methodPath(sub.Method, sub.Route))
+			full = eventRoute(sub)
 		}
 		fv.Notes = texts(c.Notes)
 		why := strings.Join(c.Notes, "; ")
@@ -432,6 +536,9 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		}
 		fv.Why = line(why)
 		fv.Meta = []kv{{Label: "Candidate", Value: line(c.ID)}, {Label: "Verdict", Value: fv.Word, Class: "v-" + fv.Verdict}}
+		if full != "" {
+			fv.Meta = append(fv.Meta, kv{Label: "Submitted request", Value: line(full)})
+		}
 		switch fv.Verdict {
 		case "error":
 			fv.Callout = "Error: confirmation could not be completed. This is not evidence that the candidate is a false positive."
@@ -459,26 +566,19 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 	return out
 }
 
-func fillConfirmed(fv *findingView, f core.Finding, in *inputs) {
-	replays := 0
+func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
 	for _, e := range f.Confirmation.Evidence {
-		if e.Kind == core.OracleReplay {
-			replays++
-			continue
-		}
-		if fv.Oracle == "" {
+		if e.Kind != core.OracleReplay && fv.Oracle == "" {
 			fv.Oracle = line(string(e.Kind))
 			fv.Why = line(e.Description)
 		}
 	}
-	if replays > 0 {
-		fv.Replay = fmt.Sprintf("%d/%d", replays, replays)
-	}
+	evidenceReqs := map[string]int{} // request pane text -> evidence number
 	for i, e := range f.Confirmation.Evidence {
-		fv.Evidence = append(fv.Evidence, evidenceView{Kind: line(string(e.Kind)), Description: text(e.Description), Ref: line(e.ProxyLogRef)})
-		g := paneGroup{Caption: fmt.Sprintf("Evidence %d · %s", i+1, line(string(e.Kind)))}
+		ev := evidenceView{Kind: line(string(e.Kind)), Description: text(e.Description), Ref: line(e.ProxyLogRef)}
+		g := paneGroup{ID: fmt.Sprintf("ev-%s-%d", slug, i+1), Caption: fmt.Sprintf("Evidence %d · %s", i+1, line(string(e.Kind)))}
 		req, resp := e.Request, e.Response
-		reqAside, respAside := "oracle", ""
+		reqAside := "sent by the oracle"
 		if e.ProxyLogRef != "" {
 			if pe, ok := in.proxy[e.ProxyLogRef]; ok {
 				if req == nil {
@@ -496,22 +596,36 @@ func fillConfirmed(fv *findingView, f core.Finding, in *inputs) {
 				g.Note = "proxy_log_ref " + line(e.ProxyLogRef) + " cites proxy.jsonl, which is not present."
 			}
 		}
-		if req == nil && resp == nil {
-			if g.Note != "" {
-				fv.Panes = append(fv.Panes, g)
+		if req != nil || resp != nil {
+			g.Req = requestPane("Request", reqAside, req)
+			g.Resp = responsePane(resp, "")
+			if req != nil {
+				if _, seen := evidenceReqs[g.Req.Text]; !seen {
+					evidenceReqs[g.Req.Text] = i + 1
+				}
 			}
-			continue
+			ev.Anchor = g.ID
 		}
-		g.Req = requestPane("Request", reqAside, req)
-		g.Resp = responsePane(resp, respAside)
-		fv.Panes = append(fv.Panes, g)
+		if req != nil || resp != nil || g.Note != "" {
+			fv.Panes = append(fv.Panes, g)
+		}
+		fv.Evidence = append(fv.Evidence, ev)
 	}
 	n := len(f.PoC.Requests)
 	for i := range f.PoC.Requests {
-		fv.PoC = append(fv.PoC, requestPane(fmt.Sprintf("PoC request %d of %d", i+1, n), "", &f.PoC.Requests[i]))
+		label := fmt.Sprintf("PoC request %d of %d", i+1, n)
+		p := requestPane(label, "", &f.PoC.Requests[i])
+		p.Agent = true
+		if k, dup := evidenceReqs[p.Text]; dup {
+			fv.PoCDup = append(fv.PoCDup, fmt.Sprintf("%s is byte-identical to the Evidence %d request above and is not repeated.", label, k))
+			continue
+		}
+		fv.PoC = append(fv.PoC, p)
 	}
 	if f.PoC.Victim != nil {
-		fv.PoC = append(fv.PoC, requestPane("Victim request", "", f.PoC.Victim))
+		p := requestPane("Victim request", "", f.PoC.Victim)
+		p.Agent = true
+		fv.PoC = append(fv.PoC, p)
 	}
 	for _, x := range f.PoC.Expect {
 		fv.Expect = append(fv.Expect, line(x))

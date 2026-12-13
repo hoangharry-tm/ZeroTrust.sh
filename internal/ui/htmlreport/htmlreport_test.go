@@ -99,6 +99,12 @@ func TestGolden(t *testing.T) {
 		"px-000057", "Untrusted", "zt-canary-4f1c9e0b7a2d",
 		"proxy.jsonl contains the victim's per-run credentials",
 		"zerotrust v0.0.0-fixture",
+		"Every confirmed finding was re-run against a freshly reset copy of the target and reproduced (replay oracle).",
+		`<div class="row head" aria-hidden="true">`,
+		`<a href="#ev-001-1">px-000041</a>`, `id="ev-001-1"`,
+		"Agent-written",
+		"PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.",
+		`content: "+" / ""`,
 	} {
 		if !strings.Contains(got, s) {
 			t.Errorf("report lacks %q", s)
@@ -137,8 +143,17 @@ func TestFindingOrder(t *testing.T) {
 	if strings.Join(got, " ") != want {
 		t.Fatalf("order = %s\nwant    %s", strings.Join(got, " "), want)
 	}
-	if p.Findings[1].Oracle != "browser" || p.Findings[1].Replay != "1/1" {
-		t.Errorf("finding 003 oracle/replay = %q/%q", p.Findings[1].Oracle, p.Findings[1].Replay)
+	if p.Findings[1].Oracle != "browser" {
+		t.Errorf("finding 003 oracle = %q", p.Findings[1].Oracle)
+	}
+	// One route source for every row: method and path from events.jsonl.
+	var routes []string
+	for _, f := range p.Findings {
+		routes = append(routes, f.Route)
+	}
+	wantRoutes := "GET /items|GET /reflect|GET /api/notes/1|GET /render|POST /submit|GET /search|GET /fetch"
+	if strings.Join(routes, "|") != wantRoutes {
+		t.Errorf("routes = %s\nwant     %s", strings.Join(routes, "|"), wantRoutes)
 	}
 	if len(in.notes) != 0 {
 		t.Errorf("fixture produced notes: %q", in.notes)
@@ -344,7 +359,7 @@ func TestHostileContentRendersInert(t *testing.T) {
 
 	allowed := map[string]bool{
 		"html": true, "head": true, "meta": true, "title": true, "style": true, "body": true, "div": true,
-		"header": true, "nav": true, "a": true, "h1": true, "h2": true, "h3": true, "p": true, "span": true,
+		"header": true, "nav": true, "a": true, "h1": true, "h2": true, "h3": true, "h4": true, "p": true, "span": true,
 		"section": true, "dl": true, "dt": true, "dd": true, "ul": true, "li": true, "details": true,
 		"summary": true, "table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true,
 		"figure": true, "figcaption": true, "pre": true, "footer": true,
@@ -522,6 +537,33 @@ func TestReportSize(t *testing.T) {
 	t.Logf("report.html %d bytes, of which %d are inlined fonts", len(page), fonts)
 	if len(page) > 512<<10 {
 		t.Errorf("fixture report is %d bytes; expected well under 512 KiB", len(page))
+	}
+}
+
+func TestMoneyFormatting(t *testing.T) {
+	for _, c := range []struct {
+		got, want string
+	}{
+		{usd(0), "$0"}, {usd(0.035912), "$0.0359"}, {usd(2), "$2.00"}, {usd(-0.5), "-$0.5000"},
+		{usd(1e300), "$1e+300"}, {usd(-3e12), "-$3e+12"},
+		{priceUSD(0.6), "$0.60"}, {priceUSD(0.125), "$0.125"}, {priceUSD(1e15), "$1e+15"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+func TestRouteHelpers(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /items?id=1":                   "GET /items",
+		"GET http://zt-target:5000/a/b?q=1": "GET /a/b",
+		"/api/notes/{id}":                   "/api/notes/{id}",
+		"POST /submit#frag":                 "POST /submit",
+	} {
+		if got := methodPath(splitRoute(in)); got != want {
+			t.Errorf("methodPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

@@ -38,26 +38,29 @@
 <section class="s" id="findings">
   <header><h2>Findings</h2><p>Every candidate the agents submitted, confirmed rows first. A verdict comes from a deterministic oracle replaying the PoC against a reset target, never from the agent. Open a row for its evidence.</p></header>
   {{- if .Findings}}
+  {{- if .AnyConfirmed}}
+  <p class="legend small muted">Every confirmed finding was re-run against a freshly reset copy of the target and reproduced (replay oracle).</p>
+  {{- end}}
   <div class="ft">
-    <div class="row head"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Oracle</span><span class="c-r">Replay</span><span class="c-why">Why</span></div>
+    <div class="row head" aria-hidden="true"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Oracle</span><span class="c-why">Why</span></div>
     {{- range .Findings}}
     <details class="{{.Verdict}}">
-      <summary class="row"><span class="c-v"><span class="v v-{{.Verdict}}">{{.Word}}</span></span><span class="c-n">{{.Short}}</span><span class="c-cls">{{or .Class "—"}}</span>{{if .Route}}<span class="c-route">{{.Route}}</span>{{else}}<span class="c-route empty">—</span>{{end}}{{if .Oracle}}<span class="c-o">{{.Oracle}}</span>{{else}}<span class="c-o empty">—</span>{{end}}{{if .Replay}}<span class="c-r">{{.Replay}}</span>{{else}}<span class="c-r empty">—</span>{{end}}{{if .Why}}<span class="c-why">{{.Why}}</span>{{else}}<span class="c-why empty">—</span>{{end}}</summary>
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-{{.Verdict}}">{{.Word}}</span></span><span class="c-n"><span class="vh">Candidate: </span>{{.Short}}</span><span class="c-cls"><span class="vh">Class: </span>{{or .Class "—"}}</span>{{if .Route}}<span class="c-route"><span class="vh">Route: </span>{{.Route}}</span>{{else}}<span class="c-route empty"><span class="vh">Route: </span>—</span>{{end}}{{if .Oracle}}<span class="c-o"><span class="vh">Oracle: </span>{{.Oracle}}</span>{{else}}<span class="c-o empty"><span class="vh">Oracle: </span>—</span>{{end}}{{if .Why}}<span class="c-why"><span class="vh">Why: </span>{{.Why}}</span>{{else}}<span class="c-why empty"><span class="vh">Why: </span>—</span>{{end}}</summary>
       <div class="fbody">
-        {{- if .Title}}<p class="title">{{.Title}}</p>{{else}}<p class="title empty">No title recorded</p>{{end}}
+        {{- if .Title}}<h3 class="title">{{.Title}}</h3>{{else}}<h3 class="title empty">No title recorded</h3>{{end}}
         {{- with .Callout}}<p class="callout">{{.}}</p>{{end}}
-        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}{{if .Route}}<div><dt class="lab">Route</dt><dd>{{.Route}}</dd></div>{{end}}</dl>
+        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
         {{- if .Evidence}}
-        <h3 class="lab sub-h">Oracle evidence</h3>
+        <h4 class="lab sub-h">Oracle evidence</h4>
         <div class="scroll"><table class="grid">
           <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
-          <tbody>{{range .Evidence}}<tr><td class="mono">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if .Ref}}<td class="mono ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
+          <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
         </table></div>
         {{- end}}
         {{- if .Panes}}
-        <h3 class="lab sub-h">Evidence exchanges</h3>
+        <h4 class="lab sub-h">Evidence exchanges</h4>
         {{- range .Panes}}
-        <div class="pg">
+        <div class="pg" id="{{.ID}}">
           <p class="cap">{{.Caption}}</p>
           {{- with .Note}}<p class="callout warn note">{{.}}</p>{{end}}
           {{- if or .Req.Label .Resp.Label}}
@@ -66,20 +69,23 @@
         </div>
         {{- end}}
         {{- end}}
+        {{- if or .PoC .PoCDup}}
+        <h4 class="lab sub-h">PoC requests</h4>
+        {{- range .PoCDup}}<p class="small muted dup">{{.}}</p>{{end}}
         {{- if .PoC}}
-        <h3 class="lab sub-h">PoC requests</h3>
         <div class="panes">{{range .PoC}}{{template "pane" .}}{{end}}</div>
         {{- end}}
+        {{- end}}
         {{- if .Expect}}
-        <h3 class="lab sub-h">PoC expects</h3>
+        <h4 class="lab sub-h">PoC expects</h4>
         <ul class="plain mono small">{{range .Expect}}<li>{{.}}</li>{{end}}</ul>
         {{- end}}
         {{- with .PoCNotes}}
-        <h3 class="lab sub-h">PoC notes</h3>
+        <h4 class="lab sub-h">PoC notes</h4>
         <p class="small">{{.}}</p>
         {{- end}}
         {{- if .Notes}}
-        <h3 class="lab sub-h">Oracle notes</h3>
+        <h4 class="lab sub-h">Oracle notes</h4>
         <ul class="plain small">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
         {{- end}}
       </div>
@@ -135,4 +141,4 @@
 </div>
 </body>
 </html>
-{{- define "pane"}}<figure class="pane"><figcaption><span class="lab">{{.Label}}</span>{{if .Untrusted}}<span class="lab warn">Untrusted</span>{{else if .Aside}}<span class="aside">{{.Aside}}</span>{{end}}</figcaption>{{if .Text}}<pre>{{.Text}}</pre>{{else}}<p class="none">{{or .Empty "—"}}</p>{{end}}{{if .Truncated}}<p class="trunc">truncated {{.Truncated}} bytes</p>{{end}}</figure>{{end}}
+{{- define "pane"}}<figure class="pane"><figcaption><span class="lab">{{.Label}}</span>{{if .Untrusted}}<span class="lab warn">Untrusted</span>{{else if .Agent}}<span class="lab agent">Agent-written</span>{{else if .Aside}}<span class="aside">{{.Aside}}</span>{{end}}</figcaption>{{if .Text}}<pre>{{.Text}}</pre>{{else}}<p class="none">{{or .Empty "—"}}</p>{{end}}{{if .Truncated}}<p class="trunc">truncated {{.Truncated}} bytes</p>{{end}}</figure>{{end}}
