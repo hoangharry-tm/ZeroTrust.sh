@@ -146,6 +146,24 @@ func TestLinear(t *testing.T) {
 	}
 }
 
+// TestSequenceScanCap checks that no sequence is scanned more than
+// MaxSequenceBytes ahead: a longer one is shown, not stripped.
+func TestSequenceScanCap(t *testing.T) {
+	body := strings.Repeat("a", MaxSequenceBytes)
+	tests := []struct{ name, in, want string }{
+		{"osc within cap", "\x1b]0;" + body[:MaxSequenceBytes-4] + "\x07x", "⟦OSC⟧x"},
+		{"osc beyond cap", "\x1b]0;" + body + "\x07x", "␛]0;" + body + "␇x"},
+		{"8-bit osc beyond cap", "\u009d" + body + "\u009c", "⟦U+009D⟧" + body + "⟦U+009C⟧"},
+		{"csi beyond cap", "\x1b[" + strings.Repeat("1", MaxSequenceBytes) + "m", "␛[" + strings.Repeat("1", MaxSequenceBytes) + "m"},
+		{"csi within cap", "\x1b[" + strings.Repeat("1", MaxSequenceBytes-1) + "mx", "x"},
+	}
+	for _, tt := range tests {
+		if got := Text(tt.in); got != tt.want {
+			t.Errorf("%s: got %d bytes %.40q…, want %d bytes %.40q…", tt.name, len(got), got, len(tt.want), tt.want)
+		}
+	}
+}
+
 func TestIdempotent(t *testing.T) {
 	for _, f := range loadFixtures(t) {
 		in := f.input(t)

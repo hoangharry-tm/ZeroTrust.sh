@@ -51,13 +51,21 @@ import (
 // Ellipsis marks output cut short by TextLimit or LineLimit.
 const Ellipsis = "…"
 
+// MaxSequenceBytes bounds how far past its introducer an escape sequence is
+// scanned for its terminator. A longer CSI or control string is treated as
+// unterminated: its introducer is shown and the rest printed as text.
+const MaxSequenceBytes = 4 << 10
+
 // Text returns s made safe for display in a terminal, keeping \n and \t.
 func Text(s string) string { return sanitize(s, false, -1) }
 
 // TextLimit is Text with the output capped at maxBytes bytes. When the
 // sanitised text does not fit, it is cut at a character (or marker) boundary
-// and Ellipsis is appended within the cap. maxBytes <= 0 yields "". Input
-// beyond the cap is not processed, so it is safe on very large bodies.
+// and Ellipsis is appended within the cap. maxBytes <= 0 yields "". Scanning
+// stops as soon as the output is full, and no escape sequence is ever scanned
+// more than MaxSequenceBytes ahead, so an unterminated sequence cannot drag
+// the scan to the end of a large body. (Input that sanitises to nothing, such
+// as a run of complete colour codes, is still consumed until output fills.)
 func TextLimit(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -207,16 +215,18 @@ func c1Sequence(r rune, s string, j int) (end int, mark string, ok bool) {
 }
 
 // csiBody scans CSI parameter bytes (0x30–0x3F), intermediate bytes
-// (0x20–0x2F) and the final byte (0x40–0x7E). Any other byte, or the end of
-// the input, makes the sequence malformed.
+// (0x20–0x2F) and the final byte (0x40–0x7E). Any other byte, the end of the
+// input, or MaxSequenceBytes without a final byte makes the sequence
+// malformed.
 func csiBody(s string, k int) (end int, ok bool) {
-	for k < len(s) && s[k] >= 0x30 && s[k] <= 0x3f {
+	stop := scanStop(s, k)
+	for k < stop && s[k] >= 0x30 && s[k] <= 0x3f {
 		k++
 	}
-	for k < len(s) && s[k] >= 0x20 && s[k] <= 0x2f {
+	for k < stop && s[k] >= 0x20 && s[k] <= 0x2f {
 		k++
 	}
-	if k < len(s) && s[k] >= 0x40 && s[k] <= 0x7e {
+	if k < stop && s[k] >= 0x40 && s[k] <= 0x7e {
 		return k + 1, true
 	}
 	return 0, false
@@ -224,11 +234,13 @@ func csiBody(s string, k int) (end int, ok bool) {
 
 // stringBody scans a control string (OSC, DCS, SOS, PM, APC) to its
 // terminator: BEL, ESC \ or the 8-bit ST. ESC followed by anything else, CAN,
-// SUB or any other C1 code point aborts it, as do the end of the input. The
-// scan therefore never passes an ESC or C1, which keeps the whole sanitiser
+// SUB or any other C1 code point aborts it, as do the end of the input and
+// MaxSequenceBytes without a terminator. The scan therefore never passes an
+// ESC or C1 and never runs past the cap, which keeps the whole sanitiser
 // linear: a malformed body is re-read as plain text containing neither.
 func stringBody(s string, k int, mark string) (end int, m string, ok bool) {
-	for k < len(s) {
+	stop := scanStop(s, k)
+	for k < stop {
 		r, n := utf8.DecodeRuneInString(s[k:])
 		switch {
 		case r == bel || r == c1ST:
@@ -244,6 +256,11 @@ func stringBody(s string, k int, mark string) (end int, m string, ok bool) {
 		k += n
 	}
 	return 0, "", false
+}
+
+// scanStop is the index a sequence scan starting at k must not reach.
+func scanStop(s string, k int) int {
+	return min(len(s), k+MaxSequenceBytes)
 }
 
 // controlPicture maps a C0 control or DEL to its Unicode Control Picture
