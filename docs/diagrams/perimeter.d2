@@ -1,5 +1,6 @@
-# The sandbox perimeter: which container sits on which network, and the one
-# path a candidate takes at confirmation. Topology source for
+# The sandbox perimeter: which container sits on which network, every
+# crossing from the host into it, and the one path a candidate takes at
+# confirmation. Topology source for
 # perimeter-light.svg and perimeter-dark.svg; see README.md in this directory.
 # Checked against internal/sandbox (rewrite.go, doc.go) and ADR 0001.
 
@@ -56,6 +57,12 @@ sandbox: "SANDBOX: three internal Docker networks, no route out, no host address
   zt-proxy -> target.app: {class: confirm}
 }
 
-# Crossings into the sandbox are docker exec calls from the host.
+# Crossings into the sandbox are Docker calls from the host; nothing inside
+# can reach the host. The SVGs draw the first two and name the rest in the
+# legend's "Not drawn" line, to keep the confirmation path readable.
 host.agent -> sandbox.attack.zt-attacker: "docker exec"
 host.oracles -> sandbox.oracle.zt-oracle: "docker exec" {class: confirm}
+host.agent -> sandbox.oracle.zt-oracle: "xss_check (attack only)"
+host.agent -> sandbox.target.zt-oob: "oob_poll reads records (Docker API)"
+host.oracles -> sandbox.target.zt-oob: "read records (Docker API)"
+host -> sandbox.target.app: "reset, canary and victim seeding (Docker)"
