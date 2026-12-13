@@ -99,10 +99,11 @@ func trimEnding(b []byte) []byte {
 // its own cap or is larger than what is left of the budget is skipped and
 // uses none of the budget, so a later, smaller file is still read. Once
 // the budget is used up exactly, and past the count cap, the remaining
-// files are not read. Each skip is reported to note in words both views
-// share. The
-// file names in a note are raw: the caller sanitises the note. The error is
-// from listing dir.
+// files are not read. A file over its own cap gets that note, not the
+// budget note, even when less than MaxPoCFileBytes of the budget is left.
+// Each skip is reported to note in words both views share. The file names
+// in a note are raw: the caller sanitises the note. The error is from
+// listing dir.
 func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note func(string)) error {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -132,11 +133,11 @@ func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note
 			return nil
 		}
 		limit := min(MaxPoCFileBytes, budget-total)
-		b, err := ReadFile(filepath.Join(dir, name), limit)
-		if errors.Is(err, ErrTooLarge) && limit < MaxPoCFileBytes {
-			// Within its own cap, perhaps, but not within what is left of
-			// the budget. It uses none of it, so a smaller file after it
-			// is still read.
+		b, err := readPoC(filepath.Join(dir, name), limit)
+		if errors.Is(err, errOverBudget) {
+			// Within its own cap but not within what is left of the
+			// budget. It uses none of it, so a smaller file after it is
+			// still read.
 			note(fmt.Sprintf("pocs/%s was not read: it is larger than the %d bytes left of the %s budget for PoC files; later files are read while they fit",
 				name, limit, sizeWords(budget)))
 			continue
@@ -149,6 +150,37 @@ func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note
 		use(name, b)
 	}
 	return nil
+}
+
+// errOverBudget reports a pocs file within MaxPoCFileBytes but larger than
+// what is left of the budget.
+var errOverBudget = errors.New("over the PoC budget")
+
+// readPoC reads one pocs file of at most limit bytes, limit being at most
+// MaxPoCFileBytes. A file over MaxPoCFileBytes is refused for its own cap
+// (ErrTooLarge), checked first, so it gets that note even when less than
+// MaxPoCFileBytes of the budget is left; a file within its own cap but over
+// limit is errOverBudget.
+func readPoC(path string, limit int64) ([]byte, error) {
+	f, err := Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	ownCap := fmt.Errorf("%w: larger than %d bytes", ErrTooLarge, MaxPoCFileBytes)
+	if st, err := f.Stat(); err == nil && st.Size() > MaxPoCFileBytes {
+		return nil, ownCap
+	}
+	b, err := io.ReadAll(LimitReader(f, limit))
+	if errors.Is(err, ErrTooLarge) {
+		if limit < MaxPoCFileBytes {
+			// Within its own cap, by its size, but not within what is left
+			// of the budget.
+			return nil, errOverBudget
+		}
+		return nil, ownCap
+	}
+	return b, err
 }
 
 // sizeWords is n bytes in MiB when it is a whole number of them, else in

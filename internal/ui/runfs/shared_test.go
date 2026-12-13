@@ -239,3 +239,21 @@ func TestReadPoCsFileCount(t *testing.T) {
 		t.Fatalf("over the cap: %d read, notes %q", len(read), notes)
 	}
 }
+
+// TestReadPoCsOverCapFileGetsOwnCapNote: a file over MaxPoCFileBytes gets
+// the note for its own cap, not the budget note, also when less than
+// MaxPoCFileBytes of the budget is left.
+func TestReadPoCsOverCapFileGetsOwnCapNote(t *testing.T) {
+	dir := t.TempDir()
+	writeN(t, dir, "a.json", 6)
+	writeN(t, dir, "b.json", MaxPoCFileBytes+1)
+	writeN(t, dir, "c.json", 4)
+	read, notes := readPoCs(t, dir, MaxPoCFileBytes)
+	if strings.Join(read, ",") != "a.json:6,c.json:4" {
+		t.Errorf("read %q", read)
+	}
+	want := fmt.Sprintf("pocs/b.json could not be read: file exceeds its size cap: larger than %d bytes", MaxPoCFileBytes)
+	if strings.Join(notes, "\n") != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(notes, "\n"), want)
+	}
+}
