@@ -9,24 +9,28 @@
 // host drives containers from outside and holds the model keys. The one
 // heavy path is an exploit's: attacker, proxy, target, then the target's
 // callback to zt-oob.
+//
+// Two drawings of the same topology: a wide one that scales to fit its
+// column, and below 640px a stacked one (lanes top to bottom, zt-proxy as a
+// column beside them), so the exploit path is never cut off or scrolled away.
+const desc =
+	'The zerotrust process and the model keys stay on the host and drive the sandbox from outside. ' +
+	'Inside the sandbox perimeter are three internal networks with no route out: attack, target and ' +
+	'oracle. zt-proxy is the only container on all three and logs every request. zt-attacker is on ' +
+	'the attack network, the target app and the out-of-band sink zt-oob are on the target network, ' +
+	'and zt-oracle, the victim Chrome, is on the oracle network and reaches the target only through ' +
+	'zt-proxy. The highlighted exploit path runs from zt-attacker through zt-proxy to the target app, ' +
+	'and from the target app to zt-oob, which records the callback.';
 ---
 
 <svg
-	class="perimeter"
+	class="perimeter wide"
 	viewBox="0 0 960 340"
 	role="img"
 	aria-labelledby="perimeter-title perimeter-desc"
 >
 	<title id="perimeter-title">The sandbox perimeter</title>
-	<desc id="perimeter-desc">
-		The zerotrust process and the model keys stay on the host and drive the sandbox from outside.
-		Inside the sandbox perimeter are three internal networks with no route out: attack, target and
-		oracle. zt-proxy is the only container on all three and logs every request. zt-attacker is on
-		the attack network, the target app and the out-of-band sink zt-oob are on the target network,
-		and zt-oracle, the victim Chrome, is on the oracle network and reaches the target only through
-		zt-proxy. The highlighted exploit path runs from zt-attacker through zt-proxy to the target app,
-		and from the target app to zt-oob, which records the callback.
-	</desc>
+	<desc id="perimeter-desc">{desc}</desc>
 
 	<!-- host -->
 	<text class="lab faint" x="10" y="132">HOST</text>
@@ -80,12 +84,83 @@
 	<text class="note muted" x="650" y="222">exploit path: the target called zt-oob</text>
 </svg>
 
+<svg
+	class="perimeter tall"
+	viewBox="0 0 360 600"
+	role="img"
+	aria-labelledby="perimeter-title-s perimeter-desc-s"
+>
+	<title id="perimeter-title-s">The sandbox perimeter</title>
+	<desc id="perimeter-desc-s">{desc}</desc>
+
+	<!-- host -->
+	<text class="lab faint" x="10" y="20">HOST</text>
+	<rect class="node" x="10" y="28" width="180" height="46" rx="2"></rect>
+	<text class="name" x="22" y="48">zerotrust</text>
+	<text class="note" x="22" y="64">model keys stay here</text>
+	<path class="link dashed" d="M100 74V104"></path>
+	<text class="tag" x="108" y="93">exec</text>
+
+	<!-- perimeter -->
+	<path class="perimeter-line" d="M6 106V594H354V106"></path>
+	<rect class="perimeter-top" x="5" y="104" width="350" height="2"></rect>
+	<text class="lab accent" x="20" y="126">SANDBOX</text>
+	<text class="note" x="340" y="126" text-anchor="end">internal networks, no route out</text>
+
+	<!-- lanes, top to bottom -->
+	<path class="hair" d="M7 138H353"></path>
+	<path class="hair" d="M20 250H340"></path>
+	<path class="hair" d="M20 470H340"></path>
+	<text class="tag" x="20" y="160">attack</text>
+	<text class="tag" x="20" y="272">target</text>
+	<text class="tag" x="20" y="492">oracle</text>
+
+	<!-- zt-proxy: a column beside all three lanes -->
+	<rect class="proxy" x="250" y="150" width="90" height="432" rx="2"></rect>
+	<text class="name accent" x="295" y="172" text-anchor="middle">zt-proxy</text>
+	<text class="note" x="295" y="556" text-anchor="middle">logs every</text>
+	<text class="note" x="295" y="570" text-anchor="middle">request</text>
+
+	<!-- containers -->
+	<rect class="node" x="20" y="172" width="150" height="44" rx="2"></rect>
+	<text class="name" x="32" y="198">zt-attacker</text>
+
+	<rect class="node" x="20" y="284" width="150" height="50" rx="2"></rect>
+	<text class="name" x="32" y="306">web</text>
+	<text class="note" x="32" y="322">the app under test</text>
+
+	<rect class="node" x="20" y="384" width="150" height="50" rx="2"></rect>
+	<text class="name" x="32" y="406">zt-oob</text>
+	<text class="note" x="32" y="422">OOB sink</text>
+
+	<rect class="node" x="20" y="504" width="150" height="50" rx="2"></rect>
+	<text class="name" x="32" y="526">zt-oracle</text>
+	<text class="note" x="32" y="542">victim Chrome</text>
+
+	<path class="link" d="M170 529H250"></path>
+
+	<!-- the one highlighted path: the exploit -->
+	<path class="exploit" d="M170 194H295V309H170M95 334V384"></path>
+	<text class="note muted" x="20" y="454">exploit path: the target called zt-oob</text>
+</svg>
+
 <style>
 	.perimeter {
 		display: block;
 		width: 100%;
-		min-width: 760px;
 		height: auto;
+	}
+	.tall {
+		display: none;
+		max-width: 420px;
+	}
+	@media (max-width: 639px) {
+		.wide {
+			display: none;
+		}
+		.tall {
+			display: block;
+		}
 	}
 	text {
 		font-family: var(--zt-font-sans);
