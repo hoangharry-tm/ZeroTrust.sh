@@ -8,7 +8,7 @@
 ┃ teardown  done     12.5s ┃│                                                  │
 ┃ report    done      0.2s ┃│                                                  │
 ┃ notes     2 gaps, 2 war… ┃│                                                  │
-┃ a  agents                ┃│ —  ERROR                                         │
+┃ a  agents                ┃│ —  ERROR  events.jsonl · the agent's tool call   │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                   ORACLE  │

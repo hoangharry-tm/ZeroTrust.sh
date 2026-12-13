@@ -297,3 +297,22 @@ func TestProxyReadCapIsNoted(t *testing.T) {
 		t.Errorf("the entry before the cap should still be used: %+v", x)
 	}
 }
+
+// TestEvidenceSourceIsShown: the evidence pane names where its exchange
+// came from, as report.html captions a response filled from proxy.jsonl.
+func TestEvidenceSourceIsShown(t *testing.T) {
+	dir := parityRun(t)
+	a := loadArtifacts(dir, nil)
+	if x := a.evidence["a"]; x == nil || x.Source != "oracle evidence · pocs/1.json · request and response from proxy.jsonl px-1" {
+		t.Fatalf("source = %+v", x)
+	}
+	m := replayModel(t, nil, 100, 34, modeNone, false)
+	m.arts = a
+	m.done = true
+	m.st.merge(a)
+	m.candSel = "a"
+	out := plain(m.render())
+	if !strings.Contains(out, "SOURCE     oracle evidence · pocs/1.json · request and") {
+		t.Errorf("frame lacks the SOURCE row:\n%s", out)
+	}
+}

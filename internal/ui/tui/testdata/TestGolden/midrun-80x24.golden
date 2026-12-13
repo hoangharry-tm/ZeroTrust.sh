@@ -8,7 +8,7 @@
 ┃ teardown  queued       — ┃│                                                  │
 ┃ report    queued       — ┃│                                                  │
 ┃                          ┃│                                                  │
-┃ a  agents                ┃│ —  pending                                       │
+┃ a  agents                ┃│ —  pending  events.jsonl · the agent's tool call │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                   ORACLE  │

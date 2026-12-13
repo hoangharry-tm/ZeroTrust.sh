@@ -10,10 +10,10 @@
 ┃ notes       2 gaps, 2 warnings     ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:47   1 ┃│                                                            │
-┃ ├ injection   ━━━━━━━━─   1:32   4 ┃│ ORACLE     —                                               │
-┃ └ ssrf        ╸────────   0:05   0 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
-┃                                    ┃│ VERDICT    ERROR                                           │
+┃ planner       ━━━━━━━━━   1:47   1 ┃│ ORACLE     —                                               │
+┃ ├ injection   ━━━━━━━━─   1:32   4 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
+┃ └ ssrf        ╸────────   0:05   0 ┃│ VERDICT    ERROR                                           │
+┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

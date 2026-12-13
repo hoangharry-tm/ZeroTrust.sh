@@ -10,10 +10,10 @@
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   1:05   2 ┃│                                                            │
-┃ ├ injection   ━━━╸─────   0:24   6 ┃│                                                            │
-┃ ├ xss         ━━━──────   0:21   5 ┃│ ORACLE     —                                               │
-┃ └ ssrf        ━────────   0:07   2 ┃│ DETAIL     —                                               │
-┃                                    ┃│ VERDICT    pending                                         │
+┃ ├ injection   ━━━╸─────   0:24   6 ┃│ ORACLE     —                                               │
+┃ ├ xss         ━━━──────   0:21   5 ┃│ DETAIL     —                                               │
+┃ └ ssrf        ━────────   0:07   2 ┃│ VERDICT    pending                                         │
+┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

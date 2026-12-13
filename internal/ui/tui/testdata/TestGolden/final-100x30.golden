@@ -10,10 +10,10 @@
 ┃ notes       1 warning              ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:31   2 ┃│                                                            │
-┃ ├ injection   ━━╸──────   0:24   6 ┃│ ORACLE     canary                                          │
-┃ ├ xss         ━━───────   0:21   5 ┃│ DETAIL     canary of the secrets row appeared in the repl… │
-┃ ├ ssrf        ━────────   0:11   4 ┃│ VERDICT    CONFIRMED                                       │
+┃ planner       ━━━━━━━━━   1:31   2 ┃│ ORACLE     canary                                          │
+┃ ├ injection   ━━╸──────   0:24   6 ┃│ DETAIL     canary of the secrets row appeared in the repl… │
+┃ ├ xss         ━━───────   0:21   5 ┃│ VERDICT    CONFIRMED                                       │
+┃ ├ ssrf        ━────────   0:11   4 ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃ ├ authz       ━────────   0:10   3 ┃│                                                            │
 ┃ └ ssti        ━────────   0:10   4 ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

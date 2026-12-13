@@ -8,7 +8,7 @@
 ┃ teardown  done      7.3s ┃│                                                  │
 ┃ report    done      0.2s ┃│                                                  │
 ┃ notes     1 warning      ┃│                                                  │
-┃ a  agents                ┃│ canary  CONFIRMED                                │
+┃ a  agents                ┃│ canary  CONFIRMED  events.jsonl · the agent's to…│
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                   ORACLE  │

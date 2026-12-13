@@ -8,7 +8,7 @@
 │ teardown  done      7.3s ││                          </p>                    │
 │ report    done      0.2s ││                                                  │
 │ notes     1 warning      ││                                                  │
-│ a  agents                ││ browser  CONFIRMED                               │
+│ a  agents                ││ browser  CONFIRMED  events.jsonl · the agent's t…│
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃   # VERDICT        CLASS     ROUTE                                   ORACLE  ┃
