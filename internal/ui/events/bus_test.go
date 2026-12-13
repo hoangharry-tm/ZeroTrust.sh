@@ -164,6 +164,12 @@ func TestBusCloseAndUnsubscribe(t *testing.T) {
 	b.Emit(Event{Seq: 4})
 }
 
+func TestNilBusEmitIsNoop(t *testing.T) {
+	var b *Bus
+	var sink EventSink = b
+	sink.Emit(Event{Seq: 1}) // must not panic
+}
+
 func TestBusSubscribeNilPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {

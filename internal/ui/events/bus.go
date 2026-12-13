@@ -45,9 +45,12 @@ func NewBus(buffer int) *Bus {
 }
 
 // Emit offers e to every subscriber. It never blocks and never panics: an
-// event a full queue cannot take is dropped and counted. Emit after Close is
-// a no-op.
+// event a full queue cannot take is dropped and counted. Emit after Close,
+// or on a nil *Bus, is a no-op.
 func (b *Bus) Emit(e Event) {
+	if b == nil {
+		return
+	}
 	defer func() {
 		if recover() != nil {
 			b.panics.Add(1)
