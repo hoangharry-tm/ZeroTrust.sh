@@ -110,8 +110,14 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 	leftW := iw - wellW
 	rw, ww := leftW-2, wellW-2
 	head = line{{text: " "}, {text: fit("REQUEST", rw+1), role: rLabel}, {text: " ", well: true}}
+	// RESPONSE, cut to fit, then at least one blank before UNTRUSTED, so a
+	// narrow well never runs the two words together.
 	capW := ww - len("UNTRUSTED")
-	head = append(head, seg{text: fit("RESPONSE", capW), role: rLabel, well: true},
+	label := strings.Repeat(" ", max(0, capW))
+	if capW-1 >= width("RESP…") {
+		label = fit("RESPONSE", capW-1) + " "
+	}
+	head = append(head, seg{text: label, role: rLabel, well: true},
 		seg{text: "UNTRUSTED", role: rAccent, well: true}, seg{text: " ", well: true})
 	var req, resp []string
 	if x != nil {

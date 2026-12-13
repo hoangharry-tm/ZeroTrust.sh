@@ -182,3 +182,30 @@ func TestAdversarialRunDirIsInert(t *testing.T) {
 		}
 	}
 }
+
+// TestResponseCaptionKeepsAGap: at every evidence-pane width a supported
+// terminal gives, the response well's caption keeps a blank between
+// RESPONSE (cut to fit) and UNTRUSTED, and UNTRUSTED is never cut.
+func TestResponseCaptionKeepsAGap(t *testing.T) {
+	for iw := computeLayout(minWidth, minHeight).RightW - 2; iw <= 140; iw++ {
+		head, _, _ := exchangeRows(nil, iw)
+		txt := lineText(head)
+		i := strings.Index(txt, "UNTRUSTED")
+		if i <= 0 || txt[i-1] != ' ' {
+			t.Fatalf("width %d: caption %q, want a blank before UNTRUSTED", iw, txt)
+		}
+		if !strings.Contains(txt, "RESP") {
+			t.Fatalf("width %d: caption %q lacks RESPONSE", iw, txt)
+		}
+		if width(txt) != iw {
+			t.Fatalf("width %d: caption is %d cells", iw, width(txt))
+		}
+	}
+	// The minimum terminal: the call detail of the 64x18 agent tree.
+	m := replayModel(t, fixture(t, "vulnapp-full"), minWidth, minHeight, modeANSI, true)
+	m.modeFixed = false
+	out := drive(t, m, minWidth, minHeight, strings.Fields("a j enter j j"))
+	if row := lines(out)[2]; !strings.Contains(row, "RESP… UNTRUSTED") {
+		t.Errorf("64x18 response caption: %q", row)
+	}
+}
