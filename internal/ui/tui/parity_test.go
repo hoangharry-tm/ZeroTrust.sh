@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -219,6 +220,70 @@ func TestProxyCorruptLineParity(t *testing.T) {
 				return
 			}
 			bothHave(t, a, page, tc.want)
+		})
+	}
+}
+
+// evidenceCapRun is a run directory whose one finding, a, holds n evidence
+// items, each citing a proxy log entry that is not there.
+func evidenceCapRun(t *testing.T, n int) string {
+	t.Helper()
+	dir := t.TempDir()
+	confirmedRun(t, dir, "a")
+	var ev []core.Evidence
+	for i := range n {
+		ev = append(ev, core.Evidence{Kind: core.OracleCanary, ProxyLogRef: fmt.Sprintf("px-gone-%d", i)})
+	}
+	writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc", ev...))
+	mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), `{"id":"px-other","request":{"method":"GET","url":"http://zt-target/"}}`+"\n")
+	return dir
+}
+
+// candFrame renders the TUI's evidence pane for candidate a of dir at w×h.
+func candFrame(t *testing.T, a artifacts, w, h int) string {
+	t.Helper()
+	m := replayModel(t, nil, w, h, modeNone, false)
+	m.arts = a
+	m.done = true
+	m.st.merge(a)
+	m.candSel = "a"
+	return plain(m.render())
+}
+
+// TestEvidenceCapLineParity: inside the finding, not only in the notes,
+// both views say when its file holds more evidence items than they use,
+// with the real count; at exactly runfs.MaxEvidenceItems items neither
+// says anything and report.html shows every item.
+func TestEvidenceCapLineParity(t *testing.T) {
+	for _, n := range []int{runfs.MaxEvidenceItems, runfs.MaxEvidenceItems + 1, 3 * runfs.MaxEvidenceItems} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			dir := evidenceCapRun(t, n)
+			a := loadArtifacts(dir, nil)
+			page := reportPage(t, dir)
+			capLine := runfs.EvidenceCapLine(n)
+			over := n > runfs.MaxEvidenceItems
+			wide, compact := candFrame(t, a, 100, 34), candFrame(t, a, 80, 24)
+			shown := fmt.Sprintf("%d of %d evidence items shown", runfs.MaxEvidenceItems, n)
+			if got := strings.Contains(page, `<p class="callout warn evcap">`+capLine+`</p>`); got != over {
+				t.Errorf("report.html in-finding cap line present = %v, want %v", got, over)
+			}
+			if got := strings.Contains(wide, "EVIDENCE   "+shown); got != over {
+				t.Errorf("TUI detail cap row present = %v, want %v:\n%s", got, over, wide)
+			}
+			if got := strings.Contains(compact, " "+shown); got != over {
+				t.Errorf("TUI compact cap line present = %v, want %v:\n%s", got, over, compact)
+			}
+			if got := strings.Contains(noteTexts(a), runfs.EvidenceNote("a.json", n)); got != over {
+				t.Errorf("TUI cap note present = %v, want %v", got, over)
+			}
+			if got := strings.Contains(page, runfs.EvidenceNote("a.json", n)); got != over {
+				t.Errorf("report.html cap note present = %v, want %v", got, over)
+			}
+			last := fmt.Sprintf("Evidence %d · canary", runfs.MaxEvidenceItems)
+			past := fmt.Sprintf("Evidence %d · canary", runfs.MaxEvidenceItems+1)
+			if !strings.Contains(page, last) || strings.Contains(page, past) {
+				t.Errorf("report.html should show items 1 to %d and no more", runfs.MaxEvidenceItems)
+			}
 		})
 	}
 }

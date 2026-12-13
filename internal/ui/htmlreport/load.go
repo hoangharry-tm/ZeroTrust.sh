@@ -88,6 +88,7 @@ type runFile struct {
 type inputs struct {
 	run       runFile
 	pocs      map[string]core.Finding // by Finding.ID
+	evCount   map[string]int          // by Finding.ID: evidence items in the file, when over the cap
 	events    []events.Event          // the first maxTraceRows events, for the timeline
 	evTotal   int                     // every event read, kept or not
 	ix        eventIndex              // what events.jsonl says about each candidate
@@ -104,7 +105,7 @@ func (in *inputs) notef(format string, args ...any) {
 // load reads runDir. Only a missing or invalid run.json is an error; every
 // other problem becomes a note that the report shows.
 func load(runDir string) (*inputs, error) {
-	in := &inputs{pocs: map[string]core.Finding{}, proxy: map[string]core.ProxyLogEntry{}, ix: newEventIndex()}
+	in := &inputs{pocs: map[string]core.Finding{}, evCount: map[string]int{}, proxy: map[string]core.ProxyLogEntry{}, ix: newEventIndex()}
 
 	b, err := runfs.ReadFile(filepath.Join(runDir, "run.json"), maxRunJSONBytes)
 	if err != nil {
@@ -154,6 +155,7 @@ func (in *inputs) loadPoCs(runDir string) {
 		}
 		if n := len(f.Confirmation.Evidence); n > runfs.MaxEvidenceItems {
 			in.notes = append(in.notes, runfs.EvidenceNote(name, n))
+			in.evCount[f.ID] = n
 			f.Confirmation.Evidence = append([]core.Evidence(nil), f.Confirmation.Evidence[:runfs.MaxEvidenceItems]...)
 		}
 		in.pocs[f.ID] = f

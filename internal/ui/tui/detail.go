@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // detailView is the right pane's content: an optional pinned caption row, a
@@ -163,11 +165,20 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	word, wr := verdictCell(v)
 	orc := c.oracleOf()
 	dv := detailView{title: "EVIDENCE  #" + strconv.Itoa(c.Num), head: head, main: rows, fill: fill}
+	// Past the evidence-item cap, the pane says so, as report.html does
+	// inside the finding: the exchange shown is from the first items only.
+	evCap := ""
+	if n := m.arts.evCount[c.ID]; n > 0 {
+		evCap = runfs.EvidenceCapLine(n)
+	}
 	if compact || ih < 12 {
 		o, or := dash(orc)
 		dv.foot = []line{{{text: " "}, {text: o, role: or}, {text: "  "}, {text: word, role: wr}}}
 		if x != nil && x.brief() != "" {
 			dv.foot[0] = append(dv.foot[0], seg{text: "  "}, seg{text: x.brief(), role: rFaint})
+		}
+		if evCap != "" {
+			dv.foot = append(dv.foot, line{{text: " "}, {text: evCap, role: rAccent}})
 		}
 		return dv
 	}
@@ -190,6 +201,9 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	labels = append(labels, labelRows(iw, "VERDICT", word, wr, 1)...)
 	if x != nil && x.Source != "" {
 		labels = append(labels, labelRows(iw, "SOURCE", x.Source, rMuted, 1)...)
+	}
+	if evCap != "" {
+		labels = append(labels, labelRows(iw, "EVIDENCE", evCap, rAccent, 1)...)
 	}
 	if ih >= 22 {
 		t, tr := dash(c.Title)

@@ -160,6 +160,14 @@ func sizeWords(n int64) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
+// EvidenceCapLine is the line both views show inside a finding whose file
+// holds n evidence items, more than MaxEvidenceItems, so a reader of the
+// finding sees that more exist; the run's notes carry EvidenceNote. The
+// numbers lead, so a narrow pane that cuts the line keeps them.
+func EvidenceCapLine(n int) string {
+	return fmt.Sprintf("%d of %d evidence items shown; see the notes", MaxEvidenceItems, n)
+}
+
 // EvidenceNote is the note for a pocs file whose finding holds n evidence
 // items, more than MaxEvidenceItems; file is its raw name.
 func EvidenceNote(file string, n int) string {

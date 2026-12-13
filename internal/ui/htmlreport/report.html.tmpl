@@ -52,6 +52,7 @@
         <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
         {{- if .Evidence}}
         <h4 class="lab sub-h">Oracle evidence</h4>
+        {{- with .EvCap}}<p class="callout warn evcap">{{.}}</p>{{end}}
         <div class="scroll"><table class="grid flow evid">
           <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
           <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>

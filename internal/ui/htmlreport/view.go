@@ -13,6 +13,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -65,6 +66,7 @@ type findingView struct {
 	Callout  string
 	Meta     []kv
 	Evidence []evidenceView
+	EvCap    string // that only the first evidence items are shown, if so
 	Panes    []paneGroup
 	PoC      []pocItem // in request order, then the victim request
 	Expect   []string
@@ -595,6 +597,9 @@ func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
 			fv.Oracle = line(string(e.Kind))
 			fv.Why = line(e.Description)
 		}
+	}
+	if n := in.evCount[f.ID]; n > 0 {
+		fv.EvCap = runfs.EvidenceCapLine(n) // numbers and fixed words only
 	}
 	evidenceReqs := map[string]int{} // request pane text -> evidence number
 	for i, e := range f.Confirmation.Evidence {

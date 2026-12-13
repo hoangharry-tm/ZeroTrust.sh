@@ -74,6 +74,7 @@ type artifacts struct {
 	budget    float64
 	final     map[string]finalVerdict
 	evidence  map[string]*exchange // candidate ID -> oracle evidence (pocs)
+	evCount   map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
 	proxy     map[string]*exchange // "METHOD /path?query" -> last proxy exchange
 
 	// pocs holds each confirmed finding's evidence until proxy.jsonl has
@@ -134,7 +135,7 @@ type runJSON struct {
 // tells it which proxy exchanges matter, so a large proxy log is not held
 // in memory whole.
 func loadArtifacts(dir string, evs []events.Event) artifacts {
-	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, proxy: map[string]*exchange{}, cited: map[string]bool{}}
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, proxy: map[string]*exchange{}, cited: map[string]bool{}}
 	if dir == "" {
 		return a
 	}
@@ -279,6 +280,7 @@ func (a *artifacts) loadPoCs(dir string) {
 		ev := f.Confirmation.Evidence
 		if n := len(ev); n > runfs.MaxEvidenceItems {
 			a.note(runfs.EvidenceNote(name, n))
+			a.evCount[key(f.ID)] = n
 			ev = ev[:runfs.MaxEvidenceItems]
 		}
 		for _, e := range ev {

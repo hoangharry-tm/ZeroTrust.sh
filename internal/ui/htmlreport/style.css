@@ -183,6 +183,7 @@ table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
 .fbody .callout { margin-top: 16px; }
 .fbody dl.sum { margin-top: 16px; }
 .fbody .sub-h { margin: 28px 0 10px; }
+.fbody .evcap { margin: 0 0 12px; }
 .fbody ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--zt-line); overflow-wrap: anywhere; }
 .fbody ul.plain li:first-child { border-top: 1px solid var(--zt-line); }
 .pg + .pg { margin-top: 24px; }
