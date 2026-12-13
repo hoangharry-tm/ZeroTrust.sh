@@ -36,6 +36,27 @@ func cell(s string) string { return sanitize.LineLimit(s, maxCell) }
 // body sanitises untrusted multi-line text for a pane.
 func body(s string) string { return sanitize.TextLimit(s, maxBody) }
 
+// key is the identity of an engine-supplied name (stage, agent, candidate
+// ID): the raw bytes, capped so a hostile name cannot grow the state. Names
+// are matched and classified on their key, never on sanitised text, because
+// sanitising drops colour codes: "\x1b[1mplanner" must not become "planner".
+func key(s string) string {
+	if len(s) > maxCell {
+		return s[:maxCell]
+	}
+	return s
+}
+
+// word is how a name is displayed: sanitised, and quoted with its escapes
+// visible when sanitising changed it, so a name that differs from a known
+// one only by hidden bytes never looks like it.
+func word(s string) string {
+	if c := cell(s); c == s {
+		return c
+	}
+	return cell(strconv.QuoteToASCII(s))
+}
+
 // Stage statuses as the TUI tracks them. The engine reports complete,
 // partial or failed on stage_ended; anything else it sends is kept as a
 // sanitised word.
@@ -45,7 +66,21 @@ const (
 	statusComplete = "complete"
 	statusPartial  = "partial"
 	statusFailed   = "failed"
+	statusOther    = "?other" // a stage_ended status that is not one of the three
 )
+
+// stageStatus classifies a stage_ended status on its raw value. An empty
+// status means complete; anything but the exact three words is statusOther,
+// shown as word(raw) and never styled as a known status.
+func stageStatus(raw string) (status, text string) {
+	switch raw {
+	case "":
+		return statusComplete, ""
+	case statusComplete, statusPartial, statusFailed:
+		return raw, ""
+	}
+	return statusOther, word(raw)
+}
 
 // Verdicts as written by the engine.
 const (
@@ -53,11 +88,31 @@ const (
 	verdictUnconfirmed  = "unconfirmed"
 	verdictError        = "error"
 	verdictNotEvaluated = "not_evaluated"
+
+	// verdictUnknown is what any other value becomes. It is not an engine
+	// word, so no raw value can collide with it.
+	verdictUnknown = "?unknown"
 )
 
+// classifyVerdict maps a raw verdict to one of the known verdicts by exact
+// match, else verdictUnknown. It runs on the raw string: sanitising first
+// would strip colour codes and let "\x1b[32mconfirmed" read as confirmed.
+func classifyVerdict(raw string) string {
+	switch raw {
+	case verdictConfirmed, verdictUnconfirmed, verdictError, verdictNotEvaluated:
+		return raw
+	}
+	return verdictUnknown
+}
+
+// rawVerdict is an unknown verdict as shown: always quoted, escapes visible.
+func rawVerdict(raw string) string { return cell(strconv.QuoteToASCII(raw)) }
+
 type stage struct {
-	Name       string
-	Status     string
+	key        string // raw name, the stage's identity
+	Name       string // display name
+	Status     string // one of the status constants
+	StatusText string // display text when Status is statusOther
 	Start, End time.Time
 	Detail     string
 }
@@ -81,7 +136,7 @@ type toolCall struct {
 }
 
 type agent struct {
-	Name       string
+	Name       string // display name; agentByName is keyed by the raw name
 	Short      string
 	First      time.Time
 	Last       time.Time
@@ -94,12 +149,15 @@ type agent struct {
 }
 
 type verdict struct {
-	Oracle, Verdict, Detail string
-	Time                    time.Time
+	Oracle  string
+	Verdict string // classified: a known verdict or verdictUnknown
+	Raw     string // rawVerdict of the value, shown when Verdict is unknown
+	Detail  string
+	Time    time.Time
 }
 
 type candidate struct {
-	ID        string
+	ID        string // key of the raw candidate ID; never displayed as is
 	Num       int
 	Class     string
 	Title     string
@@ -108,7 +166,8 @@ type candidate struct {
 	Agent     string
 	Submitted time.Time
 	Verdicts  []verdict
-	Final     string   // final verdict from run.json, "" to derive from Verdicts
+	Final     string   // classified final verdict from run.json, "" to derive from Verdicts
+	FinalRaw  string   // rawVerdict of run.json's value when Final is unknown
 	Notes     []string // run.json notes for an unconfirmed candidate
 	Call      *toolCall
 }
@@ -133,19 +192,19 @@ type runState struct {
 func newRunState() *runState {
 	s := &runState{agentByName: map[string]*agent{}, candByID: map[string]*candidate{}}
 	for _, n := range stageOrder {
-		s.stages = append(s.stages, &stage{Name: n})
+		s.stages = append(s.stages, &stage{key: n, Name: n})
 	}
 	return s
 }
 
 func (s *runState) stageFor(name string) *stage {
-	name = cell(name)
+	k := key(name)
 	for _, st := range s.stages {
-		if st.Name == name {
+		if st.key == k {
 			return st
 		}
 	}
-	st := &stage{Name: name}
+	st := &stage{key: k, Name: word(name)}
 	s.stages = append(s.stages, st)
 	return st
 }
@@ -162,12 +221,12 @@ func (s *runState) running() *stage {
 }
 
 func (s *runState) agentFor(name string, t time.Time) *agent {
-	name = cell(name)
-	if a, ok := s.agentByName[name]; ok {
+	k := key(name)
+	if a, ok := s.agentByName[k]; ok {
 		return a
 	}
-	a := &agent{Name: name, First: t, Last: t, lastActive: t, isPlanner: name == "planner"}
-	s.agentByName[name] = a
+	a := &agent{Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner"}
+	s.agentByName[k] = a
 	if a.isPlanner {
 		s.agents = append([]*agent{a}, s.agents...)
 	} else {
@@ -202,7 +261,7 @@ func (s *runState) shortenAgents() {
 }
 
 func (s *runState) candidateFor(id string) *candidate {
-	id = cell(id)
+	id = key(id)
 	if c, ok := s.candByID[id]; ok {
 		return c
 	}
@@ -212,7 +271,7 @@ func (s *runState) candidateFor(id string) *candidate {
 		if n, err := strconv.Atoi(id[j+1:]); err == nil && n > 0 {
 			c.Num = n
 			if s.runID == "" {
-				s.runID = id[:j]
+				s.runID = cell(id[:j])
 			}
 		}
 	}
@@ -252,10 +311,7 @@ func (s *runState) apply(e events.Event) {
 		st.Status, st.Start, st.End = statusRunning, t, time.Time{}
 	case events.EventStageEnded:
 		st := s.stageFor(e.Stage)
-		st.Status = cell(e.Status)
-		if st.Status == "" {
-			st.Status = statusComplete
-		}
+		st.Status, st.StatusText = stageStatus(e.Status)
 		st.End = t
 		if st.Start.IsZero() {
 			st.Start = t
@@ -312,7 +368,10 @@ func (s *runState) apply(e events.Event) {
 		if c.Class == "" {
 			c.Class = cell(e.Class)
 		}
-		c.Verdicts = append(c.Verdicts, verdict{Oracle: cell(e.Oracle), Verdict: cell(e.Verdict), Detail: body(e.Detail), Time: t})
+		c.Verdicts = append(c.Verdicts, verdict{
+			Oracle: cell(e.Oracle), Verdict: classifyVerdict(e.Verdict), Raw: rawVerdict(e.Verdict),
+			Detail: body(e.Detail), Time: t,
+		})
 	case events.EventBudgetTick:
 		if e.Usage != nil {
 			u := *e.Usage
@@ -327,8 +386,10 @@ func (s *runState) apply(e events.Event) {
 
 // verdictOf is a candidate's verdict: run.json's when known, otherwise the
 // strongest the oracle_verdict events carry (confirmed, then error, then
-// not_evaluated, then unconfirmed, matching how the engine settles them).
-// "" means no oracle has reported yet.
+// not_evaluated, then unconfirmed, matching how the engine settles them;
+// verdictUnknown only when no event carried a known verdict). "" means no
+// oracle has reported yet. Every value it returns was classified on the raw
+// string.
 func (c *candidate) verdictOf() string {
 	if c.Final != "" {
 		return c.Final
@@ -338,11 +399,25 @@ func (c *candidate) verdictOf() string {
 	for _, v := range c.Verdicts {
 		if r := rank[v.Verdict]; r > br {
 			best, br = v.Verdict, r
-		} else if r == 0 && br == 0 && v.Verdict != "" {
-			best = v.Verdict // an unknown word is shown as is
+		} else if r == 0 && br == 0 {
+			best = verdictUnknown
 		}
 	}
 	return best
+}
+
+// rawOf is the raw value behind an unknown verdict, quoted, or "".
+func (c *candidate) rawOf() string {
+	if c.verdictOf() != verdictUnknown {
+		return ""
+	}
+	if c.Final == verdictUnknown {
+		return c.FinalRaw
+	}
+	if d := c.deciding(); d != nil {
+		return d.Raw
+	}
+	return ""
 }
 
 // oracleOf is the deciding oracle: the one that confirmed, else the last that

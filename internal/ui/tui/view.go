@@ -367,7 +367,7 @@ func stageWord(st *stage) (string, role) {
 	case statusFailed:
 		return "failed", rAccent
 	}
-	return st.Status, rMuted
+	return st.StatusText, rMuted
 }
 
 func (m *model) stageDur(st *stage) time.Duration {

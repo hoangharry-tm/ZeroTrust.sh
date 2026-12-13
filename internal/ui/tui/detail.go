@@ -181,6 +181,9 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		detailLines = 2
 	}
 	labels = append(labels, labelRows(iw, "DETAIL", dt, dr, detailLines)...)
+	if raw := c.rawOf(); raw != "" {
+		word += "  verdict=" + raw
+	}
 	labels = append(labels, labelRows(iw, "VERDICT", word, wr, 1)...)
 	if ih >= 22 {
 		t, tr := dash(c.Title)

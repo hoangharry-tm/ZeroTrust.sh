@@ -235,5 +235,6 @@ func verdictCell(v string) (string, role) {
 	case "":
 		return "pending", rFaint
 	}
-	return strings.ToUpper(v), rMuted
+	// verdictUnknown, or anything else: never a known word.
+	return "UNKNOWN", rFaint
 }

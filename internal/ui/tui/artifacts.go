@@ -52,8 +52,8 @@ type artifacts struct {
 }
 
 type finalVerdict struct {
-	Verdict, Class, Title, Route, Agent string
-	Notes                               []string
+	Verdict, Raw, Class, Title, Route, Agent string
+	Notes                                    []string
 }
 
 // runJSON is the subset of run.json the TUI reads.
@@ -138,17 +138,22 @@ func (a *artifacts) loadRunJSON(path string) {
 	}
 	a.runID, a.model, a.target, a.budget = cell(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
 	for _, c := range r.Confirmed {
-		a.final[cell(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: cell(c.Specialist)}
+		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
 	}
 	for _, c := range r.Unconfirmed {
-		f := finalVerdict{Verdict: cell(c.Verdict), Class: cell(c.Class), Title: cell(c.Title)}
-		if f.Verdict == "" {
-			f.Verdict = verdictUnconfirmed
+		// Classified on the raw value. An entry in the unconfirmed list can
+		// never show as confirmed, and a missing verdict is not a refutation.
+		f := finalVerdict{Verdict: classifyVerdict(c.Verdict), Class: cell(c.Class), Title: cell(c.Title)}
+		if f.Verdict == verdictConfirmed {
+			f.Verdict = verdictUnknown
+		}
+		if f.Verdict == verdictUnknown {
+			f.Raw = rawVerdict(c.Verdict)
 		}
 		for _, n := range c.Notes {
 			f.Notes = append(f.Notes, body(n))
 		}
-		a.final[cell(c.ID)] = f
+		a.final[key(c.ID)] = f
 	}
 	for id, f := range a.final {
 		if f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
@@ -187,7 +192,7 @@ func (a *artifacts) loadPoCs(dir string) {
 			continue
 		}
 		if x := pocExchange(f); x != nil {
-			a.evidence[cell(f.ID)] = x
+			a.evidence[key(f.ID)] = x
 		}
 	}
 }
@@ -351,7 +356,7 @@ func (s *runState) merge(a artifacts) {
 	for _, id := range ids {
 		f := a.final[id]
 		c := s.candidateFor(id)
-		c.Final, c.Notes = f.Verdict, f.Notes
+		c.Final, c.FinalRaw, c.Notes = f.Verdict, f.Raw, f.Notes
 		if c.Class == "" {
 			c.Class = f.Class
 		}
