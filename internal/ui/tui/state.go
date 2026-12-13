@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
@@ -37,12 +39,18 @@ func cell(s string) string { return sanitize.LineLimit(s, maxCell) }
 func body(s string) string { return sanitize.TextLimit(s, maxBody) }
 
 // key is the identity of an engine-supplied name (stage, agent, candidate
-// ID): the raw bytes, capped so a hostile name cannot grow the state. Names
+// ID): the raw bytes, bounded so a hostile name cannot grow the state. Names
 // are matched and classified on their key, never on sanitised text, because
 // sanitising drops colour codes: "\x1b[1mplanner" must not become "planner".
+//
+// A name longer than maxCell keeps its first maxCell bytes plus a digest of
+// the whole name, so two names that share a long prefix stay apart, as they
+// do in report.html, while the key stays bounded. Such a key is longer than
+// maxCell, so it never equals a short name's key. A key is never displayed.
 func key(s string) string {
 	if len(s) > maxCell {
-		return s[:maxCell]
+		sum := sha256.Sum256([]byte(s))
+		return s[:maxCell] + "#" + hex.EncodeToString(sum[:])
 	}
 	return s
 }
