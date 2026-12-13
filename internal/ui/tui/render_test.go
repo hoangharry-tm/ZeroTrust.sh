@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -91,5 +95,90 @@ func TestAdversarialMarkersVisible(t *testing.T) {
 	c := m.st.cands[0]
 	if v := c.verdictOf(); v != verdictUnconfirmed {
 		t.Fatalf("verdict %q, want unconfirmed", v)
+	}
+}
+
+// evil is an injection payload for every string field of a run directory.
+const evil = "\x1b]0;pwned\x07\x1b[2J\x1b]52;c;cHduZWQ=\x07\u202eevil\r\x9b31m\u200d\ufe0f"
+
+// adversarialRunDir writes run.json, pocs/ and proxy.jsonl whose every
+// string carries terminal-escape and bidi payloads, for the adversarial
+// events fixture's candidate and for a candidate only run.json knows.
+func adversarialRunDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	id := "20261212-171744-0bad-001"
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{
+		"run_id": "run" + evil, "model": "model" + evil,
+		"settings": map[string]any{"target_dir": "target" + evil, "budget_usd": 1},
+		"confirmed": []map[string]any{{"id": "x-002", "class": "xss" + evil, "title": "title" + evil,
+			"route": "/r?q=" + evil, "specialist": "agent" + evil}},
+		"unconfirmed_candidates": []map[string]any{
+			{"id": id, "class": "xss", "title": "t" + evil, "verdict": "unconfirmed", "notes": []string{"note" + evil}},
+			{"id": "x-003", "class": "c" + evil, "title": "only" + evil, "verdict": "weird" + evil, "notes": []string{evil}},
+		},
+	})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ex := core.Evidence{
+		Kind:     core.OracleBrowser,
+		Request:  &core.HTTPRequest{Method: "GET" + evil, URL: "http://h" + evil + "/r?q=" + evil, Headers: map[string][]string{"X" + evil: {evil}}, Body: []byte(evil)},
+		Response: &core.HTTPResponse{Status: 200, Headers: map[string][]string{"Y" + evil: {evil}}, Body: []byte(evil)},
+	}
+	writeJSON(t, filepath.Join(dir, "pocs", "x-002.json"), core.Finding{ID: "x-002", Confirmation: core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: []core.Evidence{ex}}})
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), core.Finding{ID: id, PoC: core.PoC{Requests: []core.HTTPRequest{*ex.Request}}})
+	var proxy []string
+	for _, e := range fixture(t, "adversarial") {
+		if e.Route == "" {
+			continue
+		}
+		b, err := json.Marshal(core.ProxyLogEntry{ID: "p", Request: core.HTTPRequest{Method: e.Method, URL: "http://web" + e.Route, Headers: map[string][]string{"Z": {evil}}},
+			Response: &core.HTTPResponse{Status: 200, Headers: map[string][]string{"W" + evil: {evil}}, Body: []byte("proxy" + evil)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy = append(proxy, string(b))
+	}
+	proxy = append(proxy, evil)
+	if err := os.WriteFile(filepath.Join(dir, "proxy.jsonl"), []byte(strings.Join(proxy, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pocs", "bad\x1b]0;pwned\x07\x1b[2J\u202e.json"), []byte(evil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestAdversarialRunDirIsInert: what run.json, pocs/*.json and proxy.jsonl
+// carry is as inert as event text, in every view, size and mode, including
+// the title column and the CLAIM row that only wide and tall frames show.
+func TestAdversarialRunDirIsInert(t *testing.T) {
+	evs := fixture(t, "adversarial")
+	dir := adversarialRunDir(t)
+	for _, sz := range [][2]int{{80, 24}, {100, 30}, {200, 60}} {
+		for _, mode := range []colorMode{modeTrue, modeANSI, modeNone} {
+			m := replayModel(t, evs, sz[0], sz[1], mode, false)
+			m.title = ""
+			m.opts.RunDir = dir
+			m.arts = loadArtifacts(dir, evs)
+			m.done = true
+			m.st.merge(m.arts)
+			if len(m.st.cands) != 3 {
+				t.Fatalf("want 3 candidates from events and run.json, got %d", len(m.st.cands))
+			}
+			saw := false
+			everyView(m, func(where string) {
+				out := m.render()
+				assertInert(t, "rundir "+where, out)
+				checkFrame(t, plain(out), sz[0], sz[1])
+				if strings.Contains(plain(out), "⟦OSC⟧") {
+					saw = true
+				}
+			})
+			if !saw {
+				t.Fatal("the run directory's payloads never showed as visible markers")
+			}
+		}
 	}
 }

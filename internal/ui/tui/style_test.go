@@ -111,3 +111,76 @@ func TestVerdictWordsInFixedColumn(t *testing.T) {
 		t.Fatal("no verdict words found")
 	}
 }
+
+// hasSGR reports whether out carries an SGR sequence with parameter p.
+func hasSGR(out, p string) bool {
+	for _, seq := range sgr.FindAllString(out, -1) {
+		for _, q := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b["), "m"), ";") {
+			if q == p {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestNoReverseOrBadgeWithColour: reverse video belongs to NO_COLOR alone,
+// and an unselected CONFIRMED is coloured text, never a filled cell.
+func TestNoReverseOrBadgeWithColour(t *testing.T) {
+	for _, mode := range []colorMode{modeTrue, modeANSI} {
+		m := replayModel(t, fixture(t, "vulnapp-full"), 100, 30, mode, true)
+		everyView(m, func(where string) {
+			out := m.render()
+			// 38;5;7 or 48;2;…;7 would be colour parameters, not SGR 7; the
+			// parser below looks at whole sequences, so check them in turn.
+			for _, seq := range sgr.FindAllString(out, -1) {
+				ps := strings.Split(strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b["), "m"), ";")
+				for i := 0; i < len(ps); i++ {
+					switch ps[i] {
+					case "38", "48":
+						if i+1 < len(ps) && ps[i+1] == "2" {
+							i += 4
+						} else {
+							i += 2
+						}
+					case "7":
+						t.Fatalf("mode %d, %s: reverse video %q", mode, where, seq)
+					}
+				}
+			}
+		})
+		for _, l := range lines(m.render()) {
+			if strings.Contains(l, "›") || !strings.Contains(l, "CONFIRMED") || strings.Contains(l, "UNCONFIRMED") {
+				continue
+			}
+			i := strings.Index(l, "CONFIRMED")
+			j := strings.LastIndex(l[:i], "\x1b[")
+			if j < 0 {
+				t.Fatalf("mode %d: CONFIRMED has no style: %q", mode, l)
+			}
+			seq := l[j:i]
+			if strings.Contains(seq, "48;") || strings.Contains(seq, "[4") || hasSGR(seq, "7") {
+				t.Fatalf("mode %d: unselected CONFIRMED has a background: %q", mode, seq)
+			}
+		}
+	}
+}
+
+// TestTimesAndCountsAreMuted: durations, agent times and call counts use
+// the muted role, the same as the status words, never brighter.
+func TestTimesAndCountsAreMuted(t *testing.T) {
+	m := replayModel(t, fixture(t, "vulnapp-full"), 100, 30, modeTrue, true)
+	muted := "38;2;166;168;172m"
+	for _, l := range lines(m.render()) {
+		for _, tok := range []string{"38.4s", " 1:31", "  2 "} {
+			if !strings.Contains(l, tok) || strings.Contains(l, "elapsed") {
+				continue
+			}
+			i := strings.Index(l, tok)
+			j := strings.LastIndex(l[:i], "\x1b[")
+			if j < 0 || !strings.HasPrefix(l[j+2:], muted) {
+				t.Errorf("%q is not muted in %q", tok, l)
+			}
+		}
+	}
+}
