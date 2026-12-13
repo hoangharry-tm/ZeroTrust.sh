@@ -335,6 +335,47 @@ func TestVerifyOptInCaps(t *testing.T) {
 	}
 }
 
+// TestVerifyIntersectsGrantWithAllowlist proves the safeAddCaps allowlist has a
+// second, independent enforcement point here in the runtime policy, not only in
+// rewrite.go: even if a dangerous capability reached the per-service grant
+// (p.addCaps) and the daemon actually granted it — i.e. the rewrite's gate was
+// bypassed — the post-boot check still rejects the container.
+func TestVerifyIntersectsGrantWithAllowlist(t *testing.T) {
+	// A grant that slipped a dangerous cap in alongside a safe one.
+	policy := func() runtimePolicy {
+		p := testPolicy()
+		p.addCaps = map[string][]string{"db": {"SETGID", "NET_ADMIN"}}
+		return p
+	}
+
+	// The daemon granted both; NET_ADMIN is not in safeAddCaps, so verify must
+	// reject it even though it is present in cfg.AddCaps.
+	cs := compliantSet()
+	for i := range cs {
+		if cs[i].Config.Labels[labelService] == "db" {
+			cs[i].HostConfig.CapAdd = []string{"CAP_SETGID", "CAP_NET_ADMIN"}
+			cs[i].HostConfig.SecurityOpt = nil
+		}
+	}
+	err := verifyContainers(cs, policy())
+	if err == nil || !strings.Contains(err.Error(), "adds capability CAP_NET_ADMIN") {
+		t.Fatalf("error %v, want it to reject the cap outside safeAddCaps", err)
+	}
+
+	// The safe cap from that same grant is still accepted, so the intersection
+	// only strips the disallowed cap and leaves the normal case unchanged.
+	cs = compliantSet()
+	for i := range cs {
+		if cs[i].Config.Labels[labelService] == "db" {
+			cs[i].HostConfig.CapAdd = []string{"CAP_SETGID"}
+			cs[i].HostConfig.SecurityOpt = nil
+		}
+	}
+	if err := verifyContainers(cs, policy()); err != nil {
+		t.Fatalf("safe cap from a mixed grant rejected: %v", err)
+	}
+}
+
 func TestVerifyAllowsReadOnlySecretBinds(t *testing.T) {
 	secrets := t.TempDir()
 	writeFile(t, filepath.Join(secrets, "api_token"), "x")

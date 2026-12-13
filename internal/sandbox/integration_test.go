@@ -287,7 +287,7 @@ func TestIntegrationOptInServiceIsolation(t *testing.T) {
 		t.Fatalf("no CapBnd in /proc/self/status:\n%s", status)
 	}
 	if capBnd != grantMask {
-		t.Errorf("opted-in web CapBnd = %#016x, want exactly %#016x (only CHOWN|SETGID|SETUID)", capBnd, grantMask)
+		t.Errorf("opted-in web CapBnd = %#016x, want exactly %#016x (only CHOWN|DAC_OVERRIDE|FOWNER|SETGID|SETUID)", capBnd, grantMask)
 	}
 	if capEff, ok := procStatusHex(status, "CapEff"); !ok || capEff&^grantMask != 0 {
 		t.Errorf("opted-in web CapEff = %#016x (ok=%v), want no bits outside the grant", capEff, ok)
@@ -295,6 +295,13 @@ func TestIntegrationOptInServiceIsolation(t *testing.T) {
 	// no-new-privileges is relaxed for this opted-in service.
 	if nnp, ok := procStatusHex(status, "NoNewPrivs"); !ok || nnp != 0 {
 		t.Errorf("opted-in web NoNewPrivs = %d (ok=%v), want 0 (relaxed)", nnp, ok)
+	}
+	// ...but the default seccomp filter is still enforced: relaxing
+	// no-new-privileges did NOT turn it into seccomp=unconfined. The Seccomp
+	// field is 0 (disabled), 1 (strict) or 2 (filter); any non-zero mode means
+	// a filter is loaded, so a load-bearing safety claim still holds.
+	if sec, ok := procStatusHex(status, "Seccomp"); !ok || sec == 0 {
+		t.Errorf("opted-in web Seccomp = %d (ok=%v), want a non-zero filter mode (default seccomp still active)", sec, ok)
 	}
 
 	// ...and the isolation is unchanged: no host bind, no internet, no DNS.
@@ -320,9 +327,10 @@ func TestIntegrationOptInServiceIsolation(t *testing.T) {
 	}
 }
 
-// procStatusHex reads a numeric field (e.g. CapBnd, NoNewPrivs) from
+// procStatusHex reads a numeric field (e.g. CapBnd, NoNewPrivs, Seccomp) from
 // /proc/self/status output as an unsigned value. Capability masks are hex;
-// NoNewPrivs is a plain 0/1, which also parses as hex.
+// NoNewPrivs (0/1) and Seccomp (0/1/2) are small decimals, which also parse as
+// hex.
 func procStatusHex(status []byte, field string) (uint64, bool) {
 	for _, line := range strings.Split(string(status), "\n") {
 		name, val, ok := strings.Cut(line, ":")

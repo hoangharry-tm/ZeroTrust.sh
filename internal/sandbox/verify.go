@@ -133,14 +133,23 @@ func verifyContainer(c container.InspectResponse, projectIDs map[string]bool, p 
 	}
 	// Only a target service named in the per-service opt-in may hold caps, and
 	// only the ones it opted into; harness containers never may. A missing or
-	// empty entry means the service did not opt in.
-	allowedCaps := p.addCaps[svc]
+	// empty entry means the service did not opt in. The grant is intersected
+	// with the safeAddCaps allowlist here, independently of rewrite.go, so the
+	// allowlist is enforced a second time: even if a dangerous capability
+	// reached cfg.AddCaps and slipped past the rewrite's gate, this post-boot
+	// check still rejects any cap outside the allowlist.
+	var allowedCaps []string
+	for _, c := range p.addCaps[svc] {
+		if n := normalizeCap(c); safeAddCaps[n] {
+			allowedCaps = append(allowedCaps, n)
+		}
+	}
 	optedIn := len(allowedCaps) > 0
 	if isHarness {
 		allowedCaps, optedIn = nil, false
 	}
 	for _, cp := range h.CapAdd {
-		if !slices.Contains(allowedCaps, strings.TrimPrefix(strings.ToUpper(cp), "CAP_")) {
+		if !slices.Contains(allowedCaps, normalizeCap(cp)) {
 			fail("adds capability %s", cp)
 		}
 	}
