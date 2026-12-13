@@ -522,7 +522,7 @@ func leftWindow(rows []leftRow, off, sel, view int) (int, int, []int, bool, bool
 func leftLayout(rows []leftRow, off, view int) (pins []int, n int, up, down bool) {
 	n = view
 	if view >= 3 {
-		pins = leftPins(rows, off, view-2)
+		pins = leftPins(rows, off, view-3) // room for ↑, ↓ and one list row
 		n -= len(pins)
 		if off-len(pins) > 0 {
 			up, n = true, n-1

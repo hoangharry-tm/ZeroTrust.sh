@@ -80,3 +80,67 @@ func TestLeftPaneTitleWithStagesInView(t *testing.T) {
 		t.Errorf("title row %q, want STAGES", top)
 	}
 }
+
+// leftPaneText is the left pane's inner rows of a plain frame, trimmed.
+func leftPaneText(out string, lay layout) []string {
+	var left []string
+	for _, l := range lines(out)[2 : 1+lay.TopH-1] {
+		left = append(left, strings.TrimSpace(string([]rune(l)[1:lay.LeftW-1])))
+	}
+	return left
+}
+
+// TestLeftPaneSmallestTreeFits: at the smallest compact size with the agent
+// tree shown, every scroll position fits the pane: the pinned rows, both
+// counting lines and the list never push the "a  stages" hint out of the
+// box, and the selection stays visible.
+func TestLeftPaneSmallestTreeFits(t *testing.T) {
+	const w, h = minWidth, minHeight
+	lay := computeLayout(w, h)
+	base := strings.Fields("a j enter")
+	for down := 0; down <= 14; down++ {
+		keys := append([]string(nil), base...)
+		for range down {
+			keys = append(keys, "j")
+		}
+		m := replayModel(t, fixture(t, "vulnapp-full"), w, h, modeANSI, true)
+		m.modeFixed = false
+		out := drive(t, m, w, h, keys)
+		left := leftPaneText(out, lay)
+		if last := left[len(left)-1]; last != "a  stages" {
+			t.Errorf("down %d: last left-pane row %q, want the hint:\n%s", down, last, out)
+		}
+		if strings.Count(strings.Join(left, "\n"), "›") != 1 {
+			t.Errorf("down %d: the selection is not visible:\n%s", down, out)
+		}
+	}
+}
+
+// TestLeftLayoutFitsItsView: for every window start and view height,
+// leftLayout's pinned rows, counting lines and list rows fit the view.
+func TestLeftLayoutFitsItsView(t *testing.T) {
+	planner := &agent{Name: "planner", isPlanner: true}
+	rows := []leftRow{{kind: lkStage, stage: &stage{Name: "s"}}, {kind: lkBlank}, {kind: lkHeader}, {kind: lkAgent, agent: planner}}
+	for i := range 3 {
+		a := &agent{Name: "a" + strconv.Itoa(i)}
+		rows = append(rows, leftRow{kind: lkAgent, agent: a, child: true})
+		for j := range 4 {
+			rows = append(rows, leftRow{kind: lkCall, agent: a, call: &toolCall{ID: j}, child: true})
+		}
+	}
+	for view := 3; view <= 12; view++ {
+		for off := range rows {
+			pins, n, up, down := leftLayout(rows, off, view)
+			used := len(pins) + n
+			if up {
+				used++
+			}
+			if down {
+				used++
+			}
+			if used > view {
+				t.Errorf("view %d, off %d: %d pins + %d rows + up %v + down %v = %d lines", view, off, len(pins), n, up, down, used)
+			}
+		}
+	}
+}
