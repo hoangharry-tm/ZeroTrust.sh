@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
@@ -89,5 +90,96 @@ func TestSignalContextSIGTERM(t *testing.T) {
 			t.Fatal("a second SIGTERM did not kill the helper: the signal handler was never released")
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+}
+
+// TestReleaseInterruptHelperProcess is the child half of
+// TestReleaseInterrupt, not a test on its own.
+func TestReleaseInterruptHelperProcess(t *testing.T) {
+	if os.Getenv("ZT_RELEASE_HELPER") != "1" {
+		t.Skip("helper process for TestReleaseInterrupt")
+	}
+	if signal.Ignored(os.Interrupt) {
+		fmt.Println("ignored") // the parent failed to give SIGINT its default action
+		os.Exit(3)
+	}
+	// Stand-in for signalContext's handler while the tui reads ctrl+c as a
+	// key: SIGINT is caught, so the process survives it.
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, os.Interrupt)
+	fmt.Println("ready")
+	<-caught
+	fmt.Println("caught")
+	releaseInterrupt() // the real one: the seam is not replaced here
+	fmt.Println("released")
+	// SIGINT now has its default action: the next one must kill the process
+	// before this sleep ends.
+	time.Sleep(20 * time.Second)
+	os.Exit(0)
+}
+
+// TestReleaseInterrupt runs the helper in a child process: before
+// releaseInterrupt a SIGINT is caught and the child keeps running; after it,
+// a SIGINT terminates the child by signal.
+func TestReleaseInterrupt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestReleaseInterruptHelperProcess$") //nolint:gosec // re-executes this test binary
+	cmd.Env = append(os.Environ(), "ZT_RELEASE_HELPER=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A process started in the background (a shell job, some CI runners)
+	// inherits SIGINT ignored, and exec keeps it ignored in the child. exec
+	// resets a caught signal to its default action instead, so catching
+	// SIGINT here while the child starts gives the child the default
+	// disposition, whatever this process inherited.
+	parentCatch := make(chan os.Signal, 1)
+	signal.Notify(parentCatch, os.Interrupt)
+	err = cmd.Start()
+	signal.Stop(parentCatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	lines := bufio.NewScanner(stdout)
+	expect := func(want string) {
+		t.Helper()
+		for lines.Scan() {
+			switch lines.Text() {
+			case want:
+				return
+			case "ignored":
+				t.Fatal("the helper started with SIGINT ignored")
+			}
+		}
+		t.Fatalf("helper never printed %q", want)
+	}
+
+	expect("ready")
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	expect("caught") // the first SIGINT was caught: the child is still running
+	expect("released")
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("helper exited %v, want killed by SIGINT", err)
+		}
+		ws, ok := ee.Sys().(syscall.WaitStatus)
+		if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGINT {
+			t.Fatalf("helper exit = %v, want killed by SIGINT", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SIGINT after releaseInterrupt did not kill the helper")
 	}
 }
