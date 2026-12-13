@@ -367,7 +367,8 @@ Stages, each recorded in the `RunManifest` with start/end times:
    not yet called `Runtime.Teardown` (the panic came before it, or in the
    snapshot), the sandbox is still removed, once, without retrying the step
    that panicked.
-8. `report`: write `runs/<id>/`; `run.json` last.
+8. `report`: write `runs/<id>/`; `events.jsonl` after the report stage
+   ends, `run.json` last.
 
 Exit status: 0 when every stage is complete, 2 when the worst stage is
 partial, 1 when any stage failed (or the run could not start, or panicked).
@@ -386,6 +387,8 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
 - `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
+- `events.jsonl` — the run's events, one `core.Event` per line in `seq`
+  order (see "Events seam" below).
 
 Implementation refinements (Wave 2, E3):
 
@@ -408,3 +411,51 @@ Implementation refinements (Wave 2, E3):
   URI with a scheme goes into the result's `reportedFile` property instead.
 - `findings.sarif` is validated in a unit test against the committed SARIF
   2.1.0 JSON schema (`internal/report/testdata/`).
+
+### Events seam (`internal/core/events.go`)
+
+A one-way channel that lets an observer (a UI) watch a run without the engine
+depending on it. The engine publishes; the observer consumes; nothing flows
+back.
+
+- **Contract.** `core.Event` is an immutable value: `seq`, `time`, `kind` and
+  optional fields (`stage`, `status`, `agent`, `tool`, `method`, `route`,
+  `http_status`, `candidate_id`, `class`, `title`, `oracle`, `verdict`,
+  `detail`, and `usage` on `budget_tick`). Kinds: `stage_started`,
+  `stage_ended`, `invoke_agent`, `execute_tool`, `tool_returned`,
+  `candidate_submitted`, `oracle_verdict`, `budget_tick`, `gap`, `warning`.
+  The JSON tags are the wire format and are frozen for v1. An event holds no
+  pointer into engine state and no key or credential; `detail`, `title` and
+  `route` are cut to 2 KiB and are untrusted (agent- or target-written).
+  `candidate_id` is the run-unique `<run-id>-NNN`, the same on
+  `candidate_submitted` and `oracle_verdict`.
+- **Publishing.** `pipeline.Config.Events` takes a `core.EventSink` (nil:
+  `core.NopSink`). The run's `core.Emitter` stamps `seq` and `time`, records
+  every event in memory, and hands the sink a copy through a bounded queue
+  drained by one goroutine that recovers panics. A full queue drops the event
+  for the sink only and counts it; dropped events and sink panics are noted
+  as `warning` events in the record. `Close` waits at most one second for the
+  queue to drain, so a sink that blocks forever is abandoned, not waited on.
+  An abandoned sink keeps its drain goroutine for the life of the process:
+  harmless for the one-shot CLI, but a long-lived host running many runs must
+  not attach a sink that can block forever.
+- **Memory.** The in-memory record keeps every event of the run until the
+  report stage writes it. It has no cap of its own; in practice it is bounded
+  by the run's LLM-call and USD caps, which bound the agent turns and tool
+  calls that produce most events.
+- **Sources.** The pipeline emits stage, gap, warning and per-candidate
+  `oracle_verdict` events; the agent engine emits `invoke_agent`, and an
+  observe-only ADK plugin registered after the budget plugin emits
+  `execute_tool`, `tool_returned` and `budget_tick` (a copy of the settled
+  usage). Every event is built after the value it reports was decided, from
+  a copy; the plugin's callbacks always return `(nil, nil)`.
+- **The one-way rule.** No engine decision reads an event. The sink, the
+  emitter and `events.jsonl` cannot change a verdict, a finding, the stop
+  reason, usage or anything in `run.json`; a failure to write `events.jsonl`
+  is logged and does not change the run's status. Engine packages (`core`,
+  `pipeline`, `agent`, `sandbox`, `oracle`, `recon`, `report`) may not import
+  `internal/ui` or a TUI library: a depguard rule in `.golangci.yml` and
+  `internal/core/isolation_test.go` (which walks `go list -deps`) enforce it,
+  and the integration-tagged `internal/e2e/events_test.go` checks that no
+  sink, a recording sink, a panicking sink and a blocking sink all produce
+  the same `run.json` and confirmed findings.

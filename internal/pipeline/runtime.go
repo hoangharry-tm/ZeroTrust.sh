@@ -240,6 +240,8 @@ func engineConfig(cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles) agent.E
 		Canaries: o.Canaries,
 		XSSProbe: oracle.ProbeJS(),
 		Logger:   cfg.Logger,
+		Events:   cfg.eventSink(),
+		RunID:    cfg.RunID,
 	}
 }
 

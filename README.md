@@ -27,7 +27,7 @@ zerotrust run DIR
   confirm     stop the attacker container, then for every candidate: reset the target, re-seed,
               replay the PoC, and let the class's oracle decide
   teardown    remove every container, network and volume the run created
-  report      runs/<id>/: findings.sarif, report.md, run.json, proxy.jsonl, pocs/
+  report      runs/<id>/: findings.sarif, report.md, run.json, proxy.jsonl, events.jsonl, pocs/
 ```
 
 Every stage records `complete`, `partial` or `failed` in `run.json`. The exit
@@ -175,6 +175,7 @@ confirmed.
 | `report.md`      | summary, each confirmed finding with its oracle evidence and PoC, stage statuses, gaps                                                                                                                      |
 | `run.json`       | stage statuses and timings, run settings, Docker and scanner versions, context mode, token usage and cost, the safety-rewrite changes, and every unconfirmed candidate with a verdict and the oracle's note |
 | `proxy.jsonl`    | every request that crossed the logging proxy. It includes the victim's per-run password and session, which are useless once the run is torn down                                                            |
+| `events.jsonl`   | the run's event stream, one JSON event per line in order: stage starts and ends, agent and tool calls, budget ticks, candidates, oracle verdicts, gaps and warnings. Its free text is untrusted             |
 | `pocs/<id>.json` | each confirmed finding's PoC and evidence                                                                                                                                                                   |
 
 An unconfirmed candidate's verdict is `unconfirmed` when every oracle that
