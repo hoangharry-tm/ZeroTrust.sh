@@ -54,7 +54,7 @@ export default defineConfig({
 				// A plain well for every block: no terminal title bar or window dots.
 				defaultProps: { frame: 'code' },
 				styleOverrides: {
-					borderRadius: '2px',
+					borderRadius: '1px', // plus the 1px border: 2px outside
 					borderWidth: '1px',
 					codeFontSize: '0.875rem',
 					codeLineHeight: '1.6',
