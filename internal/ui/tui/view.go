@@ -417,10 +417,37 @@ func (m *model) leftPane(lay layout) []line {
 	if hint {
 		view--
 	}
-	m.leftOff = scrollTo(m.leftOff, sel, view, len(rows))
+	// Rows cut off above or below the window are counted on a faint line
+	// in place of the first or last row, so a long list never just stops.
+	// Each counting line shrinks the window and may scroll it, which can
+	// hide a row on the other side, so this settles in at most two rounds.
+	// Scrolling only to keep the selection visible never un-hides a side
+	// once it is counted.
+	n := view
+	m.leftOff = scrollTo(m.leftOff, sel, n, len(rows))
+	up, down := false, false
+	for view >= 3 {
+		changed := false
+		if !down && n >= 2 && m.leftOff+n < len(rows) {
+			down, n, changed = true, n-1, true
+		}
+		if !up && n >= 2 && m.leftOff > 0 {
+			up, n, changed = true, n-1, true
+		}
+		if !changed {
+			break
+		}
+		m.leftOff = scrollTo(m.leftOff, sel, n, len(rows))
+	}
 	var inner []line
-	for i := m.leftOff; i < len(rows) && len(inner) < view; i++ {
+	if up {
+		inner = append(inner, moreLine("↑", m.leftOff))
+	}
+	for i := m.leftOff; i < len(rows) && i < m.leftOff+n; i++ {
 		inner = append(inner, m.leftRow(rows[i], tw, i == sel))
+	}
+	if down {
+		inner = append(inner, moreLine("↓", len(rows)-m.leftOff-n))
 	}
 	title := "STAGES"
 	if lay.Compact && m.showAgents {
@@ -437,6 +464,11 @@ func (m *model) leftPane(lay layout) []line {
 		inner = append(inner, line{{text: " "}, {text: "a  " + word, role: rFaint}})
 	}
 	return box(w, h, title, focused, inner)
+}
+
+// moreLine counts the rows a scrolled list hides on one side.
+func moreLine(arrow string, n int) line {
+	return line{{text: "   "}, {text: arrow + " " + strconv.Itoa(n) + " more", role: rFaint}}
 }
 
 // scrollTo keeps row sel visible in a window of n rows over total rows.

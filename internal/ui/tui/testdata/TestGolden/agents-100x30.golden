@@ -15,7 +15,7 @@
 ┃ │ ├ read_code                    — ┃│ STATUS     200                                             │
 ┃ │ ├ GET /items?id=1            200 ┃│ TIME       44ms                                            │
 ┃›│ ├ GET /items?id=0 UNION SE…  200 ┃│                                                            │
-┃ │ ├ submit_finding               — ┃│ tool output is shown as inert text, never rendered         │
+┃   ↓ 7 more                         ┃│ tool output is shown as inert text, never rendered         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │

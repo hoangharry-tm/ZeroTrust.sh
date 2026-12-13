@@ -7,7 +7,7 @@
 ┃ │ ├ GET /items?id=1  200 ┃│ 6                        d is concatenated strai │
 ┃ │ ├ GET /items?id=…  200 ┃│                          ght into the SQL text,  │
 ┃ │ ├ submit_finding     — ┃│                          so                      │
-┃ │ ├ GET /search?id…  200 ┃│                              item_id = request.a │
+┃   ↓ 6 more               ┃│                              item_id = request.a │
 ┃ a  stages                ┃│ injection  read_code  —                          │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────┐

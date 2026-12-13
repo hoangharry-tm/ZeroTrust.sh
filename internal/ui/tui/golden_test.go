@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +130,58 @@ func TestGoldenSelectionMarker(t *testing.T) {
 	out := plain(m.render())
 	if n := strings.Count(out, "›"); n != 1 {
 		t.Fatalf("%d selection markers, want 1", n)
+	}
+}
+
+// TestLeftPaneCountsHiddenRows: when the expanded agent tree overflows the
+// left pane, the rows cut off above and below are counted, the selection
+// stays visible, and shown plus counted rows are every row, at both sizes
+// and at the top, middle and end of the list.
+func TestLeftPaneCountsHiddenRows(t *testing.T) {
+	more := regexp.MustCompile(`([↑↓]) (\d+) more`)
+	for _, sz := range [][2]int{{80, 24}, {100, 30}} {
+		for _, down := range []int{0, 3, 40} {
+			keys := []string{"a"} // folds to the agent tree at 80x24; ignored at 100x30
+			for range 10 {
+				keys = append(keys, "j")
+			}
+			keys = append(keys, "enter")
+			for range down {
+				keys = append(keys, "j")
+			}
+			m := replayModel(t, fixture(t, "vulnapp-full"), sz[0], sz[1], modeANSI, true)
+			m.modeFixed = false
+			out := drive(t, m, sz[0], sz[1], keys)
+			name := fmt.Sprintf("%dx%d down %d", sz[0], sz[1], down)
+			lay := computeLayout(sz[0], sz[1])
+			left := lines(out)[2 : 1+lay.TopH-1]
+			total := len(m.leftRows())
+			shown, hidden := 0, map[string]int{}
+			for _, l := range left {
+				cell := []rune(l)[1 : lay.LeftW-1]
+				s := strings.TrimSpace(string(cell))
+				if mm := more.FindStringSubmatch(s); mm != nil {
+					n, _ := strconv.Atoi(mm[2])
+					hidden[mm[1]] = n
+					continue
+				}
+				if s == "a  stages" || s == "a  agents" {
+					continue
+				}
+				shown++
+			}
+			if hidden["↓"] == 0 && hidden["↑"] == 0 {
+				t.Fatalf("%s: the expanded tree should overflow the pane:\n%s", name, out)
+			}
+			if got := shown + hidden["↑"] + hidden["↓"]; got != total {
+				t.Errorf("%s: %d shown + %d above + %d below != %d rows:\n%s", name, shown, hidden["↑"], hidden["↓"], total, out)
+			}
+			if strings.Count(strings.Join(left, "\n"), "›") != 1 {
+				t.Errorf("%s: the selection is not visible in the left pane:\n%s", name, out)
+			}
+			if down == 40 && hidden["↓"] != 0 {
+				t.Errorf("%s: at the end of the list nothing should be hidden below:\n%s", name, out)
+			}
+		}
 	}
 }
