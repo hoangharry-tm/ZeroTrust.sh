@@ -131,6 +131,10 @@ func text(s string) string { return sanitize.TextLimit(s, textCap) }
 
 var verdictRank = map[string]int{"confirmed": 0, "error": 1, "unconfirmed": 2, "not_evaluated": 3}
 
+// verdictView maps a raw verdict to its css key and word by exact match. Any
+// other value is UNKNOWN: the word is never derived from the value, because
+// sanitising drops colour codes and "\x1b[32mconfirmed" would read as
+// CONFIRMED.
 func verdictView(v string) (key, word string) {
 	switch v {
 	case string(core.VerdictConfirmed):
@@ -142,12 +146,14 @@ func verdictView(v string) (key, word string) {
 	case report.VerdictNotEvaluated:
 		return "not_evaluated", "NOT EVALUATED"
 	}
-	w := strings.ToUpper(line(v))
-	if w == "" {
-		w = "NO VERDICT"
+	if v == "" {
+		return "unknown", "NO VERDICT"
 	}
-	return "unknown", w
+	return "unknown", "UNKNOWN"
 }
+
+// rawVerdict is an unknown verdict as shown: quoted, escapes visible.
+func rawVerdict(v string) string { return line(strconv.QuoteToASCII(v)) }
 
 func statusClass(s string) string {
 	switch s {
@@ -518,6 +524,10 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 	for _, c := range r.Unconfirmed {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(string(c.Class)), Title: text(c.Title)}
 		fv.Verdict, fv.Word = verdictView(c.Verdict)
+		if fv.Verdict == "confirmed" {
+			// An entry in the unconfirmed list never shows as confirmed.
+			fv.Verdict, fv.Word = "unknown", "UNKNOWN"
+		}
 		full := ""
 		if sub, ok := ix.submitted[c.ID]; ok {
 			fv.Route = line(methodPath(sub.Method, sub.Route))
@@ -536,6 +546,9 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		}
 		fv.Why = line(why)
 		fv.Meta = []kv{{Label: "Candidate", Value: line(c.ID)}, {Label: "Verdict", Value: fv.Word, Class: "v-" + fv.Verdict}}
+		if fv.Verdict == "unknown" && c.Verdict != "" {
+			fv.Meta = append(fv.Meta, kv{Label: "Raw verdict", Value: rawVerdict(c.Verdict)})
+		}
 		if full != "" {
 			fv.Meta = append(fv.Meta, kv{Label: "Submitted request", Value: line(full)})
 		}
@@ -781,10 +794,15 @@ func describe(e events.Event) (lead, class, txt string) {
 		return "started", "lead-faint", "stage started"
 	case events.EventStageEnded:
 		cl := "lead-faint"
-		if e.Status == string(core.StatusPartial) || e.Status == string(core.StatusFailed) {
+		lead := e.Status
+		switch e.Status {
+		case string(core.StatusPartial), string(core.StatusFailed):
 			cl = "lead-warn"
+		case string(core.StatusComplete), "":
+		default:
+			lead = strconv.QuoteToASCII(e.Status) // not a known status: show it quoted
 		}
-		return e.Status, cl, join("stage ended", e.Detail)
+		return lead, cl, join("stage ended", e.Detail)
 	case events.EventAgentInvoked:
 		return "agent", "lead-faint", join(e.Agent, "invoked")
 	case events.EventToolCalled:
@@ -799,6 +817,9 @@ func describe(e events.Event) (lead, class, txt string) {
 		return "candidate", "lead-faint", join(e.CandidateID, e.Class, eventRoute(e), e.Title)
 	case events.EventOracleVerdict:
 		key, word := verdictView(e.Verdict)
+		if key == "unknown" && e.Verdict != "" {
+			return word, "v-" + key, join(e.CandidateID, e.Oracle, "verdict="+strconv.QuoteToASCII(e.Verdict), e.Detail)
+		}
 		return word, "v-" + key, join(e.CandidateID, e.Oracle, e.Detail)
 	case events.EventBudgetTick:
 		if e.Usage == nil {
