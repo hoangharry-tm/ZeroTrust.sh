@@ -1,0 +1,33 @@
+name: Feature request
+description: Propose a change or a new capability.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For larger changes (a new vulnerability class, oracle, provider or sandbox
+        change), please discuss the approach here before writing code. See
+        CONTRIBUTING.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: How you would solve it. For a new vulnerability class, say how a finding would be confirmed deterministically.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: safety
+    attributes:
+      label: Effect on isolation and confirmation
+      description: Does this change the sandbox, what reaches the model, or how findings are confirmed? If so, how?
