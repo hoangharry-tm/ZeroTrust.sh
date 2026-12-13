@@ -32,6 +32,7 @@ type runFlags struct {
 	entryPort     int
 	out           string
 	attackTimeout time.Duration
+	trace         bool
 	verbose       bool
 }
 
@@ -79,6 +80,10 @@ func newRunCmd() *cobra.Command {
 	fs.IntVar(&f.entryPort, "entry-port", 0, "override the target's HTTP entry container port")
 	fs.StringVar(&f.out, "out", "runs", "directory to write runs/<id>/ under (must not be inside the target source tree)")
 	fs.DurationVar(&f.attackTimeout, "attack-timeout", pipeline.DefaultAttackTimeout, "wall-clock cap on the attack stage; on expiry the attack is partial and confirmation still runs")
+	fs.BoolVar(&f.trace, "trace", false,
+		"capture the raw LLM request/response transcript for every model call into runs/<id>/trace/llm.jsonl "+
+			"(off by default). SENSITIVE: the transcript contains fenced untrusted target content verbatim and may "+
+			"echo the victim's per-run credentials and session — capture it locally and scrub before publishing")
 	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr")
 	return cmd
 }
@@ -98,6 +103,7 @@ type runConfig struct {
 	entryPort     int
 	out           string
 	attackTimeout time.Duration
+	trace         bool
 
 	// toolsDir is the pinned scanners directory (pinnedToolsDir), injectable so
 	// tests never depend on where the test binary lives.
@@ -170,6 +176,7 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 		entryPort:     f.entryPort,
 		out:           f.out,
 		attackTimeout: f.attackTimeout,
+		trace:         f.trace,
 	}
 	return cfg, nil
 }
@@ -232,6 +239,7 @@ func buildPipelineConfig(cfg runConfig, tc toolchain, getenv func(string) string
 		MaxLLMCalls:     cfg.maxLLMCalls,
 		AttackTimeout:   cfg.attackTimeout,
 		OutputRoot:      cfg.out,
+		Trace:           cfg.trace,
 		EntryService:    cfg.entryService,
 		EntryPort:       cfg.entryPort,
 		DockerVersion:   tc.dockerVersion,

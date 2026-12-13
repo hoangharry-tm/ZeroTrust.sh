@@ -231,6 +231,10 @@ func engineConfig(cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles) agent.E
 	if cfg.MaxLLMCalls != 0 {
 		budget.MaxLLMCalls = cfg.MaxLLMCalls
 	}
+	var traceDir string
+	if cfg.Trace {
+		traceDir = filepath.Join(cfg.OutputRoot, cfg.RunID, traceSubdir)
+	}
 	return agent.EngineConfig{
 		Model:    mdl,
 		Sandbox:  sb,
@@ -242,7 +246,23 @@ func engineConfig(cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles) agent.E
 		Canaries: o.Canaries,
 		XSSProbe: oracle.ProbeJS(),
 		Logger:   cfg.Logger,
+		TraceDir: traceDir,
 	}
+}
+
+// traceSubdir is the run-dir subdirectory the LLM transcript is written under,
+// so runs/<id>/trace/<agent.TraceFileName>. It is the pipeline's half of the
+// path run.json records (see tracePath).
+const traceSubdir = "trace"
+
+// traceRecordPath is the run-dir-relative path of the LLM transcript, recorded
+// in run.json so a traced run is self-describing. It is empty when tracing is
+// off (nothing was written).
+func traceRecordPath(cfg Config) string {
+	if !cfg.Trace {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Join(traceSubdir, agent.TraceFileName))
 }
 
 // model returns the configured model, building one from the provider/model when

@@ -319,6 +319,49 @@ func TestRunJSONRecordsSettingsAndAttackGaps(t *testing.T) {
 	}
 }
 
+func TestRunJSONRecordsTrace(t *testing.T) {
+	readTrace := func(t *testing.T, in Input) struct {
+		Enabled bool   `json:"enabled"`
+		Path    string `json:"path"`
+	} {
+		t.Helper()
+		dir := t.TempDir()
+		if err := Write(dir, in); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec struct {
+			Trace struct {
+				Enabled bool   `json:"enabled"`
+				Path    string `json:"path"`
+			} `json:"trace"`
+		}
+		if err := json.Unmarshal(b, &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec.Trace
+	}
+
+	// Off: enabled false, no path — but the object is present so a run is
+	// self-describing.
+	off := readTrace(t, sampleInput(t))
+	if off.Enabled || off.Path != "" {
+		t.Errorf("trace off: got %+v, want disabled with no path", off)
+	}
+
+	// On: enabled true with the run-dir-relative path.
+	in := sampleInput(t)
+	in.TraceEnabled = true
+	in.TracePath = "trace/llm.jsonl"
+	on := readTrace(t, in)
+	if !on.Enabled || on.Path != "trace/llm.jsonl" {
+		t.Errorf("trace on: got %+v, want enabled with path trace/llm.jsonl", on)
+	}
+}
+
 func TestWriteArtifactsLeavesRunJSONToLast(t *testing.T) {
 	dir := t.TempDir()
 	in := sampleInput(t)

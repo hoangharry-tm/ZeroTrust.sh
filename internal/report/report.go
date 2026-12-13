@@ -114,6 +114,13 @@ type Input struct {
 	// ProxyLogPath is the sandbox state-dir path of proxy.jsonl to copy into the
 	// run directory. Empty when no proxy log was captured.
 	ProxyLogPath string
+
+	// TraceEnabled records whether the run captured the raw LLM transcript
+	// (--trace). TracePath is the run-dir-relative path it was written to (e.g.
+	// "trace/llm.jsonl"), set only when tracing was on. Both go into run.json so
+	// a run is self-describing.
+	TraceEnabled bool
+	TracePath    string
 }
 
 // confirmedCount is the number of confirmed findings.

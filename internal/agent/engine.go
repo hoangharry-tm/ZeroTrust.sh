@@ -106,6 +106,13 @@ type EngineConfig struct {
 	// any XSS payload so a confirmed injection actually fires the probe. Empty
 	// disables the hint (the generic xss_check guidance still applies).
 	XSSProbe string
+
+	// TraceDir, when non-empty, turns on the raw LLM transcript: every model
+	// call appends one JSONL record (full request and response, untruncated) to
+	// TraceDir/<TraceFileName>. Empty disables tracing entirely — no file is
+	// opened and no wrapper is installed. The transcript is sensitive (see
+	// llmTracer); it is opt-in for that reason.
+	TraceDir string
 }
 
 // Engine drives one attack run: it plans an attack queue from the context pack,
@@ -126,6 +133,7 @@ type Engine struct {
 	maxLLMCalls int
 	budgetCfg   BudgetConfig
 	logger      *slog.Logger
+	tracer      *llmTracer // nil unless EngineConfig.TraceDir is set
 	session     atomic.Uint64
 }
 
@@ -162,6 +170,13 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	var tracer *llmTracer
+	if cfg.TraceDir != "" {
+		var err error
+		if tracer, err = newLLMTracer(cfg.TraceDir); err != nil {
+			return nil, err
+		}
+	}
 	return &Engine{
 		model:       cfg.Model,
 		sandbox:     cfg.Sandbox,
@@ -176,6 +191,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		maxLLMCalls: cfg.Budget.MaxLLMCalls,
 		budgetCfg:   cfg.Budget,
 		logger:      logger,
+		tracer:      tracer,
 	}, nil
 }
 
@@ -189,6 +205,13 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 	if err := pack.Validate(); err != nil {
 		return Result{}, fmt.Errorf("agent: invalid context pack: %w", err)
 	}
+	if e.tracer != nil {
+		defer func() {
+			if cerr := e.tracer.close(); cerr != nil {
+				e.logger.WarnContext(ctx, "agent: closing the LLM trace file failed", slog.Any("err", cerr))
+			}
+		}()
+	}
 	b := newBudget(e.budgetCfg.priceFor(e.model.Name()), e.budgetCfg.MaxUSD)
 	findings := &findingSink{}
 	gaps := newGapSet()
@@ -196,6 +219,9 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 	finish := func(stopped string) Result {
 		if b.isUnmetered() {
 			gaps.add(gapUsageUnreported)
+		}
+		if e.tracer.firstErr() != nil {
+			gaps.add(gapTraceWriteFailed)
 		}
 		return Result{
 			Findings: findings.all(),
@@ -231,7 +257,8 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 			logger:    e.logger,
 		}
 		name := fmt.Sprintf("exploit-%s-%d", item.Class, i)
-		a, agaps, berr := buildExploitAgent(name, m, e.model, deps)
+		mdl := newTracingModel(e.model, e.tracer, name, traceRoleSpecialist, string(item.Class))
+		a, agaps, berr := buildExploitAgent(name, m, mdl, deps)
 		if berr != nil {
 			r := finish("")
 			r.Plan = plan
@@ -266,7 +293,8 @@ func (e *Engine) plan(ctx context.Context, pack core.ContextPack, b *budget) ([]
 		return pack.Plan, nil
 	}
 	sink := &planSink{}
-	a, err := buildPlannerAgent(e.model, e.registry, sink)
+	mdl := newTracingModel(e.model, e.tracer, "planner", traceRolePlanner, "")
+	a, err := buildPlannerAgent(mdl, e.registry, sink)
 	if err != nil {
 		return nil, err
 	}

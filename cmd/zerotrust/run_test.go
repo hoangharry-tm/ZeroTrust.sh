@@ -97,6 +97,34 @@ func TestBuildPipelineConfig(t *testing.T) {
 	}
 }
 
+func TestTraceFlagMapsThrough(t *testing.T) {
+	// Off by default.
+	cfg, err := parseRunConfig("/app", validFlags())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.trace {
+		t.Error("trace must be off by default")
+	}
+	if pc := buildPipelineConfig(cfg, toolchain{}, func(string) string { return "" }, nil); pc.Trace {
+		t.Error("pipeline Trace must be off by default")
+	}
+
+	// On when set, carried all the way to the pipeline config.
+	f := validFlags()
+	f.trace = true
+	cfg, err = parseRunConfig("/app", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.trace {
+		t.Error("trace flag not carried into runConfig")
+	}
+	if pc := buildPipelineConfig(cfg, toolchain{}, func(string) string { return "" }, nil); !pc.Trace {
+		t.Error("trace flag not mapped into the pipeline config")
+	}
+}
+
 func TestParseRunConfigOllamaNeedsNoBudget(t *testing.T) {
 	f := validFlags() // provider ollama, budget 0
 	if _, err := parseRunConfig("/app", f); err != nil {

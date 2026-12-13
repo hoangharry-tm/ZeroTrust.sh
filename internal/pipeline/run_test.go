@@ -59,6 +59,28 @@ func stageStatus(t *testing.T, r Result, s core.Stage) core.StageStatus {
 	return ""
 }
 
+func TestEngineConfigTraceDir(t *testing.T) {
+	// Off by default: no trace dir on the engine config, no path in run.json.
+	cfg := baseCfg(t)
+	if got := engineConfig(cfg, nil, nil, Oracles{}).TraceDir; got != "" {
+		t.Errorf("TraceDir = %q, want empty when --trace is off", got)
+	}
+	if got := traceRecordPath(cfg); got != "" {
+		t.Errorf("traceRecordPath = %q, want empty when --trace is off", got)
+	}
+
+	// On: the engine writes under runs/<id>/trace and run.json records the
+	// matching relative path.
+	cfg.Trace = true
+	wantDir := filepath.Join(cfg.OutputRoot, cfg.RunID, "trace")
+	if got := engineConfig(cfg, nil, nil, Oracles{}).TraceDir; got != wantDir {
+		t.Errorf("TraceDir = %q, want %q", got, wantDir)
+	}
+	if got := traceRecordPath(cfg); got != "trace/"+agent.TraceFileName {
+		t.Errorf("traceRecordPath = %q, want trace/%s", got, agent.TraceFileName)
+	}
+}
+
 func TestRunHappyPathComplete(t *testing.T) {
 	cfg := baseCfg(t)
 	rt := &fakeRuntime{

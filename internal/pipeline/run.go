@@ -92,6 +92,8 @@ func newRunState(cfg Config, rt Runtime) *runState {
 			Provider:         cfg.Provider,
 			Model:            cfg.Model,
 			ContextMode:      cfg.ContextMode,
+			TraceEnabled:     cfg.Trace,
+			TracePath:        traceRecordPath(cfg),
 			Settings: report.Settings{
 				TargetDir:          targetDir,
 				ComposeFile:        cfg.Target.ComposeFile,

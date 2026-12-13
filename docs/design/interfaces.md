@@ -393,6 +393,13 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
 - `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
+- `trace/llm.jsonl` — only with `--trace`: one JSON record per model call, the
+  full request (model, system instruction, conversation, offered tools,
+  generation config incl. temperature) and the full response (content, tool
+  calls with arguments, finish reason, token usage), untruncated. Sensitive
+  (fenced untrusted content verbatim; may echo the victim's credentials);
+  nothing is scrubbed in the engine, so it is opt-in. `run.json` records
+  `trace.enabled` and `trace.path`.
 
 Implementation refinements (Wave 2, E3):
 

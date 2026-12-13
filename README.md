@@ -181,6 +181,19 @@ confirmed.
 | `proxy.jsonl`    | every request that crossed the logging proxy. It includes the victim's per-run password and session, which are useless once the run is torn down                                                            |
 | `pocs/<id>.json` | each confirmed finding's PoC and evidence                                                                                                                                                                   |
 
+With `--trace` (off by default), the run also writes `trace/llm.jsonl`: one JSON
+record per model call — the full request (model, system instruction, whole
+conversation, offered tools, and the generation config including temperature)
+and the full response (content, tool calls with their arguments, finish reason,
+token usage), untruncated. `run.json` records `trace.enabled` and `trace.path`,
+so a run says whether it was traced.
+
+The transcript is **sensitive**: it carries the fenced untrusted target content
+verbatim and may echo tool results that include the victim's per-run credentials
+and session. Nothing is scrubbed in the engine by design — the point is a
+faithful record — so capture it locally and scrub before publishing. That is why
+it is opt-in.
+
 An unconfirmed candidate's verdict is `unconfirmed` when every oracle that
 applies to its class ran and none confirmed it, `error` when an oracle or the
 sandbox failed while checking it, and `not_evaluated` when an applicable

@@ -15,6 +15,7 @@ type runRecord struct {
 	Model            string            `json:"model,omitempty"`
 	ContextMode      core.ContextMode  `json:"context_mode"`
 	Settings         Settings          `json:"settings"`
+	Trace            traceInfo         `json:"trace"`
 	Usage            TokenUsage        `json:"usage"`
 	StopReason       string            `json:"stop_reason,omitempty"`
 	Entry            entryRecord       `json:"entry"`
@@ -27,6 +28,14 @@ type runRecord struct {
 	ConfirmedCount   int               `json:"confirmed_count"`
 	Confirmed        []confirmedRecord `json:"confirmed,omitempty"`
 	Unconfirmed      []Unconfirmed     `json:"unconfirmed_candidates,omitempty"`
+}
+
+// traceInfo records whether the run captured the raw LLM transcript and where.
+// Enabled is always emitted so a reader can see tracing was off; Path is set
+// only when it was on.
+type traceInfo struct {
+	Enabled bool   `json:"enabled"`
+	Path    string `json:"path,omitempty"`
 }
 
 // environment records the external toolchain the run resolved through preflight.
@@ -72,6 +81,7 @@ func buildRunJSON(in Input) runRecord {
 		Model:            in.Model,
 		ContextMode:      in.ContextMode,
 		Settings:         in.Settings,
+		Trace:            traceInfo{Enabled: in.TraceEnabled, Path: in.TracePath},
 		Usage:            in.Usage,
 		StopReason:       in.StopReason,
 		Entry:            entryRecord{Service: in.EntryService, Port: in.EntryPort},
