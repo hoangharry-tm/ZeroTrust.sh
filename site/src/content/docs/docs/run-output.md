@@ -16,14 +16,17 @@ overall status reflects the worst stage.
 | --- | --- |
 | `findings.sarif` | SARIF 2.1.0, confirmed findings only |
 | `report.md` | human-readable summary |
+| `report.html` | a single offline HTML page of the run, written by the CLI |
 | `run.json` | the run manifest, settings, versions and every unconfirmed candidate |
 | `proxy.jsonl` | every request and response that crossed the logging proxy |
 | `pocs/<finding-id>.json` | each confirmed finding's PoC and evidence |
+| `events.jsonl` | the run's events, one JSON object per line |
 
 :::danger[Run output contains that run's secrets]
 `proxy.jsonl` contains the victim account's per-run password and session
 cookie, the canary values, and whatever data the target returned. The
-credentials are useless once the run is torn down. Even so, treat `runs/` as
+`report.html` shows evidence drawn from `proxy.jsonl`, so it can carry the
+same session. The credentials are useless once the run is torn down. Even so, treat `runs/` as
 sensitive and do not publish it unredacted.
 :::
 
@@ -68,6 +71,34 @@ final. It contains:
 
 Only `unconfirmed` means the check ran and the exploit did not reproduce. See
 [Verdicts](/docs/concepts/#verdicts).
+
+## `report.html`
+
+One self-contained page per run, built only from the files in the run
+directory: `run.json`, `events.jsonl`, `pocs/*.json` and `proxy.jsonl`. It
+is written by the CLI after the pipeline returns, not by the report stage,
+and `zerotrust view --html runs/<id>` regenerates it. A failure to write it
+makes `run` exit `1` but never changes `run.json`. The file is mode `0600`.
+
+The page shows response bodies, headers, routes and agent-written titles, so
+it is built so that none of them can execute: values are escaped by
+`html/template`, the page carries no script, and a Content-Security-Policy
+allows only its one inline stylesheet (by hash) and `data:` fonts and images.
+Nothing is fetched. Bodies are capped per pane with a visible truncation
+note. A missing or unreadable input other than `run.json` becomes a note in
+the page. The same run directory always yields the same bytes.
+
+## `events.jsonl`
+
+The run's events in order, one JSON object per line: stage starts and ends,
+agent invocations, tool calls and returns, candidate submissions, oracle
+verdicts, budget ticks, gaps and warnings. It is written after the report
+stage ends and before `run.json`, whatever `--ui` was, and is mode `0600`.
+`zerotrust view runs/<id>` replays it.
+
+It is observational: no engine decision reads an event, and a failure to
+write the file is logged without changing the run's status. Titles, routes
+and details in it are agent- or target-written and untrusted.
 
 ## `proxy.jsonl`
 

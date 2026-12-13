@@ -87,8 +87,9 @@ reuse the cached images.
 The run prints each stage's status and the path of its output directory,
 `runs/<id>/`. Expect a small local model to confirm few findings or none: the
 end-to-end test above is what checks the pipeline; this step shows what one
-model does with it. `report.md` and `run.json` show what the model tried and
-why each candidate was or was not confirmed. See [Run output](/docs/reports/).
+model does with it. `report.html`, `report.md` and `run.json` show what the
+model tried and why each candidate was or was not confirmed. See
+[Run output](/docs/reports/).
 
 `testdata/vulnapp/zerotrust.yaml` is a complete example of the harness spec
 that tells the oracles where the app keeps its secrets and how its users log

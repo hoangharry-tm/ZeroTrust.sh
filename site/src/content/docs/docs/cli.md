@@ -5,6 +5,7 @@ description: Every zerotrust command, flag and default, the environment variable
 
 ```text
 zerotrust run [target-dir] [flags]
+zerotrust view RUN_DIR [flags]
 zerotrust doctor
 ```
 
@@ -34,7 +35,8 @@ Exactly one argument, the target's source directory, is required.
 | `--price-input-per-mtok` | `0` | Model price in USD per million input tokens. Required and greater than zero for every provider except `ollama`. |
 | `--price-output-per-mtok` | `0` | Model price in USD per million output tokens. Required and greater than zero for every provider except `ollama`. |
 | `--max-llm-calls` | `0` | Cap on LLM calls per agent invocation. `0` leaves the agent framework's default in place; negative values are rejected. |
-| `--verbose` | `false` | Log stage events to stderr. |
+| `--ui` | `auto` | How to show the run: `auto`, `tui`, `plain` or `none`. See [Display](#display). |
+| `--verbose` | `false` | Log stage events to stderr. Not shown in the tui; see [Display](#display). |
 
 ### Providers and spend
 
@@ -66,6 +68,43 @@ makes the attack stage partial.
 | `ZT_LLM_BASE_URL` | Overrides the provider endpoint. Defaults to `http://localhost:11434/v1` for `ollama`. Not supported for `gemini`. |
 | `ZT_OPENGREP`, `ZT_ASTGREP`, `ZT_OSV`, `ZT_GITLEAKS` | Absolute paths to the scanners, consulted after the pinned tools directory and before `PATH`. A relative path is refused. |
 
+### Display
+
+| `--ui` | behaviour |
+| --- | --- |
+| `auto` | `tui` when stdin and stdout are both terminals and `TERM` is not `dumb`; otherwise `plain`. |
+| `tui` | Full-screen terminal UI. Fails before the run starts unless stdin and stdout are terminals and `TERM` is not `dumb`. |
+| `plain` | One line per stage, candidate, verdict and gap on stdout. Coloured only when stdout is a terminal, `TERM` is not `dumb` and `NO_COLOR` is unset or empty. |
+| `none` | Nothing but the final summary. |
+
+Every mode writes the same `runs/<id>/`, including `events.jsonl` and
+`report.html`.
+
+With `--verbose`, the stage log goes to stderr in `plain` and `none`. In the
+tui it is discarded, since stderr lines would corrupt the full-screen view;
+after the run, one stderr line points to the run's `events.jsonl`, which
+records the same stage events.
+
+In the tui, `q` or `ctrl+c` while the run is going cancels it. The tui then
+keeps showing the run until the engine has stopped, sandbox teardown
+included, and exits. When a run ends on its own, the tui shows the final
+state until `q`. `?` lists the other keys.
+
+A second `q` or `ctrl+c` while the tui waits for the engine leaves the view
+without stopping teardown. The rest of the run is shown as plain lines, and
+stderr gets:
+
+```text
+zerotrust: cancelled; tearing down the sandbox — ctrl+c again abandons cleanup
+```
+
+From that point a further `ctrl+c` is an ordinary interrupt: it kills the
+process before teardown finishes, which can leave the sandbox's containers
+behind.
+
+If the tui fails or exits early while the run is still going, the error goes
+to stderr, the run continues with plain output, and the exit status is `1`.
+
 ### Preflight
 
 Before any stage runs, `run` checks the target and output root, then resolves
@@ -77,9 +116,38 @@ execute code that checkout ships.
 
 ### Output
 
-When the run ends, it prints the run ID, its overall status, the output
+Once the pipeline returns, `run` writes `report.html` into the run directory.
+After the UI is done, it prints the run ID, its overall status, the output
 directory, each stage's status, and the number of confirmed findings out of
-the candidates submitted. See [Run output](/docs/reports/) for the files.
+the candidates submitted. A failure to write `report.html` is reported on
+stderr and makes the exit status `1`; it never changes `run.json`. See
+[Run output](/docs/reports/) for the files.
+
+## `zerotrust view`
+
+Replays a finished run from `RUN_DIR/events.jsonl`, in the tui or as plain
+lines, with the run's own timing divided by `--speed`. With `--html` it
+regenerates `RUN_DIR/report.html` instead.
+
+Exactly one argument, an existing run directory, is required.
+
+| flag | default | meaning |
+| --- | --- | --- |
+| `--ui` | `auto` | `auto`, `tui` or `plain`, chosen and coloured as for `run`. `none` is refused. |
+| `--speed` | `1` | Replay speed multiplier, greater than zero. `1` is real time, `2` twice as fast, `inf` shows every event at once. Each wait between events is also capped after scaling: at 5 s in plain output, 3 s in the tui. |
+| `--html` | `false` | Regenerate `RUN_DIR/report.html` from the files in `RUN_DIR`, print its path to stdout, and exit without a replay. |
+
+`events.jsonl` must exist and hold at least one event. If its last line is
+truncated, as after an interrupted run, the events before it are shown and a
+warning goes to stderr (after the tui exits, in tui mode).
+
+In the tui replay, `space` pauses and resumes, `<` and `>` halve and double
+the speed, and `q` or `ctrl+c` quits.
+
+`--html` writes the page to a temporary file in `RUN_DIR` and renames it into
+place, with mode `0600`. It fails only if `run.json` is missing or invalid or
+the page cannot be written; any other missing or unreadable input becomes a
+note in the page.
 
 ## `zerotrust doctor`
 
@@ -98,11 +166,15 @@ dependency is missing, unusable, or older than the pinned minimum.
 
 ## Exit status
 
-| status | `run` | `doctor` |
-| --- | --- | --- |
-| `0` | every stage completed | every required dependency is usable |
-| `2` | the worst stage was partial | not used |
-| `1` | a stage failed, the run could not start (including invalid flags or a failed preflight), or it panicked | a required dependency is missing, unusable or too old |
+| status | `run` | `view` | `doctor` |
+| --- | --- | --- | --- |
+| `0` | every stage completed | success | every required dependency is usable |
+| `2` | the worst stage was partial | not used | not used |
+| `1` | a stage failed, the run could not start (including invalid flags or a failed preflight), it panicked, `report.html` could not be written, or the tui failed | any error | a required dependency is missing, unusable or too old |
 
-The first Ctrl-C or SIGTERM cancels the run; teardown still removes the
-sandbox. A second signal kills the process.
+A `report.html` or tui failure turns a `0` or `2` into `1`.
+
+The first SIGTERM, or outside the tui the first Ctrl-C, cancels the run;
+teardown still removes the sandbox. A second signal kills the process,
+abandoning teardown, which can leave the sandbox's containers behind. For `ctrl+c` in the tui, see
+[Display](#display).

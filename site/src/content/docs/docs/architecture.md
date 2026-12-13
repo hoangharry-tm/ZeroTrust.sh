@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: The Go packages that make up zerotrust, the interfaces between them, and the planned events seam.
+description: The Go packages that make up zerotrust, the interfaces between them, and the events seam.
 ---
 
 ZeroTrust.sh is a single Go binary. Its packages meet only through the
@@ -13,14 +13,15 @@ in the repository.
 
 | package | responsibility |
 | --- | --- |
-| `cmd/zerotrust` | The CLI (cobra): `run` and `doctor`, and the preflight both share. |
+| `cmd/zerotrust` | The CLI (cobra): `run`, `view` and `doctor`, and the preflight `run` and `doctor` share. Picks the UI and writes `report.html`. |
 | `internal/pipeline` | Stage orchestration (sandbox, recon, oracle, attack, confirm, teardown, report), the `zerotrust.yaml` harness spec, run manifest timings, and the exit status. |
 | `internal/core` | Domain types and interfaces shared across the pipeline. No heavy dependencies: no Docker client, no compose-go, no agent framework. |
 | `internal/sandbox` | `core.Sandbox` and `core.Harness` on Docker: compose load confined to the source tree, safety rewrite, the three internal networks bridged by the logging proxy, the attacker toolbox, the out-of-band sink, the victim Chrome, the egress self-test, reset, and stopping the attacker. |
 | `internal/oracle` | Deterministic confirmation: canary, out-of-band, browser and replay oracles, and the oracle-owned victim session. Never trusts agent-written fields. |
 | `internal/recon` | The context pack for each context mode, from pinned opengrep (with its own taint rules), ast-grep (routes and sinks), osv-scanner and gitleaks. Code read and search confined to the source tree. A missing or failing scanner becomes a recorded gap. |
 | `internal/agent` | The agent layer on ADK Go v2: provider factory, planner, per-class specialist modules, typed tools, call-count and USD budgets, fencing of untrusted content, and scripted models for hermetic tests. |
-| `internal/report` | `runs/<id>/`: SARIF, Markdown, `run.json`, the proxy log and PoCs. |
+| `internal/report` | `runs/<id>/`: SARIF, Markdown, `run.json`, `events.jsonl`, the proxy log and PoCs. |
+| `internal/ui` | The application layer, which observes engine events one way: terminal-safe sanitizing of untrusted text, the event bus, `events.jsonl` reader and replay, the tui (live and replay), the plain line renderer, and `report.html`. |
 | `internal/e2e` | End-to-end tests (integration build tag) with a scripted model. |
 | `internal/itest` | Shared helper that skips an integration test when a dependency is missing, or fails it when `ZT_REQUIRE_INTEGRATION` is set. |
 | `testdata/vulnapp`, `testdata/vulnapp-patched` | A small vulnerable Flask app with seeded vulnerabilities and decoys, and its patched twin. |
@@ -66,13 +67,10 @@ browser.
 The agent never receives a `Harness`, the proxy log, the victim's
 credentials, or the probe payload a browser visit captured.
 
-## Events seam (planned)
+## Events seam
 
-:::note[In progress]
-This section describes work that is not on the `v2` branch yet.
-:::
-
-The engine is to publish immutable events as a run progresses, and an
-application layer observes that stream. Nothing flows back: observers cannot change
-the engine's state or influence a verdict, so adding or removing an observer
+The engine publishes immutable events as a run progresses, and the
+application layer (`internal/ui`) observes that stream; the run also records
+them in `events.jsonl`. Nothing flows back: observers cannot change the
+engine's state or influence a verdict, so adding or removing an observer
 cannot change what a run reports.
