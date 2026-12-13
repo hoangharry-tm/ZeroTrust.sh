@@ -265,7 +265,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // leaves at once, as the key bar says. (Bubble Tea's signal channel holds
 // one signal, so a signal's press can be lost after its cancel got through.)
 func (m *model) quitKey(key bool) tea.Cmd {
-	if m.live && !m.done && !m.pressed && !(key && m.cancelled) {
+	if m.live && !m.done && !m.pressed && (!key || !m.cancelled) {
 		m.pressed = true
 		if !m.cancelled {
 			m.cancelled = true
