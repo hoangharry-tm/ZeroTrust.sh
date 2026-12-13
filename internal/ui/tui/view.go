@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -439,12 +440,8 @@ func (m *model) leftPane(lay layout) []line {
 	if m.leftActive {
 		sel = m.leftIndex(rows)
 	}
-	ih := h - 2
 	hint := lay.Compact
-	view := ih
-	if hint {
-		view--
-	}
+	view := leftView(lay)
 	off, n, pins, up, down := leftWindow(rows, m.leftOff, sel, view)
 	m.leftOff = off
 	var inner []line
@@ -479,6 +476,16 @@ func (m *model) leftPane(lay layout) []line {
 		inner = append(inner, line{{text: " "}, {text: "a  " + word, role: rFaint}})
 	}
 	return box(w, h, title, focused, inner)
+}
+
+// leftView is how many lines of the left pane hold rows: its inner height,
+// less the hint line on a compact layout.
+func leftView(lay layout) int {
+	view := lay.TopH - 2
+	if lay.Compact {
+		view--
+	}
+	return view
 }
 
 // leftWindow places the left pane's window of view lines over rows: the
@@ -524,10 +531,15 @@ func leftWindow(rows []leftRow, off, sel, view int) (int, int, []int, bool, bool
 //
 // Rows cut off above or below the window are counted on a faint line in
 // place of the first or last row, so a long list never just stops. Once
-// the list is scrolled past the agent tree's column header, the header is
-// pinned at the top, and so are the planner and the agent whose tool calls
-// start the window, so a row never loses its column names or its parent.
-// A pane of fewer than three lines has neither.
+// the list is scrolled past the agent tree's column header, rows above the
+// window are pinned at the top, as many as view-3 lines allow (leftPins):
+// the header, then the agent whose tool calls start the window, then the
+// planner. A view of five or more lines, which every pane of the minimum
+// terminal size has, pins at least the first two, so a tool call in view
+// always keeps its column names and its agent; only the planner may be
+// dropped. A view of four lines pins the header alone, and one of three or
+// fewer pins nothing; a view of fewer than three lines has no counting
+// lines either.
 func leftLayout(rows []leftRow, off, view int) (pins []int, n int, up, down bool) {
 	n = view
 	if view >= 3 {
@@ -543,21 +555,35 @@ func leftLayout(rows []leftRow, off, view int) (pins []int, n int, up, down bool
 	return pins, max(1, n), up, down
 }
 
-// leftPins lists the rows above off that stay pinned, at most room of them:
-// the agent column header, the planner, and the agent whose tool calls
-// start the window.
+// leftPins lists the rows above off that stay pinned, in tree order, at
+// most room of them. By rank: the agent column header; the agent whose
+// tool calls start the window, the owner of every call in view whose agent
+// row is scrolled out (so of a selected call); the planner. Short of room,
+// the lowest rank goes first: with room for two, the planner is dropped;
+// with one, the owner too.
 func leftPins(rows []leftRow, off, room int) []int {
-	var pins []int
 	var owner *agent
 	if off < len(rows) && rows[off].kind == lkCall {
 		owner = rows[off].agent
 	}
-	for i := 0; i < off && i < len(rows) && len(pins) < room; i++ {
-		r := rows[i]
-		if r.kind == lkHeader || (r.kind == lkAgent && (r.agent.isPlanner || r.agent == owner)) {
+	header, own, planner := -1, -1, -1
+	for i := 0; i < off && i < len(rows); i++ {
+		switch r := rows[i]; {
+		case r.kind == lkHeader && header < 0:
+			header = i
+		case r.kind == lkAgent && r.agent == owner && own < 0:
+			own = i
+		case r.kind == lkAgent && r.agent.isPlanner && planner < 0:
+			planner = i
+		}
+	}
+	var pins []int
+	for _, i := range []int{header, own, planner} {
+		if i >= 0 && len(pins) < room {
 			pins = append(pins, i)
 		}
 	}
+	sort.Ints(pins)
 	return pins
 }
 
