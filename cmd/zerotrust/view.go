@@ -47,7 +47,8 @@ func newViewCmd() *cobra.Command {
 	}
 	fs := cmd.Flags()
 	fs.StringVar(&f.ui, "ui", string(uiAuto), "how to replay: auto (tui when stdin and stdout are terminals and TERM\n"+
-		"is not dumb, else plain), tui or plain (NO_COLOR turns colour off)")
+		"is not dumb, else plain), tui or plain (coloured only on a terminal, never under\n"+
+		"NO_COLOR or TERM=dumb)")
 	fs.Float64Var(&f.speed, "speed", 1, "replay speed multiplier (> 0; 1 is real time, inf shows everything at once);\n"+
 		"plain replay also shortens any single wait to at most 5s")
 	fs.BoolVar(&f.html, "html", false, "(re)generate RUN_DIR/report.html, print its path and exit")

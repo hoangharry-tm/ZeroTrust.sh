@@ -84,7 +84,7 @@ func newRunCmd() *cobra.Command {
 	}
 	fs := cmd.Flags()
 	fs.StringVar(&f.compose, "compose", "", "path to the compose file (default: the first of compose.yaml, compose.yml,\n"+
-		"docker-compose.yaml, docker-compose.yml found under the target dir)")
+		"docker-compose.yaml, docker-compose.yml at the top level of the target directory)")
 	fs.StringVar(&f.provider, "provider", string(agent.ProviderOllama),
 		"LLM provider ("+strings.Join(agent.ProviderNames(), "|")+")")
 	fs.StringVar(&f.model, "model", "", "model name for the chosen provider (required)")
@@ -101,8 +101,9 @@ func newRunCmd() *cobra.Command {
 	fs.DurationVar(&f.attackTimeout, "attack-timeout", pipeline.DefaultAttackTimeout, "wall-clock cap on the attack stage; on expiry the attack is partial and confirmation still runs")
 	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr (not shown in the tui, which shows the stages itself)")
 	fs.StringVar(&f.ui, "ui", string(uiAuto), "how to show the run: auto (tui when stdin and stdout are terminals\n"+
-		"and TERM is not dumb, else plain), tui, plain (one line per event; NO_COLOR\n"+
-		"turns colour off) or none (only the final summary)")
+		"and TERM is not dumb, else plain), tui, plain (one line per stage, candidate,\n"+
+		"verdict and gap; coloured only on a terminal, never under NO_COLOR or TERM=dumb)\n"+
+		"or none (only the final summary)")
 	return cmd
 }
 

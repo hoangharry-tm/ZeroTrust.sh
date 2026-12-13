@@ -177,8 +177,9 @@ zerotrust view runs/<id> [--ui auto|tui|plain] [--speed N] [--html]
 full-screen `tui` when stdin and stdout are both terminals and `TERM` is not
 `dumb`, and `plain` otherwise. `plain` prints one line per stage start and end,
 submitted candidate, oracle verdict, gap and warning, with the verdict as a
-word in a fixed column; it colours only on a terminal and never when
-`NO_COLOR` is set. `none` prints only the final summary. Whatever the mode,
+word in a fixed column, at most one budget line per stage, and a final budget
+line when the run ends. It colours only on a terminal, never when `NO_COLOR`
+is set or `TERM` is `dumb`. `none` prints only the final summary. Whatever the mode,
 the run writes the same `runs/<id>/` files. `--verbose` sends the pipeline's
 log to stderr in `plain` and `none`; the `tui` discards it, since stderr
 output would break the full-screen display, and the stage events are in
@@ -186,7 +187,8 @@ output would break the full-screen display, and the stage events are in
 
 `view` replays a finished run from its `events.jsonl`, in the `tui` or as
 `plain` lines, at the run's own pace divided by `--speed` (`--speed inf`
-prints it all at once). A truncated last line, left by an interrupted run,
+prints it all at once). A `plain` replay also shortens any single wait to at
+most 5 seconds, so a long model call does not stall it. A truncated last line, left by an interrupted run,
 gets a warning and the events before it are still shown. `view --html`
 regenerates `report.html` and prints its path.
 
