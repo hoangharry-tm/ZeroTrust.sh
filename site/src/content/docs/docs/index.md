@@ -8,8 +8,9 @@ it at an application's source tree and compose file. It boots the application
 inside an isolated Docker sandbox, a team of LLM agents attacks the running
 app, and it reports only the vulnerabilities whose exploit a deterministic
 check reproduced against a freshly reset copy of the app. A claim the agent
-cannot back with a working, replayable proof of concept is left out of the
-report; `run.json` still lists it with its verdict.
+cannot back with a working, replayable proof of concept is never reported
+as a finding: it stays out of `findings.sarif`, and `run.json`, `report.md`
+and `report.html` list it separately as a candidate with its verdict.
 
 ## Status
 

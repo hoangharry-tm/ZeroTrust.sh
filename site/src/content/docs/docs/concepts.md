@@ -52,9 +52,11 @@ such as a fresh canary value appearing in a response or a callback reaching
 the out-of-band sink. It never reads the agent's verdict, title or expected
 output. See [Oracles](/docs/oracles/) for what each one checks.
 
-Only confirmed findings appear in `findings.sarif`, `report.md` and `pocs/`.
-Every other candidate is recorded in `run.json` with a verdict and the
-oracle's note.
+Only confirmed findings appear in `findings.sarif` and `pocs/`. Every other
+candidate is recorded in `run.json` with a verdict and the oracles' notes.
+`report.md` lists those candidates and their verdicts under a separate
+heading after the confirmed findings, and `report.html` lists every
+candidate, confirmed rows first, each with its verdict.
 
 ## Verdicts
 

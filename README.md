@@ -22,8 +22,9 @@ boots the application inside an isolated Docker sandbox, a team of LLM agents
 attacks the running app, and every claimed vulnerability is replayed against
 a freshly reset copy while Go code, not the model, decides whether the
 exploit worked. A claim without a working, replayable proof of concept is
-never reported as a finding, not even a low-severity one; it stays in
-`run.json` as an unconfirmed candidate.
+never reported as a finding, not even a low-severity one; `run.json`,
+`report.md` and `report.html` list it separately as a candidate with its
+verdict.
 
 The code is a from-scratch rewrite. It runs end to end, but it is early and
 there are no benchmark results yet, so this README makes no claim about how

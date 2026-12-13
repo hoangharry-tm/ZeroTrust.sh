@@ -15,8 +15,8 @@ overall status reflects the worst stage.
 | file | contents |
 | --- | --- |
 | `findings.sarif` | SARIF 2.1.0, confirmed findings only |
-| `report.md` | human-readable summary |
-| `report.html` | a single offline HTML page of the run, written by the CLI |
+| `report.md` | human-readable summary: confirmed findings, then unconfirmed candidates with their verdicts |
+| `report.html` | a single offline HTML page of the run listing every candidate, written by the CLI |
 | `run.json` | the run manifest, settings, versions and every unconfirmed candidate |
 | `proxy.jsonl` | every request and response that crossed the logging proxy |
 | `pocs/<finding-id>.json` | each confirmed finding's PoC and evidence |
@@ -43,8 +43,14 @@ against the SARIF 2.1.0 JSON schema.
 
 ## `report.md`
 
-A summary of the run: each confirmed finding with its oracle evidence and
-PoC, the stage statuses, and any gaps.
+A summary of the run: the stage statuses, each confirmed finding with its
+oracle evidence and PoC, then, under a separate "Unconfirmed candidates"
+heading, every candidate that was not confirmed with its verdict and the
+oracles' notes. After those come any gaps, the list of artifacts, the
+settings the compose safety rewrite removed, and the per-service capability
+opt-ins the harness spec applied, if any. A
+candidate listed here is not a finding; only `unconfirmed` means it was
+refuted (see [Verdicts](/docs/concepts/#verdicts)).
 
 Text supplied by the agent or the target is treated as untrusted: inline
 values are escaped, and PoC requests sit in a code fence longer than any
