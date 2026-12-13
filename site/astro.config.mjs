@@ -29,7 +29,7 @@ export default defineConfig({
 			editLink: { baseUrl: `${REPO}/edit/v2/site/` },
 			lastUpdated: false,
 			// Placeholder for the design-system tokens a later change fills in.
-			customCss: ['./src/styles/tokens.css'],
+			customCss: ['./src/styles/fonts.css', './src/styles/tokens.css'],
 			plugins: [
 				// Fails `astro build` on any broken internal link or anchor.
 				starlightLinksValidator({ errorOnFallbackPages: false }),
