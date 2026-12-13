@@ -193,14 +193,17 @@ site-search button[data-open-modal] {
 	color: var(--zt-text-muted);
 }
 
+/* The search button looks like an input, so its border must be visible on
+   its own (3:1 for a control boundary). The line tokens are decorative and
+   fall short; text-faint passes on every surface in both modes. */
 @media (min-width: 50rem) {
 	site-search button[data-open-modal] {
-		border: 1px solid var(--zt-line-strong);
+		border: 1px solid var(--zt-text-faint);
 		background-color: var(--zt-surface-0);
 		color: var(--zt-text-muted);
 	}
 	site-search button[data-open-modal]:hover {
-		border-color: var(--zt-text-faint);
+		border-color: var(--zt-text-muted);
 		color: var(--zt-text-emph);
 	}
 }
