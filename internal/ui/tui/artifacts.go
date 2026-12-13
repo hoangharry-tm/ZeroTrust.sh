@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -17,10 +16,13 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // Read caps for run-directory files. They are data from a finished run, but
-// a run directory can be copied from anywhere, so nothing is read unbounded.
+// a run directory can be copied from anywhere, so nothing is read unbounded,
+// and every file is opened through runfs: a symlink is not followed and a
+// FIFO is refused without blocking. A file over its cap is a visible note.
 const (
 	maxRunJSON    = 32 << 20
 	maxPoCFile    = 8 << 20
@@ -105,24 +107,8 @@ func (a *artifacts) note(text string) {
 	a.notes = append(a.notes, note{Kind: "display", Text: body(text)})
 }
 
-func readCapped(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- the caller chose the run directory
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("larger than %d bytes", limit)
-	}
-	return b, nil
-}
-
 func (a *artifacts) loadRunJSON(path string) {
-	b, err := readCapped(path, maxRunJSON)
+	b, err := runfs.ReadFile(path, maxRunJSON)
 	if errors.Is(err, fs.ErrNotExist) {
 		a.note("run.json not found: verdicts come from events only")
 		return
@@ -157,8 +143,8 @@ func (a *artifacts) loadRunJSON(path string) {
 	}
 	for id, f := range a.final {
 		if f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
-			if _, err := os.Stat(filepath.Join(filepath.Dir(path), "pocs", id+".json")); err != nil {
-				a.note("pocs/" + id + ".json missing: no oracle evidence for this confirmed candidate")
+			if st, err := os.Lstat(filepath.Join(filepath.Dir(path), "pocs", id+".json")); err != nil || !st.Mode().IsRegular() {
+				a.note("pocs/" + id + ".json missing or not a regular file: no oracle evidence for this confirmed candidate")
 			}
 		}
 	}
@@ -181,7 +167,7 @@ func (a *artifacts) loadPoCs(dir string) {
 			a.note("pocs/: more than " + strconv.Itoa(maxPoCFiles) + " files; the rest were not read")
 			return
 		}
-		b, err := readCapped(filepath.Join(dir, de.Name()), maxPoCFile)
+		b, err := runfs.ReadFile(filepath.Join(dir, de.Name()), maxPoCFile)
 		if err != nil {
 			a.note("pocs/" + de.Name() + " unreadable: " + err.Error())
 			continue
@@ -221,7 +207,7 @@ func pocExchange(f core.Finding) *exchange {
 }
 
 func (a *artifacts) loadProxy(path string, want map[string]bool) {
-	f, err := os.Open(path) // #nosec G304 -- the caller chose the run directory
+	f, err := runfs.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			a.note("proxy.jsonl unreadable: " + err.Error())
@@ -229,7 +215,7 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 		return
 	}
 	defer func() { _ = f.Close() }()
-	r := bufio.NewReaderSize(io.LimitReader(f, maxProxyTotal), 64<<10)
+	r := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyTotal), 64<<10)
 	bad, long := 0, 0
 	for {
 		line, complete, err := readProxyLine(r)

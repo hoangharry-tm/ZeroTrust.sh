@@ -56,7 +56,8 @@ internal/ui/       app layer; observes engine events one-way (depguard
                    events (bus, events.jsonl reader, replay), theme
                    (generated tokens), tui (Bubble Tea, live + replay),
                    plain (line renderer), htmlreport (single-file
-                   report.html, no JS, hash CSP)
+                   report.html, no JS, hash CSP), runfs (run-dir reads:
+                   no symlinks, no FIFOs, size caps)
 internal/e2e/      integration-tagged end-to-end tests (scripted model)
 internal/itest/    SkipOrFail: skip, or fail when ZT_REQUIRE_INTEGRATION is set
 testdata/vulnapp*  Flask fixture with seeded vulns + decoys, and its patched twin

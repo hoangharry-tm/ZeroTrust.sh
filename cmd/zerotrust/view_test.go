@@ -172,3 +172,44 @@ func TestViewCancelled(t *testing.T) {
 		t.Errorf("interrupted replay: %v", err)
 	}
 }
+
+// A symlinked events.jsonl is refused, not followed out of the run directory.
+func TestViewRefusesSymlinkedEvents(t *testing.T) {
+	outside := runDirWith(t, "vulnapp-full.jsonl", "")
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "events.jsonl"), filepath.Join(dir, "events.jsonl")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	var out, errOut bytes.Buffer
+	err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain())
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("err = %v, want a symlink refusal", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a symlinked events.jsonl was replayed:\n%s", out.String())
+	}
+}
+
+// An events.jsonl over the cap is an error, not a silently shortened replay.
+func TestViewRefusesOversizeEvents(t *testing.T) {
+	dir := runDirWith(t, "vulnapp-full.jsonl", "")
+	info, err := os.Stat(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := viewMaxEventsBytes
+	viewMaxEventsBytes = info.Size() - 1
+	t.Cleanup(func() { viewMaxEventsBytes = old })
+	var out, errOut bytes.Buffer
+	err = runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain())
+	if err == nil || !strings.Contains(err.Error(), "size cap") {
+		t.Fatalf("err = %v, want a size-cap error", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("an oversize events.jsonl was partly replayed:\n%s", out.String())
+	}
+	viewMaxEventsBytes = info.Size()
+	if err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain()); err != nil {
+		t.Errorf("a file exactly at the cap: %v", err)
+	}
+}

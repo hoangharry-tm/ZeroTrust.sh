@@ -14,6 +14,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/tui"
 )
 
@@ -23,6 +24,10 @@ type viewFlags struct {
 	speed float64
 	html  bool
 }
+
+// viewMaxEventsBytes caps the events.jsonl that view reads (a variable only
+// so a test can lower it).
+var viewMaxEventsBytes int64 = runfs.MaxEventsBytes
 
 // viewMaxGap caps each (already speed-scaled) wait of a plain replay, so a
 // long model call or a stalled stage does not freeze the output.
@@ -129,15 +134,17 @@ func checkRunDir(dir string) error {
 
 // loadEvents reads runDir/events.jsonl. A truncated last line is not fatal:
 // the events before it come back with a warning to show. Any other problem,
-// or a file with no events, is an error.
+// or a file with no events, is an error. The file must be a regular file (a
+// symlink is not followed, a FIFO is refused without blocking) of at most
+// runfs.MaxEventsBytes; a larger one is an error, never a silent cut.
 func loadEvents(runDir string) ([]events.Event, string, error) {
 	path := filepath.Join(runDir, "events.jsonl")
-	f, err := os.Open(path) //nolint:gosec // the operator names the run directory to read
+	f, err := runfs.Open(path)
 	if err != nil {
 		return nil, "", fmt.Errorf("events.jsonl: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	evs, err := events.ReadJSONL(f)
+	evs, err := events.ReadJSONL(runfs.LimitReader(f, viewMaxEventsBytes))
 	var warning string
 	switch {
 	case errors.Is(err, events.ErrTruncated):

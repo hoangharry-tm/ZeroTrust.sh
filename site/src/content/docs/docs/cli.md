@@ -137,9 +137,12 @@ Exactly one argument, an existing run directory, is required.
 | `--speed` | `1` | Replay speed multiplier, greater than zero. `1` is real time, `2` twice as fast, `inf` shows every event at once. Each wait between events is also capped after scaling: at 5 s in plain output, 3 s in the tui. |
 | `--html` | `false` | Regenerate `RUN_DIR/report.html` from the files in `RUN_DIR`, print its path to stdout, and exit without a replay. |
 
-`events.jsonl` must exist and hold at least one event. If its last line is
-truncated, as after an interrupted run, the events before it are shown and a
-warning goes to stderr (after the tui exits, in tui mode).
+`events.jsonl` must exist, be a regular file and hold at least one event. A
+symlink is refused rather than followed out of the run directory, a FIFO or
+device is refused without waiting on it, and a file larger than 256 MiB is
+an error rather than a shortened replay. If its last line is truncated, as
+after an interrupted run, the events before it are shown and a warning goes
+to stderr (after the tui exits, in tui mode).
 
 In the tui replay, `space` pauses and resumes, `<` and `>` halve and double
 the speed, and `q` or `ctrl+c` quits.
@@ -147,7 +150,9 @@ the speed, and `q` or `ctrl+c` quits.
 `--html` writes the page to a temporary file in `RUN_DIR` and renames it into
 place, with mode `0600`. It fails only if `run.json` is missing or invalid or
 the page cannot be written; any other missing or unreadable input becomes a
-note in the page.
+note in the page. The same rules apply to every file the tui and `--html`
+read from `RUN_DIR`: symlinks and FIFOs are refused, and a file over its size
+cap is reported in a note, never cut short silently.
 
 ## `zerotrust doctor`
 

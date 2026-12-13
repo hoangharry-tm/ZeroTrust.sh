@@ -17,6 +17,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // Input size caps. A run directory is written by the pipeline, but the
@@ -27,12 +28,10 @@ const (
 	maxPoCBytes      = 16 << 20 // one pocs/*.json file
 	maxPoCTotalBytes = 64 << 20 // every PoC file together
 	maxPoCFiles      = 1000
-	maxEventsBytes   = 256 << 20 // read time bound; events are streamed, not held
-	maxTraceRows     = 5000      // timeline rows kept in memory and shown
-	maxProxyLine     = 16 << 20  // one proxy.jsonl line (two 4 MiB bodies, base64)
+	maxEventsBytes   = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
+	maxTraceRows     = 5000                 // timeline rows kept in memory and shown
+	maxProxyLine     = 16 << 20             // one proxy.jsonl line (two 4 MiB bodies, base64)
 )
-
-var errNotRegular = errors.New("not a regular file")
 
 // runFile is the decoded shape of run.json. It mirrors the report package's
 // record, with string fields where the engine uses enum types, so an
@@ -101,71 +100,12 @@ func (in *inputs) notef(format string, args ...any) {
 	in.notes = append(in.notes, fmt.Sprintf(format, args...))
 }
 
-// describeType names a non-regular file mode for a note.
-func describeType(m fs.FileMode) string {
-	switch {
-	case m&fs.ModeSymlink != 0:
-		return "a symlink (not followed)"
-	case m.IsDir():
-		return "a directory"
-	case m&fs.ModeNamedPipe != 0:
-		return "a FIFO"
-	case m&fs.ModeSocket != 0:
-		return "a socket"
-	case m&fs.ModeDevice != 0:
-		return "a device"
-	}
-	return "not a regular file"
-}
-
-// openRegular opens path only if it is a regular file in its own right: a
-// symlink is not followed (it could point outside the run directory) and a
-// FIFO or device is refused without blocking on it.
-func openRegular(path string) (*os.File, error) {
-	st, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: it is %s", errNotRegular, describeType(st.Mode()))
-	}
-	f, err := openNoFollow(path)
-	if err != nil {
-		return nil, err
-	}
-	if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() {
-		_ = f.Close()
-		if err == nil {
-			err = fmt.Errorf("%w: it is %s", errNotRegular, describeType(fst.Mode()))
-		}
-		return nil, err
-	}
-	return f, nil
-}
-
-// readCapped reads a regular file of at most limit bytes.
-func readCapped(path string, limit int64) ([]byte, error) {
-	f, err := openRegular(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("larger than %d bytes", limit)
-	}
-	return b, nil
-}
-
 // load reads runDir. Only a missing or invalid run.json is an error; every
 // other problem becomes a note that the report shows.
 func load(runDir string) (*inputs, error) {
 	in := &inputs{pocs: map[string]core.Finding{}, proxy: map[string]core.ProxyLogEntry{}, ix: newEventIndex()}
 
-	b, err := readCapped(filepath.Join(runDir, "run.json"), maxRunJSONBytes)
+	b, err := runfs.ReadFile(filepath.Join(runDir, "run.json"), maxRunJSONBytes)
 	if err != nil {
 		return nil, fmt.Errorf("htmlreport: read run.json: %w", err)
 	}
@@ -194,7 +134,7 @@ func (in *inputs) loadPoCs(runDir string) {
 		return
 	}
 	if !st.IsDir() {
-		in.notef("pocs/ was skipped: it is %s, not a directory", describeType(st.Mode()))
+		in.notef("pocs/ was skipped: it is %s, not a directory", runfs.DescribeType(st.Mode()))
 		return
 	}
 	ents, err := os.ReadDir(dir)
@@ -208,7 +148,7 @@ func (in *inputs) loadPoCs(runDir string) {
 			continue
 		}
 		if !e.Type().IsRegular() {
-			in.notef("pocs/%s was skipped: it is %s", e.Name(), describeType(e.Type()))
+			in.notef("pocs/%s was skipped: it is %s", e.Name(), runfs.DescribeType(e.Type()))
 			continue
 		}
 		names = append(names, e.Name())
@@ -226,7 +166,7 @@ func (in *inputs) loadPoCs(runDir string) {
 			break
 		}
 		limit := min(int64(maxPoCBytes), maxPoCTotalBytes-total)
-		b, err := readCapped(filepath.Join(dir, name), limit)
+		b, err := runfs.ReadFile(filepath.Join(dir, name), limit)
 		if err != nil {
 			in.notef("pocs/%s could not be read: %v", name, err)
 			continue
@@ -252,7 +192,7 @@ func (in *inputs) loadPoCs(runDir string) {
 // loadEvents streams events.jsonl: every event feeds the candidate index,
 // and only the first maxTraceRows are kept for the timeline.
 func (in *inputs) loadEvents(runDir string) {
-	f, err := openRegular(filepath.Join(runDir, "events.jsonl"))
+	f, err := runfs.Open(filepath.Join(runDir, "events.jsonl"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			in.notef("events.jsonl was skipped: %v", err)
@@ -261,7 +201,7 @@ func (in *inputs) loadEvents(runDir string) {
 	}
 	defer func() { _ = f.Close() }()
 	in.hasEvents = true
-	r := events.NewReader(io.LimitReader(f, maxEventsBytes))
+	r := events.NewReader(runfs.LimitReader(f, maxEventsBytes))
 	for {
 		e, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -313,7 +253,7 @@ func (in *inputs) loadProxy(runDir string) {
 			}
 		}
 	}
-	f, err := openRegular(filepath.Join(runDir, "proxy.jsonl"))
+	f, err := runfs.Open(filepath.Join(runDir, "proxy.jsonl"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			in.notef("proxy.jsonl was skipped: %v", err)

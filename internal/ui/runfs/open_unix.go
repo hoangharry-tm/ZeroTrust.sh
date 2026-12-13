@@ -1,6 +1,6 @@
 //go:build unix
 
-package htmlreport
+package runfs
 
 import (
 	"os"
@@ -9,7 +9,7 @@ import (
 
 // openNoFollow opens path read-only without following a final symlink
 // (O_NOFOLLOW) and without blocking on a FIFO or device (O_NONBLOCK); the
-// caller still checks with fstat that what it got is a regular file.
+// caller (Open) still checks with fstat that what it got is a regular file.
 func openNoFollow(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a fixed name inside the run directory the caller chose
 }
