@@ -1,0 +1,163 @@
+---
+// The sandbox perimeter, drawn inline so its text stays live Plex and its
+// colours follow the theme through the --zt-* tokens.
+//
+// Placement follows docs/design/interfaces.md ("Topology") and the sandbox
+// docs page: zt-proxy is the only container on all three internal networks;
+// zt-attacker is on attack only; target services and zt-oob share target;
+// zt-oracle is on oracle only. The host drives containers from outside and
+// holds the model keys. The one heavy path is an exploit's: attacker, proxy,
+// target, then the target's callback to zt-oob.
+---
+
+<svg
+	class="perimeter"
+	viewBox="0 0 960 340"
+	role="img"
+	aria-labelledby="perimeter-title perimeter-desc"
+>
+	<title id="perimeter-title">The sandbox perimeter</title>
+	<desc id="perimeter-desc">
+		The zerotrust process and the model keys stay on the host and drive the sandbox from outside.
+		Inside the sandbox perimeter are three internal networks with no route out: attack, target and
+		oracle. ztproxy is the only container on all three and logs every request. zt-attacker is on
+		the attack network, the target app and the out-of-band sink zt-oob are on the target network,
+		and zt-oracle, the victim Chrome, is on the oracle network and reaches the target only through
+		ztproxy. The highlighted exploit path runs from zt-attacker through ztproxy to the target app,
+		and from the target app to zt-oob, which records the callback.
+	</desc>
+
+	<!-- host -->
+	<text class="lab faint" x="10" y="132">HOST</text>
+	<rect class="node" x="10" y="146" width="140" height="50" rx="2"></rect>
+	<text class="name" x="22" y="168">zerotrust</text>
+	<text class="note" x="22" y="184">model keys stay here</text>
+	<path class="link dashed" d="M150 171H190"></path>
+	<text class="tag" x="170" y="162" text-anchor="middle">exec</text>
+
+	<!-- perimeter: dashed amber sides, a solid 2px amber top rule, a label -->
+	<path class="perimeter-line" d="M191 12V329H949V12"></path>
+	<rect class="perimeter-top" x="190" y="10" width="760" height="2"></rect>
+	<text class="lab accent" x="206" y="32">SANDBOX</text>
+	<text class="note" x="934" y="32" text-anchor="end">internal networks, no route out</text>
+
+	<!-- lanes -->
+	<path class="hair" d="M192 44H948"></path>
+	<path class="hair" d="M206 138H934"></path>
+	<path class="hair" d="M206 228H934"></path>
+	<text class="tag" x="206" y="66">attack</text>
+	<text class="tag" x="206" y="156">target</text>
+	<text class="tag" x="206" y="246">oracle</text>
+
+	<!-- ztproxy spans all three lanes -->
+	<rect class="proxy" x="510" y="56" width="92" height="260" rx="2"></rect>
+	<text class="name accent" x="556" y="78" text-anchor="middle">ztproxy</text>
+	<text class="note" x="556" y="290" text-anchor="middle">logs every</text>
+	<text class="note" x="556" y="304" text-anchor="middle">request</text>
+
+	<!-- containers -->
+	<rect class="node" x="290" y="70" width="150" height="44" rx="2"></rect>
+	<text class="name" x="302" y="96">zt-attacker</text>
+
+	<rect class="node" x="650" y="156" width="140" height="50" rx="2"></rect>
+	<text class="name" x="662" y="178">web</text>
+	<text class="note" x="662" y="194">the app under test</text>
+
+	<rect class="node" x="830" y="156" width="100" height="50" rx="2"></rect>
+	<text class="name" x="842" y="178">zt-oob</text>
+	<text class="note" x="842" y="194">OOB sink</text>
+
+	<rect class="node" x="290" y="250" width="150" height="50" rx="2"></rect>
+	<text class="name" x="302" y="272">zt-oracle</text>
+	<text class="note" x="302" y="288">victim Chrome</text>
+
+	<!-- the oracle's own path to the target, through the proxy -->
+	<path class="link" d="M440 275H510"></path>
+
+	<!-- the one highlighted path: the exploit -->
+	<path class="exploit" d="M440 92H556V181H650M790 181H830"></path>
+	<text class="note muted" x="650" y="222">exploit path: the target called zt-oob</text>
+</svg>
+
+<style>
+	.perimeter {
+		display: block;
+		width: 100%;
+		min-width: 760px;
+		height: auto;
+	}
+	text {
+		font-family: var(--zt-font-sans);
+		font-size: var(--zt-label-size);
+		fill: var(--zt-text-faint);
+	}
+	.lab {
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-label-size);
+		font-weight: var(--zt-label-weight);
+		letter-spacing: var(--zt-label-tracking);
+	}
+	.name {
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-text-sm);
+		fill: var(--zt-text-body);
+	}
+	.tag {
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-label-size);
+		fill: var(--zt-text-faint);
+	}
+	.note {
+		font-size: var(--zt-label-size);
+		fill: var(--zt-text-faint);
+	}
+	.muted {
+		fill: var(--zt-text-muted);
+	}
+	.accent {
+		fill: var(--zt-accent);
+	}
+	.faint {
+		fill: var(--zt-text-faint);
+	}
+	.node {
+		fill: var(--zt-surface-0);
+		stroke: var(--zt-line-strong);
+		stroke-width: 2;
+	}
+	/* Amber as a stroke only: the proxy's fill is the band's own surface. */
+	.proxy {
+		fill: var(--zt-surface-1);
+		stroke: var(--zt-accent);
+		stroke-width: 2;
+	}
+	.perimeter-line {
+		fill: none;
+		stroke: var(--zt-accent);
+		stroke-width: 2;
+		stroke-dasharray: 10 6;
+	}
+	.perimeter-top {
+		fill: var(--zt-accent);
+	}
+	.hair {
+		stroke: var(--zt-line);
+		stroke-width: 1;
+	}
+	.link {
+		fill: none;
+		stroke: var(--zt-line-strong);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.dashed {
+		stroke-dasharray: 3 4;
+	}
+	.exploit {
+		fill: none;
+		stroke: var(--zt-text-emph);
+		stroke-width: 3;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+</style>

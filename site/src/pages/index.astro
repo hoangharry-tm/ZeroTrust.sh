@@ -7,6 +7,7 @@ import '../styles/tokens.css';
 import '../styles/landing.css';
 import TerminalFrame from '../components/landing/TerminalFrame.astro';
 import FindingsExcerpt from '../components/landing/FindingsExcerpt.astro';
+import Perimeter from '../components/landing/Perimeter.astro';
 import logoRaw from '../assets/brand/logo-dark.svg?raw';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -110,6 +111,21 @@ const commands = [
 				</div>
 				<div class="shot">
 					<TerminalFrame />
+				</div>
+			</section>
+
+			<section class="bleed raised" aria-labelledby="perimeter">
+				<div class="wrap band">
+					<header>
+						<h2 id="perimeter">The sandbox perimeter</h2>
+						<p>
+							Three internal networks with no route out. The attacker, the target and the victim
+							browser meet only through <code>ztproxy</code>, which logs every request. Model keys stay
+							on the host.
+						</p>
+						<p><a href={to('/design/adr/0001-three-network-sandbox/')}>Why three networks</a></p>
+					</header>
+					<div class="scroll"><Perimeter /></div>
 				</div>
 			</section>
 

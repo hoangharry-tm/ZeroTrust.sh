@@ -309,6 +309,12 @@ code {
 	}
 }
 
+/* Wide figures scroll inside their column rather than shrink their text. */
+.scroll {
+	overflow-x: auto;
+	min-width: 0;
+}
+
 /* Column items: a 1px top rule and 20px above the text. */
 .cols {
 	display: grid;
