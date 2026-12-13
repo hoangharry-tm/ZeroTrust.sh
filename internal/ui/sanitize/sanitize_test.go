@@ -3,10 +3,12 @@ package sanitize
 import (
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -138,11 +140,33 @@ func TestLimitLargeInputIsBounded(t *testing.T) {
 }
 
 // TestLinear guards against quadratic rescans of unterminated sequences.
+// It times each adversarial pattern at n and 4n repetitions: linear work
+// grows about 4x, quadratic about 16x. The bound (10x) sits between, and the
+// best of several runs is used so scheduler noise cannot fail it.
 func TestLinear(t *testing.T) {
-	for _, unit := range []string{"\x1b]", "\x9d", "\u009d", "\x1b[", "\u009b1;", "\x1bP"} {
-		in := strings.Repeat(unit, 200_000)
-		out := Text(in)
-		assertSafe(t, out, false)
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	const n = 4_000
+	best := func(in string) time.Duration {
+		assertSafe(t, Text(in), false)
+		d := time.Duration(math.MaxInt64)
+		for range 5 {
+			start := time.Now()
+			_ = Text(in)
+			d = min(d, time.Since(start))
+		}
+		return max(d, time.Microsecond)
+	}
+	for _, unit := range []string{
+		"\x1b]", "\x9d", "\u009d", "\x1b[", "\u009b1;", "\x1bP",
+		"\x1b]0;" + strings.Repeat("a", 64), "\x1b[" + strings.Repeat("1;", 64),
+	} {
+		small := best(strings.Repeat(unit, n))
+		large := best(strings.Repeat(unit, 4*n))
+		if ratio := float64(large) / float64(small); ratio > 10 {
+			t.Errorf("unit %q: 4x input took %.1fx as long (%v vs %v): superlinear", unit, ratio, large, small)
+		}
 	}
 }
 
@@ -247,6 +271,9 @@ func FuzzText(f *testing.F) {
 		}
 		line := Line(in)
 		assertSafe(t, line, true)
+		if again := Line(line); again != line {
+			t.Fatalf("Line not idempotent: %q -> %q", line, again)
+		}
 
 		limit %= 4096
 		tl := TextLimit(in, limit)
@@ -260,6 +287,16 @@ func FuzzText(f *testing.F) {
 		if len(text) <= limit && tl != text {
 			t.Fatalf("TextLimit(%d) = %q, want untruncated %q", limit, tl, text)
 		}
-		assertSafe(t, LineLimit(in, limit), true)
+		ll := LineLimit(in, limit)
+		assertSafe(t, ll, true)
+		if limit <= 0 && ll != "" {
+			t.Fatalf("LineLimit(%d) = %q, want empty", limit, ll)
+		}
+		if limit > 0 && len(ll) > limit {
+			t.Fatalf("LineLimit(%d) returned %d bytes", limit, len(ll))
+		}
+		if len(line) <= limit && ll != line {
+			t.Fatalf("LineLimit(%d) = %q, want untruncated %q", limit, ll, line)
+		}
 	})
 }
