@@ -29,6 +29,7 @@ type runState struct {
 	manifest *core.RunManifest
 	in       report.Input
 	outDir   string
+	events   *core.Emitter // observe-only; never read by a stage decision
 
 	oracles Oracles
 	attack  agent.Result
@@ -55,6 +56,7 @@ func runWith(ctx context.Context, cfg Config, rt Runtime) (res Result, err error
 		return Result{Overall: core.StatusFailed}, err
 	}
 	s := newRunState(cfg, rt)
+	defer cfg.emitter.Close()
 	defer func() {
 		if p := recover(); p != nil {
 			res, err = s.recoverPanic(ctx, p)
@@ -81,6 +83,7 @@ func newRunState(cfg Config, rt Runtime) *runState {
 		log:      cfg.Logger,
 		now:      cfg.now,
 		manifest: manifest,
+		events:   cfg.emitter,
 		outDir:   filepath.Join(cfg.OutputRoot, cfg.RunID),
 		in: report.Input{
 			RunID:            cfg.RunID,
@@ -117,10 +120,51 @@ func effectiveMaxLLMCalls(cfg Config) int {
 func (s *runState) start(stage core.Stage) {
 	s.stage = stage
 	s.manifest.StartStage(stage, s.now())
+	s.events.Emit(core.Event{Kind: core.EventStageStarted, Stage: string(stage)})
 }
 
 func (s *runState) end(stage core.Stage, status core.StageStatus, detail string) {
 	s.manifest.EndStage(stage, status, detail, s.now())
+	s.events.Emit(core.Event{Kind: core.EventStageEnded, Stage: string(stage), Status: string(status), Detail: detail})
+}
+
+// emitNotes publishes each note as an event of kind (gap or warning) for
+// stage, after the stage has recorded it.
+func (s *runState) emitNotes(kind core.EventKind, stage core.Stage, notes []string) {
+	for _, n := range notes {
+		s.events.Emit(core.Event{Kind: kind, Stage: string(stage), Detail: n})
+	}
+}
+
+// emitVerdicts publishes one oracle_verdict per candidate from the settled
+// confirmed and unconfirmed lists. For a confirmed candidate Oracle is the
+// confirming kind (its first non-replay evidence); for any other it is left
+// empty and Detail carries the per-oracle notes.
+func (s *runState) emitVerdicts() {
+	for _, f := range s.in.Confirmed {
+		ev := core.Event{Kind: core.EventOracleVerdict, Stage: string(core.StageConfirm), CandidateID: f.ID,
+			Class: string(f.Class), Title: f.Title, Verdict: string(core.VerdictConfirmed)}
+		for _, e := range f.Confirmation.Evidence {
+			if e.Kind != core.OracleReplay {
+				ev.Oracle = string(e.Kind)
+				break
+			}
+		}
+		s.events.Emit(ev)
+	}
+	for _, u := range s.in.Unconfirmed {
+		s.events.Emit(core.Event{Kind: core.EventOracleVerdict, Stage: string(core.StageConfirm), CandidateID: u.ID,
+			Class: string(u.Class), Title: u.Title, Verdict: u.Verdict, Detail: joinNotes(u.Notes)})
+	}
+}
+
+// writeEvents writes events.jsonl from the run's event record. It is
+// observational output: a failure is logged and never changes the run's
+// status or run.json.
+func (s *runState) writeEvents(ctx context.Context) {
+	if err := report.WriteEvents(s.outDir, s.events.Events()); err != nil {
+		s.log.ErrorContext(ctx, "pipeline: write events.jsonl", "err", err)
+	}
 }
 
 // stages runs sandbox through confirm, returning early when a stage fails in a
@@ -149,6 +193,7 @@ func (s *runState) stages(ctx context.Context) {
 		return
 	}
 	s.in.ReconGaps = pack.Gaps
+	s.emitNotes(core.EventGap, core.StageRecon, pack.Gaps)
 	if len(pack.Gaps) > 0 {
 		s.end(core.StageRecon, core.StatusPartial, fmt.Sprintf("%d gap(s)", len(pack.Gaps)))
 	} else {
@@ -165,6 +210,7 @@ func (s *runState) stages(ctx context.Context) {
 	}
 	s.oracles = o
 	s.in.OracleNotes = o.Notes
+	s.emitNotes(core.EventWarning, core.StageOracle, o.Notes)
 	if o.Partial {
 		s.end(core.StageOracle, core.StatusPartial, oracleDetail(o.Notes))
 	} else {
@@ -181,6 +227,7 @@ func (s *runState) stages(ctx context.Context) {
 	s.in.AttackGaps = res.Gaps
 	status, detail, reason := classifyAttack(aerr, res)
 	s.in.StopReason = reason
+	s.emitNotes(core.EventGap, core.StageAttack, res.Gaps)
 	s.end(core.StageAttack, status, detail)
 
 	// Stage: confirm (always runs on what was collected).
@@ -198,6 +245,7 @@ func (s *runState) confirm(ctx context.Context) {
 	if err := ctx.Err(); err != nil {
 		reason := "run cancelled before confirmation"
 		s.in.Unconfirmed = allUnconfirmed(candidates, "not confirmed: "+reason)
+		s.emitVerdicts()
 		s.end(core.StageConfirm, core.StatusFailed, reason)
 		return
 	}
@@ -213,11 +261,13 @@ func (s *runState) confirm(ctx context.Context) {
 		disabled = map[core.OracleKind]string{core.OracleOOB: "the OOB sink went down when the attacker was stopped"}
 		degraded = "OOB oracle disabled: " + serr.Error()
 		s.log.WarnContext(ctx, "pipeline: confirming without the OOB oracle", "err", serr)
+		s.emitNotes(core.EventWarning, core.StageConfirm, []string{degraded})
 	default:
 		// The agent's influence may not have ended: confirming now could
 		// credit the agent's leftover activity to a replayed PoC.
 		reason := "stop attacker failed: " + serr.Error()
 		s.in.Unconfirmed = allUnconfirmed(candidates, "not confirmed: "+reason)
+		s.emitVerdicts()
 		s.end(core.StageConfirm, core.StatusFailed, reason)
 		s.log.ErrorContext(ctx, "pipeline: stop attacker failed", "err", serr)
 		return
@@ -234,6 +284,7 @@ func (s *runState) confirm(ctx context.Context) {
 		}
 		detail = joinNotes(nonEmpty(degraded, detail))
 	}
+	s.emitVerdicts()
 	s.end(core.StageConfirm, status, detail)
 }
 
@@ -286,6 +337,7 @@ func (s *runState) writeReport(ctx context.Context) (Result, error) {
 	if err := report.WriteArtifacts(s.outDir, s.in); err != nil {
 		s.end(core.StageReport, core.StatusFailed, "write report: "+err.Error())
 		s.manifest.Ended = s.now()
+		s.writeEvents(ctx)
 		if jerr := report.WriteRunJSON(s.outDir, s.in); jerr != nil {
 			s.log.ErrorContext(ctx, "pipeline: write run.json after a report failure", "err", jerr)
 		}
@@ -293,6 +345,7 @@ func (s *runState) writeReport(ctx context.Context) (Result, error) {
 	}
 	s.end(core.StageReport, core.StatusComplete, "")
 	s.manifest.Ended = s.now()
+	s.writeEvents(ctx)
 	if err := report.WriteRunJSON(s.outDir, s.in); err != nil {
 		return s.result(core.StatusFailed), fmt.Errorf("pipeline: write run.json: %w", err)
 	}

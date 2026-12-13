@@ -116,6 +116,17 @@ type Config struct {
 	// Logger receives stage lifecycle events. Nil discards them.
 	Logger *slog.Logger
 
+	// Events observes the run: stage, agent, tool, budget, candidate and
+	// verdict events (see core.Event). Nil means core.NopSink. It is one-way:
+	// the sink is fed copies through the run's core.Emitter, which never
+	// waits on it and recovers its panics, and nothing it does can change
+	// the run. The run records the same events in runs/<id>/events.jsonl
+	// whatever the sink.
+	Events core.EventSink
+
+	// emitter is the run's event emitter, built by prepare from Events.
+	emitter *core.Emitter
+
 	// now is the clock, injected in tests for deterministic timings. Nil means
 	// time.Now.
 	now func() time.Time
@@ -212,6 +223,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	if err != nil {
 		return Result{Overall: core.StatusFailed}, err
 	}
+	defer cfg.emitter.Close()
 	spec, err := loadHarnessSpec(cfg)
 	if err != nil {
 		return Result{RunID: cfg.RunID, Overall: core.StatusFailed}, err
@@ -253,6 +265,11 @@ func (cfg Config) prepare() (Config, error) {
 	cfg.OutputRoot = outRoot
 	if err := cfg.checkPricing(); err != nil {
 		return cfg, err
+	}
+	if cfg.emitter == nil {
+		// The wall clock, not cfg.now: event timestamps must not draw on
+		// (and so shift) the clock the manifest's timings come from.
+		cfg.emitter = core.NewEmitter(cfg.Events, time.Now)
 	}
 	return cfg, nil
 }
@@ -314,4 +331,13 @@ func (cfg Config) toolInfoMap() map[string]report.ToolInfo {
 		out[name] = info
 	}
 	return out
+}
+
+// eventSink is the run emitter as an EventSink, or nil when there is none
+// (a nil *core.Emitter must not become a non-nil interface).
+func (cfg Config) eventSink() core.EventSink {
+	if cfg.emitter == nil {
+		return nil
+	}
+	return cfg.emitter
 }
