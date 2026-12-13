@@ -107,6 +107,18 @@ func (r *Renderer) Handle(e events.Event) {
 	}
 }
 
+// Notice writes one line from the caller itself, not from the run: word in
+// the verdict column (muted, cut to the column) and text after it, with no
+// time or stage. Both are sanitised. After Close, Notice does nothing.
+func (r *Renderer) Notice(word, text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, fit(word, theme.VerdictWidth)), sanitize.LineLimit(text, maxDetail))
+}
+
 // Incomplete tells the Renderer that the events it was given are not the
 // whole run (a truncated events.jsonl, a replay stopped early, events lost
 // in delivery), so Close labels its budget line "last", not "final".

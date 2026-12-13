@@ -299,3 +299,72 @@ func TestSignalIsOnePress(t *testing.T) {
 		t.Fatal("a second press did not leave")
 	}
 }
+
+// TestLiveReportsDrops: Options.Dropped fires once, as RunLive returns, when
+// the display dropped events (drained into the model or still pending in
+// its queue), and not at all when it dropped none.
+func TestLiveReportsDrops(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		hook  func(*model)
+		calls int32
+	}{
+		{"none", func(*model) {}, 0},
+		{"display queue", func(m *model) { m.dropped = 2 }, 1},
+		{"still queued", func(m *model) { m.in.dropped = 3 }, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bus := events.NewBus(0)
+			defer bus.Close()
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close(); _ = w.Close() }()
+			testHookModel = c.hook
+			defer func() { testHookModel = nil }()
+			done := make(chan struct{})
+			close(done)
+			var calls atomic.Int32
+			errc := make(chan error, 1)
+			go func() {
+				errc <- RunLive(context.Background(), func() {}, bus, done, nil,
+					Options{Input: r, Output: io.Discard, Dropped: func() { calls.Add(1) }})
+			}()
+			time.Sleep(300 * time.Millisecond) // let the program start reading input
+			if _, err := w.WriteString("q"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-errc:
+				if err != nil {
+					t.Fatalf("RunLive: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("RunLive did not return")
+			}
+			if n := calls.Load(); n != c.calls {
+				t.Errorf("Dropped called %d times, want %d", n, c.calls)
+			}
+		})
+	}
+}
+
+func TestLiveDropped(t *testing.T) {
+	m := newModel(Options{}, true, newInbox(1))
+	if liveDropped(0, m.in, nil) || liveDropped(0, m.in, m) {
+		t.Error("no drops reported as drops")
+	}
+	if !liveDropped(1, m.in, nil) {
+		t.Error("a bus drop was missed")
+	}
+	m.in.push(events.Event{Kind: events.EventWarning})
+	m.in.push(events.Event{Kind: events.EventWarning}) // the queue holds one
+	if !liveDropped(0, m.in, nil) {
+		t.Error("a drop still in the display queue was missed")
+	}
+	m.absorb(m.in.drain())
+	if !liveDropped(0, m.in, m) || liveDropped(0, m.in, nil) {
+		t.Error("a drop folded into the model was missed, or counted without it")
+	}
+}

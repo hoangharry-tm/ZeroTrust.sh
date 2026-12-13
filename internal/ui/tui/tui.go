@@ -52,6 +52,11 @@ type Options struct {
 	// that takes over the display if the TUI leaves early uses it to print
 	// only the events the TUI never showed.
 	Shown func(seq uint64)
+	// Dropped, when set, is called once as RunLive returns if the live TUI
+	// dropped any event (its display queue or its Bus subscription was
+	// full). Such an event may have a Seq at or below the last Shown value
+	// without ever having been drawn. Ignored by RunReplay.
+	Dropped func()
 }
 
 // replayMaxGap caps each wait between replayed events, so a long model call
@@ -121,11 +126,16 @@ func RunLive(ctx context.Context, cancel context.CancelFunc, bus *events.Bus, do
 	}
 	in := newInbox(liveQueueCap)
 	sub := bus.Subscribe(in.push)
+	var m *model
 	defer func() {
 		sub.Unsubscribe()
 		select {
 		case <-sub.Done():
 		case <-time.After(time.Second): // push never blocks; this is a backstop
+		}
+		// The program has returned, so m is no longer touched by the UI.
+		if opts.Dropped != nil && liveDropped(sub.Dropped(), in, m) {
+			opts.Dropped()
 		}
 	}()
 
@@ -133,7 +143,7 @@ func RunLive(ctx context.Context, cancel context.CancelFunc, bus *events.Bus, do
 		start()
 	}
 
-	m := newModel(opts, true, in)
+	m = newModel(opts, true, in)
 	m.cancel = cancel
 	m.busDropped = sub.Dropped
 	if testHookModel != nil {
@@ -162,6 +172,13 @@ func RunLive(ctx context.Context, cancel context.CancelFunc, bus *events.Bus, do
 	close(stop)
 	wg.Wait()
 	return err
+}
+
+// liveDropped reports whether a live TUI lost any event: at its Bus
+// subscription, in its display queue since the last frame, or in one the
+// model already folded. m may be nil (the program never started).
+func liveDropped(busDropped uint64, in *inbox, m *model) bool {
+	return busDropped > 0 || in.pendingDrops() > 0 || (m != nil && m.dropped > 0)
 }
 
 // RunReplay renders a finished run from its events (as read from

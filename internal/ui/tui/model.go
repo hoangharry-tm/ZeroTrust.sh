@@ -62,6 +62,13 @@ func (q *inbox) markCtxDone() {
 	q.mu.Unlock()
 }
 
+// pendingDrops is the drop count not yet drained into the model.
+func (q *inbox) pendingDrops() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.dropped
+}
+
 type drained struct {
 	evs     []events.Event
 	dropped int

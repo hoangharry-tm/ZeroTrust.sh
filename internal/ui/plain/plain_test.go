@@ -354,3 +354,25 @@ func TestAbsurdUsageIsInvalid(t *testing.T) {
 		t.Errorf("a sane usage changed format: %q", got)
 	}
 }
+
+// A notice is one line: no time, no stage, the word in the verdict column,
+// both parts sanitised; after Close it writes nothing.
+func TestNotice(t *testing.T) {
+	var buf bytes.Buffer
+	r := New(&buf, false)
+	r.Notice("tui", "stopped\x1b[2J; see events.jsonl")
+	want := strings.Repeat(" ", 7+2+stageWidth+2) + pad("tui", 13) + "  stopped"
+	got := buf.String()
+	if !strings.HasPrefix(got, want) || strings.ContainsRune(got, 0x1b) || strings.Count(got, "\n") != 1 {
+		t.Errorf("notice = %q, want prefix %q, no ESC, one line", got, want)
+	}
+	if !strings.HasSuffix(got, "; see events.jsonl\n") {
+		t.Errorf("notice = %q lost its text", got)
+	}
+	r.Close()
+	buf.Reset()
+	r.Notice("tui", "late")
+	if buf.Len() != 0 {
+		t.Errorf("notice after Close wrote %q", buf.String())
+	}
+}
