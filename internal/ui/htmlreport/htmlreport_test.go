@@ -110,6 +110,12 @@ func TestGolden(t *testing.T) {
 		if !strings.Contains(got, s) {
 			t.Errorf("report lacks %q", s)
 		}
+	}	// PoC requests read in index order: a request left out as a repeat of
+	// an evidence request is noted where it would have been.
+	first := strings.Index(got, ">PoC request 1 of 2<")
+	dup := strings.Index(got, "PoC request 2 of 2 is byte-identical")
+	if first < 0 || dup < 0 || dup < first {
+		t.Errorf("PoC request 2 of 2's note (at %d) should follow PoC request 1 of 2 (at %d)", dup, first)
 	}
 }
 

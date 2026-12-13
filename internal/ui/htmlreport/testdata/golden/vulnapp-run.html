@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-U9GOlHjXc2hxmsZRw4GkgYy1DNnEXc4bB0&#43;8QRkIxjY=&#39;; img-src data:; font-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-XwkNAQSZGamn3R12VO2zR/SiJr8vC/R&#43;koXbZPvGNJg=&#39;; img-src data:; font-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
@@ -175,7 +175,7 @@ table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
 }
 .fbody { padding: 20px 12px 32px; }
 .fbody .title { color: var(--zt-text-emph); font-size: 16px; line-height: 1.5; font-weight: 500; overflow-wrap: anywhere; max-width: 64rem; }
-.fbody .dup { margin-bottom: 8px; }
+.fbody .dup { grid-column: 1 / -1; margin: 0; }
 .legend { margin-bottom: 12px; }
 /* visually hidden, still read by screen readers */
 .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -258,7 +258,8 @@ Server: Werkzeug/3.0.1 Python/3.12.7
 
 zt-canary-4f1c9e0b7a2d</pre></figure></div>
         </div>
-        <h4 class="lab sub-h">PoC requests</h4><p class="small muted dup">PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.</p>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><p class="small muted dup">PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.</p></div>
         <h4 class="lab sub-h">PoC expects</h4>
         <ul class="plain mono small"><li>the secrets-row canary appears in the response body</li></ul>
       </div>
@@ -313,11 +314,11 @@ Content-Type: application/json
 
 {&#34;id&#34;: 1, &#34;owner&#34;: &#34;admin&#34;, &#34;body&#34;: &#34;zt-canary-91d07e55c3ab&#34;}</pre></figure></div>
         </div>
-        <h4 class="lab sub-h">PoC requests</h4><p class="small muted dup">PoC request 2 of 2 is byte-identical to the Evidence 1 request above and is not repeated.</p>
+        <h4 class="lab sub-h">PoC requests</h4>
         <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 2</span><span class="lab agent">Agent-written</span></figcaption><pre>POST http://zt-target:5000/login
 Content-Type: application/x-www-form-urlencoded
 
-username=attacker&amp;password=attacker-pw</pre></figure></div>
+username=attacker&amp;password=attacker-pw</pre></figure><p class="small muted dup">PoC request 2 of 2 is byte-identical to the Evidence 1 request above and is not repeated.</p></div>
         <h4 class="lab sub-h">PoC expects</h4>
         <ul class="plain mono small"><li>the admin note canary appears in the response to request 2</li></ul>
       </div>
@@ -341,7 +342,8 @@ Content-Type: text/html; charset=utf-8
 
 &lt;p&gt;Hello zt-canary-e27a6b13f940&lt;/p&gt;</pre></figure></div>
         </div>
-        <h4 class="lab sub-h">PoC requests</h4><p class="small muted dup">PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.</p>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><p class="small muted dup">PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.</p></div>
       </div>
     </details>
     <details class="error">

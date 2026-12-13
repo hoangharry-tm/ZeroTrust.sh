@@ -69,12 +69,9 @@
         </div>
         {{- end}}
         {{- end}}
-        {{- if or .PoC .PoCDup}}
-        <h4 class="lab sub-h">PoC requests</h4>
-        {{- range .PoCDup}}<p class="small muted dup">{{.}}</p>{{end}}
         {{- if .PoC}}
-        <div class="panes">{{range .PoC}}{{template "pane" .}}{{end}}</div>
-        {{- end}}
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes">{{range .PoC}}{{if .Dup}}<p class="small muted dup">{{.Dup}}</p>{{else}}{{template "pane" .Pane}}{{end}}{{end}}</div>
         {{- end}}
         {{- if .Expect}}
         <h4 class="lab sub-h">PoC expects</h4>

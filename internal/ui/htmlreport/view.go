@@ -66,11 +66,17 @@ type findingView struct {
 	Meta     []kv
 	Evidence []evidenceView
 	Panes    []paneGroup
-	PoC      []pane
-	PoCDup   []string // PoC requests left out because they repeat an evidence request
+	PoC      []pocItem // in request order, then the victim request
 	Expect   []string
 	PoCNotes string
 	Notes    []string
+}
+
+// pocItem is one PoC request: its pane, or, when it is byte-identical to an
+// evidence request already shown, a one-line note in its place.
+type pocItem struct {
+	Pane pane
+	Dup  string
 }
 
 type evidenceView struct {
@@ -634,15 +640,15 @@ func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
 		p := requestPane(label, "", &f.PoC.Requests[i])
 		p.Agent = true
 		if k, dup := evidenceReqs[p.Text]; dup {
-			fv.PoCDup = append(fv.PoCDup, fmt.Sprintf("%s is byte-identical to the Evidence %d request above and is not repeated.", label, k))
+			fv.PoC = append(fv.PoC, pocItem{Dup: fmt.Sprintf("%s is byte-identical to the Evidence %d request above and is not repeated.", label, k)})
 			continue
 		}
-		fv.PoC = append(fv.PoC, p)
+		fv.PoC = append(fv.PoC, pocItem{Pane: p})
 	}
 	if f.PoC.Victim != nil {
 		p := requestPane("Victim request", "", f.PoC.Victim)
 		p.Agent = true
-		fv.PoC = append(fv.PoC, p)
+		fv.PoC = append(fv.PoC, pocItem{Pane: p})
 	}
 	for _, x := range f.PoC.Expect {
 		fv.Expect = append(fv.Expect, line(x))
