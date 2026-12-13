@@ -73,7 +73,8 @@ type artifacts struct {
 	target    string
 	budget    float64
 	final     map[string]finalVerdict
-	evidence  map[string]*exchange // candidate ID -> oracle evidence (pocs)
+	finalOK   bool                 // run.json was decoded: final holds every final verdict
+	evidence  map[string]*exchange // candidate ID -> oracle evidence (pocs), confirmed candidates only
 	evCount   map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
 	proxy     map[string]*exchange // "METHOD /path?query" -> last proxy exchange
 
@@ -218,6 +219,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		a.note("run.json corrupt: " + err.Error() + "; verdicts come from events only")
 		return
 	}
+	a.finalOK = true
 	a.runID, a.model, a.target, a.budget = cell(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
 	for _, c := range r.Confirmed {
 		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
@@ -317,8 +319,20 @@ func newPoCEvidence(id, file string, f core.Finding) pocEvidence {
 // resolvePoCs turns each finding's evidence into the exchange the evidence
 // pane shows, once proxy.jsonl has been read. loadPoCs kept one file per
 // finding ID.
+//
+// As in report.html, which shows a pocs file only inside a finding that
+// run.json confirms, a file for a candidate whose final verdict is not
+// confirmed gives the pane nothing and makes no proxy_log_ref note; the
+// pane then shows what it shows for any candidate without oracle evidence.
+// Its lines still count among the cited ones (loadPoCs), as report.html
+// cites every pocs file it keeps. Without a decoded run.json there are no
+// final verdicts here, and the pane checks the candidate's verdict from
+// the events instead (pocsShown).
 func (a *artifacts) resolvePoCs() {
 	for _, p := range a.pocs {
+		if a.finalOK && a.final[p.id].Verdict != verdictConfirmed {
+			continue
+		}
 		if x := a.pocExchange(p); x != nil {
 			a.evidence[p.id] = x
 		}
@@ -547,10 +561,19 @@ func (s *runState) merge(a artifacts) {
 	}
 }
 
+// pocsShown reports whether the evidence pane may use c's pocs file (its
+// oracle evidence and evidence-item count): only when c's verdict is
+// confirmed, as report.html shows a pocs file only inside a confirmed
+// finding.
+func pocsShown(c *candidate) bool {
+	return c.verdictOf() == verdictConfirmed
+}
+
 // exchangeFor finds the best request/response for a candidate: the oracle's
-// evidence, then the proxy log, then what the events carried.
+// evidence (a confirmed candidate's only), then the proxy log, then what
+// the events carried.
 func exchangeFor(c *candidate, a artifacts) *exchange {
-	if x := a.evidence[c.ID]; x != nil {
+	if x := a.evidence[c.ID]; x != nil && pocsShown(c) {
 		return x
 	}
 	if c.Route != "" {

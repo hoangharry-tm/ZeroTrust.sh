@@ -301,3 +301,67 @@ func TestEvidenceCapLineParity(t *testing.T) {
 		})
 	}
 }
+
+// TestUnconfirmedPoCEvidenceParity: report.html shows a pocs file only
+// inside a finding run.json confirms, so for a candidate run.json lists as
+// unconfirmed neither view shows the file's oracle evidence or its
+// evidence-item cap line, and the TUI makes no proxy_log_ref note for it.
+// The notes both make while reading pocs/ and proxy.jsonl (the cap note, a
+// corrupt cited proxy line) are the same in both. When run.json confirms
+// the same candidate, both show the evidence and the cap line.
+func TestUnconfirmedPoCEvidenceParity(t *testing.T) {
+	n := runfs.MaxEvidenceItems + 6
+	ev := []core.Evidence{
+		{Kind: core.OracleCanary, ProxyLogRef: "px-gone"},
+		{Kind: core.OracleCanary, ProxyLogRef: "px-bad"},
+	}
+	for i := len(ev); i < n; i++ {
+		ev = append(ev, core.Evidence{Kind: core.OracleCanary, Request: &core.HTTPRequest{Method: "GET", URL: fmt.Sprintf("http://zt-target/u%d", i)}})
+	}
+	for _, confirmed := range []bool{false, true} {
+		name := "unconfirmed"
+		if confirmed {
+			name = "confirmed control"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if confirmed {
+				confirmedRun(t, dir, "u")
+			} else {
+				writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+					"unconfirmed_candidates": []map[string]any{{"id": "u", "verdict": "unconfirmed"}}})
+				if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeJSON(t, filepath.Join(dir, "pocs", "u.json"), pocFinding("u", "/poc", ev...))
+			mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), `{"id":"px-bad","request":5}`+"\n")
+
+			a := loadArtifacts(dir, nil)
+			page := reportPage(t, dir)
+			bothHave(t, a, page, runfs.EvidenceNote("u.json", n))
+			bothHave(t, a, page, "proxy.jsonl: 1 line(s) could not be decoded and were skipped")
+			wide, compact := candFrame(t, a, "u", 100, 34), candFrame(t, a, "u", 80, 24)
+			shown := fmt.Sprintf("%d of %d evidence items shown", runfs.MaxEvidenceItems, n)
+			for _, c := range []struct {
+				what string
+				got  bool
+			}{
+				{"report.html in-finding cap line", strings.Contains(page, `<p class="callout warn evcap">`+runfs.EvidenceCapLine(n)+`</p>`)},
+				{"report.html evidence request", strings.Contains(page, "GET http://zt-target/u2")},
+				{"TUI detail cap row", strings.Contains(wide, "EVIDENCE   "+shown)},
+				{"TUI compact cap line", strings.Contains(compact, " "+shown)},
+				{"TUI oracle evidence source", strings.Contains(wide, "SOURCE     oracle evidence, pocs/u.json")},
+				{"TUI evidence request", strings.Contains(wide, "GET /u2")},
+				{"TUI proxy_log_ref note", strings.Contains(noteTexts(a), "pocs/u.json: 2 proxy_log_refs were not found in proxy.jsonl (the first: px-gone)")},
+			} {
+				if c.got != confirmed {
+					t.Errorf("%s present = %v, want %v", c.what, c.got, confirmed)
+				}
+			}
+			if t.Failed() {
+				t.Logf("TUI wide:\n%s\nTUI notes:\n%s", wide, noteTexts(a))
+			}
+		})
+	}
+}

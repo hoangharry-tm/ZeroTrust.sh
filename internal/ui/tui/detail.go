@@ -173,8 +173,9 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	dv := detailView{title: "EVIDENCE  #" + strconv.Itoa(c.Num), head: head, main: rows, fill: fill}
 	// Past the evidence-item cap, the pane says so, as report.html does
 	// inside the finding: the exchange shown is from the first items only.
+	// Like the evidence, only for a confirmed candidate.
 	evCap := ""
-	if n := m.arts.evCount[c.ID]; n > 0 {
+	if n := m.arts.evCount[c.ID]; n > 0 && pocsShown(c) {
 		evCap = runfs.EvidenceCapLine(n)
 	}
 	if compact || ih < 12 {
