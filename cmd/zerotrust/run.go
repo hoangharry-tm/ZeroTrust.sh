@@ -327,7 +327,7 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 		sbSub := bus.Subscribe(sb.handle)
 		tuiErr = runTUISafely(func() error {
 			return runTUILive(runCtx, cancel, bus, done, startEngine,
-				tui.Options{Title: ui.title, BudgetUSD: ui.budget, Shown: sb.setShown})
+				tui.Options{Title: ui.title, BudgetUSD: ui.budget, Shown: sb.setShown, Dropped: sb.setDropped})
 		})
 		finished := false
 		select {
@@ -363,7 +363,7 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			renderer = plain.New(out, ui.color)
 			if lost := sb.takeOver(renderer, sbSub.Dropped()); lost > 0 {
 				renderer.Incomplete()
-				_, _ = fmt.Fprintf(errOut, "zerotrust: %d event(s) the tui did not show could not be kept; events.jsonl has every event\n", lost)
+				_, _ = fmt.Fprintf(errOut, "zerotrust: %d event(s) the tui may not have shown could not be kept; events.jsonl has every event\n", lost)
 			}
 			plainSub = sbSub
 			startEngine()

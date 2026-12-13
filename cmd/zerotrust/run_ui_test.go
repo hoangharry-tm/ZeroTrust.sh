@@ -471,12 +471,12 @@ func TestTUIFailureFallsBackToPlain(t *testing.T) {
 	}
 }
 
-// TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow: when the tui fails, the
+// TestTUIFallbackResumesAfterTheTUIsLastShownEvent: when the tui fails, the
 // plain fallback prints the events after the last one the tui folded into
 // its view (tui.Options.Shown), whether the run is still going when the tui
 // returns or has already ended. Each case fixes that order, so the outcome
 // never depends on scheduling.
-func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
+func TestTUIFallbackResumesAfterTheTUIsLastShownEvent(t *testing.T) {
 	evs := fixtureEvents(t)
 	cut := len(evs) / 2
 	for _, c := range []struct {
@@ -484,9 +484,11 @@ func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
 		// afterEnd: the tui waits for the run to end before failing;
 		// otherwise the fake engine waits for the tui to return.
 		afterEnd bool
+		dropped  bool // the tui reports drops (tui.Options.Dropped)
 	}{
-		{"run still going", false},
-		{"run already ended", true},
+		{"run still going", false, false},
+		{"run already ended", true, false},
+		{"tui dropped events", false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
@@ -511,6 +513,9 @@ func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
 				}
 				sub.Unsubscribe()
 				opts.Shown(evs[cut-1].Seq) // the tui drew the first half, then failed
+				if c.dropped {
+					opts.Dropped()
+				}
 				if c.afterEnd {
 					<-done
 				}
@@ -523,8 +528,12 @@ func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
 			}
 			var want bytes.Buffer
 			r := plain.New(&want, false)
+			r.Notice("tui", takeoverText(evs[cut-1].Seq, c.dropped))
 			for _, e := range evs[cut:] {
 				r.Handle(e)
+			}
+			if c.dropped {
+				r.Incomplete()
 			}
 			r.Close()
 			got, _, _ := strings.Cut(out.String(), "\nrun 20261212-153000-a1b2:")

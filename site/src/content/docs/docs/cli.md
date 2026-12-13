@@ -103,10 +103,19 @@ From that point a further `ctrl+c` is an ordinary interrupt: it kills the
 process before teardown finishes, which can leave the sandbox's containers
 behind.
 
-If the tui fails or exits early while the run is still going, the error goes
-to stderr, the run continues with plain output, and the exit status is `1`.
-The plain output starts with the first event the tui had not drawn, so the
-switch neither drops nor repeats events.
+If the tui fails, or exits early while the run is still going, the error
+goes to stderr, the run continues with plain output, and the exit status is
+`1`. The plain output opens with one line saying how far the tui got:
+
+```text
+                   tui            stopped; events up to #41 were shown there; events.jsonl has every event
+```
+
+It then prints, once each, the events after the last one the tui took into
+its view. Whatever the tui drew leaves the screen with it, and an event the
+tui itself dropped is not reprinted (the line then says so, and the closing
+budget line reads `last`, not `final`), so `events.jsonl` in the run
+directory is the complete record.
 
 ### Preflight
 
