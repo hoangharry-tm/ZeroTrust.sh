@@ -225,17 +225,20 @@ func (e *Emitter) Events() []Event {
 
 // Close stops forwarding to the sink and waits at most a second for the sink
 // to take what is still queued; a sink that blocks is abandoned, not waited
-// on. Events emitted after Close are still recorded. Close is idempotent.
+// on. Events emitted after Close are still recorded. Close is idempotent; a
+// repeated call returns at once.
 func (e *Emitter) Close() {
 	if e == nil {
 		return
 	}
 	e.mu.Lock()
-	if !e.closed {
-		e.closed = true
-		if e.queue != nil {
-			close(e.queue)
-		}
+	if e.closed {
+		e.mu.Unlock()
+		return // already closed (and waited on) once
+	}
+	e.closed = true
+	if e.queue != nil {
+		close(e.queue)
 	}
 	e.mu.Unlock()
 	t := time.NewTimer(eventFlushTimeout)
