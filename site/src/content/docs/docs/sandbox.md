@@ -42,8 +42,19 @@ The loaded project is then safety-rewritten:
 - Every container gets `cap_drop: ALL`, `no-new-privileges`, and memory and
   process limits, and joins only the internal target network.
 
+The one exception is opt-in. [`services`](/docs/configuration/#services) in
+`zerotrust.yaml` can let a named target service re-gain capabilities from a
+fixed allowlist (for stock images whose entrypoint starts as root and drops
+privilege), which also relaxes `no-new-privileges` for that service. It keeps
+every other restriction, and `run.json` records the grant
+(`capability_opt_ins`). Capabilities the compose file itself adds are still
+stripped.
+
 After `docker compose up --no-start`, the created containers and networks are
-checked against an independent runtime policy before anything starts.
+checked against an independent runtime policy before anything starts. The
+policy enforces the capability allowlist a second time: a target container
+may hold only the capabilities its service opted into, and only an opted-in
+service may lack `no-new-privileges`. Harness containers may hold none.
 
 ## Three internal networks
 
