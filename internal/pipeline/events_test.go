@@ -173,3 +173,46 @@ func TestRunOutcomeIndependentOfSink(t *testing.T) {
 		}
 	}
 }
+
+// TestRunConfirmPanicStillEmitsVerdicts: a panic inside confirmation leaves
+// every candidate in run.json with verdict error; events.jsonl must carry the
+// same verdicts, once each.
+func TestRunConfirmPanicStillEmitsVerdicts(t *testing.T) {
+	cfg := baseCfg(t)
+	rt := eventsRuntime(cfg)
+	rt.oracles = Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: panicOracle{kind: core.OracleCanary}}}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err == nil {
+		t.Fatal("runWith err = nil, want the recovered confirm panic")
+	}
+	b, rerr := os.ReadFile(filepath.Join(res.Dir, "run.json"))
+	if rerr != nil {
+		t.Fatalf("read run.json: %v", rerr)
+	}
+	var rj struct {
+		Unconfirmed []struct {
+			ID      string `json:"id"`
+			Verdict string `json:"verdict"`
+		} `json:"unconfirmed_candidates"`
+	}
+	if err := json.Unmarshal(b, &rj); err != nil {
+		t.Fatalf("parse run.json: %v", err)
+	}
+	if len(rj.Unconfirmed) != 2 {
+		t.Fatalf("run.json lists %d unconfirmed candidates, want 2", len(rj.Unconfirmed))
+	}
+	verdicts := map[string][]string{}
+	for _, ev := range readEvents(t, res.Dir) {
+		if ev.Kind == core.EventOracleVerdict {
+			verdicts[ev.CandidateID] = append(verdicts[ev.CandidateID], ev.Verdict)
+		}
+	}
+	for _, u := range rj.Unconfirmed {
+		if got := verdicts[u.ID]; len(got) != 1 || got[0] != u.Verdict {
+			t.Errorf("%s: oracle_verdict events %v, want exactly one %q as in run.json", u.ID, got, u.Verdict)
+		}
+	}
+	if len(verdicts) != len(rj.Unconfirmed) {
+		t.Errorf("oracle_verdict for %d candidates, want %d", len(verdicts), len(rj.Unconfirmed))
+	}
+}

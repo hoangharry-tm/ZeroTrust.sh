@@ -30,6 +30,9 @@ type runState struct {
 	in       report.Input
 	outDir   string
 	events   *core.Emitter // observe-only; never read by a stage decision
+	// verdictsEmitted is set once the confirm stage's oracle_verdict events
+	// are out, so recovery from a confirm-stage panic emits them only once.
+	verdictsEmitted bool
 
 	oracles Oracles
 	attack  agent.Result
@@ -141,6 +144,7 @@ func (s *runState) emitNotes(kind core.EventKind, stage core.Stage, notes []stri
 // confirming kind (its first non-replay evidence); for any other it is left
 // empty and Detail carries the per-oracle notes.
 func (s *runState) emitVerdicts() {
+	s.verdictsEmitted = true
 	for _, f := range s.in.Confirmed {
 		ev := core.Event{Kind: core.EventOracleVerdict, Stage: string(core.StageConfirm), CandidateID: f.ID,
 			Class: string(f.Class), Title: f.Title, Verdict: string(core.VerdictConfirmed)}
@@ -364,6 +368,11 @@ func (s *runState) writeReport(ctx context.Context) (Result, error) {
 func (s *runState) recoverPanic(ctx context.Context, p any) (Result, error) {
 	stage := s.stage
 	s.log.ErrorContext(ctx, "pipeline: panic", "stage", stage, "panic", p, "stack", string(debug.Stack()))
+	if stage == core.StageConfirm && !s.verdictsEmitted {
+		// run.json lists the candidates confirmation had recorded (the
+		// pre-filled "did not finish" errors); publish the same verdicts.
+		s.guard(ctx, "verdict events", s.emitVerdicts)
+	}
 	s.end(stage, core.StatusFailed, fmt.Sprintf("panic: %v", p))
 	var teardownPanic any
 	if stage == core.StageTeardown {
