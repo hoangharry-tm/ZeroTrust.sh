@@ -87,8 +87,8 @@ const (
 
 type tickMsg struct{}
 
-// interruptMsg is SIGINT, mapped by the program filter so it behaves like
-// ctrl+c rather than ending the program at once.
+// interruptMsg is SIGINT or SIGTERM, mapped by signalFilter so it behaves
+// like ctrl+c rather than ending the program at once.
 type interruptMsg struct{}
 
 // artifactsMsg carries a run directory read off the update loop.
@@ -109,7 +109,8 @@ type model struct {
 	// busDropped reports the Bus subscription's own drops (live only).
 	busDropped func() uint64
 	done       bool // the run ended (live) or the replay finished
-	cancelled  bool // the user asked to cancel before the run ended
+	cancelled  bool // the run was cancelled (by a quit press or ctx) before it ended
+	pressed    bool // a quit press (q, ctrl+c, SIGINT, SIGTERM) already cancelled
 	quitting   bool
 	dropped    int
 
@@ -239,13 +240,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // quitKey handles q and ctrl+c. Before a live run ends it asks the engine to
 // stop through cancel(), the only input-to-engine path, and keeps showing
 // the run until done; a second press leaves at once.
+//
+// A signal both cancels ctx (through the caller's handler) and reaches the
+// TUI as a quit press, in either order; only presses count toward the
+// second one, so one signal never reads as two.
 func (m *model) quitKey() tea.Cmd {
-	if m.live && !m.done {
+	if m.live && !m.done && !m.pressed {
+		m.pressed = true
 		if !m.cancelled {
 			m.cancelled = true
 			m.cancel()
-			return nil
 		}
+		return nil
 	}
 	m.quitting = true
 	return tea.Quit

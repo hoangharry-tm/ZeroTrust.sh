@@ -332,6 +332,11 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 				_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v; continuing with plain output\n", tuiErr)
 				tuiReported = true
 			}
+			// The tui leaves before done only on an error or after it
+			// has called cancel itself: q, ctrl+c, SIGINT and SIGTERM all
+			// go through its quit key, which cancels first (Bubble Tea's
+			// own SIGTERM quit is mapped onto it). So when the operator
+			// quit, runCtx is already done here, not merely about to be.
 			if runCtx.Err() != nil {
 				// The run was cancelled (q or ctrl+c in the tui, or a
 				// signal) and the operator left before teardown finished.

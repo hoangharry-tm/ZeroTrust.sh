@@ -276,3 +276,26 @@ func TestBusDropsAreNoted(t *testing.T) {
 		}
 	}
 }
+
+// TestSignalIsOnePress: a signal cancels ctx through the caller's handler and
+// reaches the TUI as a quit press, in either order. Seen in the order
+// ctx-then-press it must still count as the first press: the TUI keeps
+// showing the run, and only a further press leaves.
+func TestSignalIsOnePress(t *testing.T) {
+	cancels := 0
+	m := newModel(Options{}, true, nil)
+	m.cancel = func() { cancels++ }
+	m.absorb(drained{ctxDone: true})
+	if !m.cancelled || cancels != 1 {
+		t.Fatalf("ctx done: cancelled=%v cancels=%d, want true, 1", m.cancelled, cancels)
+	}
+	if _, cmd := m.Update(interruptMsg{}); cmd != nil || m.quitting {
+		t.Fatal("the signal's own quit press after ctx was cancelled left the TUI before the run ended")
+	}
+	if cancels != 1 {
+		t.Fatalf("cancel called %d times, want 1", cancels)
+	}
+	if _, cmd := m.Update(interruptMsg{}); cmd == nil || !m.quitting {
+		t.Fatal("a second press did not leave")
+	}
+}

@@ -60,15 +60,30 @@ var testHookModel func(*model)
 // ErrNoBus reports a RunLive call without a Bus.
 var ErrNoBus = errors.New("tui: RunLive needs a Bus")
 
+// signalFilter makes SIGINT and SIGTERM behave like ctrl+c. Bubble Tea turns
+// SIGINT into InterruptMsg and SIGTERM into QuitMsg, which would end the
+// program at once, before the caller's signal handler has cancelled the run,
+// so whether the run was cancelled when the TUI returned would be a race.
+// The model sets quitting before every tea.Quit it issues, so a QuitMsg the
+// model did not ask for came from SIGTERM. As interruptMsg, either signal
+// makes a live TUI call cancel() itself and wait for the run to end (a
+// second one leaves at once), exactly as q does.
+func signalFilter(m tea.Model, msg tea.Msg) tea.Msg {
+	switch msg.(type) {
+	case tea.InterruptMsg:
+		return interruptMsg{}
+	case tea.QuitMsg:
+		if mm, ok := m.(*model); ok && !mm.quitting {
+			return interruptMsg{}
+		}
+	}
+	return msg
+}
+
 func programOptions(opts Options) []tea.ProgramOption {
 	po := []tea.ProgramOption{
 		tea.WithFPS(10), // redraws are capped at about 10 fps
-		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-			if _, ok := msg.(tea.InterruptMsg); ok {
-				return interruptMsg{} // SIGINT behaves like ctrl+c
-			}
-			return msg
-		}),
+		tea.WithFilter(signalFilter),
 	}
 	if opts.Input != nil {
 		po = append(po, tea.WithInput(opts.Input))

@@ -85,7 +85,8 @@ tui it is discarded, since stderr lines would corrupt the full-screen view;
 after the run, one stderr line points to the run's `events.jsonl`, which
 records the same stage events.
 
-In the tui, `q` or `ctrl+c` while the run is going cancels it. The tui then
+In the tui, `q` or `ctrl+c` while the run is going cancels it, and so does a
+`SIGINT` or `SIGTERM` sent to the process. The tui then
 keeps showing the run until the engine has stopped, sandbox teardown
 included, and exits. When a run ends on its own, the tui shows the final
 state until `q`. `?` lists the other keys.
