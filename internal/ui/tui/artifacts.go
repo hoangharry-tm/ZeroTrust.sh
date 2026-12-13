@@ -53,6 +53,18 @@ type exchange struct {
 	ReqHead, ReqBody   string
 	RespHead, RespBody string
 	Source             string // where the exchange came from, one line
+	// Brief is Source for a one-line foot, with what matters most first (a
+	// proxy log entry's ID), so a narrow pane cuts the least useful words.
+	// Empty means Source.
+	Brief string
+}
+
+// brief is the exchange's source for a one-line foot.
+func (x *exchange) brief() string {
+	if x.Brief != "" {
+		return x.Brief
+	}
+	return x.Source
 }
 
 // artifacts is what a run directory adds to the events: final verdicts,
@@ -356,12 +368,16 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 		switch {
 		case fromReq && fromResp:
 			x.Source = "request and response from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
+			x.Brief = cell(pe.ID) + " · request and response from proxy.jsonl"
 		case fromResp:
 			x.Source = "response from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
+			x.Brief = cell(pe.ID) + " · response from proxy.jsonl"
 		case fromReq:
 			x.Source = "request from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
+			x.Brief = cell(pe.ID) + " · request from proxy.jsonl"
 		default:
 			x.Source = "oracle evidence, " + file
+			x.Brief = file
 		}
 		return x
 	}
@@ -443,7 +459,8 @@ func (a *artifacts) useProxyEntry(e *core.ProxyLogEntry, want map[string]bool) {
 	}
 	k := routeKey(e.Request.Method, requestURI(e.Request.URL))
 	if want[k] {
-		x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the last exchange on this route"}
+		x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the last exchange on this route",
+			Brief: cell(e.ID) + " · proxy.jsonl, the last exchange on this route"}
 		x.ReqHead, x.ReqBody = formatRequest(e.Request)
 		if e.Response != nil {
 			x.RespHead, x.RespBody = formatResponse(*e.Response)

@@ -166,8 +166,8 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	if compact || ih < 12 {
 		o, or := dash(orc)
 		dv.foot = []line{{{text: " "}, {text: o, role: or}, {text: "  "}, {text: word, role: wr}}}
-		if x != nil && x.Source != "" {
-			dv.foot[0] = append(dv.foot[0], seg{text: "  "}, seg{text: x.Source, role: rFaint})
+		if x != nil && x.brief() != "" {
+			dv.foot[0] = append(dv.foot[0], seg{text: "  "}, seg{text: x.brief(), role: rFaint})
 		}
 		return dv
 	}

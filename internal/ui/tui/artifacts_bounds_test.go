@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
@@ -349,5 +350,44 @@ func TestRunDirNoteIsCappedOneLine(t *testing.T) {
 	}
 	if !missing || !corrupt || !repeat {
 		t.Errorf("want the missing, corrupt and repeat notes (%v %v %v):\n%s", missing, corrupt, repeat, noteTexts(a))
+	}
+}
+
+// TestCompactFootKeepsTheProxyID: on a short terminal the evidence pane's
+// one-line foot names its source with the proxy log entry's ID first, so
+// the 80-column pane cuts the words after it, not the ID.
+func TestCompactFootKeepsTheProxyID(t *testing.T) {
+	dir := filepath.Join("..", "htmlreport", "testdata", "vulnapp-run")
+	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := events.ReadJSONL(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := replayModel(t, evs, 80, 24, modeNone, false)
+	m.arts = loadArtifacts(dir, evs)
+	m.done = true
+	m.st.merge(m.arts)
+	fromProxy := 0
+	for _, c := range m.st.cands {
+		x := m.arts.evidence[c.ID]
+		if x == nil || !strings.Contains(x.Source, "from proxy.jsonl px-") {
+			continue
+		}
+		fromProxy++
+		id := x.Source[strings.Index(x.Source, "px-"):]
+		id = id[:strings.IndexByte(id, ' ')]
+		m.candSel = c.ID
+		out := plain(m.render())
+		foot := lines(out)[computeLayout(80, 24).TopH-1]
+		if !strings.Contains(foot, "CONFIRMED  "+id+" · ") {
+			t.Errorf("%s: the foot does not show %s whole: %q", c.ID, id, foot)
+		}
+	}
+	if fromProxy == 0 {
+		t.Fatal("the fixture has no evidence filled from proxy.jsonl")
 	}
 }
