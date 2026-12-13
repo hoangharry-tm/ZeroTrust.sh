@@ -50,7 +50,7 @@ location the harness spec declared.
 **Cannot confirm:**
 
 - Anything without declared canaries. With no `canaries` section the canary
-  oracle is disabled, candidates that no other oracle can check are
+  oracle is not wired, candidates that no other oracle can check are
   `not_evaluated`, and the `oracle` stage is partial.
 - Exfiltration of data the harness did not plant, even if the PoC clearly
   reaches it.
