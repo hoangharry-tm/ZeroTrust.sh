@@ -14,20 +14,21 @@ are for dark backgrounds, "light" files for light backgrounds.
 | `wordmark-dark.svg`, `wordmark-light.svg` | wordmark alone |
 | `favicon.svg` | the mark; follows the browser's colour scheme |
 | `social-card.svg`, `social-card.png` | 1280×640 repository / link preview card |
-| `variants/mark-{a,b,c}-{dark,light}.svg` | the three candidate marks, kept until one is chosen |
 
 ## Construction
 
 The mark sits on a 32-unit grid and every edge lands on an even unit, so it
 renders on whole pixels at 16, 32 and 128px.
 
-- **A (current):** 2-unit perimeter with solid corners and one centred dash per
-  side; a centred 12-unit core.
-- **B:** 2-unit perimeter in a finer rhythm (five dashes per side); an 8-unit
-  core pushed into the lower-right corner, held against the wall rather than
-  centred.
-- **C:** 4-unit corner brackets with one wide opening per side; an 8-unit core
-  the width of each opening.
+- The perimeter is 2 units thick, edge to edge from 2 to 30.
+- Each corner is a solid bracket whose arms reach 4 units past the corner
+  stroke; one 8-unit dash sits centred on each side, with 4-unit gaps.
+- The core is a solid 12-unit square, centred.
+
+Short corners and a long centre dash keep it reading as a dashed boundary
+rather than a camera viewfinder. Two other candidates (a finer five-dash
+rhythm with an off-centre core, and heavy corner brackets) were explored and
+not chosen; they are in the git history, not in this directory.
 
 The wordmark `ZeroTrust.sh` is IBM Plex Mono Medium (500), one colour, converted
 to outlines so it renders on GitHub and in image previews without the font
@@ -36,8 +37,8 @@ outlined the same way (Plex Sans Regular for the sentence).
 
 ## Clear space and size
 
-- Keep clear space on every side equal to the core of mark A: 3/8 of the mark's
-  height (12px around a 32px mark).
+- Keep clear space on every side equal to the core: 3/8 of the mark's height
+  (12px around a 32px mark).
 - The mark works down to 16px; below that, use the wordmark alone.
 - The lockup should be at least 20px tall.
 
