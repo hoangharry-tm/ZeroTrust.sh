@@ -136,3 +136,25 @@ func TestReplayHintsAtGateSize(t *testing.T) {
 		}
 	}
 }
+
+// TestToggleHintFollowsTheToggle: on a short terminal the key bar's a hint
+// names what the key shows next, as the left pane's own hint does: agents
+// while the stages are shown, stages while the agent tree is.
+func TestToggleHintFollowsTheToggle(t *testing.T) {
+	for _, sz := range [][2]int{{64, 18}, {80, 24}} {
+		m := replayModel(t, fixture(t, "vulnapp-full"), sz[0], sz[1], modeNone, true)
+		m.focus = paneLeft
+		for i, want := range []string{"agents", "stages", "agents"} {
+			if i > 0 {
+				m.key(keyMsg("a"))
+			}
+			bar := plain(m.paint.paint(m.keybar(computeLayout(sz[0], sz[1]))))
+			if !strings.Contains(bar, "a "+want) {
+				t.Errorf("%dx%d after %d toggles: key bar %q lacks %q", sz[0], sz[1], i, bar, "a "+want)
+			}
+			if !strings.Contains(plain(m.render()), "a  "+want) {
+				t.Errorf("%dx%d after %d toggles: the pane hint is not %q", sz[0], sz[1], i, "a  "+want)
+			}
+		}
+	}
+}

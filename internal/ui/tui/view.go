@@ -472,13 +472,19 @@ func (m *model) leftPane(lay layout) []line {
 		for len(inner) < view {
 			inner = append(inner, nil)
 		}
-		word := "agents"
-		if m.showAgents {
-			word = "stages"
-		}
-		inner = append(inner, line{{text: " "}, {text: "a  " + word, role: rFaint}})
+		inner = append(inner, line{{text: " "}, {text: "a  " + m.toggleWord(), role: rFaint}})
 	}
 	return box(w, h, title, focused, inner)
+}
+
+// toggleWord is what the a key shows next on a short terminal, where the
+// left pane holds the stages or the agent tree: the in-pane hint and the
+// key bar both say it.
+func (m *model) toggleWord() string {
+	if m.showAgents {
+		return "stages"
+	}
+	return "agents"
 }
 
 // leftView is how many lines of the left pane hold rows: its inner height,
@@ -967,7 +973,7 @@ func (m *model) hints() []hint {
 	case paneLeft:
 		hs = append(hs, hint{"↑↓", "select", 5}, hint{"⏎", "expand", 6})
 		if lay.Compact {
-			hs = append(hs, hint{"a", "agents", 3})
+			hs = append(hs, hint{"a", m.toggleWord(), 3})
 		}
 	case paneDetail:
 		hs = append(hs, hint{"↑↓", "scroll", 5})
