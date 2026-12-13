@@ -1,6 +1,6 @@
 {
   "source": "synthetic fixture, not a recorded run",
-  "command": "zerotrust run testdata/vulnapp",
+  "command": "zerotrust run testdata/vulnapp --model qwen3:8b",
   "selected": 3,
   "candidates": [
     {"id": 1, "verdict": "confirmed", "class": "ssrf", "route": "/fetch?url=http://zt-oob/c/7f3a9e", "oracle": "oob", "why": "zt-oob recorded a callback from the target"},
