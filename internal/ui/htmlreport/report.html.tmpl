@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>ZeroTrust.sh report · {{.P.Heading}}</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+<div class="wrap">
+{{- with .P}}
+<header class="mast">
+  <div>
+    <div class="mark"><span class="wm">ZeroTrust.sh</span><span class="faint">run report</span></div>
+    <h1>{{.Heading}}</h1>
+    <p class="sub">{{.Subheading}}</p>
+  </div>
+  <div class="rid">{{(index .Summary 0).Value}}</div>
+</header>
+<nav class="toc"><a href="#summary">Summary</a><a href="#findings">Findings</a><a href="#stages">Stages</a><a href="#trace">Trace</a><a href="#gaps">Gaps and notes</a></nav>
+{{- if .Notes}}
+<div class="callout warn notes">
+  <span class="lab">Report notes</span>
+  <ul>{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
+</div>
+{{- end}}
+
+<section class="s" id="summary">
+  <header><h2>Summary</h2><p>Read from run.json. Every value below is what this run recorded about itself.</p></header>
+  <dl class="sum">{{range .Summary}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
+  <div class="usage-h"><span class="lab">Recorded usage</span><span class="small faint">Plain values from run.json for this one run. They are not a benchmark or a measured cost figure.</span></div>
+  <dl class="sum compact">{{range .Usage}}<div><dt class="lab">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
+</section>
+
+<section class="s" id="findings">
+  <header><h2>Findings</h2><p>Every candidate the agents submitted, confirmed rows first. A verdict comes from a deterministic oracle replaying the PoC against a reset target, never from the agent. Open a row for its evidence.</p></header>
+  {{- if .Findings}}
+  <div class="ft">
+    <div class="row head"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Oracle</span><span class="c-r">Replay</span><span class="c-why">Why</span></div>
+    {{- range .Findings}}
+    <details class="{{.Verdict}}">
+      <summary class="row"><span class="c-v"><span class="v v-{{.Verdict}}">{{.Word}}</span></span><span class="c-n">{{.Short}}</span><span class="c-cls">{{or .Class "—"}}</span>{{if .Route}}<span class="c-route">{{.Route}}</span>{{else}}<span class="c-route empty">—</span>{{end}}{{if .Oracle}}<span class="c-o">{{.Oracle}}</span>{{else}}<span class="c-o empty">—</span>{{end}}{{if .Replay}}<span class="c-r">{{.Replay}}</span>{{else}}<span class="c-r empty">—</span>{{end}}{{if .Why}}<span class="c-why">{{.Why}}</span>{{else}}<span class="c-why empty">—</span>{{end}}</summary>
+      <div class="fbody">
+        {{- if .Title}}<p class="title">{{.Title}}</p>{{else}}<p class="title empty">No title recorded</p>{{end}}
+        {{- with .Callout}}<p class="callout">{{.}}</p>{{end}}
+        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}{{if .Route}}<div><dt class="lab">Route</dt><dd>{{.Route}}</dd></div>{{end}}</dl>
+        {{- if .Evidence}}
+        <h3 class="lab sub-h">Oracle evidence</h3>
+        <div class="scroll"><table class="grid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody>{{range .Evidence}}<tr><td class="mono">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if .Ref}}<td class="mono ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
+        </table></div>
+        {{- end}}
+        {{- if .Panes}}
+        <h3 class="lab sub-h">Evidence exchanges</h3>
+        {{- range .Panes}}
+        <div class="pg">
+          <p class="cap">{{.Caption}}</p>
+          {{- with .Note}}<p class="callout warn note">{{.}}</p>{{end}}
+          {{- if or .Req.Label .Resp.Label}}
+          <div class="panes">{{template "pane" .Req}}{{template "pane" .Resp}}</div>
+          {{- end}}
+        </div>
+        {{- end}}
+        {{- end}}
+        {{- if .PoC}}
+        <h3 class="lab sub-h">PoC requests</h3>
+        <div class="panes">{{range .PoC}}{{template "pane" .}}{{end}}</div>
+        {{- end}}
+        {{- if .Expect}}
+        <h3 class="lab sub-h">PoC expects</h3>
+        <ul class="plain mono small">{{range .Expect}}<li>{{.}}</li>{{end}}</ul>
+        {{- end}}
+        {{- with .PoCNotes}}
+        <h3 class="lab sub-h">PoC notes</h3>
+        <p class="small">{{.}}</p>
+        {{- end}}
+        {{- if .Notes}}
+        <h3 class="lab sub-h">Oracle notes</h3>
+        <ul class="plain small">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
+        {{- end}}
+      </div>
+    </details>
+    {{- end}}
+  </div>
+  {{- else}}
+  <p class="muted">No candidates were recorded in run.json.</p>
+  {{- end}}
+</section>
+
+<section class="s" id="stages">
+  <header><h2>Stages</h2><p>The run manifest: each pipeline stage, its status and its timing. A partial or failed stage makes the run exit non-zero.</p></header>
+  {{- if .Stages}}
+  <div class="scroll"><table class="grid">
+    <thead><tr><th class="lab">Stage</th><th class="lab">Status</th><th class="lab num">Started</th><th class="lab num">Ended</th><th class="lab num">Duration</th><th class="lab">Detail</th></tr></thead>
+    <tbody>{{range .Stages}}<tr><td class="mono">{{.Stage}}</td><td class="mono {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
+  </table></div>
+  {{- else}}
+  <p class="muted">run.json has no manifest.</p>
+  {{- end}}
+  <h3 class="lab sub-h">Environment</h3>
+  <dl class="sum compact">{{range .Env}}<div><dt class="lab">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
+</section>
+
+<section class="s" id="trace">
+  <header><h2>Trace</h2><p>From events.jsonl: what the run did, in order. Times are UTC. Tool output and agent-written text are shown as untrusted data.</p></header>
+  {{- if .HasTrace}}
+  {{- with .TraceNote}}<p class="callout">{{.}}</p>{{end}}
+  {{- if .Trace}}
+  <div class="scroll"><table class="grid trace">
+    <thead><tr><th class="lab num">Time</th><th class="lab">Stage</th><th class="lab">Event</th></tr></thead>
+    <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
+  </table></div>
+  {{- else}}
+  <p class="muted">events.jsonl holds no events.</p>
+  {{- end}}
+  {{- else}}
+  <p class="muted">events.jsonl not present (run predates the events seam)</p>
+  {{- end}}
+</section>
+
+<section class="s" id="gaps">
+  <header><h2>Gaps and notes</h2><p>What the run could not do or changed to stay safe. A gap is recorded, never hidden behind a passing status.</p></header>
+  <div class="cols">{{range .Gaps}}<div><h3>{{.Title}}</h3>{{if .Items}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{else}}<p class="empty small">— none recorded</p>{{end}}</div>{{end}}</div>
+</section>
+
+<footer class="f">
+  <p class="mono small">zerotrust {{or .Version "version unknown"}}</p>
+  <p>proxy.jsonl contains the victim's per-run credentials and session, and the evidence panes in this report are drawn from it. Share this file and the run directory accordingly.</p>
+</footer>
+{{- end}}
+</div>
+</body>
+</html>
+{{- define "pane"}}<figure class="pane"><figcaption><span class="lab">{{.Label}}</span>{{if .Untrusted}}<span class="lab warn">Untrusted</span>{{else if .Aside}}<span class="aside">{{.Aside}}</span>{{end}}</figcaption>{{if .Text}}<pre>{{.Text}}</pre>{{else}}<p class="none">{{or .Empty "—"}}</p>{{end}}{{if .Truncated}}<p class="trunc">truncated {{.Truncated}} bytes</p>{{end}}</figure>{{end}}
