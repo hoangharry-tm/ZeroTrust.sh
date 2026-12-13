@@ -19,6 +19,16 @@ import (
 // larger than this is refused loudly (ErrTooLarge), never silently cut.
 const MaxEventsBytes = 256 << 20
 
+// MaxProxyBytes caps how much of proxy.jsonl the TUI and report.html read.
+// Both stop at the same byte, so an entry past the cap is missing from both,
+// and each says so in a visible note.
+const MaxProxyBytes = 256 << 20
+
+// MaxPoCTotalBytes is the budget for every pocs/*.json file together, shared
+// by the TUI and report.html. Files are read in name order; once the budget
+// is used up the rest are not read, with a visible note.
+const MaxPoCTotalBytes = 64 << 20
+
 // ErrNotRegular reports a path that is a symlink, directory, FIFO, socket or
 // device rather than a regular file.
 var ErrNotRegular = errors.New("not a regular file")

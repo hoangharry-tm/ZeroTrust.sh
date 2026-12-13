@@ -24,13 +24,19 @@ import (
 // report must still degrade, not exhaust memory or hang, if a file is huge
 // or is not what it should be.
 const (
-	maxRunJSONBytes  = 16 << 20
-	maxPoCBytes      = 16 << 20 // one pocs/*.json file
-	maxPoCTotalBytes = 64 << 20 // every PoC file together
-	maxPoCFiles      = 1000
-	maxEventsBytes   = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
-	maxTraceRows     = 5000                 // timeline rows kept in memory and shown
-	maxProxyLine     = 16 << 20             // one proxy.jsonl line (two 4 MiB bodies, base64)
+	maxRunJSONBytes = 16 << 20
+	maxPoCBytes     = 16 << 20 // one pocs/*.json file
+	maxPoCFiles     = 1000
+	maxEventsBytes  = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
+	maxTraceRows    = 5000                 // timeline rows kept in memory and shown
+	maxProxyLine    = 16 << 20             // one proxy.jsonl line (two 4 MiB bodies, base64)
+)
+
+// The PoC and proxy.jsonl budgets are shared with the TUI (runfs), so both
+// show the same entries. They are variables only so a test can shrink them.
+var (
+	maxPoCTotalBytes int64 = runfs.MaxPoCTotalBytes // every PoC file together
+	maxProxyBytes    int64 = runfs.MaxProxyBytes    // all of proxy.jsonl
 )
 
 // runFile is the decoded shape of run.json. It mirrors the report package's
@@ -264,10 +270,14 @@ func (in *inputs) loadProxy(runDir string) {
 	}
 	defer func() { _ = f.Close() }()
 	in.hasProxy = true
-	br := bufio.NewReaderSize(f, 64<<10)
+	br := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyBytes), 64<<10)
 	var bad, long int
 	for {
 		line, tooLong, err := readLine(br, maxProxyLine)
+		if errors.Is(err, runfs.ErrTooLarge) {
+			in.notef("proxy.jsonl is larger than its %d MiB read cap; entries past the cap were not read", maxProxyBytes>>20)
+			break
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			in.notef("proxy.jsonl could not be read to the end: %v", err)
 			break
