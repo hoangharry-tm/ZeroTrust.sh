@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -25,15 +24,14 @@ import (
 // or is not what it should be.
 const (
 	maxRunJSONBytes = 16 << 20
-	maxPoCBytes     = 16 << 20 // one pocs/*.json file
-	maxPoCFiles     = 1000
-	maxEventsBytes  = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
-	maxTraceRows    = 5000                 // timeline rows kept in memory and shown
-	maxProxyLine    = 16 << 20             // one proxy.jsonl line (two 4 MiB bodies, base64)
+	maxEventsBytes  = runfs.MaxEventsBytes    // events are streamed, not held; more is a noted error
+	maxTraceRows    = 5000                    // timeline rows kept in memory and shown
+	maxProxyLine    = runfs.MaxProxyLineBytes // one proxy.jsonl line, as in the TUI
 )
 
 // The PoC and proxy.jsonl budgets are shared with the TUI (runfs), so both
-// show the same entries. They are variables only so a test can shrink them.
+// show the same entries, as are the per-file and file-count caps on pocs/
+// (runfs.ReadPoCs). They are variables only so a test can shrink them.
 var (
 	maxPoCTotalBytes int64 = runfs.MaxPoCTotalBytes // every PoC file together
 	maxProxyBytes    int64 = runfs.MaxProxyBytes    // all of proxy.jsonl
@@ -143,55 +141,28 @@ func (in *inputs) loadPoCs(runDir string) {
 		in.notef("pocs/ was skipped: it is %s, not a directory", runfs.DescribeType(st.Mode()))
 		return
 	}
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		in.notef("pocs/ could not be read: %v", err)
-		return
-	}
-	names := make([]string, 0, len(ents))
-	for _, e := range ents {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		if !e.Type().IsRegular() {
-			in.notef("pocs/%s was skipped: it is %s", e.Name(), runfs.DescribeType(e.Type()))
-			continue
-		}
-		names = append(names, e.Name())
-	}
-	sort.Strings(names)
-	if len(names) > maxPoCFiles {
-		in.notef("pocs/ holds %d files; only the first %d were read", len(names), maxPoCFiles)
-		names = names[:maxPoCFiles]
-	}
-	var total int64
-	for i, name := range names {
-		if total >= maxPoCTotalBytes {
-			in.notef("pocs/: the %d MiB budget for PoC files was used up; %d file(s) from %s on were not read",
-				maxPoCTotalBytes>>20, len(names)-i, name)
-			break
-		}
-		limit := min(int64(maxPoCBytes), maxPoCTotalBytes-total)
-		b, err := runfs.ReadFile(filepath.Join(dir, name), limit)
-		if err != nil {
-			in.notef("pocs/%s could not be read: %v", name, err)
-			continue
-		}
-		total += int64(len(b))
+	err = runfs.ReadPoCs(dir, maxPoCTotalBytes, func(name string, b []byte) {
 		var f core.Finding
 		if err := json.Unmarshal(b, &f); err != nil {
 			in.notef("pocs/%s is not a valid finding: %v", name, err)
-			continue
+			return
 		}
 		if f.ID == "" {
 			in.notef("pocs/%s has no finding id", name)
-			continue
+			return
 		}
 		if _, dup := in.pocs[f.ID]; dup {
 			in.notef("pocs/%s repeats finding id %s; the first file was kept", name, f.ID)
-			continue
+			return
+		}
+		if n := len(f.Confirmation.Evidence); n > runfs.MaxEvidenceItems {
+			in.notes = append(in.notes, runfs.EvidenceNote(name, n))
+			f.Confirmation.Evidence = append([]core.Evidence(nil), f.Confirmation.Evidence[:runfs.MaxEvidenceItems]...)
 		}
 		in.pocs[f.ID] = f
+	}, func(n string) { in.notes = append(in.notes, n) })
+	if err != nil {
+		in.notef("pocs/ could not be read: %v", err)
 	}
 }
 
@@ -225,28 +196,6 @@ func (in *inputs) loadEvents(runDir string) {
 	}
 }
 
-// readLine returns the next line of br without its line ending. A line
-// longer than limit is consumed and reported as too long, never buffered.
-func readLine(br *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
-	for {
-		chunk, err := br.ReadSlice('\n')
-		if !tooLong {
-			if len(line)+len(chunk) > limit+2 {
-				tooLong, line = true, nil
-			} else {
-				line = append(line, chunk...)
-			}
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if err != nil && (len(line) > 0 || tooLong) && errors.Is(err, io.EOF) {
-			err = nil // a last line without a newline
-		}
-		return bytes.TrimRight(line, "\r\n"), tooLong, err
-	}
-}
-
 // loadProxy streams proxy.jsonl line by line and keeps only the entries that
 // some evidence item refers to, so a large log costs no more memory than the
 // report shows.
@@ -273,7 +222,7 @@ func (in *inputs) loadProxy(runDir string) {
 	br := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyBytes), 64<<10)
 	var bad, long int
 	for {
-		line, tooLong, err := readLine(br, maxProxyLine)
+		line, tooLong, err := runfs.ReadLine(br, maxProxyLine)
 		if errors.Is(err, runfs.ErrTooLarge) {
 			in.notef("proxy.jsonl is larger than its %d MiB read cap; entries past the cap were not read", maxProxyBytes>>20)
 			break

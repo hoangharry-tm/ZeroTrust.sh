@@ -75,3 +75,36 @@ func TestProxyReadCapIsNoted(t *testing.T) {
 		t.Errorf("notes %q lack %q", in.notes, want)
 	}
 }
+
+// TestProxyCapCutsALine: when the shared read cap cuts an entry, inside it
+// or exactly on its newline, report.html does not use it and does not count
+// it as undecodable, as the TUI's tui.TestProxyCapCutsALineParity requires
+// of the TUI on the same lines.
+func TestProxyCapCutsALine(t *testing.T) {
+	defer func(v int64) { maxProxyBytes = v }(maxProxyBytes)
+	dir := proxyRun(t)
+	b, err := os.ReadFile(filepath.Join(dir, "proxy.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nl := int64(strings.IndexByte(string(b), '\n'))
+	for name, limit := range map[string]int64{"mid-line": nl / 2, "at the newline": nl} {
+		t.Run(name, func(t *testing.T) {
+			maxProxyBytes = limit
+			in, err := load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(in.proxy) != 0 {
+				t.Errorf("an entry the cap cut was used: %v", in.proxy)
+			}
+			joined := strings.Join(in.notes, "\n")
+			if want := "proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read"; !strings.Contains(joined, want) {
+				t.Errorf("notes %q lack %q", in.notes, want)
+			}
+			if strings.Contains(joined, "could not be decoded") {
+				t.Errorf("a line cut by the cap was counted as undecodable: %q", in.notes)
+			}
+		})
+	}
+}

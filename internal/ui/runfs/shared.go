@@ -1,0 +1,127 @@
+package runfs
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The TUI and report.html must show the same evidence for the same run
+// directory, so the caps and readers below are the only ones either uses for
+// pocs/ and proxy.jsonl. A view words its own notes for everything else.
+const (
+	// MaxPoCFileBytes caps one pocs/*.json file. The engine writes one
+	// finding per file; its largest parts are request and response bodies
+	// (each capped at 4 MiB by the proxy) carried base64-encoded in JSON, so
+	// a real file stays well under this. A larger file is refused with a
+	// note and does not use up any of MaxPoCTotalBytes.
+	MaxPoCFileBytes = 16 << 20
+
+	// MaxPoCFiles caps how many pocs/*.json files are read, in name order;
+	// the rest are not read, with a note. A run confirms far fewer findings
+	// than this; the cap bounds the per-file work and notes a planted
+	// directory of tiny files could cause, which MaxPoCTotalBytes alone
+	// does not.
+	MaxPoCFiles = 1000
+
+	// MaxEvidenceItems caps the evidence items of one finding that either
+	// view uses. A finding carries a handful; a file of hundreds of
+	// thousands of tiny items (each citing a proxy log entry) would
+	// otherwise cost a proxy lookup and a rendered row per item.
+	MaxEvidenceItems = 64
+
+	// MaxProxyLineBytes caps one proxy.jsonl line: two 4 MiB bodies,
+	// base64-encoded, plus headers. A longer line is skipped with a note.
+	MaxProxyLineBytes = 16 << 20
+)
+
+// ReadLine returns the next line of br without its line ending. A line
+// longer than limit is read through and reported as tooLong, never
+// buffered. A last line without a newline is returned with a nil error;
+// the call after it returns io.EOF.
+//
+// Any other error is returned with a nil line, even if part of a line was
+// read: a line cut off by a LimitReader cap (ErrTooLarge) is never used,
+// whether the cap falls inside it or on its newline, and never counted as
+// corrupt.
+func ReadLine(br *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > limit+2 { // +2 for a "\r\n" ending
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) && (len(line) > 0 || tooLong) {
+			err = nil // a last line without a newline
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		return bytes.TrimRight(line, "\r\n"), tooLong, nil
+	}
+}
+
+// ReadPoCs reads the *.json files in dir, a pocs/ directory, in name order:
+// at most MaxPoCFiles of them, each at most MaxPoCFileBytes, and together
+// at most budget bytes (MaxPoCTotalBytes outside tests). use gets each file
+// read in full. A file that is not a regular file, cannot be read or is over
+// its cap is skipped, and the files past the count or byte budget are not
+// read; each such skip is reported to note in words both views share. The
+// file names in a note are raw: the caller sanitises the note. The error is
+// from listing dir.
+func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note func(string)) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(ents))
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if !e.Type().IsRegular() {
+			note(fmt.Sprintf("pocs/%s was skipped: it is %s", e.Name(), DescribeType(e.Type())))
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	if len(names) > MaxPoCFiles {
+		note(fmt.Sprintf("pocs/ holds %d files; only the first %d were read", len(names), MaxPoCFiles))
+		names = names[:MaxPoCFiles]
+	}
+	var total int64
+	for i, name := range names {
+		if total >= budget {
+			note(fmt.Sprintf("pocs/: the %d MiB budget for PoC files was used up; %d file(s) from %s on were not read",
+				budget>>20, len(names)-i, name))
+			return nil
+		}
+		b, err := ReadFile(filepath.Join(dir, name), min(MaxPoCFileBytes, budget-total))
+		if err != nil {
+			note(fmt.Sprintf("pocs/%s could not be read: %v", name, err))
+			continue
+		}
+		total += int64(len(b))
+		use(name, b)
+	}
+	return nil
+}
+
+// EvidenceNote is the note for a pocs file whose finding holds n evidence
+// items, more than MaxEvidenceItems; file is its raw name.
+func EvidenceNote(file string, n int) string {
+	return fmt.Sprintf("pocs/%s holds %d evidence items; only the first %d are used", file, n, MaxEvidenceItems)
+}

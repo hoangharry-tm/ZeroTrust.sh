@@ -117,3 +117,30 @@ func TestLoadArtifactsRefusesNonDirectoryPoCs(t *testing.T) {
 		})
 	}
 }
+
+// TestNonRegularPoCsParity: a pocs/*.json that is a symlink or a directory
+// is noted by the TUI in report.html's words, once, even when it is the
+// file a confirmed candidate names.
+func TestNonRegularPoCsParity(t *testing.T) {
+	dir := t.TempDir()
+	confirmedRun(t, dir, "s")
+	outside := filepath.Join(t.TempDir(), "s.json")
+	writeJSON(t, outside, pocFinding("s", "/outside"))
+	if err := os.Symlink(outside, filepath.Join(dir, "pocs", "s.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "pocs", "d.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := loadArtifacts(dir, nil)
+	page := reportPage(t, dir)
+	for _, want := range []string{"pocs/s.json was skipped: it is a symlink (not followed)", "pocs/d.json was skipped: it is a directory"} {
+		bothHave(t, a, page, want)
+	}
+	if n := strings.Count(noteTexts(a), "pocs/s.json"); n != 1 {
+		t.Errorf("%d TUI notes name pocs/s.json, want 1:\n%s", n, noteTexts(a))
+	}
+	if a.evidence["s"] != nil || strings.Contains(page, "/outside") {
+		t.Error("a symlinked pocs file was followed")
+	}
+}

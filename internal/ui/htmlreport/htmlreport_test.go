@@ -1,7 +1,6 @@
 package htmlreport
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -592,25 +591,6 @@ func TestTraceKeepsFirstRowsAndCountsTheRest(t *testing.T) {
 	}
 	if len(in.ix.submitted) != 7 || len(in.ix.verdict) != 7 {
 		t.Fatalf("index holds %d submitted / %d verdicts", len(in.ix.submitted), len(in.ix.verdict))
-	}
-}
-
-func TestReadLineSkipsOverlongLines(t *testing.T) {
-	br := bufio.NewReaderSize(strings.NewReader("short\n"+strings.Repeat("x", 100)+"\nlast"), 16)
-	var got []string
-	for {
-		line, long, err := readLine(br, 20)
-		if long {
-			got = append(got, "<long>")
-		} else if len(line) > 0 {
-			got = append(got, string(line))
-		}
-		if err != nil {
-			break
-		}
-	}
-	if strings.Join(got, ",") != "short,<long>,last" {
-		t.Fatalf("lines = %q", got)
 	}
 }
 

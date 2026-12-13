@@ -11,6 +11,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 func mustWriteFile(t *testing.T, path, s string) {
@@ -73,11 +74,11 @@ func TestPoCRefNotesAreBounded(t *testing.T) {
 	joined := noteTexts(a)
 	for i := range files {
 		file := fmt.Sprintf("pocs/%d.json: ", i)
-		if n := strings.Count(joined, file+fmt.Sprint(maxPoCLookups)+" proxy_log_refs were not found in proxy.jsonl (the first: px-"+fmt.Sprint(i)+"-0000000)"); n != 1 {
+		if n := strings.Count(joined, file+fmt.Sprint(runfs.MaxEvidenceItems)+" proxy_log_refs were not found in proxy.jsonl (the first: px-"+fmt.Sprint(i)+"-0000000)"); n != 1 {
 			t.Errorf("%s: %d missing-ref notes, want 1:\n%s", file, n, joined)
 		}
-		if !strings.Contains(joined, file+"only its first "+fmt.Sprint(maxPoCLookups)+" evidence items were looked at") {
-			t.Errorf("%s: no note that the rest of its evidence was not looked at:\n%s", file, joined)
+		if want := runfs.EvidenceNote(fmt.Sprintf("%d.json", i), items); !strings.Contains(joined, want) {
+			t.Errorf("%s: no note %q:\n%s", file, want, joined)
 		}
 		if x := a.evidence[fmt.Sprint(i)]; x == nil || !strings.HasPrefix(x.ReqHead, "GET /poc-") {
 			t.Errorf("%s: pane should fall back to the PoC request: %+v", file, x)
@@ -127,7 +128,7 @@ func TestPoCByteBudget(t *testing.T) {
 	if a.evidence["c"] != nil {
 		t.Error("c.json was read past the budget")
 	}
-	if !strings.Contains(noteTexts(a), "pocs/c.json unreadable") {
+	if !strings.Contains(noteTexts(a), "pocs/c.json could not be read: file exceeds its size cap") {
 		t.Errorf("no note for the file the budget cut:\n%s", noteTexts(a))
 	}
 	maxPoCTotalBytes = 2 * fi.Size()

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,16 +25,12 @@ import (
 // a run directory can be copied from anywhere, so nothing is read unbounded,
 // and every file is opened through runfs: a symlink is not followed and a
 // FIFO is refused without blocking. A file over its cap is a visible note.
+//
+// The caps on pocs/ and proxy.jsonl are runfs's, shared with report.html, so
+// both views read the same files and lines and note what they skip alike.
 const (
 	maxRunJSON   = 32 << 20
-	maxPoCFile   = 8 << 20
-	maxProxyLine = 16 << 20
-	maxPoCFiles  = 4096
-
-	// maxPoCLookups caps the evidence items of one PoC file that are looked
-	// at for its pane: the pane shows one exchange, so only the items up to
-	// the first one that carries a request or response matter.
-	maxPoCLookups = 64
+	maxProxyLine = runfs.MaxProxyLineBytes
 
 	// maxNotes caps the run-directory notes kept; the rest are counted on
 	// one closing note. maxNoteText caps one note.
@@ -81,12 +78,12 @@ type artifacts struct {
 }
 
 // pocEvidence is what one pocs/*.json file offers the evidence pane: the
-// evidence items up to the first that carries a request or response (at
-// most maxPoCLookups), not the whole file.
+// evidence items up to the first that carries a request or response, among
+// the first runfs.MaxEvidenceItems that report.html shows, not the whole
+// file.
 type pocEvidence struct {
 	id, file string
 	evidence []core.Evidence
-	more     bool              // items past maxPoCLookups were not looked at
 	first    *core.HTTPRequest // the PoC's first request, the last resort
 }
 
@@ -226,67 +223,51 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		}
 		a.final[key(c.ID)] = f
 	}
-	for id, f := range a.final {
-		if pocs != "" && f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
-			if st, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil || !st.Mode().IsRegular() {
-				a.note("pocs/" + id + ".json missing or not a regular file: no oracle evidence for this confirmed candidate")
-			}
+	// A pocs file that is there but not a regular file is noted when pocs/
+	// is read, as report.html notes it.
+	checked := map[string]bool{}
+	for _, c := range r.Confirmed {
+		id := c.ID
+		if pocs == "" || checked[id] || a.final[key(id)].Verdict != verdictConfirmed || id == "" || strings.ContainsAny(id, `/\.`) {
+			continue
+		}
+		checked[id] = true
+		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil {
+			a.note("pocs/" + id + ".json missing: no oracle evidence for this confirmed candidate")
 		}
 	}
 }
 
-// loadPoCs reads pocs/*.json in name order, as report.html does: within the
-// shared byte budget, and keeping the first file for a finding ID that
-// several files repeat.
+// loadPoCs reads pocs/*.json through runfs.ReadPoCs, as report.html does:
+// in name order, within the shared caps, and keeping the first file for a
+// finding ID that several files repeat.
 func (a *artifacts) loadPoCs(dir string) {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			a.note("pocs/ unreadable: " + err.Error())
-		}
-		return
-	}
-	var names []string
-	for _, de := range ents {
-		if de.Type().IsRegular() && strings.HasSuffix(de.Name(), ".json") {
-			names = append(names, de.Name()) // skip directories and symlinks
-		}
-	}
-	if len(names) > maxPoCFiles {
-		a.note("pocs/: more than " + strconv.Itoa(maxPoCFiles) + " files; the rest were not read")
-		names = names[:maxPoCFiles]
-	}
 	seen := map[string]string{} // finding ID -> the file kept for it
-	var total int64
-	for i, name := range names {
+	err := runfs.ReadPoCs(dir, maxPoCTotalBytes, func(name string, b []byte) {
 		file := cell(name)
-		if total >= maxPoCTotalBytes {
-			a.note("pocs/: the " + strconv.FormatInt(maxPoCTotalBytes>>20, 10) + " MiB budget for PoC files was used up; " +
-				strconv.Itoa(len(names)-i) + " file(s) from " + file + " on were not read")
-			return
-		}
-		b, err := runfs.ReadFile(filepath.Join(dir, name), min(maxPoCFile, maxPoCTotalBytes-total))
-		if err != nil {
-			a.note("pocs/" + file + " unreadable: " + err.Error())
-			continue
-		}
-		total += int64(len(b))
 		var f core.Finding
 		if err := json.Unmarshal(b, &f); err != nil {
 			a.note("pocs/" + file + " corrupt: " + err.Error())
-			continue
+			return
 		}
-		id := key(f.ID)
-		if id == "" {
+		if f.ID == "" {
 			a.note("pocs/" + file + " has no finding id")
-			continue
+			return
 		}
-		if kept, dup := seen[id]; dup {
+		// Repeats are found on the full ID, as report.html finds them; key
+		// keeps IDs that share a long prefix apart.
+		if kept, dup := seen[f.ID]; dup {
 			a.note("pocs/" + file + " repeats finding id " + cell(f.ID) + "; the first file, " + kept + ", was kept")
-			continue
+			return
 		}
-		seen[id] = file
-		a.pocs = append(a.pocs, newPoCEvidence(id, file, f))
+		seen[f.ID] = file
+		if n := len(f.Confirmation.Evidence); n > runfs.MaxEvidenceItems {
+			a.note(runfs.EvidenceNote(name, n))
+		}
+		a.pocs = append(a.pocs, newPoCEvidence(key(f.ID), file, f))
+	}, a.note)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.note("pocs/ unreadable: " + err.Error())
 	}
 }
 
@@ -295,14 +276,13 @@ func (a *artifacts) loadPoCs(dir string) {
 func newPoCEvidence(id, file string, f core.Finding) pocEvidence {
 	ev := f.Confirmation.Evidence
 	n := 0
-	for n < len(ev) && n < maxPoCLookups {
+	for n < len(ev) && n < runfs.MaxEvidenceItems {
 		n++
 		if ev[n-1].Request != nil || ev[n-1].Response != nil {
 			break
 		}
 	}
 	p := pocEvidence{id: id, file: file, evidence: append([]core.Evidence(nil), ev[:n]...)}
-	p.more = n < len(ev) && p.evidence[n-1].Request == nil && p.evidence[n-1].Response == nil
 	if len(f.PoC.Requests) > 0 {
 		r := f.PoC.Requests[0]
 		p.first = &r
@@ -322,9 +302,10 @@ func (a *artifacts) resolvePoCs() {
 	a.pocs, a.refs = nil, nil
 }
 
-// pocExchange picks the oracle's own evidence, in order: the first item
+// pocExchange picks the oracle's own evidence: of the first
+// runfs.MaxEvidenceItems items, the same ones report.html shows, the first
 // with a request or response, where a part the item leaves out comes from
-// the proxy log entry it cites (proxy_log_ref), as report.html shows it.
+// the proxy log entry it cites (proxy_log_ref), as report.html fills it in.
 // Without such an item it falls back to the PoC's first request. A cited
 // entry proxy.jsonl lacks is counted on one note per file.
 func (a *artifacts) pocExchange(p pocEvidence) *exchange {
@@ -382,9 +363,6 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 		}
 		return x
 	}
-	if p.more {
-		a.note(file + ": only its first " + strconv.Itoa(maxPoCLookups) + " evidence items were looked at, and none carries a request or response")
-	}
 	if p.first != nil {
 		x := &exchange{Source: "PoC request 1, agent-written · " + file}
 		x.ReqHead, x.ReqBody = formatRequest(*p.first)
@@ -422,43 +400,28 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 	r := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyBytes), 64<<10)
 	bad, long := 0, 0
 	for {
-		line, complete, err := readProxyLine(r)
+		line, tooLong, err := runfs.ReadLine(r, maxProxyLine)
+		if errors.Is(err, io.EOF) {
+			break
+		}
 		if errors.Is(err, runfs.ErrTooLarge) {
 			a.note("proxy.jsonl is larger than its " + strconv.FormatInt(maxProxyBytes>>20, 10) + " MiB read cap; entries past the cap were not read")
 			break
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err != nil {
 			a.note("proxy.jsonl read error: " + err.Error())
 			break
 		}
-		if len(line) > 0 {
-			switch {
-			case !complete:
-				long++
-			default:
-				var e core.ProxyLogEntry
-				if json.Unmarshal(line, &e) != nil {
-					bad++
-					continue
-				}
-				if pe, cited := a.refs[e.ID]; cited && pe == nil {
-					a.refs[e.ID] = &e
-				}
-				k := routeKey(e.Request.Method, requestURI(e.Request.URL))
-				if want[k] {
-					x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the last exchange on this route"}
-					x.ReqHead, x.ReqBody = formatRequest(e.Request)
-					if e.Response != nil {
-						x.RespHead, x.RespBody = formatResponse(*e.Response)
-					} else {
-						x.RespHead = "(no response recorded)"
-					}
-					a.proxy[k] = x
-				}
+		switch {
+		case tooLong:
+			long++
+		case len(bytes.TrimSpace(line)) > 0:
+			var e core.ProxyLogEntry
+			if json.Unmarshal(line, &e) != nil {
+				bad++
+				continue
 			}
-		}
-		if err != nil {
-			break
+			a.useProxyEntry(&e, want)
 		}
 	}
 	if bad > 0 {
@@ -469,23 +432,23 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 	}
 }
 
-// readProxyLine reads one line, keeping at most maxProxyLine bytes. complete
-// is false when the line was longer than that.
-func readProxyLine(r *bufio.Reader) (line []byte, complete bool, err error) {
-	complete = true
-	for {
-		chunk, isPrefix, e := r.ReadLine()
-		if len(line)+len(chunk) > maxProxyLine {
-			complete = false
+// useProxyEntry records one proxy.jsonl entry: as the first entry for a
+// proxy_log_ref some evidence cites, and as the last exchange on a route
+// the events mention.
+func (a *artifacts) useProxyEntry(e *core.ProxyLogEntry, want map[string]bool) {
+	if pe, cited := a.refs[e.ID]; cited && pe == nil {
+		a.refs[e.ID] = e
+	}
+	k := routeKey(e.Request.Method, requestURI(e.Request.URL))
+	if want[k] {
+		x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the last exchange on this route"}
+		x.ReqHead, x.ReqBody = formatRequest(e.Request)
+		if e.Response != nil {
+			x.RespHead, x.RespBody = formatResponse(*e.Response)
 		} else {
-			line = append(line, chunk...)
+			x.RespHead = "(no response recorded)"
 		}
-		if e != nil {
-			return line, complete, e
-		}
-		if !isPrefix {
-			return line, complete, nil
-		}
+		a.proxy[k] = x
 	}
 }
 
