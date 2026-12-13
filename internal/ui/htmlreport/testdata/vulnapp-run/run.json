@@ -85,7 +85,7 @@
     "compose_file": "testdata/vulnapp/compose.yaml",
     "harness_spec": "testdata/vulnapp/zerotrust.yaml",
     "budget_usd": 2,
-    "price_input_per_mtok": 0.15,
+    "price_input_per_mtok": 0.2,
     "price_output_per_mtok": 0.6,
     "max_llm_calls": 200,
     "attack_timeout": "30m0s"
