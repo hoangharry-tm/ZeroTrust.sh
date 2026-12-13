@@ -1,6 +1,7 @@
 package htmlreport
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +107,43 @@ func TestProxyCapCutsALine(t *testing.T) {
 				t.Errorf("a line cut by the cap was counted as undecodable: %q", in.notes)
 			}
 		})
+	}
+}
+
+// TestPoCBudgetNote: a pocs file larger than what is left of the shared
+// byte budget is skipped with the note the TUI gives it (runfs words it),
+// and a smaller file after it is still read.
+func TestPoCBudgetNote(t *testing.T) {
+	defer func(v int64) { maxPoCTotalBytes = v }(maxPoCTotalBytes)
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	size := func(name, id string, pad int) int64 {
+		p := filepath.Join(dir, "pocs", name)
+		writeJSON(t, p, core.Finding{ID: id, Title: strings.Repeat("x", pad)})
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Size()
+	}
+	sa, sc := size("a.json", "a", 10), size("c.json", "c", 10)
+	size("b.json", "b", 500)
+	maxPoCTotalBytes = sa + sc
+	in, err := load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := in.pocs["b"]; ok {
+		t.Error("b.json was read past the budget")
+	}
+	if _, ok := in.pocs["c"]; !ok {
+		t.Error("c.json, which fits what is left, was not read")
+	}
+	want := fmt.Sprintf("pocs/b.json was not read: it is larger than the %d bytes left of the %d bytes budget for PoC files; later files are read while they fit", sc, sa+sc)
+	if got := strings.Join(in.notes, "\n"); got != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
 	}
 }

@@ -83,7 +83,7 @@ func TestReadPoCs(t *testing.T) {
 	if strings.Join(read, ",") != "a.json:10,b.json:10" {
 		t.Errorf("read %q", read)
 	}
-	want := "pocs/d.json was skipped: it is a directory\npocs/: the 0 MiB budget for PoC files was used up; 1 file(s) from c.json on were not read"
+	want := "pocs/d.json was skipped: it is a directory\npocs/: the 20 bytes budget for PoC files was used up; 1 file(s) from c.json on were not read"
 	if got := strings.Join(notes, "\n"); got != want {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
 	}
@@ -146,5 +146,96 @@ func TestReadLineKeepsInnerCR(t *testing.T) {
 	br = bufio.NewReader(strings.NewReader("ab\r\r\n"))
 	if _, long, err := ReadLine(br, 2); err != nil || !long {
 		t.Fatalf("limit 2: tooLong %v, %v; want true", long, err)
+	}
+}
+
+// readPoCs runs ReadPoCs over dir and returns the files read, as name:size,
+// and the notes.
+func readPoCs(t *testing.T, dir string, budget int64) (read, notes []string) {
+	t.Helper()
+	err := ReadPoCs(dir, budget, func(name string, b []byte) { read = append(read, fmt.Sprintf("%s:%d", name, len(b))) },
+		func(n string) { notes = append(notes, n) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return read, notes
+}
+
+func writeN(t *testing.T, dir, name string, n int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("x", n)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReadPoCsBudgetUsedUpOnce: once the budget is used up exactly, every
+// later file is counted on one note, not one note each.
+func TestReadPoCsBudgetUsedUpOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeN(t, dir, "a.json", 10)
+	writeN(t, dir, "b.json", 1)
+	writeN(t, dir, "c.json", 1)
+	writeN(t, dir, "d.json", 1)
+	read, notes := readPoCs(t, dir, 10)
+	if strings.Join(read, ",") != "a.json:10" {
+		t.Errorf("read %q", read)
+	}
+	want := "pocs/: the 10 bytes budget for PoC files was used up; 3 file(s) from b.json on were not read"
+	if strings.Join(notes, "\n") != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(notes, "\n"), want)
+	}
+}
+
+// TestReadPoCsOverBudgetFileIsSkipped: a file within its own cap but larger
+// than what is left of the budget is skipped with its own note and uses
+// none of the budget, so a smaller file after it is still read.
+func TestReadPoCsOverBudgetFileIsSkipped(t *testing.T) {
+	dir := t.TempDir()
+	writeN(t, dir, "a.json", 6)
+	writeN(t, dir, "b.json", 6)
+	writeN(t, dir, "c.json", 4)
+	read, notes := readPoCs(t, dir, 10)
+	if strings.Join(read, ",") != "a.json:6,c.json:4" {
+		t.Errorf("read %q", read)
+	}
+	want := "pocs/b.json was not read: it is larger than the 4 bytes left of the 10 bytes budget for PoC files; later files are read while they fit"
+	if strings.Join(notes, "\n") != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(notes, "\n"), want)
+	}
+}
+
+// TestReadPoCsOverCapFileUsesNoBudget: a file over MaxPoCFileBytes is
+// refused for its own cap and uses none of the budget: with a budget of
+// exactly MaxPoCFileBytes, the file after it is read in full.
+func TestReadPoCsOverCapFileUsesNoBudget(t *testing.T) {
+	dir := t.TempDir()
+	writeN(t, dir, "a.json", MaxPoCFileBytes+1)
+	writeN(t, dir, "b.json", 10)
+	read, notes := readPoCs(t, dir, MaxPoCFileBytes)
+	if strings.Join(read, ",") != "b.json:10" {
+		t.Errorf("read %q", read)
+	}
+	want := fmt.Sprintf("pocs/a.json could not be read: file exceeds its size cap: larger than %d bytes", MaxPoCFileBytes)
+	if strings.Join(notes, "\n") != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(notes, "\n"), want)
+	}
+}
+
+// TestReadPoCsFileCount: exactly MaxPoCFiles files are all read with no
+// note; one more is left unread with a note.
+func TestReadPoCsFileCount(t *testing.T) {
+	dir := t.TempDir()
+	for i := range MaxPoCFiles {
+		writeN(t, dir, fmt.Sprintf("f%04d.json", i), 1)
+	}
+	read, notes := readPoCs(t, dir, 1<<20)
+	if len(read) != MaxPoCFiles || len(notes) != 0 {
+		t.Fatalf("at the cap: %d read, notes %q", len(read), notes)
+	}
+	writeN(t, dir, fmt.Sprintf("f%04d.json", MaxPoCFiles), 1)
+	read, notes = readPoCs(t, dir, 1<<20)
+	want := fmt.Sprintf("pocs/ holds %d files; only the first %d were read", MaxPoCFiles+1, MaxPoCFiles)
+	if len(read) != MaxPoCFiles || strings.Join(notes, "\n") != want {
+		t.Fatalf("over the cap: %d read, notes %q", len(read), notes)
 	}
 }

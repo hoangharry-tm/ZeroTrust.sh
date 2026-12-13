@@ -129,12 +129,12 @@ func TestPoCByteBudget(t *testing.T) {
 	if a.evidence["c"] != nil {
 		t.Error("c.json was read past the budget")
 	}
-	if !strings.Contains(noteTexts(a), "pocs/c.json could not be read: file exceeds its size cap") {
+	if want := fmt.Sprintf("pocs/c.json was not read: it is larger than the 1 bytes left of the %d bytes budget for PoC files; later files are read while they fit", maxPoCTotalBytes); !strings.Contains(noteTexts(a), want) {
 		t.Errorf("no note for the file the budget cut:\n%s", noteTexts(a))
 	}
 	maxPoCTotalBytes = 2 * fi.Size()
 	a = loadArtifacts(dir, nil)
-	if want := "pocs/: the 0 MiB budget for PoC files was used up; 1 file(s) from c.json on were not read"; !strings.Contains(noteTexts(a), want) {
+	if want := fmt.Sprintf("pocs/: the %d bytes budget for PoC files was used up; 1 file(s) from c.json on were not read", maxPoCTotalBytes); !strings.Contains(noteTexts(a), want) {
 		t.Errorf("notes lack %q:\n%s", want, noteTexts(a))
 	}
 }

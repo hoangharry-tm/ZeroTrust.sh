@@ -66,8 +66,12 @@ func bothHave(t *testing.T, a artifacts, page, want string) {
 
 // TestPoCOverCapFileParity: a pocs file over runfs.MaxPoCFileBytes is
 // refused by both views with the same note, and does not use up the shared
-// byte budget: the file after it is read by both.
+// byte budget: the file after it is read by both. The TUI's budget is cut
+// to exactly MaxPoCFileBytes, so an over-cap file that used any of it
+// would leave too little for the next.
 func TestPoCOverCapFileParity(t *testing.T) {
+	defer func(v int64) { maxPoCTotalBytes = v }(maxPoCTotalBytes)
+	maxPoCTotalBytes = runfs.MaxPoCFileBytes
 	dir := t.TempDir()
 	confirmedRun(t, dir, "a", "b")
 	big := pocFinding("a", "/over-cap", core.Evidence{Kind: core.OracleCanary, Description: strings.Repeat("x", runfs.MaxPoCFileBytes)})

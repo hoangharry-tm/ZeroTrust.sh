@@ -95,9 +95,12 @@ func trimEnding(b []byte) []byte {
 // ReadPoCs reads the *.json files in dir, a pocs/ directory, in name order:
 // at most MaxPoCFiles of them, each at most MaxPoCFileBytes, and together
 // at most budget bytes (MaxPoCTotalBytes outside tests). use gets each file
-// read in full. A file that is not a regular file, cannot be read or is over
-// its cap is skipped, and the files past the count or byte budget are not
-// read; each such skip is reported to note in words both views share. The
+// read in full. A file that is not a regular file, cannot be read, is over
+// its own cap or is larger than what is left of the budget is skipped and
+// uses none of the budget, so a later, smaller file is still read. Once
+// the budget is used up exactly, and past the count cap, the remaining
+// files are not read. Each skip is reported to note in words both views
+// share. The
 // file names in a note are raw: the caller sanitises the note. The error is
 // from listing dir.
 func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note func(string)) error {
@@ -124,11 +127,20 @@ func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note
 	var total int64
 	for i, name := range names {
 		if total >= budget {
-			note(fmt.Sprintf("pocs/: the %d MiB budget for PoC files was used up; %d file(s) from %s on were not read",
-				budget>>20, len(names)-i, name))
+			note(fmt.Sprintf("pocs/: the %s budget for PoC files was used up; %d file(s) from %s on were not read",
+				sizeWords(budget), len(names)-i, name))
 			return nil
 		}
-		b, err := ReadFile(filepath.Join(dir, name), min(MaxPoCFileBytes, budget-total))
+		limit := min(MaxPoCFileBytes, budget-total)
+		b, err := ReadFile(filepath.Join(dir, name), limit)
+		if errors.Is(err, ErrTooLarge) && limit < MaxPoCFileBytes {
+			// Within its own cap, perhaps, but not within what is left of
+			// the budget. It uses none of it, so a smaller file after it
+			// is still read.
+			note(fmt.Sprintf("pocs/%s was not read: it is larger than the %d bytes left of the %s budget for PoC files; later files are read while they fit",
+				name, limit, sizeWords(budget)))
+			continue
+		}
 		if err != nil {
 			note(fmt.Sprintf("pocs/%s could not be read: %v", name, err))
 			continue
@@ -137,6 +149,15 @@ func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note
 		use(name, b)
 	}
 	return nil
+}
+
+// sizeWords is n bytes in MiB when it is a whole number of them, else in
+// bytes, so a note never rounds a size down to "0 MiB".
+func sizeWords(n int64) string {
+	if n > 0 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // EvidenceNote is the note for a pocs file whose finding holds n evidence
