@@ -1,0 +1,13 @@
+{"seq":1,"time":"2026-12-12T15:30:00Z","kind":"stage_started","stage":"sandbox"}
+{"seq":2,"time":"2026-12-12T15:30:38.412Z","kind":"stage_ended","stage":"sandbox","status":"complete"}
+{"seq":3,"time":"2026-12-12T15:30:38.417Z","kind":"stage_started","stage":"recon"}
+{"seq":4,"time":"2026-12-12T15:30:55.287Z","kind":"stage_ended","stage":"recon","status":"complete"}
+{"seq":5,"time":"2026-12-12T15:30:55.291Z","kind":"stage_started","stage":"oracle"}
+{"seq":6,"time":"2026-12-12T15:30:58.413Z","kind":"stage_ended","stage":"oracle","status":"complete"}
+{"seq":7,"time":"2026-12-12T15:30:58.419Z","kind":"stage_started","stage":"attack"}
+{"seq":8,"time":"2026-12-12T15:30:58.439Z","kind":"invoke_agent","stage":"attack","agent":"planner"}
+{"seq":9,"time":"2026-12-12T15:31:05.279Z","kind":"budget_tick","stage":"attack","agent":"planner","usage":{"prompt_tokens":11482,"output_tokens":412,"llm_calls":1,"usd":0.002544,"budget_usd":2}}
+{"seq":10,"time":"2026-12-12T15:31:05.279Z","kind":"execute_tool","stage":"attack","agent":"planner","tool":"search_code","detail":"pattern: execute\\(|render_template_string|requests\\.get"}
+{"seq":11,"time":"2026-12-12T15:31:05.32Z","kind":"tool_returned","stage":"attack","agent":"planner","tool":"search_code","detail":"app/app.py:108 cur.execute(\"SELECT name FROM items WHERE id = \" + item_id)\napp/app.py:199 resp = requests.get(url, timeout=3)\napp/app.py:258 return render_template_string(\"<p>Hello \" + name + \"</p>\")"}
+{"seq":12,"time":"2026-12-12T15:31:10.53Z","kind":"budget_tick","stage":"attack","agent":"planner","usage":{"prompt_tokens":24442,"output_tokens":1100,"llm_calls":2,"usd":0.005548,"budget_usd":2}}
+{"seq":13,"time":"2026-12-12T15:31:10.53Z","kind":"execute_to
