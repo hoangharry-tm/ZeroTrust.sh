@@ -163,7 +163,7 @@ func TestAdversarialRunDirIsInert(t *testing.T) {
 			m.opts.RunDir = dir
 			m.arts = loadArtifacts(dir, evs)
 			m.done = true
-			m.st.merge(m.arts)
+			m.st.merge(&m.arts)
 			if len(m.st.cands) != 3 {
 				t.Fatalf("want 3 candidates from events and run.json, got %d", len(m.st.cands))
 			}

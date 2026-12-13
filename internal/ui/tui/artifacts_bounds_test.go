@@ -312,7 +312,7 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 	m := replayModel(t, nil, 100, 34, modeNone, false)
 	m.arts = a
 	m.done = true
-	m.st.merge(a)
+	m.st.merge(&m.arts)
 	m.candSel = "a"
 	out := plain(m.render())
 	if !strings.Contains(out, "SOURCE     request and response from proxy.jsonl px-1 · o") {
@@ -381,7 +381,7 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 		m := replayModel(t, evs, 80, 24, modeNone, false)
 		m.arts = loadArtifacts(dir, evs)
 		m.done = true
-		m.st.merge(m.arts)
+		m.st.merge(&m.arts)
 		fromProxy, fromFile := 0, 0
 		for _, c := range m.st.cands {
 			x := m.arts.evidence[c.ID]
@@ -407,7 +407,7 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 	})
 	t.Run("request only and route", func(t *testing.T) {
 		dir := t.TempDir()
-		confirmedRun(t, dir, "r")
+		confirmedRun(t, dir, "r", "p")
 		writeJSON(t, filepath.Join(dir, "pocs", "r.json"), pocFinding("r", "/poc",
 			core.Evidence{Kind: core.OracleCanary, Response: &core.HTTPResponse{Status: 200}, ProxyLogRef: "px-req"}))
 		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), strings.Join([]string{
@@ -424,7 +424,7 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 		m := replayModel(t, evs, 80, 24, modeNone, false)
 		m.arts = loadArtifacts(dir, evs)
 		m.done = true
-		m.st.merge(m.arts)
+		m.st.merge(&m.arts)
 		for id, want := range map[string]string{
 			"r": "px-req · request from proxy.jsonl",
 			"p": "px-route · proxy.jsonl, the last exchange on this route",

@@ -178,6 +178,11 @@ type candidate struct {
 	FinalRaw  string   // rawVerdict of run.json's value when Final is unknown
 	Notes     []string // run.json notes for an unconfirmed candidate
 	Call      *toolCall
+	// submitted is set by the first candidate_submitted event, with rawID
+	// its raw ID, cut to maxNoteText bytes: a note names it if run.json
+	// does not list it (merge). Never displayed otherwise.
+	submitted bool
+	rawID     string
 }
 
 // runState is everything the TUI knows about a run, folded from events (and,
@@ -367,6 +372,9 @@ func (s *runState) apply(e events.Event) {
 		}
 	case events.EventCandidateSubmitted:
 		c := s.candidateFor(e.CandidateID)
+		if !c.submitted && e.CandidateID != "" {
+			c.submitted, c.rawID = true, e.CandidateID[:min(len(e.CandidateID), maxNoteText)]
+		}
 		c.Class, c.Title = cell(e.Class), cell(e.Title)
 		c.Method, c.Route, c.Submitted = cell(e.Method), cell(e.Route), t
 		if a != nil {

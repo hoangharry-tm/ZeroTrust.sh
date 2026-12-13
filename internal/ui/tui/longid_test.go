@@ -33,7 +33,7 @@ func TestLongIDsStayApartParity(t *testing.T) {
 		}
 	}
 	s := newRunState()
-	s.merge(a)
+	s.merge(&a)
 	if len(s.cands) != 2 {
 		t.Errorf("TUI shows %d candidates, want 2", len(s.cands))
 	}

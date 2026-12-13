@@ -116,7 +116,7 @@ func TestReplayMergesRunDir(t *testing.T) {
 	m := replayModel(t, fixture(t, "vulnapp-full"), 100, 30, modeNone, false)
 	m.arts = loadArtifacts(runDir(t), fixture(t, "vulnapp-full"))
 	m.done = true
-	m.st.merge(m.arts)
+	m.st.merge(&m.arts)
 	if c := m.st.candByID[runID+"-099"]; c == nil || c.verdictOf() != verdictNotEvaluated || c.Title != "only in run.json" {
 		t.Fatalf("run.json-only candidate: %+v", c)
 	}

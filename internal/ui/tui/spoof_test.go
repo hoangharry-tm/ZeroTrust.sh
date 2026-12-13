@@ -99,7 +99,7 @@ func TestSpoofedVerdictIsUnknown(t *testing.T) {
 	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r", "unconfirmed_candidates": unconf})
 	a := loadArtifacts(dir, nil)
 	s := newRunState()
-	s.merge(a)
+	s.merge(&a)
 	if len(s.cands) != len(unconf) {
 		t.Fatalf("want %d candidates from run.json, got %d", len(unconf), len(s.cands))
 	}

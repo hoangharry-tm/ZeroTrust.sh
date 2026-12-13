@@ -200,7 +200,7 @@ func (m *model) absorb(d drained) tea.Cmd {
 	if d.done && !m.done {
 		m.done = true
 		if !m.live {
-			m.st.merge(m.arts)
+			m.st.merge(&m.arts)
 		} else if m.opts.RunDir != "" && !m.cancelled {
 			dir := m.opts.RunDir
 			cmd = func() tea.Msg { return artifactsMsg{loadArtifacts(dir, nil)} }
@@ -240,7 +240,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, tick())
 	case artifactsMsg:
 		m.arts = msg.a
-		m.st.merge(msg.a)
+		m.st.merge(&m.arts)
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height

@@ -175,7 +175,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	// inside the finding: the exchange shown is from the first items only.
 	// Like the evidence, only for a confirmed candidate.
 	evCap := ""
-	if n := m.arts.evCount[c.ID]; n > 0 && pocsShown(c) {
+	if n := m.arts.evCount[c.ID]; n > 0 && m.arts.pocsShown(c) {
 		evCap = runfs.EvidenceCapLine(n)
 	}
 	if compact || ih < 12 {

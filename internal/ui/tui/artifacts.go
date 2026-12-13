@@ -161,21 +161,25 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 	}
 	a.loadProxy(filepath.Join(dir, "proxy.jsonl"), want)
 	a.resolvePoCs()
-	if a.notesOver > 0 {
-		a.notes = append(a.notes, note{Kind: "display", Text: "+" + strconv.Itoa(a.notesOver) + " more run-directory notes not shown"})
-	}
 	return a
 }
 
 // note records a run-directory note on one line: a value in it (a file
 // name, a proxy_log_ref) is untrusted and must not start a line of its own.
-// Past maxNotes it is only counted.
+// Past maxNotes it is only counted, on one closing note kept last, so a
+// note made later (when the state merges the artifacts) is counted too.
 func (a *artifacts) note(text string) {
-	if len(a.notes) >= maxNotes {
-		a.notesOver++
+	if len(a.notes) < maxNotes {
+		a.notes = append(a.notes, note{Kind: "display", Text: sanitize.LineLimit(text, maxNoteText)})
 		return
 	}
-	a.notes = append(a.notes, note{Kind: "display", Text: sanitize.LineLimit(text, maxNoteText)})
+	a.notesOver++
+	closing := note{Kind: "display", Text: "+" + strconv.Itoa(a.notesOver) + " more run-directory notes not shown"}
+	if len(a.notes) > maxNotes {
+		a.notes[maxNotes] = closing
+	} else {
+		a.notes = append(a.notes, closing)
+	}
 }
 
 // pocsDir returns dir/pocs if it may be looked into: a real directory, or
@@ -322,15 +326,16 @@ func newPoCEvidence(id, file string, f core.Finding) pocEvidence {
 //
 // As in report.html, which shows a pocs file only inside a finding that
 // run.json confirms, a file for a candidate whose final verdict is not
-// confirmed gives the pane nothing and makes no proxy_log_ref note; the
-// pane then shows what it shows for any candidate without oracle evidence.
-// Its lines still count among the cited ones (loadPoCs), as report.html
-// cites every pocs file it keeps. Without a decoded run.json there are no
-// final verdicts here, and the pane checks the candidate's verdict from
-// the events instead (pocsShown).
+// confirmed (finalAllows) gives the pane nothing, no evidence-item count
+// and no proxy_log_ref note; the pane then shows what it shows for any
+// candidate without oracle evidence. Its lines still count among the cited
+// ones (loadPoCs), as report.html cites every pocs file it keeps. Without a
+// decoded run.json every file is kept here, and the pane checks the
+// candidate's verdict from the events instead (pocsShown).
 func (a *artifacts) resolvePoCs() {
 	for _, p := range a.pocs {
-		if a.finalOK && a.final[p.id].Verdict != verdictConfirmed {
+		if !a.finalAllows(p.id) {
+			delete(a.evCount, p.id)
 			continue
 		}
 		if x := a.pocExchange(p); x != nil {
@@ -533,7 +538,38 @@ func writeHeaders(b *strings.Builder, h map[string][]string) {
 // merge applies the run directory's final verdicts to the state. Candidates
 // that run.json lists but no event mentioned are added, so a replay of a
 // truncated events.jsonl still shows every candidate.
-func (s *runState) merge(a artifacts) {
+//
+// When run.json decoded, it is canonical: a candidate it does not list is
+// dropped from the state whatever verdict its events gave it, as report.html
+// lists only run.json's candidates, and those events.jsonl submitted are
+// named on report.html's note (runfs.OrphanNote), added to a. Until merge
+// runs, the state is the events' alone: a live run shows the events'
+// verdicts while it runs, and merges once run.json is written after the
+// run ends; a replay folds the events in at their recorded pace and merges
+// when the last one is in, so its final state is report.html's. Before
+// that a replay may show such a candidate with its events' verdict, but
+// never with its pocs evidence (pocsShown). merge may run more than once:
+// a second run finds nothing to drop and makes no second note.
+func (s *runState) merge(a *artifacts) {
+	if a.finalOK {
+		var orphans []string
+		kept := s.cands[:0]
+		for _, c := range s.cands {
+			if _, ok := a.final[c.ID]; ok {
+				kept = append(kept, c)
+				continue
+			}
+			if c.submitted {
+				orphans = append(orphans, c.rawID)
+			}
+			delete(s.candByID, c.ID)
+		}
+		clear(s.cands[len(kept):])
+		s.cands = kept
+		if len(orphans) > 0 {
+			a.note(runfs.OrphanNote(orphans))
+		}
+	}
 	ids := make([]string, 0, len(a.final))
 	for id := range a.final {
 		ids = append(ids, id)
@@ -561,11 +597,26 @@ func (s *runState) merge(a artifacts) {
 	}
 }
 
+// finalAllows is the run.json half of the rule for using a candidate's
+// pocs file, shared by resolvePoCs and pocsShown: with run.json decoded,
+// only a candidate it confirms; without it, any candidate, and the events
+// decide.
+func (a *artifacts) finalAllows(id string) bool {
+	return !a.finalOK || a.final[id].Verdict == verdictConfirmed
+}
+
 // pocsShown reports whether the evidence pane may use c's pocs file (its
-// oracle evidence and evidence-item count): only when c's verdict is
-// confirmed, as report.html shows a pocs file only inside a confirmed
-// finding.
-func pocsShown(c *candidate) bool {
+// oracle evidence and evidence-item count), as report.html shows a pocs
+// file only inside a finding run.json confirms. With run.json decoded,
+// that is the only test, also before merge has copied run.json's verdict
+// to c, so a candidate only the events confirm never shows the file.
+// Without it (missing, corrupt, or not yet written by a live run) c's
+// verdict from the events must be confirmed. report.html has no such
+// fallback: it is not written without a valid run.json.
+func (a *artifacts) pocsShown(c *candidate) bool {
+	if a.finalOK {
+		return a.finalAllows(c.ID)
+	}
 	return c.verdictOf() == verdictConfirmed
 }
 
@@ -573,7 +624,7 @@ func pocsShown(c *candidate) bool {
 // evidence (a confirmed candidate's only), then the proxy log, then what
 // the events carried.
 func exchangeFor(c *candidate, a artifacts) *exchange {
-	if x := a.evidence[c.ID]; x != nil && pocsShown(c) {
+	if x := a.evidence[c.ID]; x != nil && a.pocsShown(c) {
 		return x
 	}
 	if c.Route != "" {

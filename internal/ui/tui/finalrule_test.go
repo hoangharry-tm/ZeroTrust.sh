@@ -1,0 +1,261 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
+)
+
+// The tests here hold the rule that run.json, when it decodes, is the only
+// source of a CONFIRMED verdict and of a candidate's pocs evidence, and
+// that the events decide only when run.json is missing or corrupt.
+
+// capItems is how many evidence items the pocs files below hold: past the
+// cap, so a shown file brings the in-pane cap line.
+const capItems = runfs.MaxEvidenceItems + 3
+
+// capPoC writes pocs/<id>.json with capItems evidence items, the first of
+// which carries the oracle's request to /evidence-<id>.
+func capPoC(t *testing.T, dir, id string) {
+	t.Helper()
+	ev := []core.Evidence{{Kind: core.OracleCanary, Request: &core.HTTPRequest{Method: "GET", URL: "http://zt-target/evidence-" + id}}}
+	for len(ev) < capItems {
+		ev = append(ev, core.Evidence{Kind: core.OracleCanary})
+	}
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/poc-"+id, ev...))
+}
+
+// submitted is a candidate_submitted event for id on route, then, if
+// verdict is not empty, an oracle_verdict event with that raw verdict.
+func submitted(id, route, verdict string) []events.Event {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	evs := []events.Event{{Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "injection", Method: "GET", Route: route}}
+	if verdict != "" {
+		evs = append(evs, events.Event{Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Oracle: "canary", Verdict: verdict})
+	}
+	return evs
+}
+
+// writeEvents writes evs as dir/events.jsonl, which report.html reads.
+func writeEvents(t *testing.T, dir string, evs []events.Event) {
+	t.Helper()
+	var b strings.Builder
+	for _, e := range evs {
+		j, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(j)
+		b.WriteByte('\n')
+	}
+	mustWriteFile(t, filepath.Join(dir, "events.jsonl"), b.String())
+}
+
+// frames renders the evidence pane for candidate id, wide (100x34) and
+// compact (80x24). merged says whether run.json has been merged into the
+// state, as at the end of a replay, or not yet, as during one.
+func frames(t *testing.T, evs []events.Event, a artifacts, id string, merged bool) (wide, compact string) {
+	t.Helper()
+	render := func(w, h int) string {
+		m := replayModel(t, evs, w, h, modeNone, false)
+		m.arts = a
+		if merged {
+			m.done = true
+			m.st.merge(&m.arts)
+		}
+		m.candSel = key(id)
+		return plain(m.render())
+	}
+	return render(100, 34), render(80, 24)
+}
+
+// shownCap is the in-pane cap line's leading words for a capItems file.
+var shownCap = fmt.Sprintf("%d of %d evidence items shown", runfs.MaxEvidenceItems, capItems)
+
+// TestEventsOnlyConfirmedNeverShowsPoCs: run.json confirms "other"; the
+// events alone submit and confirm "o", whose pocs file holds evidence past
+// the cap. During the replay, before run.json is merged, the pane for "o"
+// shows neither that evidence nor the cap line (the round-5 bug showed the
+// line); the evidence-item count is not kept; and pocsShown refuses "o"
+// although its events verdict is confirmed.
+func TestEventsOnlyConfirmedNeverShowsPoCs(t *testing.T) {
+	dir := t.TempDir()
+	confirmedRun(t, dir, "other")
+	capPoC(t, dir, "o")
+	capPoC(t, dir, "other")
+	evs := append(submitted("o", "/o", "confirmed"), submitted("other", "/other", "")...)
+	a := loadArtifacts(dir, evs)
+
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	c := s.candidateFor("o")
+	if c.verdictOf() != verdictConfirmed || c.Final != "" {
+		t.Fatalf("setup: the events should confirm o, unmerged: %q %q", c.verdictOf(), c.Final)
+	}
+	if a.pocsShown(c) {
+		t.Error("pocsShown allows o, which run.json does not confirm")
+	}
+	if !a.pocsShown(s.candidateFor("other")) {
+		t.Error("pocsShown refuses other, which run.json confirms, before the merge")
+	}
+	if n := a.evCount["o"]; n != 0 {
+		t.Errorf("the evidence-item count of o was kept: %d", n)
+	}
+	if x := exchangeFor(c, a); x != nil && strings.Contains(x.Source, "pocs/") {
+		t.Errorf("exchangeFor gives o its pocs evidence: %+v", x)
+	}
+	wide, compact := frames(t, evs, a, "o", false)
+	for _, f := range []string{wide, compact} {
+		if strings.Contains(f, "pocs/o.json") || strings.Contains(f, shownCap) || strings.Contains(f, "/evidence-o") {
+			t.Errorf("before the merge, o shows its pocs file:\n%s", f)
+		}
+	}
+	if !strings.Contains(wide, "SOURCE     events.jsonl · the route only") {
+		t.Errorf("o should show what the events carried:\n%s", wide)
+	}
+}
+
+// TestEventsFallbackPoCs: with run.json missing or corrupt, the events'
+// verdict decides: a candidate they confirm shows its pocs evidence and
+// the cap line; one they leave unconfirmed, error, not_evaluated or an
+// unknown string shows neither. report.html has no such fallback: it is
+// not written without a valid run.json, so only the TUI is tested here.
+func TestEventsFallbackPoCs(t *testing.T) {
+	for _, runJSON := range []string{"missing", "corrupt"} {
+		for _, verdict := range []string{"confirmed", "unconfirmed", "error", "not_evaluated", "Confirmed "} {
+			t.Run(runJSON+"/"+verdict, func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if runJSON == "corrupt" {
+					mustWriteFile(t, filepath.Join(dir, "run.json"), `{"run_id":"r1","confirmed":[{"id":"o"`)
+				}
+				capPoC(t, dir, "o")
+				evs := submitted("o", "/o", verdict)
+				a := loadArtifacts(dir, evs)
+				if a.finalOK {
+					t.Fatal("setup: run.json decoded")
+				}
+				if _, err := htmlreport.Write(dir); err == nil {
+					t.Error("report.html was written without a valid run.json")
+				}
+				want := verdict == "confirmed"
+				wide, compact := frames(t, evs, a, "o", true)
+				for _, c := range []struct {
+					what string
+					got  bool
+				}{
+					{"wide oracle evidence source", strings.Contains(wide, "SOURCE     oracle evidence, pocs/o.json")},
+					{"wide evidence request", strings.Contains(wide, "GET /evidence-o")},
+					{"wide cap row", strings.Contains(wide, "EVIDENCE   "+shownCap)},
+					{"compact evidence source", strings.Contains(compact, "pocs/o.json")},
+					{"compact cap line", strings.Contains(compact, " "+shownCap)},
+				} {
+					if c.got != want {
+						t.Errorf("%s present = %v, want %v", c.what, c.got, want)
+					}
+				}
+				if t.Failed() {
+					t.Logf("wide:\n%s\ncompact:\n%s", wide, compact)
+				}
+			})
+		}
+	}
+}
+
+// findingRows counts report.html's finding rows, and those whose verdict
+// is confirmed.
+func findingRows(page string) (rows, confirmed int) {
+	return strings.Count(page, `<summary class="row">`), strings.Count(page, `<summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">`)
+}
+
+// TestOrphanCandidateParity: with run.json decoded, a candidate only
+// events.jsonl submits, confirmed there, is in neither view's findings once
+// the replay has merged run.json, and both views name it on the same note.
+// One only an oracle_verdict event mentions is dropped by both without a
+// note. Before the merge the TUI shows the events' verdict but never the
+// pocs evidence (TestEventsOnlyConfirmedNeverShowsPoCs).
+func TestOrphanCandidateParity(t *testing.T) {
+	dir := t.TempDir()
+	confirmedRun(t, dir, "other")
+	capPoC(t, dir, "other")
+	capPoC(t, dir, "o")
+	evs := append(submitted("o", "/o", "confirmed"), submitted("other", "/other", "confirmed")...)
+	evs = append(evs, events.Event{Kind: events.EventOracleVerdict, Stage: "confirm", CandidateID: "v", Oracle: "canary", Verdict: "confirmed"})
+	writeEvents(t, dir, evs)
+	a := loadArtifacts(dir, evs)
+	page := reportPage(t, dir)
+
+	m := replayModel(t, evs, 100, 34, modeNone, false)
+	if len(m.st.cands) != 3 {
+		t.Fatalf("setup: %d candidates before the merge, want 3", len(m.st.cands))
+	}
+	m.arts = a
+	m.done = true
+	m.st.merge(&m.arts)
+	bothHave(t, m.arts, page, runfs.OrphanNote([]string{"o"}))
+	if strings.Contains(page, ": o, v") || strings.Contains(noteTexts(m.arts), ": o, v") {
+		t.Error("a candidate no candidate_submitted event names was put on the note")
+	}
+	if len(m.st.cands) != 1 || m.st.cands[0].ID != "other" {
+		t.Errorf("TUI candidates after the merge: %d, want only other", len(m.st.cands))
+	}
+	if m.st.candByID["o"] != nil || m.st.candByID["v"] != nil {
+		t.Error("TUI keeps a dropped candidate in its index")
+	}
+	if rows, conf := findingRows(page); rows != 1 || conf != 1 {
+		t.Errorf("report.html: %d rows, %d confirmed; want 1 and 1", rows, conf)
+	}
+	frame := plain(m.render())
+	if strings.Count(frame, "CONFIRMED") != 2 { // other's row and its VERDICT row
+		t.Errorf("TUI frame should show CONFIRMED only for other:\n%s", frame)
+	}
+	if !strings.Contains(frame, "CANDIDATES  1") {
+		t.Errorf("TUI candidates title should count 1:\n%s", frame)
+	}
+	// A second merge finds nothing to drop and makes no second note.
+	before := len(m.arts.notes)
+	m.st.merge(&m.arts)
+	if len(m.arts.notes) != before {
+		t.Error("a second merge made another note")
+	}
+}
+
+// TestMergeNotePastTheCap: a note merge makes after loadArtifacts has
+// reached maxNotes is counted on the closing note, which stays last.
+func TestMergeNotePastTheCap(t *testing.T) {
+	dir := t.TempDir()
+	confirmedRun(t, dir, "other")
+	for i := range maxNotes + 5 {
+		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("bad-%03d.json", i)), "{not json")
+	}
+	evs := submitted("o", "/o", "confirmed")
+	a := loadArtifacts(dir, evs)
+	// The bad files and other's missing pocs file: 6 past the cap.
+	if last := a.notes[len(a.notes)-1].Text; last != "+6 more run-directory notes not shown" {
+		t.Fatalf("closing note before the merge = %q", last)
+	}
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	s.merge(&a)
+	if len(a.notes) != maxNotes+1 {
+		t.Fatalf("%d notes, want %d", len(a.notes), maxNotes+1)
+	}
+	if last := a.notes[maxNotes].Text; last != "+7 more run-directory notes not shown" {
+		t.Errorf("closing note after the merge = %q", last)
+	}
+}

@@ -220,3 +220,14 @@ func EvidenceCapLine(n int) string {
 func EvidenceNote(file string, n int) string {
 	return fmt.Sprintf("pocs/%s holds %d evidence items; only the first %d are used", file, n, MaxEvidenceItems)
 }
+
+// OrphanNote is the note for the candidates events.jsonl submits that a
+// decoded run.json does not list. run.json is canonical, so neither view
+// lists them as findings, whatever verdict the events gave them. ids are
+// raw, sorted here, and come last; the caller sanitises the note.
+func OrphanNote(ids []string) string {
+	s := append([]string(nil), ids...)
+	sort.Strings(s)
+	return fmt.Sprintf("%d candidate(s) in events.jsonl are not in run.json and are not listed as findings: %s",
+		len(s), strings.Join(s, ", "))
+}

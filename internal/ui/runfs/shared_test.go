@@ -324,3 +324,9 @@ func TestReadPoCFromSize(t *testing.T) {
 		})
 	}
 }
+
+func TestOrphanNote(t *testing.T) {
+	if n := OrphanNote([]string{"z", "o"}); !strings.HasPrefix(n, "2 candidate(s) in events.jsonl are not in run.json") || !strings.HasSuffix(n, ": o, z") {
+		t.Errorf("OrphanNote = %q", n)
+	}
+}

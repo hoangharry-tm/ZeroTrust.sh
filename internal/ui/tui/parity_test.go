@@ -271,7 +271,7 @@ func candFrame(t *testing.T, a artifacts, id string, w, h int) string {
 	m := replayModel(t, nil, w, h, modeNone, false)
 	m.arts = a
 	m.done = true
-	m.st.merge(a)
+	m.st.merge(&m.arts)
 	m.candSel = key(id)
 	return plain(m.render())
 }

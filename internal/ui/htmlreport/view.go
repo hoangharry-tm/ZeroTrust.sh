@@ -450,7 +450,7 @@ func build(in *inputs) page {
 	}
 	sort.Strings(orphans)
 	if len(orphans) > 0 {
-		in.notef("%d candidate(s) in events.jsonl are not in run.json: %s", len(orphans), strings.Join(orphans, ", "))
+		in.notes = append(in.notes, runfs.OrphanNote(orphans))
 	}
 	var extra []string
 	for id := range in.pocs {

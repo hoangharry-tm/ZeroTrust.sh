@@ -39,7 +39,7 @@ func replayModel(t testing.TB, evs []events.Event, w, h int, mode colorMode, don
 	}
 	if done {
 		m.done = true
-		m.st.merge(m.arts)
+		m.st.merge(&m.arts)
 	}
 	m.now = func() time.Time { return m.st.last }
 	return m
