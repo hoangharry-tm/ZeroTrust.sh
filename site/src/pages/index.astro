@@ -118,7 +118,7 @@ const commands = [
 						<h2 id="perimeter">The sandbox perimeter</h2>
 						<p>
 							Three internal networks with no route out. The attacker, the target and the victim
-							browser meet only through <code>ztproxy</code>, which logs every request. Model keys stay
+							browser meet only through <code>zt-proxy</code>, which logs every request. Model keys stay
 							on the host.
 						</p>
 						<p><a href={to('/design/adr/0001-three-network-sandbox/')}>Why three networks</a></p>
@@ -174,7 +174,7 @@ const commands = [
 						<li>
 							<h3>One way in, logged</h3>
 							<p>
-								The attacker reaches the target only through <code>ztproxy</code>, which forwards to the
+								The attacker reaches the target only through <code>zt-proxy</code>, which forwards to the
 								one entrypoint and records every request and response.
 							</p>
 						</li>

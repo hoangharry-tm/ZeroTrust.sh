@@ -38,11 +38,12 @@ each with no host address on the bridge and no IPv6.
   services can reach it.
 - `zt-oracle`, the victim Chrome and the oracle's request path, joins only
   `oracle`. DevTools listens on its loopback only.
-- `zt-proxy` (ztproxy) is the only container on more than one network. It
-  forwards every request to the one target entrypoint, whatever URL or Host
-  header it is sent, and logs each request and response.
+- `zt-proxy`, which runs `ztproxy serve`, is the only container on more
+  than one network. It forwards every request to the one target
+  entrypoint, whatever URL or Host header it is sent, and logs each request
+  and response.
 
-Host-side callers reach the target by running the ztproxy helper inside a
+Host-side callers reach the target by running `ztproxy send` inside a
 container (the attacker for the agent, `zt-oracle` for the oracle), so their
 requests cross the proxy too. Before any target code starts, an egress
 self-test from every harness container must fail to reach the internet,

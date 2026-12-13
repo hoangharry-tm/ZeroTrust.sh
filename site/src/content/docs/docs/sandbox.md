@@ -58,13 +58,14 @@ bridge, and no IPv6.
 | `zt-oob` | target | out-of-band sink: records every HTTP request it receives |
 | `zt-oracle` | oracle | victim Chrome, and the oracle's own request path |
 
-**ztproxy** is the only container on more than one network. It forwards every
-request to the one target entrypoint, whatever URL or Host header it is sent,
-and records each request and response in the proxy log. It runs as a
+**`zt-proxy`**, which runs the `ztproxy serve` helper, is the only container
+on more than one network. It forwards every request to the one target
+entrypoint, whatever URL or Host header it is sent, and records each request
+and response in the proxy log. It runs as a
 container rather than a host process because on Docker Desktop the host
 cannot route into an internal network at all, and any path that let it (a
 published port, a non-internal network) would also be a path out. Host-side
-callers reach the target by running the ztproxy helper inside a container, so
+callers reach the target by running `ztproxy send` inside a container, so
 their requests cross the proxy and are logged too.
 
 **zt-oob** sits on the target network, which only target services share, so a
