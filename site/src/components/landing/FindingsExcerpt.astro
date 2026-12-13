@@ -1,7 +1,9 @@
 ---
 // A findings-table excerpt in the report's style: confirmed rows first with
-// the 2px alarm rule, the deciding oracle and the replay as their own
-// columns, an em dash for an empty cell. Synthetic data, labelled as such.
+// the 2px alarm rule, the deciding oracle in its own column, an em dash for
+// an empty cell. Synthetic data, labelled as such. There is no replay column:
+// every confirmed finding passed its one replay, so it would always read 1/1;
+// the legend says so once instead.
 import frame from '../../data/landing-frame.json';
 
 const words: Record<string, string> = {
@@ -26,7 +28,6 @@ const rows = [...frame.candidates].sort(
 				<th scope="col">Class</th>
 				<th scope="col">Route</th>
 				<th scope="col">Oracle</th>
-				<th scope="col" class="num">Replay</th>
 				<th scope="col">Why</th>
 			</tr>
 		</thead>
@@ -39,7 +40,6 @@ const rows = [...frame.candidates].sort(
 						<td class="mono">{k.class}</td>
 						<td class="mono route">GET {k.route}</td>
 						<td class="mono">{k.oracle || <span class="empty">—</span>}</td>
-						<td class="num">{k.replay || <span class="empty">—</span>}</td>
 						<td class="why">{k.why}</td>
 					</tr>
 				))
@@ -47,6 +47,9 @@ const rows = [...frame.candidates].sort(
 		</tbody>
 	</table>
 </div>
+<p class="legend">
+	Every confirmed finding was re-run against a freshly reset copy of the target and reproduced.
+</p>
 
 <style>
 	.scroll {
@@ -59,6 +62,11 @@ const rows = [...frame.candidates].sort(
 		font-size: var(--zt-text-sm);
 		line-height: var(--zt-text-sm-lh);
 		font-variant-numeric: tabular-nums;
+	}
+.legend {
+		margin-top: var(--zt-space-12);
+		color: var(--zt-text-muted);
+		font-size: var(--zt-text-sm);
 	}
 	caption {
 		caption-side: bottom;

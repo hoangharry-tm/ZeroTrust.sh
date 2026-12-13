@@ -24,7 +24,7 @@ const tone: Record<string, string> = {
 };
 
 // Column widths in cells. The verdict column fits the longest word.
-const W = { id: 2, verdict: 14, cls: 10, route: 24, oracle: 8, replay: 6 };
+const W = { id: 2, verdict: 14, cls: 10, route: 30, oracle: 8 };
 
 const fit = (s: string, n: number) => {
 	const chars = [...s];
@@ -33,7 +33,7 @@ const fit = (s: string, n: number) => {
 const right = (s: string, n: number) => ' '.repeat(Math.max(0, n - [...s].length)) + s;
 
 // Everything between the two vertical borders: marker, selection, columns.
-const inner = 2 + W.id + 1 + W.verdict + 1 + W.cls + 1 + W.route + 1 + W.oracle + 1 + W.replay + 1;
+const inner = 2 + W.id + 1 + W.verdict + 1 + W.cls + 1 + W.route + 1 + W.oracle + 1;
 
 const title = ` CANDIDATES  ${frame.candidates.length} `;
 const top: Seg[] = [
@@ -55,18 +55,14 @@ const header: Seg[] = [
 	{ t: ' ' },
 	{ t: fit('ORACLE', W.oracle), c: 't-f t-lab' },
 	{ t: ' ' },
-	{ t: right('REPLAY', W.replay), c: 't-f t-lab' },
-	{ t: ' ' },
 	{ t: '│', c: 't-ln' },
 ];
 
 function row(k: Candidate): Seg[] {
 	const sel = k.id === frame.selected;
 	const s = sel ? ' t-sel' : '';
-	const empty = (v: string, n: number, alignRight = false): Seg =>
-		v
-			? { t: alignRight ? right(v, n) : fit(v, n), c: s.trim() || undefined }
-			: { t: alignRight ? right('—', n) : fit('—', n), c: 't-f' + s };
+	const empty = (v: string, n: number): Seg =>
+		v ? { t: fit(v, n), c: s.trim() || undefined } : { t: fit('—', n), c: 't-f' + s };
 	return [
 		{ t: '│', c: 't-ln' },
 		// The alarm rule: a half block, only on confirmed rows.
@@ -81,8 +77,6 @@ function row(k: Candidate): Seg[] {
 		{ t: fit(k.route, W.route), c: s.trim() || undefined },
 		{ t: ' ', c: s.trim() || undefined },
 		empty(k.oracle, W.oracle),
-		{ t: ' ', c: s.trim() || undefined },
-		empty(k.replay, W.replay, true),
 		{ t: ' ' },
 		{ t: '│', c: 't-ln' },
 	];
@@ -115,8 +109,7 @@ const lines: { segs: Seg[] }[] = [
 
 const summary = frame.candidates.map((k) => {
 	const oracle = k.oracle ? `${k.oracle} oracle` : 'no oracle';
-	const replay = k.replay ? `, replay ${k.replay}` : '';
-	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle}${replay})`;
+	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle})`;
 });
 ---
 

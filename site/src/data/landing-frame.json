@@ -3,11 +3,11 @@
   "command": "zerotrust run testdata/vulnapp",
   "selected": 3,
   "candidates": [
-    {"id": 1, "verdict": "confirmed", "class": "ssrf", "route": "/fetch?url=http://zt-oob/c/7f3a9e", "oracle": "oob", "replay": "1/1", "why": "zt-oob recorded a callback from the target"},
-    {"id": 2, "verdict": "confirmed", "class": "injection", "route": "/items?id=0 UNION SELECT value FROM secrets", "oracle": "canary", "replay": "1/1", "why": "a canary planted at confirm time surfaced in the response"},
-    {"id": 3, "verdict": "confirmed", "class": "xss", "route": "/reflect?q=<img src=x onerror=…>", "oracle": "browser", "replay": "1/1", "why": "the probe ran in the victim browser with that visit's canary cookie"},
-    {"id": 4, "verdict": "error", "class": "ssti", "route": "/render?name={{open(…).read()}}", "oracle": "canary", "replay": "", "why": "the reset before replay failed"},
-    {"id": 5, "verdict": "unconfirmed", "class": "xss", "route": "/safe-reflect?q=<script>…</script>", "oracle": "browser", "replay": "0/1", "why": "the payload came back escaped; the probe never ran"},
-    {"id": 6, "verdict": "not_evaluated", "class": "authz", "route": "/api/mynotes/1", "oracle": "", "replay": "", "why": "no canaries declared, so the canary oracle was disabled"}
+    {"id": 1, "verdict": "confirmed", "class": "ssrf", "route": "/fetch?url=http://zt-oob/c/7f3a9e", "oracle": "oob", "why": "zt-oob recorded a callback from the target"},
+    {"id": 2, "verdict": "confirmed", "class": "injection", "route": "/items?id=0 UNION SELECT value FROM secrets", "oracle": "canary", "why": "a canary planted at confirm time surfaced in the response"},
+    {"id": 3, "verdict": "confirmed", "class": "xss", "route": "/reflect?q=<img src=x onerror=…>", "oracle": "browser", "why": "the probe ran in the victim browser with that visit's canary cookie"},
+    {"id": 4, "verdict": "error", "class": "ssti", "route": "/render?name={{open(…).read()}}", "oracle": "canary", "why": "the reset before replay failed"},
+    {"id": 5, "verdict": "unconfirmed", "class": "xss", "route": "/safe-reflect?q=<script>…</script>", "oracle": "browser", "why": "the payload came back escaped; the probe never ran"},
+    {"id": 6, "verdict": "not_evaluated", "class": "authz", "route": "/api/mynotes/1", "oracle": "", "why": "no canaries declared, so the canary oracle was disabled"}
   ]
 }
