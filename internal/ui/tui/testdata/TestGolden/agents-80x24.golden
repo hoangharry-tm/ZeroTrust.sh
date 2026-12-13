@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-mod… 3:31   budget ────── $0.04/$2.00 
+┌─ STAGES ─────────────────┐┏━ NOTES  1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+│ sandbox   done     38.4s │┃ WARNING    confirm: OOB oracle disabled: sandbox ┃
+│ recon     done     16.9s │┃            : OOB sink down: zt-oob exited (code  ┃
+│ oracle    done      3.1s │┃            137) when the attacker was stopped    ┃
+│ attack    done    1:33.4 │┃                                                  ┃
+│ confirm   partial  52.0s │┃                                                  ┃
+│ teardown  done      7.3s │┃                                                  ┃
+│ report    done      0.2s │┃                                                  ┃
+│›notes     1 warning      │┃                                                  ┃
+│ a  agents                │┃                                                  ┃
+└──────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                           ORACLE   REPLAY │
+│▌› 1 CONFIRMED      injection GET /items?id=0 UNION SELECT …  canary      1/1 │
+│   2 UNCONFIRMED    injection GET /search?id=0 UNION SELECT…  canary      0/1 │
+│▌  3 CONFIRMED      xss       GET /reflect?q=<script>alert(…  browser     1/1 │
+│   4 ERROR          xss       POST /submit                    browser       — │
+│   5 NOT EVALUATED  ssrf      GET /fetch?url=http://zt-oob:…  oob           — │
+│▌  6 CONFIRMED      authz     GET /api/notes/1                canary      1/1 │
+│▌  7 CONFIRMED      ssti      GET /render?name={{cycler.__i…  canary      1/1 │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ scroll   / filter   ? help   q quit                     

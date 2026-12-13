@@ -1,0 +1,30 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                 elapsed 0:00    budget $0.00 spent 
+┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE ─────────────────────────────────────────────────┐
+┃ sandbox     queued               — ┃│ waiting for the first event                                │
+┃ recon       queued               — ┃│                                                            │
+┃ oracle      queued               — ┃│                                                            │
+┃ attack      queued               — ┃│                                                            │
+┃ confirm     queued               — ┃│                                                            │
+┃ teardown    queued               — ┃│                                                            │
+┃ report      queued               — ┃│                                                            │
+┃                                    ┃│                                                            │
+┃ AGENT         TIME           CALLS ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
+┌─ CANDIDATES  0 ──────────────────────────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
+│   no candidates yet                                                                              │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit                              

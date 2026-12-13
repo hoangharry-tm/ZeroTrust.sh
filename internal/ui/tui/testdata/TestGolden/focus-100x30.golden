@@ -1,0 +1,30 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:31    budget ────────  $0.04 / $2.00 
+┌─ STAGES ───────────────────────────┐┌─ EVIDENCE  #3 ─────────────────────────────────────────────┐
+│ sandbox     done             38.4s ││ REQUEST                       RESPONSE           UNTRUSTED │
+│ recon       done             16.9s ││ GET /reflect?q=%3Cscript%3Ea  HTTP 200 OK                  │
+│ oracle      done              3.1s ││ lert(1)%3C%2Fscript%3E                                     │
+│ attack      done            1:33.4 ││                               <p>You searched for: <script │
+│ confirm     partial          52.0s ││                               >alert(1)</script></p>       │
+│ teardown    done              7.3s ││                                                            │
+│ report      done              0.2s ││                                                            │
+│ notes       1 warning              ││                                                            │
+│                                    ││                                                            │
+│ AGENT         TIME           CALLS ││                                                            │
+│ planner       ━━━━━━━━━   1:31   2 ││ ORACLE     browser                                         │
+│ ├ injection   ━━╸──────   0:24   6 ││ DETAIL     victim Chrome ran injected script; per-visit z… │
+│ ├ xss         ━━───────   0:21   5 ││ REPLAY     1/1 against a reset target                      │
+│ ├ ssrf        ━────────   0:11   4 ││ VERDICT    CONFIRMED                                       │
+│ ├ authz       ━────────   0:10   3 ││                                                            │
+│ └ ssti        ━────────   0:10   4 ││ the response is shown as inert text, never rendered        │
+└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         ┃
+┃▌  1 CONFIRMED      injection  GET /items?id=0 UNION SELECT va…  canary       1/1   injection     ┃
+┃   2 UNCONFIRMED    injection  GET /search?id=0 UNION SELECT v…  canary       0/1   injection     ┃
+┃▌› 3 CONFIRMED      xss        GET /reflect?q=<script>alert(1)…  browser      1/1   xss           ┃
+┃   4 ERROR          xss        POST /submit                      browser        —   xss           ┃
+┃   5 NOT EVALUATED  ssrf       GET /fetch?url=http://zt-oob:80…  oob            —   ssrf          ┃
+┃▌  6 CONFIRMED      authz      GET /api/notes/1                  canary       1/1   authz         ┃
+┃▌  7 CONFIRMED      ssti       GET /render?name={{cycler.__ini…  canary       1/1   ssti          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY   tab pane   ↑↓ select   ⏎ evidence   / filter   ? help   q quit   run 20261212-153000-a1b2 

@@ -1,0 +1,30 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:28    budget ━╸──────  $0.01 / $0.05 
+┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ NOTES  4 ─────────────────────────────────────────────────┐
+┃ sandbox     done             44.1s ┃│ GAP        recon: opengrep skipped: not found (looked in b │
+┃ recon       partial          10.4s ┃│            uild/../.tools/bin, $ZT_OPENGREP, PATH)         │
+┃ oracle      partial           2.7s ┃│ GAP        recon: osv-scanner failed: exit status 128: no  │
+┃ attack      partial         1:48.2 ┃│            lockfile found under the source tree            │
+┃ confirm     failed           30.0s ┃│ WARNING    oracle: victim login: check GET /inbox answered │
+┃ teardown    done             12.5s ┃│             302, want 2xx; stored-XSS confirmation unavail │
+┃ report      done              0.2s ┃│            able                                            │
+┃›notes       2 gaps, 2 warnings     ┃│ WARNING    attack: budget exceeded: USD 0.050318 of 0.05;  │
+┃                                    ┃│            stopping the agent team                         │
+┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ planner       ━━━━━━━━━   1:47   1 ┃│                                                            │
+┃ ├ injection   ━━━━━━━━─   1:32   4 ┃│                                                            │
+┃ └ ssrf        ╸────────   0:05   0 ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┃                                    ┃│                                                            │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
+│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT va…  —              —   injection     │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-160512-9c4e 

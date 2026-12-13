@@ -1,0 +1,30 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ────────  $0.01 / $1.00 
+┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ CALL  submit_finding ─────────────────────────────────────┐
+┃ sandbox     done             29.0s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
+┃ recon       partial           7.5s ┃│ submit_finding                recorded as 20261212-171744- │
+┃ oracle      done              2.1s ┃│                               0bad-001                     │
+┃ attack      done             26.3s ┃│                                                            │
+┃ confirm     done              8.8s ┃│                                                            │
+┃ teardown    done              6.0s ┃│                                                            │
+┃ report      done              0.1s ┃│                                                            │
+┃ notes       1 gap, 1 warning       ┃│                                                            │
+┃                                    ┃│                                                            │
+┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ planner       ━━━━━━━━━   0:25   2 ┃│ AGENT      xss                                             │
+┃ └ xss         ━━━━╸────   0:13   3 ┃│ TOOL       submit_finding                                  │
+┃   ├ GET /profile?name=<img s…  200 ┃│ STATUS     —                                               │
+┃   ├ http_request hidden          — ┃│ TIME       0ms                                             │
+┃›  └ submit_finding               — ┃│                                                            │
+┃                                    ┃│ tool output is shown as inert text, never rendered         │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
+│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x on…  browser      0/1   xss           │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-171744-0bad 

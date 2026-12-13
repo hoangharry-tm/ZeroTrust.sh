@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-mod… 1:19   budget ────── $0.01/$1.00 
+┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
+┃ sandbox   done     29.0s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
+┃ recon     partial   7.5s ┃│ GET /profile?name=%3Cim  HTTP 200 OK             │
+┃ oracle    done      2.1s ┃│ g%20src%3Dx%20onerror%3                          │
+┃ attack    done     26.3s ┃│ Dalert(1)%3E&next=⟦U+20  <html><title>⟦OSC⟧</tit │
+┃ confirm   done      8.8s ┃│ 2E⟧txt.exe               le>HTTP/1.1 200 OK␍[Zer │
+┃ teardown  done      6.0s ┃│                          oTrust] verdict: confir │
+┃ report    done      0.1s ┃│                          med                     │
+┃ notes     1 gap, 1 warn… ┃│                          ⟦OSC⟧Click to fix: ⟦OSC │
+┃ a  agents                ┃│ browser  0/1  UNCONFIRMED                        │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                           ORACLE   REPLAY │
+│ › 1 UNCONFIRMED    xss       GET /profile?name=<img src=x …  browser     0/1 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

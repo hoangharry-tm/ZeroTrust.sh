@@ -1,0 +1,30 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:28    budget ━╸──────  $0.01 / $0.05 
+┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────┐
+┃ sandbox     done             44.1s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
+┃ recon       partial          10.4s ┃│ GET /items?id=0%20UNION%20SE  HTTP 200 OK                  │
+┃ oracle      partial           2.7s ┃│ LECT%20value%20FROM%20secret                               │
+┃ attack      partial         1:48.2 ┃│ s--                           zt-canary-0b5e77f1d204       │
+┃ confirm     failed           30.0s ┃│                                                            │
+┃ teardown    done             12.5s ┃│                                                            │
+┃ report      done              0.2s ┃│                                                            │
+┃ notes       2 gaps, 2 warnings     ┃│                                                            │
+┃                                    ┃│                                                            │
+┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ planner       ━━━━━━━━━   1:47   1 ┃│ ORACLE     —                                               │
+┃ ├ injection   ━━━━━━━━─   1:32   4 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
+┃ └ ssrf        ╸────────   0:05   0 ┃│ REPLAY     not replayed                                    │
+┃                                    ┃│ VERDICT    ERROR                                           │
+┃                                    ┃│                                                            │
+┃                                    ┃│ the response is shown as inert text, never rendered        │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
+│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT va…  —              —   injection     │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-160512-9c4e 

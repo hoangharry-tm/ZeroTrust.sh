@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-mod… 3:31   budget ────── $0.04/$2.00 
+┏━ HELP ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ KEYS                                                                         ┃
+┃ j k  ↑ ↓        move the selection (scroll in the detail pane)               ┃
+┃ tab  shift+tab  cycle panes                                                  ┃
+┃ enter           expand an agent's tool calls, or open the selection          ┃
+┃ a               switch stages and agents (short terminals)                   ┃
+┃ /               filter candidates; esc clears                                ┃
+┃ g G             first, last                                                  ┃
+┃ ?               close this help                                              ┃
+┃ q  ctrl+c       quit; before a live run ends, cancel it first                ┃
+┃                                                                              ┃
+┃ VERDICTS                                                                     ┃
+┃ CONFIRMED       an oracle confirmed the exploit against a reset target       ┃
+┃ UNCONFIRMED     every applicable oracle ran; none confirmed                  ┃
+┃ ERROR           confirmation could not be completed                          ┃
+┃ NOT EVALUATED   an applicable oracle never ran                               ┃
+┃                                                                              ┃
+┃ Read-only: the only thing this screen can send the engine is cancel.         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ HELP   ? close   q quit                               run 20261212-153000-a1b2 
