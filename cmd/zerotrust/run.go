@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -151,6 +152,16 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 		return cfg, fmt.Errorf("run: %w", err)
 	}
 
+	// NaN passes every comparison below (each is false), and a NaN budget
+	// would never trip the USD cap; Inf is no price at all.
+	for _, money := range []struct {
+		flag string
+		v    float64
+	}{{"--budget-usd", f.budgetUSD}, {"--price-input-per-mtok", f.priceIn}, {"--price-output-per-mtok", f.priceOut}} {
+		if math.IsNaN(money.v) || math.IsInf(money.v, 0) {
+			return cfg, fmt.Errorf("run: %s must be a finite number, got %v", money.flag, money.v)
+		}
+	}
 	if f.budgetUSD < 0 || f.priceIn < 0 || f.priceOut < 0 {
 		return cfg, fmt.Errorf("run: --budget-usd and the --price-* flags must not be negative")
 	}

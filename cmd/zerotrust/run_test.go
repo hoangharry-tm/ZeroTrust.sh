@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"math"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
@@ -127,5 +132,58 @@ func TestParseRunConfigRejects(t *testing.T) {
 				t.Errorf("parseRunConfig(%q, %+v): want error", c.target, f)
 			}
 		})
+	}
+}
+
+// NaN and ±Inf pass every ordered comparison in the validation (each is
+// false), so they are refused first, for every provider.
+func TestParseRunConfigRejectsNonFiniteMoney(t *testing.T) {
+	for _, provider := range []string{"ollama", "openai"} {
+		for _, flag := range []string{"budget", "in", "out"} {
+			for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+				f := validFlags()
+				f.provider = provider
+				if provider != "ollama" {
+					f.budgetUSD, f.priceIn, f.priceOut = 5, 3, 15
+				}
+				switch flag {
+				case "budget":
+					f.budgetUSD = v
+				case "in":
+					f.priceIn = v
+				case "out":
+					f.priceOut = v
+				}
+				_, err := parseRunConfig("/app", f)
+				if err == nil || !strings.Contains(err.Error(), "must be a finite number") {
+					t.Errorf("%s, %s = %v: err = %v, want a finite-number error", provider, flag, v, err)
+				}
+			}
+		}
+	}
+}
+
+// From the command line, a non-finite money flag exits 1 with the flag
+// named, before anything looks at the target or the toolchain.
+func TestRunCommandRejectsNonFiniteMoney(t *testing.T) {
+	for _, args := range [][]string{
+		{"--budget-usd", "NaN"},
+		{"--budget-usd", "+Inf", "--provider", "openai", "--price-input-per-mtok", "3", "--price-output-per-mtok", "15"},
+		{"--price-input-per-mtok", "nan", "--provider", "openai", "--budget-usd", "5", "--price-output-per-mtok", "15"},
+		{"--price-output-per-mtok", "-Inf", "--provider", "anthropic", "--budget-usd", "5", "--price-input-per-mtok", "3"},
+	} {
+		cmd := newRootCmd()
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(append([]string{"run", filepath.Join(t.TempDir(), "absent"), "--model", "m"}, args...))
+		err := cmd.ExecuteContext(context.Background())
+		var stderr bytes.Buffer
+		if code := exitStatus(&stderr, err); code != 1 {
+			t.Errorf("%v: exit %d, want 1", args, code)
+		}
+		if msg := stderr.String(); !strings.Contains(msg, args[0]+" must be a finite number") {
+			t.Errorf("%v: stderr %q, want the flag named as non-finite", args, msg)
+		}
 	}
 }

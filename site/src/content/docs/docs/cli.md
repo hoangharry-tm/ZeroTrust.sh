@@ -31,9 +31,9 @@ Exactly one argument, the target's source directory, is required.
 | `--entry-port` | `0` | Override the container port of the target's HTTP entrypoint. `0` means not set; must be in `0`–`65535`. |
 | `--out` | `runs` | Directory to write `<id>/` under. Must not resolve inside the target's source tree. |
 | `--attack-timeout` | `30m0s` | Wall-clock cap on the attack stage (a Go duration such as `45m`). On expiry the attack stage is partial and confirmation still runs. |
-| `--budget-usd` | `0` | Hard spend cap in USD. Required and greater than zero for every provider except `ollama`. |
-| `--price-input-per-mtok` | `0` | Model price in USD per million input tokens. Required and greater than zero for every provider except `ollama`. |
-| `--price-output-per-mtok` | `0` | Model price in USD per million output tokens. Required and greater than zero for every provider except `ollama`. |
+| `--budget-usd` | `0` | Hard spend cap in USD. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
+| `--price-input-per-mtok` | `0` | Model price in USD per million input tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
+| `--price-output-per-mtok` | `0` | Model price in USD per million output tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--max-llm-calls` | `0` | Cap on LLM calls per agent invocation. `0` leaves the agent framework's default in place; negative values are rejected. |
 | `--ui` | `auto` | How to show the run: `auto`, `tui`, `plain` or `none`. See [Display](#display). |
 | `--verbose` | `false` | Log stage events to stderr. Not shown in the tui; see [Display](#display). |
