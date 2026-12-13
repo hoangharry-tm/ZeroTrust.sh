@@ -108,7 +108,7 @@ func TestLoadArtifactsRefusesNonDirectoryPoCs(t *testing.T) {
 			if strings.Count(got, c.note) != 1 {
 				t.Errorf("want the note %q once in:\n%s", c.note, got)
 			}
-			if strings.Contains(got, ".json missing") {
+			if strings.Contains(got, ".json is missing") {
 				t.Errorf("per-candidate check looked through pocs/:\n%s", got)
 			}
 			if a.runID == "" {

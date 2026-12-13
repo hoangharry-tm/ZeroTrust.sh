@@ -233,7 +233,9 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		}
 		checked[id] = true
 		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil {
-			a.note("pocs/" + id + ".json missing: no oracle evidence for this confirmed candidate")
+			// The untrusted ID goes last, so the note's cap cuts it, not
+			// the words that say what is wrong.
+			a.note("no oracle evidence for a confirmed candidate: pocs/" + id + ".json is missing")
 		}
 	}
 }

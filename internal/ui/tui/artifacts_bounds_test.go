@@ -317,3 +317,37 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 		t.Errorf("frame lacks the SOURCE row:\n%s", out)
 	}
 }
+
+// TestRunDirNoteIsCappedOneLine: a run-directory note built from a hostile
+// file name and finding ID, made of bidi overrides, escapes and line breaks,
+// stays one line of at most maxNoteText bytes with none of them raw.
+func TestRunDirNoteIsCappedOneLine(t *testing.T) {
+	const hostile = "‮\x1b[2J\n"
+	dir := t.TempDir()
+	longID := strings.Repeat(hostile, 1000) // over maxNoteText once sanitised
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{
+		"run_id":    "r1",
+		"confirmed": []map[string]any{{"id": longID, "class": "xss"}},
+	})
+	name := strings.Repeat(hostile, 40) + ".json"
+	mustWriteFile(t, filepath.Join(dir, "pocs", name), "{not json")
+	writeJSON(t, filepath.Join(dir, "pocs", "1.json"), core.Finding{ID: longID})
+	writeJSON(t, filepath.Join(dir, "pocs", "2"+name), core.Finding{ID: longID})
+
+	a := loadArtifacts(dir, nil)
+	var missing, corrupt, repeat bool
+	for _, n := range a.notes {
+		if len(n.Text) > maxNoteText {
+			t.Errorf("note is %d bytes, over the %d cap: %.80q", len(n.Text), maxNoteText, n.Text)
+		}
+		if strings.ContainsAny(n.Text, "\n\r\x1b‮") {
+			t.Errorf("note keeps a raw control: %.80q", n.Text)
+		}
+		missing = missing || strings.HasPrefix(n.Text, "no oracle evidence for a confirmed candidate: pocs/")
+		corrupt = corrupt || strings.Contains(n.Text, " corrupt: ")
+		repeat = repeat || strings.Contains(n.Text, " repeats finding id ")
+	}
+	if !missing || !corrupt || !repeat {
+		t.Errorf("want the missing, corrupt and repeat notes (%v %v %v):\n%s", missing, corrupt, repeat, noteTexts(a))
+	}
+}
