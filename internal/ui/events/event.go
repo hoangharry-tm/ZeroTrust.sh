@@ -13,51 +13,33 @@
 // must never act on them.
 package events
 
-import "time"
+import "github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 
-// Event mirrors core.Event's wire format (the events contract v1: JSON tags
-// are the frozen format of runs/<id>/events.jsonl). It is a separate struct
-// only because the engine-side seam (internal/core/events.go) is not on this
-// branch yet; when it lands this becomes `type Event = core.Event` (EventKind,
-// its constants, Usage and EventSink likewise: the names match core's). Until
-// then the JSON tags here must not drift from core's. For the same reason this
-// package defines no methods on these types, only functions.
-type Event struct {
-	Seq         uint64    `json:"seq"` // monotonically increasing per run
-	Time        time.Time `json:"time"`
-	Kind        EventKind `json:"kind"`
-	Stage       string    `json:"stage,omitempty"`       // sandbox|recon|oracle|attack|confirm|teardown|report
-	Status      string    `json:"status,omitempty"`      // stage status on stage_ended: complete|partial|failed
-	Agent       string    `json:"agent,omitempty"`       // "planner" or specialist name
-	Tool        string    `json:"tool,omitempty"`        // tool name on execute_tool/tool_returned
-	Method      string    `json:"method,omitempty"`      // HTTP method, when a tool made a request
-	Route       string    `json:"route,omitempty"`       // path/URL the tool targeted (untrusted)
-	HTTPStatus  int       `json:"http_status,omitempty"` // on tool_returned
-	CandidateID string    `json:"candidate_id,omitempty"`
-	Class       string    `json:"class,omitempty"`   // injection|xss|ssrf|authz|ssti
-	Title       string    `json:"title,omitempty"`   // agent-written (untrusted)
-	Oracle      string    `json:"oracle,omitempty"`  // canary|oob|browser|replay
-	Verdict     string    `json:"verdict,omitempty"` // confirmed|unconfirmed|error|not_evaluated
-	Detail      string    `json:"detail,omitempty"`  // truncated to <= 2 KiB; untrusted
-	Usage       *Usage    `json:"usage,omitempty"`   // on budget_tick: copy, not a live pointer
-}
+// Event is core.Event: the events contract v1, whose JSON tags are the frozen
+// wire format of runs/<id>/events.jsonl. The aliases below (EventKind, its
+// constants, Usage, EventSink) keep one definition, in internal/core; this
+// package only re-exports the names so consumers need not import core. The
+// application layer may import core; core never imports internal/ui (depguard
+// enforces that). Aliases cannot carry methods here, so this package defines
+// only functions on these types.
+type Event = core.Event
 
-// EventKind mirrors core.EventKind.
-type EventKind string
+// EventKind is core.EventKind.
+type EventKind = core.EventKind
 
-// The event kinds of contract v1. invoke_agent and execute_tool are the
-// OpenTelemetry GenAI span names.
+// The event kinds of contract v1, re-exported from core. invoke_agent and
+// execute_tool are the OpenTelemetry GenAI span names.
 const (
-	EventStageStarted       EventKind = "stage_started"
-	EventStageEnded         EventKind = "stage_ended"
-	EventAgentInvoked       EventKind = "invoke_agent"
-	EventToolCalled         EventKind = "execute_tool"
-	EventToolReturned       EventKind = "tool_returned"
-	EventCandidateSubmitted EventKind = "candidate_submitted"
-	EventOracleVerdict      EventKind = "oracle_verdict"
-	EventBudgetTick         EventKind = "budget_tick"
-	EventGap                EventKind = "gap"
-	EventWarning            EventKind = "warning"
+	EventStageStarted       = core.EventStageStarted
+	EventStageEnded         = core.EventStageEnded
+	EventAgentInvoked       = core.EventAgentInvoked
+	EventToolCalled         = core.EventToolCalled
+	EventToolReturned       = core.EventToolReturned
+	EventCandidateSubmitted = core.EventCandidateSubmitted
+	EventOracleVerdict      = core.EventOracleVerdict
+	EventBudgetTick         = core.EventBudgetTick
+	EventGap                = core.EventGap
+	EventWarning            = core.EventWarning
 )
 
 // KnownKind reports whether k is a kind of contract v1. Readers keep events of
@@ -72,18 +54,12 @@ func KnownKind(k EventKind) bool {
 	return false
 }
 
-// Usage mirrors core.Usage: a value copy of the budget counters at emit time.
-type Usage struct {
-	PromptTokens int64   `json:"prompt_tokens"`
-	OutputTokens int64   `json:"output_tokens"`
-	LLMCalls     int64   `json:"llm_calls"`
-	USD          float64 `json:"usd"`
-	BudgetUSD    float64 `json:"budget_usd,omitempty"`
-}
+// Usage is core.Usage: a value copy of the budget counters at emit time.
+type Usage = core.Usage
 
-// EventSink mirrors core.EventSink: Emit must not block the caller or panic
-// into it. *Bus implements it.
-type EventSink interface{ Emit(Event) }
+// EventSink is core.EventSink: Emit must not block the caller or panic into
+// it. *Bus implements it.
+type EventSink = core.EventSink
 
 // clone returns e with its Usage copied, so no two holders share a pointer.
 func clone(e Event) Event {

@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
-// TestWireTags pins the JSON tags to the events contract v1. If this fails,
-// the mirror has drifted from core.Event's frozen wire format.
+// TestWireTags pins core.Event's JSON tags (aliased here as Event) to the
+// events contract v1. If this fails, the frozen wire format of
+// runs/<id>/events.jsonl has changed and every reader and fixture must follow.
 func TestWireTags(t *testing.T) {
 	want := map[string]string{
 		"Seq": "seq", "Time": "time", "Kind": "kind",
@@ -28,8 +30,8 @@ func TestWireTags(t *testing.T) {
 		"Oracle": "oracle,omitempty", "Verdict": "verdict,omitempty",
 		"Detail": "detail,omitempty", "Usage": "usage,omitempty",
 	}
-	checkTags(t, reflect.TypeFor[Event](), want)
-	checkTags(t, reflect.TypeFor[Usage](), map[string]string{
+	checkTags(t, reflect.TypeFor[core.Event](), want)
+	checkTags(t, reflect.TypeFor[core.Usage](), map[string]string{
 		"PromptTokens": "prompt_tokens", "OutputTokens": "output_tokens",
 		"LLMCalls": "llm_calls", "USD": "usd", "BudgetUSD": "budget_usd,omitempty",
 	})
