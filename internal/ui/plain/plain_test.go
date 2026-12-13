@@ -195,14 +195,77 @@ func TestUnknownKindsAndVerdicts(t *testing.T) {
 	out := render([]events.Event{
 		{Kind: "future_kind", Detail: "x"},
 		{Kind: events.EventToolCalled, Tool: "read_code"},
-		{Kind: events.EventOracleVerdict, Stage: "confirm", Verdict: "maybe\x1b[31m"},
 	}, false)
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("lines = %q, want only the verdict", lines)
+	if out != "" {
+		t.Errorf("unknown and tool kinds must be skipped, got %q", out)
 	}
-	if strings.Contains(out, "CONFIRMED") || !strings.Contains(out, "MAYBE") {
-		t.Errorf("an unknown verdict must show as itself, never as a known word: %q", out)
+
+	// Only the four exact lowercase values are known. Near misses must not
+	// print as a known word, in particular not as CONFIRMED.
+	for _, v := range []string{
+		"Confirmed", "CONFIRMED", "confirmed ", " confirmed", "confirmed\x1b[0m",
+		"\x1b[31mconfirmed", "confirmed\u200b", "Unconfirmed", "Error", "not evaluated",
+		"not_evaluated\n", "maybe", "",
+	} {
+		for _, color := range []bool{false, true} {
+			out := render([]events.Event{{Kind: events.EventOracleVerdict, Stage: "confirm", Verdict: v, Class: "xss", Oracle: "browser"}}, color)
+			plain := ownSGR.ReplaceAllString(out, "")
+			if strings.Count(plain, "\n") != 1 {
+				t.Fatalf("%q: want one line, got %q", v, plain)
+			}
+			if col := verdictColumn(plain); col != "UNKNOWN      " {
+				t.Errorf("%q (color=%v): verdict column = %q, want UNKNOWN", v, color, col)
+			}
+			// The quoted raw value may spell anything; the rest may not.
+			outside := plain
+			if i := strings.Index(plain, "verdict="); i >= 0 {
+				outside = plain[:i]
+			}
+			for _, known := range []string{"CONFIRMED", "UNCONFIRMED", "ERROR", "NOT EVALUATED"} {
+				if strings.Contains(outside, known) {
+					t.Errorf("%q (color=%v): output contains the known word %s: %q", v, color, known, plain)
+				}
+			}
+			if !strings.Contains(plain, "verdict=") {
+				t.Errorf("%q: the raw value must follow the column: %q", v, plain)
+			}
+			if color && !strings.Contains(out, "\x1b[90mUNKNOWN") {
+				t.Errorf("%q: UNKNOWN must be drawn faint: %q", v, out)
+			}
+		}
+	}
+}
+
+// TestFixedColumnsCannotShift: crafted stage, status, class and oracle
+// values (long, wide, escape-laden) keep every column where it belongs.
+func TestFixedColumnsCannotShift(t *testing.T) {
+	long := strings.Repeat("W", 50)
+	evs := []events.Event{
+		{Kind: events.EventStageStarted, Stage: long},
+		{Kind: events.EventStageEnded, Stage: "\x1b[2J日本語の段階", Status: long},
+		{Kind: events.EventOracleVerdict, Stage: "confirm", Verdict: "confirmed", Class: long, Oracle: "全角オラクル名前"},
+		{Kind: events.EventCandidateSubmitted, Stage: "attack", Class: "\u202exss"},
+	}
+	out := render(evs, false)
+	for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		// elapsed(7) + 2 + stage(8) + 2 + word(13) + 2 + class(10) + 2 + oracle(7)
+		r := []rune(l)
+		if len(r) < 7+2+8+2+1 {
+			t.Fatalf("short line %q", l)
+		}
+		if string(r[7:9]) != "  " || string(r[17:19]) != "  " {
+			t.Errorf("stage column shifted: %q", l)
+		}
+		for _, c := range r[9:17] {
+			if c > 0x7e {
+				t.Errorf("non-ASCII in the stage column: %q", l)
+			}
+		}
+		if strings.Contains(l, "CONFIRMED") {
+			if len(r) != 53 || string(r[32:34]) != "  " || string(r[44:46]) != "  " {
+				t.Errorf("class/oracle columns shifted: %q", l)
+			}
+		}
 	}
 }
 

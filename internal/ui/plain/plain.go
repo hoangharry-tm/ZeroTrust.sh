@@ -13,6 +13,7 @@ package plain
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,14 @@ const (
 	maxTitle  = 120
 	maxRoute  = 160
 	maxDetail = 240
-	maxShort  = 40 // stage, status, class, oracle, method, candidate ID
+	maxShort  = 40 // method, candidate ID, a raw unknown verdict
+)
+
+// Fixed column widths. A value that does not fit is cut, so a crafted
+// events.jsonl cannot shift the columns.
+const (
+	classWidth  = 10 // "injection"
+	oracleWidth = 7  // "browser"
 )
 
 // BudgetInterval is how far into a stage (by event time) a budget tick must
@@ -111,7 +119,7 @@ func (r *Renderer) Close() {
 }
 
 func (r *Renderer) stageEnded(e events.Event) {
-	status := orDash(sanitize.LineLimit(e.Status, maxShort))
+	status := fit(e.Status, theme.VerdictWidth)
 	style := theme.ANSI.Fg
 	if e.Status != "complete" {
 		// partial, failed, or a status this renderer does not know: never
@@ -125,7 +133,7 @@ func (r *Renderer) stageEnded(e events.Event) {
 	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
 		rest = append(rest, d)
 	}
-	r.line(e.Time, e.Stage, r.paint(style, pad(status, theme.VerdictWidth)), strings.Join(rest, "  "))
+	r.line(e.Time, e.Stage, r.paint(style, status), strings.Join(rest, "  "))
 	if e.Stage == r.stage {
 		r.stage, r.stageStart = "", time.Time{}
 	}
@@ -136,7 +144,7 @@ func (r *Renderer) candidate(e events.Event) {
 	if e.CandidateID != "" {
 		r.titles[e.CandidateID] = title
 	}
-	parts := []string{pad(orDash(sanitize.LineLimit(e.Class, maxShort)), 10)}
+	parts := []string{fit(e.Class, classWidth)}
 	if title != "" {
 		parts = append(parts, title)
 	}
@@ -150,11 +158,13 @@ func (r *Renderer) candidate(e events.Event) {
 }
 
 func (r *Renderer) verdict(e events.Event) {
-	word, style := verdictWord(e.Verdict)
-	parts := []string{
-		pad(orDash(sanitize.LineLimit(e.Class, maxShort)), 10),
-		pad(orDash(sanitize.LineLimit(e.Oracle, maxShort)), 7),
+	word, style, known := verdictWord(e.Verdict)
+	var parts []string
+	if !known {
+		// The raw value, sanitised, after the column: never in it.
+		parts = append(parts, r.paint(theme.ANSI.Faint, "verdict="+strconv.Quote(sanitize.LineLimit(e.Verdict, maxShort))))
 	}
+	parts = append(parts, fit(e.Class, classWidth), fit(e.Oracle, oracleWidth))
 	if t, ok := r.titles[e.CandidateID]; ok && t != "" {
 		parts = append(parts, t)
 	} else if id := sanitize.LineLimit(e.CandidateID, maxShort); id != "" {
@@ -184,18 +194,15 @@ func (r *Renderer) budgetTick(e events.Event) {
 	r.line(e.Time, e.Stage, r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), usageText(u))
 }
 
-// verdictWord maps a run.json verdict to its word and style. An unknown
-// verdict is shown upper-cased and uncoloured, never as one of the known
-// words.
-func verdictWord(v string) (string, theme.ANSIStyle) {
+// verdictWord maps a run.json verdict to its word and style. Only the four
+// exact lowercase values are known; anything else ("Confirmed", "confirmed ",
+// a value with escape codes) is UNKNOWN, drawn faint, so a crafted verdict
+// can never print as CONFIRMED.
+func verdictWord(v string) (word string, style theme.ANSIStyle, known bool) {
 	if s, ok := theme.Verdicts[v]; ok {
-		return s.Word, s.ANSI
+		return s.Word, s.ANSI, true
 	}
-	w := strings.ToUpper(sanitize.LineLimit(v, theme.VerdictWidth))
-	if w == "" {
-		w = "-"
-	}
-	return w, theme.ANSI.Fg
+	return "UNKNOWN", theme.ANSI.Faint, false
 }
 
 func usageText(u events.Usage) string {
@@ -216,7 +223,11 @@ func (r *Renderer) line(t time.Time, stage, word, rest string) {
 	}
 	b.WriteString(r.paint(theme.ANSI.Faint, el))
 	b.WriteString("  ")
-	b.WriteString(r.paint(theme.ANSI.Muted, pad(sanitize.LineLimit(stage, maxShort), stageWidth)))
+	stageCol := strings.Repeat(" ", stageWidth)
+	if stage != "" {
+		stageCol = fit(stage, stageWidth)
+	}
+	b.WriteString(r.paint(theme.ANSI.Muted, stageCol))
 	b.WriteString("  ")
 	b.WriteString(word)
 	if rest != "" {
@@ -261,17 +272,30 @@ func sgr(style theme.ANSIStyle) string {
 	return strings.Join(p, ";")
 }
 
+// fit makes an engine enum (stage, status, class, oracle) exactly width
+// columns wide: sanitised, any rune outside printable ASCII shown as '?'
+// (the engine only writes ASCII here, and a wide rune would shift the
+// columns), cut with "~" when too long, "-" when empty, then padded.
+func fit(s string, width int) string {
+	clean := []rune(strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, sanitize.LineLimit(s, 256)))
+	if len(clean) == 0 {
+		clean = []rune("-")
+	}
+	if len(clean) > width {
+		clean = append(clean[:width-1], '~')
+	}
+	return pad(string(clean), width)
+}
+
 // pad right-pads s with spaces to width runes.
 func pad(s string, width int) string {
 	if n := utf8.RuneCountInString(s); n < width {
 		return s + strings.Repeat(" ", width-n)
-	}
-	return s
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
 	}
 	return s
 }
