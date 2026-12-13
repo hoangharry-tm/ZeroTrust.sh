@@ -230,6 +230,36 @@ func TestForceFirstToolCallScopesToOpeningTurn(t *testing.T) {
 	}
 }
 
+// TestAgentsPinDeterministicDecoding is the regression for the zero-probe bug:
+// without a pinned temperature, agents inherit a backend's default sampling and
+// a weaker model narrates tool calls as prose instead of emitting them, so the
+// attack phase can send no probes. Every request the planner and the exploit
+// specialists issue must carry temperature 0.
+func TestAgentsPinDeterministicDecoding(t *testing.T) {
+	model := NewFakeModel("scripted-ssrf", ssrfScript()...)
+	oob := &fakeOOB{token: fakeOOBToken}
+	src := t.TempDir()
+	writeFile(t, src, "app.py", "import requests\ndef fetch(u):\n    return requests.get(u).text\n")
+	e, _ := newTestEngine(t, model, BudgetConfig{}, oob, core.ContextSource, src)
+
+	if _, err := e.Attack(context.Background(), core.ContextPack{Mode: core.ContextSource}); err != nil {
+		t.Fatalf("Attack: %v", err)
+	}
+
+	reqs := model.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("no model requests captured")
+	}
+	for i, r := range reqs {
+		if r.Config == nil || r.Config.Temperature == nil {
+			t.Fatalf("request %d: generation config has no temperature; deterministic decoding is not pinned", i)
+		}
+		if got := *r.Config.Temperature; got != 0 {
+			t.Errorf("request %d: temperature = %v, want 0 (greedy)", i, got)
+		}
+	}
+}
+
 // requestsContainScripted reports whether any text part of any request the
 // scripted model answered contains sub.
 func requestsContainScripted(m *ScriptedModel, sub string) bool {
