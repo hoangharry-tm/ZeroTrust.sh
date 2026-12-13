@@ -160,22 +160,37 @@ var errOverBudget = errors.New("over the PoC budget")
 // MaxPoCFileBytes. A file over MaxPoCFileBytes is refused for its own cap
 // (ErrTooLarge), checked first, so it gets that note even when less than
 // MaxPoCFileBytes of the budget is left; a file within its own cap but over
-// limit is errOverBudget.
+// limit is errOverBudget. Both are decided on the file's size before any of
+// it is read.
 func readPoC(path string, limit int64) ([]byte, error) {
 	f, err := Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	ownCap := fmt.Errorf("%w: larger than %d bytes", ErrTooLarge, MaxPoCFileBytes)
-	if st, err := f.Stat(); err == nil && st.Size() > MaxPoCFileBytes {
-		return nil, ownCap
+	size := int64(-1) // unknown: the read decides
+	if st, err := f.Stat(); err == nil {
+		size = st.Size()
 	}
-	b, err := io.ReadAll(LimitReader(f, limit))
+	return readPoCFrom(f, size, limit)
+}
+
+// readPoCFrom is readPoC on r, whose size Stat reported as size (-1 when
+// unknown). A file whose size is over its own cap or over limit is not read
+// at all. One that grew after Stat, or whose size is unknown, is read up to
+// limit and refused once it crosses it: for its own cap when limit is
+// MaxPoCFileBytes, else as over the budget.
+func readPoCFrom(r io.Reader, size, limit int64) ([]byte, error) {
+	ownCap := fmt.Errorf("%w: larger than %d bytes", ErrTooLarge, MaxPoCFileBytes)
+	switch {
+	case size > MaxPoCFileBytes:
+		return nil, ownCap
+	case size > limit:
+		return nil, errOverBudget
+	}
+	b, err := io.ReadAll(LimitReader(r, limit))
 	if errors.Is(err, ErrTooLarge) {
 		if limit < MaxPoCFileBytes {
-			// Within its own cap, by its size, but not within what is left
-			// of the budget.
 			return nil, errOverBudget
 		}
 		return nil, ownCap

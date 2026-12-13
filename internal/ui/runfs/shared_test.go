@@ -269,3 +269,58 @@ func TestReadPoCsOverCapFileGetsOwnCapNote(t *testing.T) {
 		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(notes, "\n"), want)
 	}
 }
+
+// TestReadPoCsFileAtItsOwnCap: a file of exactly MaxPoCFileBytes is within
+// its own cap and is read in full, with no note.
+func TestReadPoCsFileAtItsOwnCap(t *testing.T) {
+	dir := t.TempDir()
+	writeN(t, dir, "a.json", MaxPoCFileBytes)
+	read, notes := readPoCs(t, dir, MaxPoCFileBytes)
+	if strings.Join(read, ",") != fmt.Sprintf("a.json:%d", MaxPoCFileBytes) || len(notes) != 0 {
+		t.Errorf("read %q, notes %q", read, notes)
+	}
+}
+
+// noRead fails the test if it is read: a file refused on its size must be
+// refused before any of it is read.
+type noRead struct{ t *testing.T }
+
+func (r noRead) Read([]byte) (int, error) {
+	r.t.Error("read a file its size had already refused")
+	return 0, io.EOF
+}
+
+// TestReadPoCFromSize: a file over its own cap, or within it but over what
+// is left of the budget, is refused on its size without being read, and
+// the over-cap refusal comes first. A file that grew after Stat (its size
+// within the limit, its content not) is refused once the read crosses the
+// limit: as over the budget below MaxPoCFileBytes, for its own cap at it.
+func TestReadPoCFromSize(t *testing.T) {
+	ownCap := fmt.Sprintf("file exceeds its size cap: larger than %d bytes", MaxPoCFileBytes)
+	for _, tc := range []struct {
+		name        string
+		r           io.Reader
+		size, limit int64
+		want        string // error text, or "read:N"
+	}{
+		{"over its own cap, little budget left", noRead{t}, MaxPoCFileBytes + 1, 4, ownCap},
+		{"over its own cap", noRead{t}, MaxPoCFileBytes + 1, MaxPoCFileBytes, ownCap},
+		{"over the budget left", noRead{t}, 5, 4, errOverBudget.Error()},
+		{"at the budget left", strings.NewReader("xxxx"), 4, 4, "read:4"},
+		{"size unknown, within", strings.NewReader("xxx"), -1, 4, "read:3"},
+		{"size unknown, over the budget left", strings.NewReader("xxxxx"), -1, 4, errOverBudget.Error()},
+		{"grew after Stat, budget left", strings.NewReader("xxxxx"), 3, 4, errOverBudget.Error()},
+		{"grew after Stat, own cap", io.MultiReader(strings.NewReader(strings.Repeat("x", MaxPoCFileBytes)), strings.NewReader("x")), 3, MaxPoCFileBytes, ownCap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := readPoCFrom(tc.r, tc.size, tc.limit)
+			got := fmt.Sprintf("read:%d", len(b))
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
