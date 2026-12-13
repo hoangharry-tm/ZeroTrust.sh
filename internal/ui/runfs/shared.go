@@ -260,3 +260,32 @@ func OrphanNote(ids []string) string {
 	return fmt.Sprintf("%d candidate(s) in events.jsonl are not in run.json and are not listed as findings: %s",
 		len(s), strings.Join(s, ", "))
 }
+
+// Repeated is the IDs that occur more than once within one of lists (run
+// json's confirmed list, its unconfirmed list), each once, sorted. Both
+// views keep only the first entry for such an ID in each list and make
+// RepeatNote for them. An ID in both lists once each is BothListed's case.
+func Repeated(lists ...[]string) []string {
+	rep := map[string]bool{}
+	for _, l := range lists {
+		seen := make(map[string]bool, len(l))
+		for _, id := range l {
+			if seen[id] {
+				rep[id] = true
+			}
+			seen[id] = true
+		}
+	}
+	out := make([]string, 0, len(rep))
+	for id := range rep {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// RepeatNote is the note for the IDs Repeated returned. The IDs are raw
+// and come last; the caller sanitises the note.
+func RepeatNote(ids []string) string {
+	return fmt.Sprintf("run.json lists %d candidate(s) more than once; each is shown once: %s", len(ids), strings.Join(ids, ", "))
+}

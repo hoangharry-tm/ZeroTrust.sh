@@ -337,3 +337,13 @@ func TestBothListedAndNotes(t *testing.T) {
 		t.Errorf("OrphanNote = %q", n)
 	}
 }
+
+func TestRepeated(t *testing.T) {
+	got := Repeated([]string{"c", "a", "c", "c"}, []string{"u", "a", "u"}, []string{"b"})
+	if strings.Join(got, ",") != "c,u" {
+		t.Errorf("Repeated = %q", got)
+	}
+	if n := RepeatNote(got); n != "run.json lists 2 candidate(s) more than once; each is shown once: c, u" {
+		t.Errorf("RepeatNote = %q", n)
+	}
+}

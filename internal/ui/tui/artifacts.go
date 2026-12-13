@@ -236,13 +236,25 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	for _, c := range r.Unconfirmed {
 		uncIDs = append(uncIDs, c.ID)
 	}
+	// An ID a list repeats keeps that list's first entry, as in report.html.
+	if rep := runfs.Repeated(confIDs, uncIDs); len(rep) > 0 {
+		a.note(runfs.RepeatNote(rep))
+	}
 	if both := runfs.BothListed(confIDs, uncIDs); len(both) > 0 {
 		a.note(runfs.ContradictionNote(both))
 	}
 	for _, c := range r.Confirmed {
+		if _, dup := a.final[key(c.ID)]; dup {
+			continue
+		}
 		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
 	}
+	seenUnc := map[string]bool{}
 	for _, c := range r.Unconfirmed {
+		if seenUnc[c.ID] {
+			continue
+		}
+		seenUnc[c.ID] = true
 		// Classified on the raw value. An entry in the unconfirmed list can
 		// never show as confirmed, and a missing verdict is not a refutation.
 		f := finalVerdict{Verdict: classifyVerdict(c.Verdict), Class: cell(c.Class), Title: cell(c.Title)}

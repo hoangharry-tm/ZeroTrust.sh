@@ -417,3 +417,58 @@ func TestReplayNeverConfirmsAgainstRunJSON(t *testing.T) {
 		})
 	}
 }
+
+// TestRepeatedIDParity: an ID run.json's confirmed list, or its unconfirmed
+// list, repeats is shown once by both views, from that list's first entry,
+// and both make the same note.
+func TestRepeatedIDParity(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"confirmed": []map[string]any{
+			{"id": "c", "class": "injection", "title": "first-c"}, {"id": "c", "class": "injection", "title": "second-c"}},
+		"unconfirmed_candidates": []map[string]any{
+			{"id": "u", "class": "injection", "title": "first-u", "verdict": "error"},
+			{"id": "u", "class": "injection", "title": "second-u", "verdict": "unconfirmed"}}})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	capPoC(t, dir, "c")
+	evs := append(submitted("c", "/c", "confirmed"), submitted("u", "/u", "error")...)
+	writeEvents(t, dir, evs)
+	a := loadArtifacts(dir, evs)
+	page := reportPage(t, dir)
+	bothHave(t, a, page, runfs.RepeatNote([]string{"c", "u"}))
+	if rows, conf := findingRows(page); rows != 2 || conf != 1 {
+		t.Errorf("report.html: %d rows, %d confirmed; want 2 and 1", rows, conf)
+	}
+	if !strings.Contains(page, "1 confirmed of 2 candidates") {
+		t.Error("report.html counts a repeated entry")
+	}
+	if !strings.Contains(page, "first-c") || !strings.Contains(page, "first-u") || strings.Contains(page, "second-") {
+		t.Error("report.html does not show only each list's first entry")
+	}
+	if n := strings.Count(page, `<p class="callout warn evcap">`); n != 1 {
+		t.Errorf("report.html shows %d cap lines, want 1", n)
+	}
+
+	m := replayModel(t, nil, 100, 34, modeNone, false)
+	m.setArts(a)
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	if len(m.st.cands) != 2 {
+		t.Fatalf("TUI lists %d candidates, want 2", len(m.st.cands))
+	}
+	c, u := m.st.candByID["c"], m.st.candByID["u"]
+	if c.verdictOf() != verdictConfirmed || c.Title != "first-c" {
+		t.Errorf("TUI c: %q %q, want confirmed, first-c", c.verdictOf(), c.Title)
+	}
+	if u.verdictOf() != verdictError || u.Title != "first-u" {
+		t.Errorf("TUI u: %q %q, want error, first-u", u.verdictOf(), u.Title)
+	}
+	if out := plain(m.render()); strings.Contains(out, "second-") {
+		t.Errorf("TUI shows a repeated entry:\n%s", out)
+	}
+}

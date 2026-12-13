@@ -117,12 +117,49 @@ func load(runDir string) (*inputs, error) {
 	if strings.TrimSpace(in.run.RunID) == "" {
 		return nil, errors.New("htmlreport: invalid run.json: no run_id")
 	}
+	in.dropRepeated()
 	in.dropContradicted()
 
 	in.loadPoCs(runDir)
 	in.loadEvents(runDir)
 	in.loadProxy(runDir)
 	return in, nil
+}
+
+// dropRepeated keeps only the first entry for an ID run.json's confirmed
+// list, or its unconfirmed list, repeats, so the finding is shown once,
+// and makes the note the TUI makes for it (runfs.Repeated).
+func (in *inputs) dropRepeated() {
+	conf, unc := make([]string, 0, len(in.run.Confirmed)), make([]string, 0, len(in.run.Unconfirmed))
+	for _, c := range in.run.Confirmed {
+		conf = append(conf, c.ID)
+	}
+	for _, c := range in.run.Unconfirmed {
+		unc = append(unc, c.ID)
+	}
+	rep := runfs.Repeated(conf, unc)
+	if len(rep) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	keptC := in.run.Confirmed[:0]
+	for _, c := range in.run.Confirmed {
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			keptC = append(keptC, c)
+		}
+	}
+	in.run.Confirmed = keptC
+	seen = map[string]bool{}
+	keptU := in.run.Unconfirmed[:0]
+	for _, c := range in.run.Unconfirmed {
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			keptU = append(keptU, c)
+		}
+	}
+	in.run.Unconfirmed = keptU
+	in.notes = append(in.notes, runfs.RepeatNote(rep))
 }
 
 // dropContradicted drops from run.json's confirmed list every ID it also
