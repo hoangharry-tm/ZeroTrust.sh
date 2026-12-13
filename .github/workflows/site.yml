@@ -1,0 +1,54 @@
+name: Site
+
+# Builds the documentation site in site/. Deployment is a separate, disabled
+# workflow (pages-deploy.yml).
+on:
+  push:
+    branches: [v2, main]
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+
+# Least privilege: the build only reads the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      # Actions pinned to commit SHAs (the tag in the comment is informational).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: site/.nvmrc
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      # starlight-links-validator runs inside `astro build` and fails it on any
+      # broken internal link or anchor, so this step is also the link check.
+      - name: Build and check links
+        run: npm run build
+
+      - name: Check the build output
+        run: test -f dist/index.html && test -f dist/docs/index.html && test -d dist/pagefind
