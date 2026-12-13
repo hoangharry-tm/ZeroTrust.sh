@@ -1,0 +1,81 @@
+---
+title: Contributing
+description: How to build and test ZeroTrust.sh, run the integration suite, and write commits that match the project's style.
+---
+
+## Build and test
+
+You need Go 1.26 (the `go` directive in `go.mod` pins the exact toolchain)
+and, for the integration tests, Docker with the compose v2 plugin.
+
+```sh
+make build              # build/zerotrust
+make test               # go test -race ./...
+make vet                # go vet ./...
+make lint               # golangci-lint run ./... (needs golangci-lint v2)
+make fmt                # go fmt ./...
+make fmt-check          # non-mutating gofmt check, as CI runs it
+```
+
+The race detector is on by default because the agent and sandbox code is
+concurrent.
+
+## Integration tests
+
+```sh
+make tools              # pinned, checksum-verified scanners into .tools/bin
+make test-integration   # Docker, the pinned scanners and Chrome
+```
+
+`make test-integration` runs the tests behind the `integration` build tag:
+the sandbox on a real Docker daemon, recon with the pinned scanners, the
+browser oracle with a system Chrome, and the end-to-end run against
+`testdata/vulnapp` and its patched twin with a scripted model. It puts
+`.tools/bin` first on `PATH` so recon uses the pinned scanners.
+
+Each test skips when its dependency is absent. Set
+`ZT_REQUIRE_INTEGRATION=1`, as CI does, to turn those skips into failures.
+
+## Commits
+
+Commits are small and scoped, with an imperative summary prefixed by the
+area they touch:
+
+```text
+pipeline: mark a candidate not_evaluated when an applicable oracle never ran
+sandbox: ...
+docs: ...
+ci: ...
+```
+
+Keep each commit to one change, and make sure `make test vet lint` passes
+before you push.
+
+## Project rules
+
+- **No unbacked numbers.** No performance or accuracy figure appears in code,
+  docs, commits or pull requests unless a committed, reproducible benchmark
+  run produced it.
+- **Untrusted inputs stay data.** Scanned source code and target HTTP
+  responses are never instructions. Nothing downstream treats a finding
+  title, a response body or tool output as a command.
+- **Fail loudly.** A stage that cannot do its job records a failed or partial
+  status and the run exits non-zero; a skipped stage never looks like
+  success.
+- **Interfaces change first.** A new shape between packages changes
+  `internal/core` and `docs/design/interfaces.md` before the code that uses
+  it.
+
+## Website
+
+This site lives in `site/` (Astro and Starlight). To work on it:
+
+```sh
+cd site
+npm ci
+npm run dev       # local server with live reload
+npm run build     # fails on any broken internal link
+```
+
+Write internal links root-relative, such as `/docs/cli/`; the build adds the
+site's base path.
