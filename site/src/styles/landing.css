@@ -256,8 +256,12 @@ code {
 		grid-template-columns: minmax(0, 1fr);
 		padding-block: var(--zt-space-48) var(--zt-space-48);
 	}
+	/* Stacked, the frame keeps its own width instead of stretching. */
 	.hero .shot {
 		margin-top: 0;
+		justify-self: start;
+		width: fit-content;
+		max-width: 100%;
 	}
 }
 
