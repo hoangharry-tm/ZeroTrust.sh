@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in ZeroTrust.sh does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems (sandbox escape, key leakage, oracle bypass) go through
+        the [security policy](https://github.com/hoangharry-tm/ZeroTrust.sh/security/policy),
+        not a public issue.
+
+        **Do not paste `proxy.jsonl` or any API key into this issue.** `proxy.jsonl`
+        contains the run's victim credentials, session cookies, canary values and
+        target data. Check every excerpt below for secrets before submitting.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The release tag, or the output of `git rev-parse --short HEAD` in your clone.
+      placeholder: v2 @ f64e293
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Docker
+      description: OS and architecture, plus the output of `docker version --format '{{.Server.Version}}'` and `docker compose version`.
+      placeholder: macOS 15 arm64, Docker Engine 29.0, compose v2.40
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran, with any API key removed.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead, including the stage statuses and any error output.
+    validations:
+      required: true
+  - type: textarea
+    id: runjson
+    attributes:
+      label: Relevant run.json excerpt
+      description: |
+        The stage statuses and the part of `runs/<id>/run.json` that shows the problem.
+        Not `proxy.jsonl`, and nothing containing an API key or credential.
+      render: json
+  - type: textarea
+    id: doctor
+    attributes:
+      label: zerotrust doctor output
+      render: text
+  - type: textarea
+    id: target
+    attributes:
+      label: Target
+      description: If the problem depends on the application being tested, a minimal source tree and compose file that reproduce it, or a description of its shape.
