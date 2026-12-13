@@ -461,8 +461,28 @@ h1#_top {
 	white-space: nowrap;
 }
 
+/* Code in a header cell is part of the label: its size, no well. */
+.sl-markdown-content th code:not(:where(.not-content *)) {
+	background: none;
+	border: 0;
+	padding: 0;
+	font-size: inherit;
+	color: inherit;
+}
+
+/* Long flags and paths wrap at their hyphens and slashes, so narrow screens
+   keep the grid usable; break-word only splits a token that cannot fit. */
 .sl-markdown-content td code:not(:where(.not-content *)) {
-	white-space: nowrap;
+	white-space: normal;
+	overflow-wrap: break-word;
+}
+
+@media (max-width: 50rem) {
+	.sl-markdown-content :is(th, td):not(:where(.not-content *)),
+	.sl-markdown-content :is(th:first-child, td:first-child):not(:where(.not-content *)),
+	.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) {
+		padding-inline: var(--zt-space-8);
+	}
 }
 
 /* ---- asides: a 3px left rule, no tint, no icon ------------------------ */
