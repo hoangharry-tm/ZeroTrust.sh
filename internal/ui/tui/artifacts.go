@@ -1,11 +1,8 @@
 package tui
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -29,8 +26,7 @@ import (
 // The caps on pocs/ and proxy.jsonl are runfs's, shared with report.html, so
 // both views read the same files and lines and note what they skip alike.
 const (
-	maxRunJSON   = 32 << 20
-	maxProxyLine = runfs.MaxProxyLineBytes
+	maxRunJSON = 32 << 20
 
 	// maxNotes caps the run-directory notes kept; the rest are counted on
 	// one closing note. maxNoteText caps one note.
@@ -87,6 +83,11 @@ type artifacts struct {
 	pocs   []pocEvidence
 	refs   map[string]*core.ProxyLogEntry // proxy_log_ref -> first entry with that ID
 	refsOK bool                           // proxy.jsonl was opened
+	// cited is every proxy_log_ref among the first runfs.MaxEvidenceItems
+	// evidence items of each finding kept, the entries report.html decodes
+	// in full: runfs.ScanProxy counts a corrupt line by it, so both views
+	// count the same lines. refs holds only the ones the pane needs.
+	cited map[string]bool
 }
 
 // pocEvidence is what one pocs/*.json file offers the evidence pane: the
@@ -133,7 +134,7 @@ type runJSON struct {
 // tells it which proxy exchanges matter, so a large proxy log is not held
 // in memory whole.
 func loadArtifacts(dir string, evs []events.Event) artifacts {
-	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, proxy: map[string]*exchange{}}
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, proxy: map[string]*exchange{}, cited: map[string]bool{}}
 	if dir == "" {
 		return a
 	}
@@ -275,8 +276,15 @@ func (a *artifacts) loadPoCs(dir string) {
 			return
 		}
 		seen[f.ID] = file
-		if n := len(f.Confirmation.Evidence); n > runfs.MaxEvidenceItems {
+		ev := f.Confirmation.Evidence
+		if n := len(ev); n > runfs.MaxEvidenceItems {
 			a.note(runfs.EvidenceNote(name, n))
+			ev = ev[:runfs.MaxEvidenceItems]
+		}
+		for _, e := range ev {
+			if e.ProxyLogRef != "" {
+				a.cited[e.ProxyLogRef] = true
+			}
 		}
 		a.pocs = append(a.pocs, newPoCEvidence(key(f.ID), file, f))
 	}, a.note)
@@ -313,7 +321,7 @@ func (a *artifacts) resolvePoCs() {
 			a.evidence[p.id] = x
 		}
 	}
-	a.pocs, a.refs = nil, nil
+	a.pocs, a.refs, a.cited = nil, nil, nil
 }
 
 // pocExchange picks the oracle's own evidence: of the first
@@ -405,6 +413,12 @@ func (a *artifacts) refNote(file string, n int, first string) {
 	}
 }
 
+// loadProxy reads proxy.jsonl through runfs.ScanProxy, as report.html
+// does, so both skip and count the same lines. A cited entry fills the
+// proxy_log_ref its evidence needs; every entry, cited or not, may be the
+// last exchange on a route the events mention. An uncited line that does
+// not decode as a whole entry is not used for that, and not counted:
+// report.html never decodes it either.
 func (a *artifacts) loadProxy(path string, want map[string]bool) {
 	f, err := runfs.Open(path)
 	if err != nil {
@@ -415,48 +429,24 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 	}
 	defer func() { _ = f.Close() }()
 	a.refsOK = true
-	r := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyBytes), 64<<10)
-	bad, long := 0, 0
-	for {
-		line, tooLong, err := runfs.ReadLine(r, maxProxyLine)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if errors.Is(err, runfs.ErrTooLarge) {
-			a.note("proxy.jsonl is larger than its " + strconv.FormatInt(maxProxyBytes>>20, 10) + " MiB read cap; entries past the cap were not read")
-			break
-		}
-		if err != nil {
-			a.note("proxy.jsonl read error: " + err.Error())
-			break
-		}
-		switch {
-		case tooLong:
-			long++
-		case len(bytes.TrimSpace(line)) > 0:
-			var e core.ProxyLogEntry
-			if json.Unmarshal(line, &e) != nil {
-				bad++
-				continue
+	runfs.ScanProxy(f, maxProxyBytes, func(id string) bool { return a.cited[id] },
+		func(e *core.ProxyLogEntry) {
+			if _, needed := a.refs[e.ID]; needed {
+				a.refs[e.ID] = e
 			}
-			a.useProxyEntry(&e, want)
-		}
-	}
-	if bad > 0 {
-		a.note("proxy.jsonl: " + strconv.Itoa(bad) + " line(s) corrupt and skipped")
-	}
-	if long > 0 {
-		a.note("proxy.jsonl: " + strconv.Itoa(long) + " line(s) over the size cap skipped")
-	}
+			a.routeEntry(e, want)
+		},
+		func(line []byte) {
+			var e core.ProxyLogEntry
+			if json.Unmarshal(line, &e) == nil {
+				a.routeEntry(&e, want)
+			}
+		}, a.note)
 }
 
-// useProxyEntry records one proxy.jsonl entry: as the first entry for a
-// proxy_log_ref some evidence cites, and as the last exchange on a route
-// the events mention.
-func (a *artifacts) useProxyEntry(e *core.ProxyLogEntry, want map[string]bool) {
-	if pe, cited := a.refs[e.ID]; cited && pe == nil {
-		a.refs[e.ID] = e
-	}
+// routeEntry records e as the last exchange on its route, if the events
+// mention that route.
+func (a *artifacts) routeEntry(e *core.ProxyLogEntry, want map[string]bool) {
 	k := routeKey(e.Request.Method, requestURI(e.Request.URL))
 	if want[k] {
 		x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the last exchange on this route",

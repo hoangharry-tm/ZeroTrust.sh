@@ -86,7 +86,7 @@ func TestLoadArtifacts(t *testing.T) {
 	for _, n := range a.notes {
 		joined += n.Text + "\n"
 	}
-	for _, want := range []string{"pocs/broken.json corrupt", "proxy.jsonl: 1 line(s) corrupt"} {
+	for _, want := range []string{"pocs/broken.json corrupt", "proxy.jsonl: 1 line(s) could not be decoded and were skipped"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing note %q in:\n%s", want, joined)
 		}

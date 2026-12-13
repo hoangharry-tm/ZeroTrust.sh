@@ -1,8 +1,6 @@
 package htmlreport
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,9 +22,8 @@ import (
 // or is not what it should be.
 const (
 	maxRunJSONBytes = 16 << 20
-	maxEventsBytes  = runfs.MaxEventsBytes    // events are streamed, not held; more is a noted error
-	maxTraceRows    = 5000                    // timeline rows kept in memory and shown
-	maxProxyLine    = runfs.MaxProxyLineBytes // one proxy.jsonl line, as in the TUI
+	maxEventsBytes  = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
+	maxTraceRows    = 5000                 // timeline rows kept in memory and shown
 )
 
 // The PoC and proxy.jsonl budgets are shared with the TUI (runfs), so both
@@ -196,9 +193,9 @@ func (in *inputs) loadEvents(runDir string) {
 	}
 }
 
-// loadProxy streams proxy.jsonl line by line and keeps only the entries that
-// some evidence item refers to, so a large log costs no more memory than the
-// report shows.
+// loadProxy streams proxy.jsonl through runfs.ScanProxy, as the TUI does,
+// and keeps only the first entry for each ID that some evidence item refers
+// to, so a large log costs no more memory than the report shows.
 func (in *inputs) loadProxy(runDir string) {
 	want := map[string]bool{}
 	for _, f := range in.pocs {
@@ -219,50 +216,7 @@ func (in *inputs) loadProxy(runDir string) {
 	}
 	defer func() { _ = f.Close() }()
 	in.hasProxy = true
-	br := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyBytes), 64<<10)
-	var bad, long int
-	for {
-		line, tooLong, err := runfs.ReadLine(br, maxProxyLine)
-		if errors.Is(err, runfs.ErrTooLarge) {
-			in.notef("proxy.jsonl is larger than its %d MiB read cap; entries past the cap were not read", maxProxyBytes>>20)
-			break
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			in.notef("proxy.jsonl could not be read to the end: %v", err)
-			break
-		}
-		switch {
-		case tooLong:
-			long++
-		case len(bytes.TrimSpace(line)) > 0:
-			var head struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(line, &head) != nil {
-				bad++
-				break
-			}
-			if !want[head.ID] {
-				break
-			}
-			if _, seen := in.proxy[head.ID]; seen {
-				break
-			}
-			var e core.ProxyLogEntry
-			if json.Unmarshal(line, &e) != nil {
-				bad++
-				break
-			}
-			in.proxy[e.ID] = e
-		}
-		if err != nil {
-			break
-		}
-	}
-	if bad > 0 {
-		in.notef("proxy.jsonl: %d line(s) could not be decoded and were skipped", bad)
-	}
-	if long > 0 {
-		in.notef("proxy.jsonl: %d line(s) longer than %d MiB were skipped", long, maxProxyLine>>20)
-	}
+	runfs.ScanProxy(f, maxProxyBytes, func(id string) bool { return want[id] },
+		func(e *core.ProxyLogEntry) { in.proxy[e.ID] = *e }, nil,
+		func(n string) { in.notes = append(in.notes, n) })
 }

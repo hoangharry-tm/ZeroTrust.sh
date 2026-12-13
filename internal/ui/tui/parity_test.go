@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
@@ -159,19 +160,65 @@ func TestProxyCapCutsALineParity(t *testing.T) {
 			a := loadArtifacts(dir, nil)
 			joined := noteTexts(a)
 			for _, want := range []string{
-				"proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read",
+				fmt.Sprintf("proxy.jsonl is larger than its %d bytes read cap; entries past the cap were not read", limit),
 				"pocs/1.json: proxy_log_ref px-1 was not found in proxy.jsonl",
 			} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("notes lack %q:\n%s", want, joined)
 				}
 			}
-			if strings.Contains(joined, "corrupt") {
+			if strings.Contains(joined, "could not be decoded") {
 				t.Errorf("a line cut by the cap was counted as corrupt:\n%s", joined)
 			}
 			if x := a.evidence["a"]; x == nil || x.RespHead != "" || !strings.HasPrefix(x.ReqHead, "GET /first") {
 				t.Errorf("a: want the PoC request with no response, as px-1 was cut: %+v", x)
 			}
+		})
+	}
+}
+
+// TestProxyCorruptLineParity: both views count a proxy.jsonl line as
+// corrupt by the same rule (runfs.ScanProxy). A line with a decodable ID
+// that no evidence cites is never decoded in full, so neither view counts
+// it, even though the TUI looks at every line for its route lookup. A cited
+// entry that does not decode is counted by both, also when only an
+// evidence item after the one the TUI's pane shows cites it.
+func TestProxyCorruptLineParity(t *testing.T) {
+	const uncited = `{"id":"zz","request":5}`
+	for _, tc := range []struct {
+		name, proxy string
+		ev          []core.Evidence
+		want        string // the corrupt-line note, or "" for none
+	}{
+		{"uncited malformed", uncited + "\n", []core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}}, ""},
+		{"cited malformed", `{"id":"px-1","request":5}` + "\n" + uncited + "\n",
+			[]core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}},
+			"proxy.jsonl: 1 line(s) could not be decoded and were skipped"},
+		{"cited past the shown item", `{"id":"px-2","response":"no"}` + "\n",
+			[]core.Evidence{
+				{Kind: core.OracleCanary, Request: &core.HTTPRequest{Method: "GET", URL: "http://zt-target/shown"}},
+				{Kind: core.OracleCanary, ProxyLogRef: "px-2"},
+			},
+			"proxy.jsonl: 1 line(s) could not be decoded and were skipped"},
+		{"head not decodable", `{"id":5}` + "\n" + `not json` + "\n", nil,
+			"proxy.jsonl: 2 line(s) could not be decoded and were skipped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			confirmedRun(t, dir, "a")
+			writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc", tc.ev...))
+			mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), tc.proxy)
+			// The TUI's route lookup looks at the uncited line too.
+			evs := []events.Event{{Method: "GET", Route: "/"}}
+			a := loadArtifacts(dir, evs)
+			page := reportPage(t, dir)
+			if tc.want == "" {
+				if strings.Contains(noteTexts(a), "proxy.jsonl:") || strings.Contains(page, "proxy.jsonl:") {
+					t.Errorf("a proxy.jsonl line was counted:\nTUI:\n%s", noteTexts(a))
+				}
+				return
+			}
+			bothHave(t, a, page, tc.want)
 		})
 	}
 }

@@ -72,7 +72,7 @@ func TestProxyReadCapIsNoted(t *testing.T) {
 	if _, ok := in.proxy["px-2"]; ok {
 		t.Error("an entry past the cap was read")
 	}
-	if want := "proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read"; !strings.Contains(strings.Join(in.notes, "\n"), want) {
+	if want := fmt.Sprintf("proxy.jsonl is larger than its %d bytes read cap; entries past the cap were not read", maxProxyBytes); !strings.Contains(strings.Join(in.notes, "\n"), want) {
 		t.Errorf("notes %q lack %q", in.notes, want)
 	}
 }
@@ -100,7 +100,7 @@ func TestProxyCapCutsALine(t *testing.T) {
 				t.Errorf("an entry the cap cut was used: %v", in.proxy)
 			}
 			joined := strings.Join(in.notes, "\n")
-			if want := "proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read"; !strings.Contains(joined, want) {
+			if want := fmt.Sprintf("proxy.jsonl is larger than its %d bytes read cap; entries past the cap were not read", limit); !strings.Contains(joined, want) {
 				t.Errorf("notes %q lack %q", in.notes, want)
 			}
 			if strings.Contains(joined, "could not be decoded") {

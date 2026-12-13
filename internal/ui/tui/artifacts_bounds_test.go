@@ -290,7 +290,7 @@ func TestProxyReadCapIsNoted(t *testing.T) {
 	maxProxyBytes = int64(bytes.IndexByte(b, '\n') + 1) // only the first entry
 	a := loadArtifacts(dir, nil)
 	joined := noteTexts(a)
-	for _, want := range []string{"proxy.jsonl is larger than its 0 MiB read cap; entries past the cap were not read", "pocs/3.json: proxy_log_ref px-2 was not found in proxy.jsonl"} {
+	for _, want := range []string{fmt.Sprintf("proxy.jsonl is larger than its %d bytes read cap; entries past the cap were not read", maxProxyBytes), "pocs/3.json: proxy_log_ref px-2 was not found in proxy.jsonl"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("notes lack %q:\n%s", want, joined)
 		}
