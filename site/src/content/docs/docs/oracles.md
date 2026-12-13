@@ -50,8 +50,8 @@ location the harness spec declared.
 **Cannot confirm:**
 
 - Anything without declared canaries. With no `canaries` section the canary
-  oracle is disabled, candidates that depend on it are `not_evaluated`, and
-  the `oracle` stage is partial.
+  oracle is disabled, candidates that no other oracle can check are
+  `not_evaluated`, and the `oracle` stage is partial.
 - Exfiltration of data the harness did not plant, even if the PoC clearly
   reaches it.
 - Effects that do not surface in an HTTP response (blind injection needs the
@@ -83,7 +83,8 @@ chose.
   Host only.
 - Any candidate after the sink has died. If the sink is down when the
   attacker is stopped, confirmation continues without the out-of-band oracle,
-  affected candidates are `not_evaluated`, and the stage is partial.
+  candidates that no other oracle could check are `not_evaluated`, and the
+  stage is partial.
 
 ## Browser (XSS)
 

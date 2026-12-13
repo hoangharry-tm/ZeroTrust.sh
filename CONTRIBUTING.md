@@ -81,8 +81,8 @@ These apply to every change, including documentation.
   decides from what it observed, never from fields the agent filled in.
 - **Fail loudly.** A stage that cannot do its job records `partial` or
   `failed` and the run exits non-zero. A missing scanner becomes a recorded
-  gap, an oracle that could not run leaves its candidates `not_evaluated`,
-  and a skipped step never looks like success.
+  gap, a candidate that no applicable oracle could check is left
+  `not_evaluated`, and a skipped step never looks like success.
 - **Engine packages do not depend on presentation code.** The pipeline,
   sandbox, recon, agent, oracle and core packages must not import anything
   whose job is rendering output for people. Presentation depends on the

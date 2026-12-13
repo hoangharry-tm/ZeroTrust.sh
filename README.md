@@ -215,11 +215,12 @@ not be written, or the `tui` failed. `view` exits 0 or 1.
 | `pocs/<id>.json` | each confirmed finding's PoC and evidence                                                                                                                                                                   |
 | `report.html`    | a single self-contained HTML page built from the files above once the run ends; `zerotrust view runs/<id> --html` rebuilds it                                                                               |
 
-An unconfirmed candidate's verdict is `unconfirmed` when every oracle that
-applies to its class ran and none confirmed it, `error` when an oracle or the
-sandbox failed while checking it, and `not_evaluated` when an applicable
-oracle never ran (for example the canary oracle with no canaries declared).
-Only `unconfirmed` means the check was actually done; the other two say the
+An unconfirmed candidate's verdict is `unconfirmed` when at least one oracle
+that applies to its class ran and none confirmed it (any applicable oracle
+that did not run is named in the notes), `error` when an oracle or the
+sandbox failed while checking it, and `not_evaluated` when no applicable
+oracle could run (for example a canary-only class with no canaries declared).
+Only `unconfirmed` means a check was actually done; the other two say the
 candidate was neither confirmed nor refuted.
 
 ## Telling it about your app

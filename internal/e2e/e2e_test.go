@@ -237,7 +237,7 @@ func TestE2EVulnAppConfirmsSeededVulns(t *testing.T) {
 	}
 
 	// Every decoy is unconfirmed: absent from the confirmed set, and recorded in
-	// run.json with verdict "unconfirmed" (every applicable oracle ran and none
+	// run.json with verdict "unconfirmed" (an applicable oracle ran and none
 	// confirmed), not "error" or "not_evaluated".
 	unconfByTitle := map[string]unconfirmedRecord{}
 	for _, u := range readUnconfirmed(t, res.Dir) {

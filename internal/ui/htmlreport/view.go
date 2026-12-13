@@ -543,9 +543,9 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		case "error":
 			fv.Callout = "Error: confirmation could not be completed. This is not evidence that the candidate is a false positive."
 		case "not_evaluated":
-			fv.Callout = "Not evaluated: an applicable oracle never ran. Not evaluated is not a refutation."
+			fv.Callout = "Not evaluated: no applicable oracle could run. Not evaluated is not a refutation."
 		case "unconfirmed":
-			fv.Callout = "Unconfirmed: every applicable oracle ran and none observed the exploit."
+			fv.Callout = "Unconfirmed: at least one applicable oracle ran and none observed the exploit. Any applicable oracle that did not run is named in the notes."
 		}
 		out = append(out, fv)
 	}

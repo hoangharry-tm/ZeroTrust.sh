@@ -12,9 +12,9 @@
 ┃                                                                                                  ┃
 ┃ VERDICTS                                                                                         ┃
 ┃ CONFIRMED       an oracle confirmed the exploit                                                  ┃
-┃ UNCONFIRMED     every applicable oracle ran; none confirmed                                      ┃
+┃ UNCONFIRMED     an applicable oracle ran; none confirmed                                         ┃
 ┃ ERROR           confirmation could not be completed                                              ┃
-┃ NOT EVALUATED   an applicable oracle never ran                                                   ┃
+┃ NOT EVALUATED   no applicable oracle could run                                                   ┃
 ┃ confirmed = reproduced against a freshly reset target                                            ┃
 ┃                                                                                                  ┃
 ┃ Read-only: the only thing this screen can send the engine is cancel.                             ┃

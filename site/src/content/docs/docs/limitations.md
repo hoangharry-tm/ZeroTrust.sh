@@ -28,8 +28,10 @@ If something here is out of date, that is a documentation bug; please
   [zerotrust.yaml](/docs/configuration/#canaries). Data-exfiltration and IDOR
   findings are confirmable only through canaries the harness spec declares.
 - Stored XSS behind a login needs the victim recipe: seed, login and check.
-- An unconfirmed candidate carries a verdict: `unconfirmed` (every applicable
-  oracle ran), `error` or `not_evaluated`. Only the first is a refutation.
+- An unconfirmed candidate carries a verdict: `unconfirmed` (at least one
+  applicable oracle ran and none confirmed; the notes name any that did not
+  run), `error`, or `not_evaluated` (no applicable oracle could run). Only
+  the first is a refutation.
   See [Verdicts](/docs/concepts/#verdicts).
 
 ## Model quality

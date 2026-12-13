@@ -78,8 +78,8 @@ Each entry needs a `service` and exactly one of `file` or `command`.
 Canaries are planted again after every reset and at confirmation time, with
 fresh tokens. A seed command must therefore overwrite (upsert), not append.
 
-Without any canaries the canary oracle is not wired, candidates that depend
-on it are `not_evaluated`, and the `oracle` stage is partial.
+Without any canaries the canary oracle is not wired, candidates that no
+other oracle can check are `not_evaluated`, and the `oracle` stage is partial.
 
 ## `victim`
 

@@ -62,12 +62,12 @@ Every candidate that was not confirmed carries one of three verdicts:
 
 | verdict | meaning |
 | --- | --- |
-| `unconfirmed` | Every oracle that applies to the candidate's class ran, and none confirmed it. |
+| `unconfirmed` | At least one oracle that applies to the candidate's class ran, and none confirmed it. Another applicable oracle may not have run (disabled or not wired); the notes name it. |
 | `error` | An oracle or the sandbox failed while checking it, for example a failed reset. Confirmation could not be completed. |
-| `not_evaluated` | An applicable oracle never ran: it was disabled (the canary oracle with no canaries declared, or the out-of-band oracle after its sink died), not wired, or there is no module for the candidate's class. The note says why. |
+| `not_evaluated` | No applicable oracle could run: each one was disabled (the canary oracle with no canaries declared, or the out-of-band oracle after its sink died) or not wired, or there is no module for the candidate's class. The note says why. |
 
-**Only `unconfirmed` is a refutation.** It means the check was actually done
-and the exploit did not reproduce. `error` and `not_evaluated` say the
+**Only `unconfirmed` is a refutation.** It means a check was actually done
+and the exploit did not reproduce under any oracle that ran. `error` and `not_evaluated` say the
 candidate was neither confirmed nor refuted; read them as open questions, not
 as false positives.
 

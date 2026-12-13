@@ -892,9 +892,9 @@ func (m *model) helpPane(w, h int) []line {
 	verdicts := []string{verdictConfirmed, verdictUnconfirmed, verdictError, verdictNotEvaluated}
 	meaning := map[string]string{
 		verdictConfirmed:    "an oracle confirmed the exploit",
-		verdictUnconfirmed:  "every applicable oracle ran; none confirmed",
+		verdictUnconfirmed:  "an applicable oracle ran; none confirmed",
 		verdictError:        "confirmation could not be completed",
-		verdictNotEvaluated: "an applicable oracle never ran",
+		verdictNotEvaluated: "no applicable oracle could run",
 	}
 	inner := []line{{{text: " "}, {text: "KEYS", role: rLabel}}}
 	for _, r := range keys {
