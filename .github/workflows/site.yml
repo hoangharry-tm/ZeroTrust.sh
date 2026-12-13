@@ -7,10 +7,16 @@ on:
     branches: [v2, main]
     paths:
       - "site/**"
+      # The build checks its copies of these against the sources.
+      - "design/tokens.css"
+      - "docs/brand/**"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
       - "site/**"
+      # The build checks its copies of these against the sources.
+      - "design/tokens.css"
+      - "docs/brand/**"
       - ".github/workflows/site.yml"
 
 # Least privilege: the build only reads the repo.
