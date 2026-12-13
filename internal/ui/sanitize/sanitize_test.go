@@ -202,6 +202,24 @@ func TestIdempotent(t *testing.T) {
 	}
 }
 
+// TestVariationSelector16Dropped: U+FE0F is removed so a width measured per
+// code point matches what terminals that ignore it display.
+func TestVariationSelector16Dropped(t *testing.T) {
+	in := "\u2764\ufe0f ok \U0001F44D\ufe0f\ufe0f"
+	if got, want := Text(in), "\u2764 ok \U0001F44D"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+	if got, want := Line(in+"\n"), "\u2764 ok \U0001F44D\u2424"; got != want {
+		t.Errorf("Line = %q, want %q", got, want)
+	}
+	if !IsUnsafe(0xfe0f) {
+		t.Error("IsUnsafe(U+FE0F) = false, want true")
+	}
+	if got := TextLimit("\ufe0f\ufe0fab", 2); got != "ab" {
+		t.Errorf("TextLimit = %q, want %q", got, "ab")
+	}
+}
+
 func TestEveryControlIsVisible(t *testing.T) {
 	// Every C0 except \n, \t, \r (CR LF folds) and ESC (starts a sequence)
 	// must survive as exactly one Control Picture, never be deleted.
@@ -263,6 +281,7 @@ func FuzzText(f *testing.F) {
 	f.Add("\x1b]8;;http://a\x1b\\b\x1b]8;;\x1b\\", 5)
 	f.Add("\xe2\x80\xae\xc2\x9b\x1b", 3)
 	f.Add("ad\u200dmin\ufeff\u00ad\u3164", 9)
+	f.Add("\x1b\ufe0f[2J\r\ufe0f\n\u2764\ufe0f", 7)
 	f.Fuzz(func(t *testing.T, in string, limit int) {
 		text := Text(in)
 		assertSafe(t, text, false)

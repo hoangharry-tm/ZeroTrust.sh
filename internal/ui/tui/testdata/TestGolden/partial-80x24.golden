@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ━───── $0.01/$0.05 
+┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
+┃ sandbox   done     44.1s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
+┃ recon     partial  10.4s ┃│ GET /items?id=0%20UNION  HTTP 200 OK             │
+┃ oracle    partial   2.7s ┃│ %20SELECT%20value%20FRO                          │
+┃ attack    partial 1:48.2 ┃│ M%20secrets--            zt-canary-0b5e77f1d204  │
+┃ confirm   failed   30.0s ┃│                                                  │
+┃ teardown  done     12.5s ┃│                                                  │
+┃ report    done      0.2s ┃│                                                  │
+┃ notes     2 gaps, 2 war… ┃│                                                  │
+┃ a  agents                ┃│ —  ERROR                                         │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│ › 1 ERROR          injection GET /items?id=0 UNION SELECT value FR…  —       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

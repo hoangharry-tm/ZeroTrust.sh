@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ━───── $0.01/$0.05 
+┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ NOTES  4 ───────────────────────────────────────┐
+┃ sandbox   done     44.1s ┃│ GAP        recon: opengrep skipped: not found (l │
+┃ recon     partial  10.4s ┃│            ooked in build/../.tools/bin, $ZT_OPE │
+┃ oracle    partial   2.7s ┃│            NGREP, PATH)                          │
+┃ attack    partial 1:48.2 ┃│ GAP        recon: osv-scanner failed: exit statu │
+┃ confirm   failed   30.0s ┃│            s 128: no lockfile found under the so │
+┃ teardown  done     12.5s ┃│            urce tree                             │
+┃ report    done      0.2s ┃│ WARNING    oracle: victim login: check GET /inbo │
+┃›notes     2 gaps, 2 war… ┃│            x answered 302, want 2xx; stored-XSS  │
+┃ a  agents                ┃│            confirmation unavailable              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│ › 1 ERROR          injection GET /items?id=0 UNION SELECT value FR…  —       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

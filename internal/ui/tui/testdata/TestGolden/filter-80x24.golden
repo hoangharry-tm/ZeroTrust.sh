@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
+┌─ STAGES ─────────────────┐┌─ EVIDENCE  #3 ───────────────────────────────────┐
+│ sandbox   done     38.4s ││ REQUEST                  RESPONSE      UNTRUSTED │
+│ recon     done     16.9s ││ GET /reflect?q=%3Cscrip  HTTP 200 OK             │
+│ oracle    done      3.1s ││ t%3Ealert(1)%3C%2Fscrip                          │
+│ attack    done    1:33.4 ││ t%3E                     <p>You searched for: <s │
+│ confirm   partial  52.0s ││                          cript>alert(1)</script> │
+│ teardown  done      7.3s ││                          </p>                    │
+│ report    done      0.2s ││                                                  │
+│ notes     1 warning      ││                                                  │
+│ a  agents                ││ browser  CONFIRMED                               │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+┏━ CANDIDATES  2 of 7  /xss ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS     ROUTE                                   ORACLE  ┃
+┃▌› 3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</scri…  browser ┃
+┃   4 ERROR          xss       POST /submit                            browser ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY   tab pane   ↑↓ select   ⏎ evidence   / filter   ? help   q quit        

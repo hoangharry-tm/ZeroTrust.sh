@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE ───────────────────────────────────────┐
+┃ sandbox   queued       — ┃│ waiting for the first event                      │
+┃ recon     queued       — ┃│                                                  │
+┃ oracle    queued       — ┃│                                                  │
+┃ attack    queued       — ┃│                                                  │
+┃ confirm   queued       — ┃│                                                  │
+┃ teardown  queued       — ┃│                                                  │
+┃ report    queued       — ┃│                                                  │
+┃                          ┃│                                                  │
+┃ a  agents                ┃│                                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+┌─ CANDIDATES  0 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│   no candidates yet                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

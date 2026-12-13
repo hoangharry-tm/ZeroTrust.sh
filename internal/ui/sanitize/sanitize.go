@@ -29,6 +29,10 @@
 //     the line/paragraph separators become ⟦U+XXXX⟧, so "ad<ZWJ>min" can
 //     never pass for "admin".
 //
+// U+FE0F (variation selector-16, emoji presentation) is dropped silently: it
+// is invisible, and terminals disagree on whether it widens the character
+// before it, so keeping it would make measured and displayed widths differ.
+//
 // CR LF is folded to LF (a CR directly before LF cannot overwrite anything);
 // only a lone CR is shown as ␍. An unterminated or malformed sequence is not
 // stripped: its introducer is shown as ␛ (or ⟦U+009B⟧) and the rest is
@@ -87,6 +91,8 @@ func LineLimit(s string, maxBytes int) string {
 
 // Control characters the scanner treats specially.
 const (
+	vs16 = 0xfe0f // variation selector-16, dropped
+
 	bel = 0x07
 	can = 0x18
 	sub = 0x1a
@@ -149,6 +155,8 @@ func sanitize(s string, line bool, limit int) string {
 			}
 		case r < 0x20 || r == del:
 			w.put(controlPicture(r))
+		case r == vs16:
+			// dropped: see the package doc
 		case needsMarker(r):
 			w.put(codepointMarker(r))
 		default:
@@ -311,13 +319,13 @@ func needsMarker(r rune) bool {
 
 // IsUnsafe reports whether r must never appear in sanitised output: any C0
 // control other than \n and \t, DEL, any C1 code point, or a code point
-// needsMarker covers. Tests and callers that build their own output can use
+// needsMarker covers, or U+FE0F (which is dropped). Tests and callers that build their own output can use
 // it as the invariant.
 func IsUnsafe(r rune) bool {
 	switch {
 	case r == '\n' || r == '\t':
 		return false
-	case r < 0x20, r == del, r >= 0x80 && r <= 0x9f:
+	case r < 0x20, r == del, r >= 0x80 && r <= 0x9f, r == vs16:
 		return true
 	}
 	return needsMarker(r)

@@ -1,0 +1,419 @@
+package tui
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+)
+
+// Read caps for run-directory files. They are data from a finished run, but
+// a run directory can be copied from anywhere, so nothing is read unbounded.
+const (
+	maxRunJSON    = 32 << 20
+	maxPoCFile    = 8 << 20
+	maxProxyLine  = 16 << 20
+	maxProxyTotal = 256 << 20
+	maxPoCFiles   = 4096
+)
+
+// exchange is one request/response pair, already sanitised for display.
+// Head lines are the request or status line plus headers; Body follows a
+// blank line.
+type exchange struct {
+	ReqHead, ReqBody   string
+	RespHead, RespBody string
+	Source             string // pocs | proxy | events
+}
+
+// artifacts is what a run directory adds to the events: final verdicts,
+// oracle evidence and proxy exchanges. Every string in it is sanitised.
+type artifacts struct {
+	notes    []note
+	runID    string
+	model    string
+	target   string
+	budget   float64
+	final    map[string]finalVerdict
+	evidence map[string]*exchange // candidate ID -> oracle evidence (pocs)
+	proxy    map[string]*exchange // "METHOD /path?query" -> last proxy exchange
+}
+
+type finalVerdict struct {
+	Verdict, Class, Title, Route, Agent string
+	Notes                               []string
+}
+
+// runJSON is the subset of run.json the TUI reads.
+type runJSON struct {
+	RunID    string `json:"run_id"`
+	Model    string `json:"model"`
+	Settings struct {
+		TargetDir string  `json:"target_dir"`
+		BudgetUSD float64 `json:"budget_usd"`
+	} `json:"settings"`
+	Confirmed []struct {
+		ID         string `json:"id"`
+		Class      string `json:"class"`
+		Title      string `json:"title"`
+		Route      string `json:"route"`
+		Specialist string `json:"specialist"`
+	} `json:"confirmed"`
+	Unconfirmed []struct {
+		ID      string   `json:"id"`
+		Class   string   `json:"class"`
+		Title   string   `json:"title"`
+		Verdict string   `json:"verdict"`
+		Notes   []string `json:"notes"`
+	} `json:"unconfirmed_candidates"`
+}
+
+// loadArtifacts reads run.json, pocs/*.json and proxy.jsonl from dir. It
+// never fails: a missing or unreadable file becomes a visible note. evs
+// tells it which proxy exchanges matter, so a large proxy log is not held
+// in memory whole.
+func loadArtifacts(dir string, evs []events.Event) artifacts {
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, proxy: map[string]*exchange{}}
+	if dir == "" {
+		return a
+	}
+	a.loadRunJSON(filepath.Join(dir, "run.json"))
+	a.loadPoCs(filepath.Join(dir, "pocs"))
+	want := map[string]bool{}
+	for _, e := range evs {
+		if e.Route != "" {
+			want[routeKey(e.Method, e.Route)] = true
+		}
+	}
+	a.loadProxy(filepath.Join(dir, "proxy.jsonl"), want)
+	return a
+}
+
+func (a *artifacts) note(text string) {
+	a.notes = append(a.notes, note{Kind: "display", Text: body(text)})
+}
+
+func readCapped(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- the caller chose the run directory
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("larger than %d bytes", limit)
+	}
+	return b, nil
+}
+
+func (a *artifacts) loadRunJSON(path string) {
+	b, err := readCapped(path, maxRunJSON)
+	if errors.Is(err, fs.ErrNotExist) {
+		a.note("run.json not found: verdicts come from events only")
+		return
+	}
+	if err != nil {
+		a.note("run.json unreadable: " + err.Error())
+		return
+	}
+	var r runJSON
+	if err := json.Unmarshal(b, &r); err != nil {
+		a.note("run.json corrupt: " + err.Error() + "; verdicts come from events only")
+		return
+	}
+	a.runID, a.model, a.target, a.budget = cell(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
+	for _, c := range r.Confirmed {
+		a.final[cell(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: cell(c.Specialist)}
+	}
+	for _, c := range r.Unconfirmed {
+		f := finalVerdict{Verdict: cell(c.Verdict), Class: cell(c.Class), Title: cell(c.Title)}
+		if f.Verdict == "" {
+			f.Verdict = verdictUnconfirmed
+		}
+		for _, n := range c.Notes {
+			f.Notes = append(f.Notes, body(n))
+		}
+		a.final[cell(c.ID)] = f
+	}
+	for id, f := range a.final {
+		if f.Verdict == verdictConfirmed && id != "" && !strings.ContainsAny(id, `/\.`) {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(path), "pocs", id+".json")); err != nil {
+				a.note("pocs/" + id + ".json missing: no oracle evidence for this confirmed candidate")
+			}
+		}
+	}
+}
+
+func (a *artifacts) loadPoCs(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			a.note("pocs/ unreadable: " + err.Error())
+		}
+		return
+	}
+	n := 0
+	for _, de := range ents {
+		if !de.Type().IsRegular() || !strings.HasSuffix(de.Name(), ".json") {
+			continue // skip directories and symlinks
+		}
+		if n++; n > maxPoCFiles {
+			a.note("pocs/: more than " + strconv.Itoa(maxPoCFiles) + " files; the rest were not read")
+			return
+		}
+		b, err := readCapped(filepath.Join(dir, de.Name()), maxPoCFile)
+		if err != nil {
+			a.note("pocs/" + de.Name() + " unreadable: " + err.Error())
+			continue
+		}
+		var f core.Finding
+		if err := json.Unmarshal(b, &f); err != nil {
+			a.note("pocs/" + de.Name() + " corrupt: " + err.Error())
+			continue
+		}
+		if x := pocExchange(f); x != nil {
+			a.evidence[cell(f.ID)] = x
+		}
+	}
+}
+
+// pocExchange picks the oracle's own evidence (what it sent and saw), else
+// the PoC's first request.
+func pocExchange(f core.Finding) *exchange {
+	for _, ev := range f.Confirmation.Evidence {
+		if ev.Request != nil || ev.Response != nil {
+			x := &exchange{Source: "pocs"}
+			if ev.Request != nil {
+				x.ReqHead, x.ReqBody = formatRequest(*ev.Request)
+			}
+			if ev.Response != nil {
+				x.RespHead, x.RespBody = formatResponse(*ev.Response)
+			}
+			return x
+		}
+	}
+	if len(f.PoC.Requests) > 0 {
+		x := &exchange{Source: "pocs"}
+		x.ReqHead, x.ReqBody = formatRequest(f.PoC.Requests[0])
+		return x
+	}
+	return nil
+}
+
+func (a *artifacts) loadProxy(path string, want map[string]bool) {
+	f, err := os.Open(path) // #nosec G304 -- the caller chose the run directory
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			a.note("proxy.jsonl unreadable: " + err.Error())
+		}
+		return
+	}
+	defer func() { _ = f.Close() }()
+	r := bufio.NewReaderSize(io.LimitReader(f, maxProxyTotal), 64<<10)
+	bad, long := 0, 0
+	for {
+		line, complete, err := readProxyLine(r)
+		if len(line) > 0 {
+			switch {
+			case !complete:
+				long++
+			default:
+				var e core.ProxyLogEntry
+				if json.Unmarshal(line, &e) != nil {
+					bad++
+					continue
+				}
+				k := routeKey(e.Request.Method, requestURI(e.Request.URL))
+				if want[k] {
+					x := &exchange{Source: "proxy"}
+					x.ReqHead, x.ReqBody = formatRequest(e.Request)
+					if e.Response != nil {
+						x.RespHead, x.RespBody = formatResponse(*e.Response)
+					} else {
+						x.RespHead = "(no response recorded)"
+					}
+					a.proxy[k] = x
+				}
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				a.note("proxy.jsonl read error: " + err.Error())
+			}
+			break
+		}
+	}
+	if bad > 0 {
+		a.note("proxy.jsonl: " + strconv.Itoa(bad) + " line(s) corrupt and skipped")
+	}
+	if long > 0 {
+		a.note("proxy.jsonl: " + strconv.Itoa(long) + " line(s) over the size cap skipped")
+	}
+}
+
+// readProxyLine reads one line, keeping at most maxProxyLine bytes. complete
+// is false when the line was longer than that.
+func readProxyLine(r *bufio.Reader) (line []byte, complete bool, err error) {
+	complete = true
+	for {
+		chunk, isPrefix, e := r.ReadLine()
+		if len(line)+len(chunk) > maxProxyLine {
+			complete = false
+		} else {
+			line = append(line, chunk...)
+		}
+		if e != nil {
+			return line, complete, e
+		}
+		if !isPrefix {
+			return line, complete, nil
+		}
+	}
+}
+
+// requestURI is the path and query of a raw URL, or the raw value if it does
+// not parse.
+func requestURI(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Path == "" && u.RawQuery == "") {
+		return raw
+	}
+	return u.RequestURI()
+}
+
+func routeKey(method, route string) string {
+	return strings.ToUpper(strings.TrimSpace(method)) + " " + requestURI(strings.TrimSpace(route))
+}
+
+func formatRequest(r core.HTTPRequest) (head, bodyText string) {
+	var b strings.Builder
+	b.WriteString(r.Method)
+	b.WriteByte(' ')
+	b.WriteString(requestURI(r.URL))
+	hasHost := false
+	for k := range r.Headers {
+		if strings.EqualFold(k, "Host") {
+			hasHost = true
+		}
+	}
+	if u, err := url.Parse(r.URL); err == nil && u.Host != "" && !hasHost {
+		b.WriteString("\nHost: " + u.Host)
+	}
+	writeHeaders(&b, r.Headers)
+	return body(b.String()), body(string(r.Body))
+}
+
+func formatResponse(r core.HTTPResponse) (head, bodyText string) {
+	var b strings.Builder
+	b.WriteString("HTTP " + strconv.Itoa(r.Status))
+	if t := http.StatusText(r.Status); t != "" {
+		b.WriteString(" " + t)
+	}
+	writeHeaders(&b, r.Headers)
+	return body(b.String()), body(string(r.Body))
+}
+
+func writeHeaders(b *strings.Builder, h map[string][]string) {
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.WriteString("\n" + k + ": " + strings.Join(h[k], ", "))
+	}
+}
+
+// merge applies the run directory's final verdicts to the state. Candidates
+// that run.json lists but no event mentioned are added, so a replay of a
+// truncated events.jsonl still shows every candidate.
+func (s *runState) merge(a artifacts) {
+	ids := make([]string, 0, len(a.final))
+	for id := range a.final {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		f := a.final[id]
+		c := s.candidateFor(id)
+		c.Final, c.Notes = f.Verdict, f.Notes
+		if c.Class == "" {
+			c.Class = f.Class
+		}
+		if c.Title == "" {
+			c.Title = f.Title
+		}
+		if c.Route == "" {
+			c.Route = f.Route
+		}
+		if c.Agent == "" {
+			c.Agent = f.Agent
+		}
+	}
+	if s.runID == "" {
+		s.runID = a.runID
+	}
+}
+
+// exchangeFor finds the best request/response for a candidate: the oracle's
+// evidence, then the proxy log, then what the events carried.
+func exchangeFor(c *candidate, a artifacts) *exchange {
+	if x := a.evidence[c.ID]; x != nil {
+		return x
+	}
+	if c.Route != "" {
+		if x := a.proxy[routeKey(c.Method, c.Route)]; x != nil {
+			return x
+		}
+	}
+	if c.Call != nil {
+		return callExchange(c.Call, a)
+	}
+	if c.Route != "" {
+		return &exchange{ReqHead: strings.TrimSpace(c.Method + " " + c.Route), Source: "events"}
+	}
+	return nil
+}
+
+// callExchange is a tool call's request and response: the proxy log's copy
+// when there is one, else the event fields.
+func callExchange(k *toolCall, a artifacts) *exchange {
+	if k.Route != "" {
+		if x := a.proxy[routeKey(k.Method, k.Route)]; x != nil {
+			return x
+		}
+	}
+	x := &exchange{Source: "events", ReqBody: k.Args, RespBody: k.Result}
+	if k.Route != "" {
+		x.ReqHead = strings.TrimSpace(k.Method + " " + k.Route)
+	} else {
+		x.ReqHead = k.Tool
+	}
+	switch {
+	case k.Status > 0:
+		x.RespHead = "HTTP " + strconv.Itoa(k.Status)
+		if t := http.StatusText(k.Status); t != "" {
+			x.RespHead += " " + t
+		}
+	case !k.Done:
+		x.RespHead = "(waiting for the tool)"
+	case k.Route != "":
+		x.RespHead = "(no HTTP status)"
+	}
+	return x
+}
