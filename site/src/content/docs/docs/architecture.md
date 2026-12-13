@@ -23,7 +23,7 @@ in the repository.
 | `internal/report` | `runs/<id>/`: SARIF, Markdown, `run.json`, `events.jsonl`, the proxy log and PoCs. |
 | `internal/ui` | The application layer, which observes engine events one way: terminal-safe sanitizing of untrusted text, the event bus, `events.jsonl` reader and replay, the tui (live and replay), the plain line renderer, and `report.html`. |
 | `internal/e2e` | End-to-end tests (integration build tag) with a scripted model. |
-| `internal/itest` | Shared helper that skips an integration test when a dependency is missing, or fails it when `ZT_REQUIRE_INTEGRATION` is set. |
+| `internal/itest` | Shared helper that skips an integration test when a dependency is missing, or fails it when <code>ZT_<wbr>REQUIRE_<wbr>INTEGRATION</code> is set. |
 | `testdata/vulnapp`, `testdata/vulnapp-patched` | A small vulnerable Flask app with seeded vulnerabilities and decoys, and its patched twin. |
 
 ## Core interfaces

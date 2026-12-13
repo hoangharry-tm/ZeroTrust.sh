@@ -488,18 +488,16 @@ h1#_top {
 	white-space: nowrap;
 }
 
-/* Code in a cell may wrap between words; break-word only splits a token
-   that cannot fit. (An inline block would keep a token whole, but then a
-   comma or bracket after it can start the next line.) In the last column,
-   usually the prose, a long token may also give up width so the first
-   column (below) keeps its room. */
+/* Code in a cell may wrap between words, at a hyphen or slash it has, or
+   at a <wbr> the Markdown puts after an underscore or slash of a long
+   identifier ("ANTHROPIC_<wbr>API_<wbr>KEY"), so a narrow table fits a
+   phone without splitting a name mid-word. break-word splits a token only
+   if it cannot fit on a line of its own. (An inline block would keep a
+   token whole, but then a comma or bracket after it can start the next
+   line.) */
 .sl-markdown-content td code:not(:where(.not-content *)) {
 	white-space: normal;
 	overflow-wrap: break-word;
-}
-
-.sl-markdown-content td:last-child:not(:first-child) code:not(:where(.not-content *)) {
-	overflow-wrap: anywhere;
 }
 
 /* The first column names the row: a flag, key or path. It never breaks

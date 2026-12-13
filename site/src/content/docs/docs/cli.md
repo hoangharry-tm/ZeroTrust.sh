@@ -68,7 +68,7 @@ makes the attack stage partial.
 
 | variable | meaning |
 | --- | --- |
-| `ZT_LLM_API_KEY` | API key for a hosted provider. Read on the host only; never passed into the sandbox. If it is unset, the provider SDK's own variable (for example `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_API_KEY`/`GEMINI_API_KEY`) is used; for a hosted provider, a custom `ZT_LLM_BASE_URL` requires `ZT_LLM_API_KEY` (Ollama needs no key). |
+| `ZT_LLM_API_KEY` | API key for a hosted provider. Read on the host only; never passed into the sandbox. If it is unset, the provider SDK's own variable (for example <code>OPENAI_<wbr>API_<wbr>KEY</code>, <code>ANTHROPIC_<wbr>API_<wbr>KEY</code>, or <code>GOOGLE_<wbr>API_<wbr>KEY</code>/<wbr><code>GEMINI_<wbr>API_<wbr>KEY</code>) is used; for a hosted provider, a custom `ZT_LLM_BASE_URL` requires `ZT_LLM_API_KEY` (Ollama needs no key). |
 | `ZT_LLM_BASE_URL` | Overrides the provider endpoint. Defaults to <code>http://<wbr>localhost:11434/<wbr>v1</code> for `ollama`. Not supported for `gemini`. |
 | `ZT_OPENGREP`, `ZT_ASTGREP`, `ZT_OSV`, `ZT_GITLEAKS` | Absolute paths to the scanners, consulted after the pinned tools directory and before `PATH`. A relative path is refused. |
 
