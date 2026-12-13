@@ -2,9 +2,11 @@
 // The candidates pane of the confirm stage, drawn as text at 13px.
 //
 // It is rendered from src/data/landing-frame.json, a small synthetic fixture.
-// internal/ui/events/testdata/vulnapp-full.jsonl does not exist yet; when a
-// recorded run does, this component should read its frames instead and the
-// caption below should go.
+// internal/ui/events/testdata/vulnapp-full.jsonl exists but is synthetic too,
+// and no recorded run exists yet. When one does, this component should read
+// its frames instead, and the title-bar label and caption below should go.
+// The command names no real model, so the frame cannot read as one model's
+// result.
 import frame from '../../data/landing-frame.json';
 
 type Candidate = (typeof frame.candidates)[number];
@@ -115,7 +117,7 @@ const summary = frame.candidates.map((k) => {
 
 <figure class="term-fig">
 	<div class="term">
-		<div class="bar"><span>{frame.command}</span></div>
+		<div class="bar"><span>{frame.command}</span><span class="src">synthetic fixture</span></div>
 		{/* One expression, no template whitespace: inside <pre> every space counts. */}
 		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class="ln">{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
 	</div>
@@ -141,11 +143,19 @@ const summary = frame.candidates.map((k) => {
 		background: var(--zt-surface-1);
 	}
 	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: var(--zt-space-4) var(--zt-space-12);
 		padding: var(--zt-space-8) var(--zt-space-12);
 		border-bottom: 1px solid var(--zt-line);
 		color: var(--zt-text-muted);
 		font-family: var(--zt-font-mono);
 		font-size: var(--zt-text-xs);
+	}
+	.bar .src {
+		color: var(--zt-text-faint);
+		text-transform: uppercase;
 	}
 	pre.tui {
 		margin: 0;
