@@ -1,0 +1,298 @@
+// Package plain renders a run's events as plain, line-oriented text: one line
+// per stage start and end, submitted candidate, oracle verdict, gap and
+// warning, plus a rate-limited budget line. It is the renderer for a pipe, a
+// CI log or a terminal without the TUI. It draws no spinners, dots or pills:
+// every line is final once written, and a verdict is an upper-case word in a
+// fixed-width column, so the meaning never depends on colour.
+//
+// Every field of an event is passed through internal/ui/sanitize before it is
+// written; colour, when enabled, uses the 16-colour mapping of
+// internal/ui/theme.
+package plain
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
+)
+
+// Field caps, in bytes of sanitised output. A plain log line stays readable
+// and a near-2 KiB detail cannot flood it; run.json, report.md and
+// events.jsonl keep the full text.
+const (
+	maxTitle  = 120
+	maxRoute  = 160
+	maxDetail = 240
+	maxShort  = 40 // stage, status, class, oracle, method, candidate ID
+)
+
+// BudgetInterval is how far into a stage (by event time) a budget tick must
+// be before the stage's one budget line is printed. A stage shorter than
+// this prints no budget line of its own; the final line on Close covers it.
+const BudgetInterval = time.Minute
+
+// stageWidth fits the longest stage name, "teardown".
+const stageWidth = 8
+
+// Renderer writes one line per notable event. It is safe for concurrent use;
+// Handle is meant to be subscribed to an events.Bus.
+type Renderer struct {
+	mu     sync.Mutex
+	w      io.Writer
+	color  bool
+	closed bool
+
+	start time.Time // first non-zero event time: the origin of elapsed times
+
+	stage      string    // stage of the latest stage_started
+	stageStart time.Time // its event time
+	budgetDone bool      // this stage already printed its budget line
+
+	usage  *events.Usage     // latest budget tick
+	titles map[string]string // candidate ID -> sanitised title
+}
+
+// New returns a Renderer writing to w. color enables ANSI SGR colour; pass
+// false under NO_COLOR, for a non-terminal, or for TERM=dumb.
+func New(w io.Writer, color bool) *Renderer {
+	return &Renderer{w: w, color: color, titles: map[string]string{}}
+}
+
+// Handle renders e. Kinds it does not show (agent and tool calls, unknown
+// kinds from a newer engine) are skipped; budget ticks only update the
+// figures for the rate-limited budget line. After Close, Handle does nothing.
+func (r *Renderer) Handle(e events.Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	if r.start.IsZero() && !e.Time.IsZero() {
+		r.start = e.Time
+	}
+	switch e.Kind {
+	case events.EventStageStarted:
+		r.stage, r.stageStart, r.budgetDone = e.Stage, e.Time, false
+		r.line(e.Time, e.Stage, r.paint(theme.ANSI.Fg, pad("started", theme.VerdictWidth)), "")
+	case events.EventStageEnded:
+		r.stageEnded(e)
+	case events.EventCandidateSubmitted:
+		r.candidate(e)
+	case events.EventOracleVerdict:
+		r.verdict(e)
+	case events.EventGap:
+		r.line(e.Time, e.Stage, r.paint(theme.ANSI.Accent, pad("gap", theme.VerdictWidth)), sanitize.LineLimit(e.Detail, maxDetail))
+	case events.EventWarning:
+		r.line(e.Time, e.Stage, r.paint(theme.ANSI.Accent, pad("warning", theme.VerdictWidth)), sanitize.LineLimit(e.Detail, maxDetail))
+	case events.EventBudgetTick:
+		r.budgetTick(e)
+	}
+}
+
+// Close writes the final budget line, when the run reported any usage, and
+// stops the Renderer. It is idempotent.
+func (r *Renderer) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	r.closed = true
+	if r.usage != nil {
+		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), "final  "+usageText(*r.usage))
+	}
+}
+
+func (r *Renderer) stageEnded(e events.Event) {
+	status := orDash(sanitize.LineLimit(e.Status, maxShort))
+	style := theme.ANSI.Fg
+	if e.Status != "complete" {
+		// partial, failed, or a status this renderer does not know: never
+		// the alarm red, which belongs to CONFIRMED alone.
+		style = theme.ANSI.Accent
+	}
+	var rest []string
+	if e.Stage == r.stage && !r.stageStart.IsZero() && !e.Time.IsZero() && !e.Time.Before(r.stageStart) {
+		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(e.Time.Sub(r.stageStart)), 7)))
+	}
+	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
+		rest = append(rest, d)
+	}
+	r.line(e.Time, e.Stage, r.paint(style, pad(status, theme.VerdictWidth)), strings.Join(rest, "  "))
+	if e.Stage == r.stage {
+		r.stage, r.stageStart = "", time.Time{}
+	}
+}
+
+func (r *Renderer) candidate(e events.Event) {
+	title := sanitize.LineLimit(e.Title, maxTitle)
+	if e.CandidateID != "" {
+		r.titles[e.CandidateID] = title
+	}
+	parts := []string{pad(orDash(sanitize.LineLimit(e.Class, maxShort)), 10)}
+	if title != "" {
+		parts = append(parts, title)
+	}
+	if route := sanitize.LineLimit(e.Route, maxRoute); route != "" {
+		if m := sanitize.LineLimit(e.Method, maxShort); m != "" {
+			route = m + " " + route
+		}
+		parts = append(parts, r.paint(theme.ANSI.Muted, route))
+	}
+	r.line(e.Time, e.Stage, r.paint(theme.ANSI.Fg, pad("submitted", theme.VerdictWidth)), strings.Join(parts, "  "))
+}
+
+func (r *Renderer) verdict(e events.Event) {
+	word, style := verdictWord(e.Verdict)
+	parts := []string{
+		pad(orDash(sanitize.LineLimit(e.Class, maxShort)), 10),
+		pad(orDash(sanitize.LineLimit(e.Oracle, maxShort)), 7),
+	}
+	if t, ok := r.titles[e.CandidateID]; ok && t != "" {
+		parts = append(parts, t)
+	} else if id := sanitize.LineLimit(e.CandidateID, maxShort); id != "" {
+		parts = append(parts, id)
+	}
+	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
+		parts = append(parts, r.paint(theme.ANSI.Muted, d))
+	}
+	r.line(e.Time, e.Stage, r.paint(style, pad(word, theme.VerdictWidth)), strings.Join(parts, "  "))
+}
+
+// budgetTick records the latest usage and prints the stage's one budget
+// line once the stage has run for BudgetInterval.
+func (r *Renderer) budgetTick(e events.Event) {
+	if e.Usage == nil {
+		return
+	}
+	u := *e.Usage
+	r.usage = &u
+	if r.budgetDone || r.stage == "" || r.stageStart.IsZero() || e.Time.IsZero() {
+		return
+	}
+	if e.Time.Sub(r.stageStart) < BudgetInterval {
+		return
+	}
+	r.budgetDone = true
+	r.line(e.Time, e.Stage, r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), usageText(u))
+}
+
+// verdictWord maps a run.json verdict to its word and style. An unknown
+// verdict is shown upper-cased and uncoloured, never as one of the known
+// words.
+func verdictWord(v string) (string, theme.ANSIStyle) {
+	if s, ok := theme.Verdicts[v]; ok {
+		return s.Word, s.ANSI
+	}
+	w := strings.ToUpper(sanitize.LineLimit(v, theme.VerdictWidth))
+	if w == "" {
+		w = "-"
+	}
+	return w, theme.ANSI.Fg
+}
+
+func usageText(u events.Usage) string {
+	cost := fmt.Sprintf("$%.4f", u.USD)
+	if u.BudgetUSD > 0 {
+		cost += fmt.Sprintf(" of $%.2f", u.BudgetUSD)
+	}
+	return fmt.Sprintf("%s  calls %d  tokens %d in, %d out", cost, u.LLMCalls, u.PromptTokens, u.OutputTokens)
+}
+
+// line writes one line: elapsed time, stage, the fixed-width word column
+// (already padded and painted) and the rest.
+func (r *Renderer) line(t time.Time, stage, word, rest string) {
+	var b strings.Builder
+	el := "       "
+	if !t.IsZero() && !r.start.IsZero() {
+		el = fmt.Sprintf("%7s", fmtElapsed(t.Sub(r.start)))
+	}
+	b.WriteString(r.paint(theme.ANSI.Faint, el))
+	b.WriteString("  ")
+	b.WriteString(r.paint(theme.ANSI.Muted, pad(sanitize.LineLimit(stage, maxShort), stageWidth)))
+	b.WriteString("  ")
+	b.WriteString(word)
+	if rest != "" {
+		b.WriteString("  ")
+		b.WriteString(rest)
+	}
+	// A plain log has nowhere to report a write error; the run goes on.
+	_, _ = io.WriteString(r.w, strings.TrimRight(b.String(), " ")+"\n")
+}
+
+// paint wraps s in the SGR codes of style when colour is on. Padding is
+// applied before painting, so column widths do not count escape bytes.
+func (r *Renderer) paint(style theme.ANSIStyle, s string) string {
+	if !r.color || s == "" {
+		return s
+	}
+	codes := sgr(style)
+	if codes == "" {
+		return s
+	}
+	return "\x1b[" + codes + "m" + s + "\x1b[0m"
+}
+
+// sgr returns the SGR parameters of style, or "" for the plain default.
+func sgr(style theme.ANSIStyle) string {
+	var p []string
+	if style.Bold {
+		p = append(p, "1")
+	}
+	if style.Faint {
+		p = append(p, "2")
+	}
+	if style.Reverse {
+		p = append(p, "7")
+	}
+	switch {
+	case style.Index >= 0 && style.Index <= 7:
+		p = append(p, fmt.Sprint(30+style.Index))
+	case style.Index >= 8 && style.Index <= 15:
+		p = append(p, fmt.Sprint(90+style.Index-8))
+	}
+	return strings.Join(p, ";")
+}
+
+// pad right-pads s with spaces to width runes.
+func pad(s string, width int) string {
+	if n := utf8.RuneCountInString(s); n < width {
+		return s + strings.Repeat(" ", width-n)
+	}
+	return s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// fmtElapsed formats d as m:ss, or h:mm:ss from an hour on.
+func fmtElapsed(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int64(d / time.Second)
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// fmtDuration formats a stage duration: tenths of a second under a minute,
+// whole seconds from a minute on.
+func fmtDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	return d.Round(time.Second).String()
+}
