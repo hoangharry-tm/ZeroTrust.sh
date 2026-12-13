@@ -362,7 +362,9 @@ Stages, each recorded in the `RunManifest` with start/end times:
    Reset retries the sandbox. A candidate for which an applicable oracle
    never ran (disabled, e.g. OOB after `ErrOOBSinkDown`; not wired; or no
    module for its class) gets verdict `not_evaluated`, with a note saying
-   why. `unconfirmed` means every applicable oracle ran and none confirmed.
+   why — i.e. no applicable oracle could run. `unconfirmed` means at least
+   one applicable oracle ran and none saw the exploit (a refutation), even if
+   another listed oracle kind was skipped.
    The candidate list is recorded (all `error`) before confirmation starts,
    so a panic during it does not lose them.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
@@ -384,9 +386,9 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `run.json` — manifest (stage statuses and timings), zerotrust/tool/docker
   versions, provider and model, context mode, token usage and USD, stop
   reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
-  and each unconfirmed candidate with its verdict (`unconfirmed`: every
-  applicable oracle ran and none confirmed; `error`: confirmation could not
-  be completed; `not_evaluated`: an applicable oracle never ran) and the oracles' notes.
+  and each unconfirmed candidate with its verdict (`unconfirmed`: at least one
+  applicable oracle ran and none saw the exploit; `error`: confirmation could
+  not be completed; `not_evaluated`: no applicable oracle could run) and the oracles' notes.
 - `findings.sarif` — SARIF 2.1.0, confirmed findings only.
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.
