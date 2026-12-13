@@ -1,4 +1,4 @@
- ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ────────  $0.01 / $1.00 
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ╸───────  $0.01 / $1.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────┐
 ┃ sandbox     done             29.0s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
 ┃ recon       partial           7.5s ┃│ GET /profile?name=%3Cimg%20s  HTTP 200 OK                  │
@@ -9,22 +9,22 @@
 ┃ report      done              0.1s ┃│                               ⟦OSC⟧Click to fix: ⟦OSC⟧http │
 ┃ notes       1 gap, 1 warning       ┃│                               s://docs.example/fix⟦OSC⟧    │
 ┃                                    ┃│                               ⟦OSC⟧⟦DCS⟧⟦APC⟧⟦PM⟧⟦SOS⟧bell │
-┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:25   2 ┃│ ORACLE     browser                                         │
-┃ └ xss         ━━━━╸────   0:13   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
-┃                                    ┃│ REPLAY     0/1 against a reset target                      │
+┃ AGENT         TIME           CALLS ┃│                               ␇␇ back␈␈␈␈space nul␀ del␡ t │
+┃ planner       ━━━━━━━━━   0:25   2 ┃│                                                            │
+┃ └ xss         ━━━━╸────   0:13   3 ┃│ ORACLE     browser                                         │
+┃                                    ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
 ┃                                    ┃│ VERDICT    UNCONFIRMED                                     │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
-│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x on…  browser      0/1   xss           │
+│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
+│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=ale…  browser   xss           │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
+│   confirmed = reproduced against a freshly reset target                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-171744-0bad 

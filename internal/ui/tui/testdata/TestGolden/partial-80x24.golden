@@ -1,4 +1,4 @@
- ZeroTrust.sh  testdata/vulnapp  scripted-mod… 3:28   budget ━───── $0.01/$0.05 
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ━───── $0.01/$0.05 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
 ┃ sandbox   done     44.1s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
 ┃ recon     partial  10.4s ┃│ GET /items?id=0%20UNION  HTTP 200 OK             │
@@ -8,11 +8,11 @@
 ┃ teardown  done     12.5s ┃│                                                  │
 ┃ report    done      0.2s ┃│                                                  │
 ┃ notes     2 gaps, 2 war… ┃│                                                  │
-┃ a  agents                ┃│ —  —  ERROR                                      │
+┃ a  agents                ┃│ —  ERROR                                         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                           ORACLE   REPLAY │
-│ › 1 ERROR          injection GET /items?id=0 UNION SELECT …  —             — │
+│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│ › 1 ERROR          injection GET /items?id=0 UNION SELECT value FR…  —       │
 │                                                                              │
 │                                                                              │
 │                                                                              │

@@ -1,4 +1,4 @@
- ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ────────  $0.01 / $1.00 
+ ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ╸───────  $0.01 / $1.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ CALL  submit_finding ─────────────────────────────────────┐
 ┃ sandbox     done             29.0s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
 ┃ recon       partial           7.5s ┃│ submit_finding                recorded as 20261212-171744- │
@@ -18,13 +18,13 @@
 ┃                                    ┃│ tool output is shown as inert text, never rendered         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
-│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x on…  browser      0/1   xss           │
+│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
+│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=ale…  browser   xss           │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
+│   confirmed = reproduced against a freshly reset target                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-171744-0bad 

@@ -108,3 +108,31 @@ func TestReplayKeysAndHints(t *testing.T) {
 		}
 	}
 }
+
+// TestReplayHintsAtGateSize: the replay controls stay in the key bar at
+// 80x24, where lower-priority hints give way, and appear in the help.
+func TestReplayHintsAtGateSize(t *testing.T) {
+	for _, f := range []pane{paneLeft, paneDetail, paneCands} {
+		m := replayModel(t, fixture(t, "vulnapp-full")[:30], 80, 24, modeNone, false)
+		m.ctl = newReplayCtl(1)
+		m.focus = f
+		bar := plain(m.paint.paint(m.keybar(computeLayout(80, 24))))
+		for _, want := range []string{"space pause", "< > speed 1×", "? help", "q quit"} {
+			if !strings.Contains(bar, want) {
+				t.Errorf("focus %d: key bar %q lacks %q", f, bar, want)
+			}
+		}
+		if width(bar) != 80 {
+			t.Errorf("key bar is %d cells", width(bar))
+		}
+	}
+	m := replayModel(t, fixture(t, "vulnapp-full")[:30], 80, 24, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.help = true
+	out := plain(m.render())
+	for _, want := range []string{"pause or resume the replay", "halve or double the replay speed", confirmedLegend} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %q:\n%s", want, out)
+		}
+	}
+}

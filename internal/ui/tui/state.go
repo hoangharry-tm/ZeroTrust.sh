@@ -18,8 +18,17 @@ var stageOrder = []string{"sandbox", "recon", "oracle", "attack", "confirm", "te
 // cell or body, so nothing downstream ever styles or measures raw text.
 const (
 	maxCell = 512      // a one-line field: route, title, tool, agent, class
-	maxBody = 16 << 10 // a pane body: tool output, response, oracle detail
+	maxBody = 16 << 10 // a pane body: response, oracle detail, stage detail
+
+	// maxCallText caps a tool call's arguments and output as stored, and
+	// maxAgentCalls the calls kept per agent (the oldest go first, counted),
+	// so a long run cannot grow the TUI without bound.
+	maxCallText   = 4 << 10
+	maxAgentCalls = 200
 )
+
+// callText sanitises a tool call's arguments or output for storage.
+func callText(s string) string { return sanitize.TextLimit(s, maxCallText) }
 
 // cell sanitises an untrusted one-line field for a table cell.
 func cell(s string) string { return sanitize.LineLimit(s, maxCell) }
@@ -62,6 +71,7 @@ type note struct {
 }
 
 type toolCall struct {
+	ID                         int // per agent, increasing; stable across trimming
 	Agent, Tool, Method, Route string
 	Args                       string // execute_tool detail (agent-supplied)
 	Status                     int    // HTTP status on tool_returned, 0 if none
@@ -76,6 +86,8 @@ type agent struct {
 	First      time.Time
 	Last       time.Time
 	Calls      []*toolCall
+	Trimmed    int // earlier calls dropped to stay under maxAgentCalls
+	nextCall   int
 	Expanded   bool
 	isPlanner  bool
 	lastActive time.Time // latest event of this agent or, for the planner, of any agent
@@ -255,9 +267,9 @@ func (s *runState) apply(e events.Event) {
 		if a == nil {
 			a = s.agentFor("(unnamed)", t)
 		}
-		a.Calls = append(a.Calls, &toolCall{
+		a.addCall(&toolCall{
 			Agent: a.Name, Tool: cell(e.Tool), Method: cell(e.Method), Route: cell(e.Route),
-			Args: body(e.Detail), Called: t,
+			Args: callText(e.Detail), Called: t,
 		})
 	case events.EventToolReturned:
 		if a == nil {
@@ -273,9 +285,9 @@ func (s *runState) apply(e events.Event) {
 		}
 		if call == nil {
 			call = &toolCall{Agent: a.Name, Tool: tool, Method: cell(e.Method), Route: cell(e.Route), Called: t}
-			a.Calls = append(a.Calls, call)
+			a.addCall(call)
 		}
-		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, body(e.Detail)
+		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
 		if call.Route == "" {
 			call.Route = cell(e.Route)
 		}
@@ -349,21 +361,6 @@ func (c *candidate) oracleOf() string {
 	return ""
 }
 
-// replayOf counts the oracle replays that ran to an answer (confirmed or
-// unconfirmed) and how many confirmed. ran == 0 means no replay completed.
-func (c *candidate) replayOf() (ok, ran int) {
-	for _, v := range c.Verdicts {
-		switch v.Verdict {
-		case verdictConfirmed:
-			ok++
-			ran++
-		case verdictUnconfirmed:
-			ran++
-		}
-	}
-	return ok, ran
-}
-
 // deciding returns the verdict event that explains the candidate's verdict.
 func (c *candidate) deciding() *verdict {
 	want := c.verdictOf()
@@ -377,6 +374,21 @@ func (c *candidate) deciding() *verdict {
 	}
 	return nil
 }
+
+// addCall appends a call, dropping the oldest past maxAgentCalls.
+func (a *agent) addCall(k *toolCall) {
+	a.nextCall++
+	k.ID = a.nextCall
+	a.Calls = append(a.Calls, k)
+	if over := len(a.Calls) - maxAgentCalls; over > 0 {
+		clear(a.Calls[:over])
+		a.Calls = append(a.Calls[:0], a.Calls[over:]...)
+		a.Trimmed += over
+	}
+}
+
+// callCount is every call the agent made, including trimmed ones.
+func (a *agent) callCount() int { return a.Trimmed + len(a.Calls) }
 
 // span is how long an agent was active. The planner is the root of the agent
 // tree, so its span runs to the last event of any agent.

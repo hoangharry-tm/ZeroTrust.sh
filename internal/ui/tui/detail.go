@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -163,19 +162,10 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	v := c.verdictOf()
 	word, wr := verdictCell(v)
 	orc := c.oracleOf()
-	ok, ran := c.replayOf()
-	rep := "not replayed"
-	if ran > 0 {
-		rep = fmt.Sprintf("%d/%d against a reset target", ok, ran)
-	}
 	dv := detailView{title: "EVIDENCE  #" + strconv.Itoa(c.Num), head: head, main: rows, fill: fill}
 	if compact || ih < 12 {
 		o, or := dash(orc)
-		r, rr := "—", rFaint
-		if ran > 0 {
-			r, rr = fmt.Sprintf("%d/%d", ok, ran), rBody
-		}
-		dv.foot = []line{{{text: " "}, {text: o, role: or}, {text: "  "}, {text: r, role: rr}, {text: "  "}, {text: word, role: wr}}}
+		dv.foot = []line{{{text: " "}, {text: o, role: or}, {text: "  "}, {text: word, role: wr}}}
 		return dv
 	}
 	detail := ""
@@ -191,7 +181,6 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		detailLines = 2
 	}
 	labels = append(labels, labelRows(iw, "DETAIL", dt, dr, detailLines)...)
-	labels = append(labels, labelRows(iw, "REPLAY", rep, rBody, 1)...)
 	labels = append(labels, labelRows(iw, "VERDICT", word, wr, 1)...)
 	if ih >= 22 {
 		t, tr := dash(c.Title)
@@ -297,7 +286,7 @@ func (m *model) notesDetail(iw int) detailView {
 func (m *model) agentDetail(a *agent, iw int) detailView {
 	var main []line
 	main = append(main, labelRows(iw, "AGENT", a.Name, rBody, 1)...)
-	main = append(main, labelRows(iw, "CALLS", strconv.Itoa(len(a.Calls)), rBody, 1)...)
+	main = append(main, labelRows(iw, "CALLS", strconv.Itoa(a.callCount()), rMuted, 1)...)
 	main = append(main, labelRows(iw, "ACTIVE", fmtClock(a.span()), rMuted, 1)...)
 	main = append(main, labelRows(iw, "FIRST", fmtTime(a.First), rMuted, 1)...)
 	main = append(main, labelRows(iw, "LAST", fmtTime(a.Last), rMuted, 1)...)
@@ -307,7 +296,7 @@ func (m *model) agentDetail(a *agent, iw int) detailView {
 			cands++
 		}
 	}
-	main = append(main, labelRows(iw, "SUBMITTED", plural(cands, "candidate"), rBody, 1)...)
+	main = append(main, labelRows(iw, "SUBMITTED", plural(cands, "candidate"), rMuted, 1)...)
 	hint := "⏎ shows its tool calls"
 	if a.Expanded {
 		hint = "⏎ hides its tool calls"

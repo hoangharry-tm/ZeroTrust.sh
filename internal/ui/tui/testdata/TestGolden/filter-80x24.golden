@@ -1,4 +1,4 @@
- ZeroTrust.sh  testdata/vulnapp  scripted-mod… 3:31   budget ────── $0.04/$2.00 
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
 ┌─ STAGES ─────────────────┐┌─ EVIDENCE  #3 ───────────────────────────────────┐
 │ sandbox   done     38.4s ││ REQUEST                  RESPONSE      UNTRUSTED │
 │ recon     done     16.9s ││ GET /reflect?q=%3Cscrip  HTTP 200 OK             │
@@ -8,12 +8,12 @@
 │ teardown  done      7.3s ││                          </p>                    │
 │ report    done      0.2s ││                                                  │
 │ notes     1 warning      ││                                                  │
-│ a  agents                ││ browser  1/1  CONFIRMED                          │
+│ a  agents                ││ browser  CONFIRMED                               │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  2 of 7  /xss ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃   # VERDICT        CLASS     ROUTE                           ORACLE   REPLAY ┃
-┃▌› 3 CONFIRMED      xss       GET /reflect?q=<script>alert(…  browser     1/1 ┃
-┃   4 ERROR          xss       POST /submit                    browser       — ┃
+┃   # VERDICT        CLASS     ROUTE                                   ORACLE  ┃
+┃▌› 3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</scri…  browser ┃
+┃   4 ERROR          xss       POST /submit                            browser ┃
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┃                                                                              ┃

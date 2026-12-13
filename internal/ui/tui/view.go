@@ -80,6 +80,9 @@ func (m *model) budget() (usd, budget float64, known bool) {
 func gauge(frac float64, cells int) (filled, track string) {
 	frac = math.Max(0, math.Min(1, frac))
 	halves := int(math.Round(frac * float64(cells*2)))
+	if frac > 0 && halves == 0 {
+		halves = 1 // anything spent shows
+	}
 	full, half := halves/2, halves%2
 	filled = strings.Repeat("━", full)
 	if half == 1 {
@@ -98,11 +101,9 @@ func (m *model) header(lay layout) line {
 	}
 	left := line{{text: " "}, {text: "ZeroTrust.sh", role: rEmph}}
 	var right line
-	el := fmtClock(m.elapsed())
-	if wide {
-		right = append(right, seg{text: "elapsed ", role: rFaint})
+	if wide { // below 90 columns the title and model keep the room
+		right = append(right, seg{text: "elapsed ", role: rFaint}, seg{text: fmtClock(m.elapsed()), role: rMuted}, seg{text: gap + " "})
 	}
-	right = append(right, seg{text: el, role: rMuted}, seg{text: gap + " "})
 	usd, budget, _ := m.budget()
 	right = append(right, seg{text: "budget ", role: rFaint})
 	if budget > 0 {
@@ -231,7 +232,6 @@ type leftRow struct {
 	stage    *stage
 	agent    *agent
 	call     *toolCall
-	callIdx  int
 	lastKid  bool // the agent is the last child of the planner
 	lastCall bool
 	child    bool // the agent hangs under the planner
@@ -248,7 +248,7 @@ func (r leftRow) key() string {
 	case lkAgent:
 		return "a:" + r.agent.Name
 	case lkCall:
-		return "c:" + r.agent.Name + ":" + strconv.Itoa(r.callIdx)
+		return "c:" + r.agent.Name + ":" + strconv.Itoa(r.call.ID)
 	}
 	return ""
 }
@@ -257,6 +257,16 @@ func (m *model) notes() []note {
 	ns := append(append([]note{}, m.st.notes...), m.arts.notes...)
 	if m.dropped > 0 {
 		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
+	}
+	for _, a := range m.st.agents {
+		if a.Trimmed > 0 {
+			ns = append(ns, note{Kind: "display", Text: a.Short + ": " + strconv.Itoa(a.Trimmed) + " earlier tool call(s) not shown (the last " + strconv.Itoa(maxAgentCalls) + " are kept)"})
+		}
+	}
+	if m.busDropped != nil {
+		if n := m.busDropped(); n > 0 {
+			ns = append(ns, note{Kind: "display", Text: strconv.FormatUint(n, 10) + " event(s) dropped by the event bus before the display saw them; the run itself is unaffected"})
+		}
 	}
 	if m.st.unknown > 0 {
 		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.st.unknown) + " event(s) of an unknown kind not shown"})
@@ -288,7 +298,7 @@ func (m *model) leftRows() []leftRow {
 			rows = append(rows, r)
 			if a.Expanded {
 				for j, k := range a.Calls {
-					rows = append(rows, leftRow{kind: lkCall, agent: a, call: k, callIdx: j, child: r.child, lastKid: r.lastKid, lastCall: j == len(a.Calls)-1})
+					rows = append(rows, leftRow{kind: lkCall, agent: a, call: k, child: r.child, lastKid: r.lastKid, lastCall: j == len(a.Calls)-1})
 				}
 			}
 		}
@@ -553,7 +563,7 @@ func (m *model) agentCells(r leftRow, tw int) line {
 		{text: fit(prefix+a.Short, nameW-1) + " "},
 		{text: f, role: rMuted}, {text: t, role: rFaint}, {text: strings.Repeat(" ", gap)},
 		{text: fitRight(fmtClock(a.span()), timeW), role: rMuted}, {text: " "},
-		{text: fitRight(strconv.Itoa(len(a.Calls)), callsW), role: rMuted},
+		{text: fitRight(strconv.Itoa(a.callCount()), callsW), role: rMuted},
 	}
 }
 
@@ -597,17 +607,22 @@ func displayRoute(method, route string) string {
 
 // ---- candidates table ---------------------------------------------------
 
+// confirmedLegend explains the CONFIRMED verdict. Every confirming oracle
+// replays the PoC against a reset target, so a replay count could only ever
+// read 1/1; the table has no replay column and says this once instead.
+const confirmedLegend = "confirmed = reproduced against a freshly reset target"
+
 type candCols struct {
-	numW, clsGap, routeW, repGap, agentW, titleW int
+	numW, clsGap, routeW, agentW, titleW int
 }
 
 func candColumns(iw, maxNum int) candCols {
-	c := candCols{numW: max(1, len(strconv.Itoa(maxNum))), clsGap: 1, repGap: 2}
+	c := candCols{numW: max(1, len(strconv.Itoa(maxNum))), clsGap: 1}
 	wide := iw >= 90
 	if wide {
-		c.clsGap, c.repGap, c.agentW = 2, 3, 13
+		c.clsGap, c.agentW = 2, 13
 	}
-	fixed := 3 + c.numW + 1 + theme.VerdictWidth + 2 + 9 + c.clsGap + 2 + 7 + c.repGap + 6 + 1
+	fixed := 3 + c.numW + 1 + theme.VerdictWidth + 2 + 9 + c.clsGap + 2 + 7 + 1
 	if wide {
 		fixed += 3 + c.agentW
 	}
@@ -641,8 +656,7 @@ func (m *model) candPane(lay layout) []line {
 	if cols.titleW > 0 {
 		hdr = append(hdr, seg{text: fit("TITLE", cols.titleW), role: rLabel}, seg{text: "  "})
 	}
-	hdr = append(hdr, seg{text: fit("ORACLE", 7), role: rLabel}, seg{text: strings.Repeat(" ", cols.repGap)},
-		seg{text: fitRight("REPLAY", 6), role: rLabel})
+	hdr = append(hdr, seg{text: fit("ORACLE", 7), role: rLabel})
 	if cols.agentW > 0 {
 		hdr = append(hdr, seg{text: "   "}, seg{text: fit("AGENT", cols.agentW), role: rLabel})
 	}
@@ -655,6 +669,13 @@ func (m *model) candPane(lay layout) []line {
 	m.candOff = scrollTo(m.candOff, sel, view, len(cs))
 	for i := m.candOff; i < len(cs) && len(inner) <= view; i++ {
 		inner = append(inner, m.candRow(cs[i], cols, iw, i == sel))
+	}
+	// The legend says what CONFIRMED means, where a spare row allows.
+	if !lay.Compact && len(inner) < view+1 && len(cs) > 0 {
+		for len(inner) < view {
+			inner = append(inner, nil)
+		}
+		inner = append(inner, line{{text: "   "}, {text: confirmedLegend, role: rFaint}})
 	}
 	if len(cs) == 0 {
 		msg := "no candidates yet"
@@ -688,10 +709,6 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 	word, wr := verdictCell(v)
 	route, rr := dash(displayRoute(c.Method, c.Route))
 	orc, or := dash(c.oracleOf())
-	rep, rp := "—", rFaint
-	if ok, ran := c.replayOf(); ran > 0 {
-		rep, rp = fmt.Sprintf("%d/%d", ok, ran), rBody
-	}
 	cls, cr := dash(c.Class)
 	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
 		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
@@ -704,8 +721,7 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 		}
 		cells = append(cells, seg{text: fit(t, cols.titleW), role: tr}, seg{text: "  "})
 	}
-	cells = append(cells, seg{text: fit(orc, 7), role: or}, seg{text: strings.Repeat(" ", cols.repGap)},
-		seg{text: fitRight(rep, 6), role: rp})
+	cells = append(cells, seg{text: fit(orc, 7), role: or})
 	if cols.agentW > 0 {
 		ag := c.Agent
 		if a := m.st.agentByName[c.Agent]; a != nil {
@@ -728,7 +744,12 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 
 // ---- key-hint bar -------------------------------------------------------
 
-type hint struct{ k, d string }
+// hint is one key hint. drop orders what goes first when the bar is too
+// narrow: the highest drop goes first; 0 never goes.
+type hint struct {
+	k, d string
+	drop int
+}
 
 func (m *model) modeWord() string {
 	switch {
@@ -761,24 +782,24 @@ func (m *model) modeWord() string {
 func (m *model) hints() []hint {
 	switch {
 	case m.help:
-		return []hint{{"?", "close"}, {"q", "quit"}}
+		return []hint{{"?", "close", 0}, {"q", "quit", 0}}
 	case m.filtering:
-		return []hint{{"⏎", "apply"}, {"esc", "clear"}}
+		return []hint{{"⏎", "apply", 0}, {"esc", "clear", 0}}
 	case m.cancelled && !m.done:
-		return []hint{{"", "waiting for the engine to stop"}, {"q", "force quit"}}
+		return []hint{{"", "waiting for the engine to stop", 1}, {"q", "leave view (teardown continues)", 0}}
 	}
-	hs := []hint{{"tab", "pane"}}
+	hs := []hint{{"tab", "pane", 4}}
 	lay := computeLayout(m.w, m.h)
 	switch m.focus {
 	case paneLeft:
-		hs = append(hs, hint{"↑↓", "select"}, hint{"⏎", "expand"})
+		hs = append(hs, hint{"↑↓", "select", 5}, hint{"⏎", "expand", 6})
 		if lay.Compact {
-			hs = append(hs, hint{"a", "agents"})
+			hs = append(hs, hint{"a", "agents", 3})
 		}
 	case paneDetail:
-		hs = append(hs, hint{"↑↓", "scroll"})
+		hs = append(hs, hint{"↑↓", "scroll", 5})
 	case paneCands:
-		hs = append(hs, hint{"↑↓", "select"}, hint{"⏎", "evidence"})
+		hs = append(hs, hint{"↑↓", "select", 5}, hint{"⏎", "evidence", 6})
 	}
 	if m.ctl != nil && !m.done {
 		speed, paused := m.ctl.get()
@@ -786,14 +807,14 @@ func (m *model) hints() []hint {
 		if paused {
 			word = "resume"
 		}
-		hs = append(hs, hint{"space", word}, hint{"< >", "speed " + fmtSpeed(speed)})
+		hs = append(hs, hint{"space", word, 2}, hint{"< >", "speed " + fmtSpeed(speed), 2})
 	}
-	hs = append(hs, hint{"/", "filter"}, hint{"?", "help"})
+	hs = append(hs, hint{"/", "filter", 7}, hint{"?", "help", 1})
 	q := "quit"
 	if m.live && !m.done {
 		q = "cancel run"
 	}
-	return append(hs, hint{"q", q})
+	return append(hs, hint{"q", q, 0})
 }
 
 // fmtSpeed formats a replay speed: 2×, 0.5×, 0.0625×.
@@ -824,13 +845,22 @@ func (m *model) keybar(lay layout) line {
 	avail := func(r line) int { return lay.W - left.width() - keys.width() - r.width() - 1 }
 	ks := build(hs)
 	// When the hints do not fit, the run id goes first (as on the board at
-	// 80 columns), then hints from the middle; tab stays first and help and
-	// quit stay last.
+	// 80 columns), then hints by priority: filter, then expand, then the
+	// moves, and so on; replay controls, help and quit stay longest.
 	if ks.width() > avail(right) {
 		right = nil
 	}
-	for ks.width() > avail(right) && len(hs) > 2 {
-		hs = append(hs[:len(hs)-3:len(hs)-3], hs[len(hs)-2:]...)
+	for ks.width() > avail(right) {
+		worst := -1
+		for i, h := range hs {
+			if h.drop > 0 && (worst < 0 || h.drop >= hs[worst].drop) {
+				worst = i
+			}
+		}
+		if worst < 0 {
+			break
+		}
+		hs = append(hs[:worst:worst], hs[worst+1:]...)
 		ks = build(hs)
 	}
 	out := append(append(left, keys...), ks...)
@@ -853,11 +883,15 @@ func (m *model) helpPane(w, h int) []line {
 		{"/", "filter candidates; esc clears"},
 		{"g G", "first, last"},
 		{"?", "close this help"},
-		{"q  ctrl+c", "quit; before a live run ends, cancel it first"},
+		{"q  ctrl+c", "quit; while a live run goes, cancel it, then leave the view"},
+	}
+	if m.ctl != nil {
+		keys = append(keys[:len(keys)-1:len(keys)-1], row{"space", "pause or resume the replay"},
+			row{"< >", "halve or double the replay speed"}, keys[len(keys)-1])
 	}
 	verdicts := []string{verdictConfirmed, verdictUnconfirmed, verdictError, verdictNotEvaluated}
 	meaning := map[string]string{
-		verdictConfirmed:    "an oracle confirmed the exploit against a reset target",
+		verdictConfirmed:    "an oracle confirmed the exploit",
 		verdictUnconfirmed:  "every applicable oracle ran; none confirmed",
 		verdictError:        "confirmation could not be completed",
 		verdictNotEvaluated: "an applicable oracle never ran",
@@ -871,6 +905,7 @@ func (m *model) helpPane(w, h int) []line {
 		word, wr := verdictCell(v)
 		inner = append(inner, line{{text: " "}, {text: fit(word, 16), role: wr}, {text: meaning[v], role: rBody}})
 	}
-	inner = append(inner, nil, line{{text: " "}, {text: "Read-only: the only thing this screen can send the engine is cancel.", role: rFaint}})
+	inner = append(inner, line{{text: " "}, {text: confirmedLegend, role: rFaint}},
+		nil, line{{text: " "}, {text: "Read-only: the only thing this screen can send the engine is cancel.", role: rFaint}})
 	return box(w, h, "HELP", true, inner)
 }

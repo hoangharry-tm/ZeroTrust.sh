@@ -18,13 +18,13 @@
 ┃                                    ┃│                                                            │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                             ORACLE    REPLAY   AGENT         │
-│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT va…  —              —   injection     │
+│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
+│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT value FROM …  —         injection     │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
+│   confirmed = reproduced against a freshly reset target                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-160512-9c4e 

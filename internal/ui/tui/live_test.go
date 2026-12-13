@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,5 +241,38 @@ func TestLiveStartAfterSubscribe(t *testing.T) {
 func TestLiveNeedsBus(t *testing.T) {
 	if err := RunLive(context.Background(), nil, nil, nil, nil, Options{}); err != ErrNoBus {
 		t.Fatalf("got %v, want ErrNoBus", err)
+	}
+}
+
+func TestLiveHints(t *testing.T) {
+	m := newModel(Options{}, true, newInbox(8))
+	m.cancel = func() {}
+	m.w, m.h = 100, 30
+	m.setMode(modeNone, true)
+	bar := func() string { return plain(m.paint.paint(m.keybar(computeLayout(100, 30)))) }
+	if !strings.Contains(bar(), "q cancel run") {
+		t.Errorf("live bar %q lacks q cancel run", bar())
+	}
+	m.quitKey()
+	if b := bar(); !strings.Contains(b, "CANCELLING") || !strings.Contains(b, "q leave view (teardown continues)") {
+		t.Errorf("cancelling bar %q", b)
+	}
+}
+
+// TestBusDropsAreNoted: drops at the Bus (before the display queue) are
+// shown with the display's own.
+func TestBusDropsAreNoted(t *testing.T) {
+	m := replayModel(t, fixture(t, "vulnapp-full"), 100, 30, modeNone, true)
+	m.busDropped = func() uint64 { return 3 }
+	m.dropped = 2
+	var texts []string
+	for _, n := range m.notes() {
+		texts = append(texts, n.Text)
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{"3 event(s) dropped by the event bus", "2 event(s) dropped by the display queue"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes lack %q:\n%s", want, all)
+		}
 	}
 }

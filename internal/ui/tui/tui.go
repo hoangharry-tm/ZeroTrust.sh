@@ -115,6 +115,7 @@ func RunLive(ctx context.Context, cancel context.CancelFunc, bus *events.Bus, do
 
 	m := newModel(opts, true, in)
 	m.cancel = cancel
+	m.busDropped = sub.Dropped
 	if testHookModel != nil {
 		testHookModel(m)
 	}

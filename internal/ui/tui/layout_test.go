@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 )
 
 func TestLayoutMath(t *testing.T) {
@@ -91,6 +93,7 @@ func TestGauge(t *testing.T) {
 		{0, "", "────────"},
 		{0.25, "━━", "──────"},
 		{0.3125, "━━╸", "─────"},
+		{0.001, "╸", "───────"}, // anything spent shows
 		{1, "━━━━━━━━", ""},
 		{2, "━━━━━━━━", ""},
 		{-1, "", "────────"},
@@ -100,5 +103,47 @@ func TestGauge(t *testing.T) {
 		if f != c.filled || tr != c.track {
 			t.Errorf("gauge(%v) = %q %q, want %q %q", c.frac, f, tr, c.filled, c.track)
 		}
+	}
+}
+
+// TestHeaderAt80KeepsTheModel: below 90 columns the elapsed time goes, so
+// the target and model are not truncated.
+func TestHeaderAt80KeepsTheModel(t *testing.T) {
+	m := replayModel(t, fixture(t, "vulnapp-full"), 80, 24, modeNone, true)
+	h := plain(m.paint.paint(m.header(computeLayout(80, 24))))
+	if !strings.Contains(h, "testdata/vulnapp  scripted-model") || strings.Contains(h, "3:31") {
+		t.Fatalf("80-column header %q", h)
+	}
+	m.w, m.h = 100, 30
+	if h := plain(m.paint.paint(m.header(computeLayout(100, 30)))); !strings.Contains(h, "elapsed 3:31") {
+		t.Fatalf("100-column header %q", h)
+	}
+}
+
+// TestAgentCallsAreCapped: an agent keeps its last maxAgentCalls calls, its
+// count still shows them all, the trim is noted, and stored text is capped.
+func TestAgentCallsAreCapped(t *testing.T) {
+	m := replayModel(t, nil, 100, 30, modeNone, true)
+	big := strings.Repeat("x", 3*maxCallText)
+	for i := 0; i < maxAgentCalls+50; i++ {
+		m.st.apply(events.Event{Kind: events.EventToolCalled, Agent: "exploit-xss-0", Tool: "http_request", Detail: big})
+		m.st.apply(events.Event{Kind: events.EventToolReturned, Agent: "exploit-xss-0", Tool: "http_request", HTTPStatus: 200, Detail: big})
+	}
+	a := m.st.agentByName["exploit-xss-0"]
+	if len(a.Calls) != maxAgentCalls || a.Trimmed != 50 || a.callCount() != maxAgentCalls+50 {
+		t.Fatalf("kept %d, trimmed %d", len(a.Calls), a.Trimmed)
+	}
+	if a.Calls[0].ID != 51 || !a.Calls[len(a.Calls)-1].Done {
+		t.Fatalf("oldest kept call id %d", a.Calls[0].ID)
+	}
+	if k := a.Calls[0]; len(k.Args) > maxCallText || len(k.Result) > maxCallText {
+		t.Fatalf("stored call text %d/%d bytes", len(k.Args), len(k.Result))
+	}
+	found := false
+	for _, n := range m.notes() {
+		found = found || strings.Contains(n.Text, "50 earlier tool call(s) not shown")
+	}
+	if !found {
+		t.Fatal("no note for the trimmed calls")
 	}
 }

@@ -104,12 +104,14 @@ type model struct {
 	live  bool
 	in    *inbox
 
-	cancel    func()
-	ctl       *replayCtl // replay pause and speed; nil live
-	done      bool       // the run ended (live) or the replay finished
-	cancelled bool       // the user asked to cancel before the run ended
-	quitting  bool
-	dropped   int
+	cancel func()
+	ctl    *replayCtl // replay pause and speed; nil live
+	// busDropped reports the Bus subscription's own drops (live only).
+	busDropped func() uint64
+	done       bool // the run ended (live) or the replay finished
+	cancelled  bool // the user asked to cancel before the run ended
+	quitting   bool
+	dropped    int
 
 	w, h      int
 	mode      colorMode

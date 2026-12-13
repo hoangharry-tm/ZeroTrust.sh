@@ -1,4 +1,4 @@
- ZeroTrust.sh  testdata/vulnapp  scripted-mod… 2:03   budget ────── $0.03/$2.00 
+ ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.03/$2.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
 ┃ sandbox   done     38.4s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
 ┃ recon     done     16.9s ┃│ GET /items?id=0%20UNION  HTTP 200 OK             │
@@ -8,14 +8,14 @@
 ┃ teardown  queued       — ┃│                                                  │
 ┃ report    queued       — ┃│                                                  │
 ┃                          ┃│                                                  │
-┃ a  agents                ┃│ —  —  pending                                    │
+┃ a  agents                ┃│ —  pending                                       │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                           ORACLE   REPLAY │
-│ › 1 pending        injection GET /items?id=0 UNION SELECT …  —             — │
-│   2 pending        injection GET /search?id=0 UNION SELECT…  —             — │
-│   3 pending        xss       GET /reflect?q=<script>alert(…  —             — │
-│   4 pending        xss       POST /submit                    —             — │
+│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│ › 1 pending        injection GET /items?id=0 UNION SELECT value FR…  —       │
+│   2 pending        injection GET /search?id=0 UNION SELECT value F…  —       │
+│   3 pending        xss       GET /reflect?q=<script>alert(1)</scri…  —       │
+│   4 pending        xss       POST /submit                            —       │
 │                                                                              │
 │                                                                              │
 │                                                                              │
