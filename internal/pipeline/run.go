@@ -139,6 +139,7 @@ func (s *runState) stages(ctx context.Context) {
 	meta := rt.Meta()
 	s.in.EntryService, s.in.EntryPort = meta.EntryService, meta.EntryPort
 	s.in.SafetyChanges = meta.SafetyChanges
+	s.in.CapGrants = meta.CapGrants
 
 	// Stage: recon.
 	s.start(core.StageRecon)

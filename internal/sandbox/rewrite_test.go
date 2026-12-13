@@ -533,17 +533,114 @@ func TestRewriteBenignFixture(t *testing.T) {
 	}
 }
 
-func TestRewriteAddCaps(t *testing.T) {
+// TestRewriteCapOptIn covers the per-service, opt-in capability knob: a named
+// target service (here the benign fixture's "db") gets back exactly the
+// allowlisted caps and has no-new-privileges relaxed, while every service that
+// did not opt in — and every harness container — keeps cap_drop: ALL and
+// no-new-privileges. The opt-in touches nothing else: the opted-in service
+// still has no published ports, no host binds, its memory/pids limits and only
+// the internal target network. Input is given mixed-case, CAP_-prefixed and
+// duplicated to exercise normalisation.
+func TestRewriteCapOptIn(t *testing.T) {
 	dir := copyFixture(t, "benign")
 	writeFile(t, filepath.Join(dir, ".env"), "")
-	rw := mustRewrite(t, dir, func(o *rewriteOptions) { o.AddCaps = []string{"chown", "SETUID"} })
+	rw := mustRewrite(t, dir, func(o *rewriteOptions) {
+		o.AddCaps = map[string][]string{"db": {"CAP_SETGID", "setuid", "chown", "CHOWN"}}
+	})
 	p, _ := reload(t, rw)
-	assertHardened(t, p, []string{"CHOWN", "SETUID"})
-	if got := p.Services["db"].CapAdd; !slices.Equal(got, []string{"CHOWN", "SETUID"}) {
-		t.Errorf("db cap_add = %v", got)
+
+	want := []string{"CHOWN", "SETGID", "SETUID"} // normalised, deduped, sorted
+
+	// The opted-in service: exactly the allowlisted caps, no-new-privileges
+	// relaxed, but every other protection intact.
+	db := p.Services["db"]
+	if !slices.Equal(db.CapDrop, []string{"ALL"}) {
+		t.Errorf("db cap_drop = %v, want [ALL]", db.CapDrop)
 	}
-	if got := p.Services[svcProxy].CapAdd; len(got) != 0 {
-		t.Errorf("harness containers must never get re-added caps: %v", got)
+	if !slices.Equal(db.CapAdd, want) {
+		t.Errorf("db cap_add = %v, want %v", db.CapAdd, want)
+	}
+	if len(db.SecurityOpt) != 0 {
+		t.Errorf("db security_opt = %v, want empty (no-new-privileges relaxed)", db.SecurityOpt)
+	}
+	if len(db.Ports) != 0 {
+		t.Errorf("opted-in db still publishes ports: %v", db.Ports)
+	}
+	if db.MemLimit <= 0 || db.MemLimit != types.UnitBytes(defaultTargetLimits.MemoryBytes) || db.PidsLimit != defaultTargetLimits.Pids {
+		t.Errorf("opted-in db limits = %d/%d, want %d/%d", db.MemLimit, db.PidsLimit, defaultTargetLimits.MemoryBytes, defaultTargetLimits.Pids)
+	}
+	if got := sortedKeys(db.Networks); !slices.Equal(got, []string{netTarget}) {
+		t.Errorf("opted-in db networks = %v, want only the internal target network", got)
+	}
+	for _, v := range db.Volumes {
+		if v.Type == types.VolumeTypeBind {
+			t.Errorf("opted-in db kept a host bind mount: %s -> %s", v.Source, v.Target)
+		}
+	}
+	if len(db.Volumes) != 1 || db.Volumes[0].Source != "dbdata" {
+		t.Errorf("opted-in db volumes = %+v, want only the named dbdata volume", db.Volumes)
+	}
+
+	// A service that did NOT opt in keeps the full default hardening.
+	web := p.Services["web"]
+	if len(web.CapAdd) != 0 {
+		t.Errorf("non-opted-in web has cap_add %v, want none", web.CapAdd)
+	}
+	if !slices.Equal(web.SecurityOpt, []string{"no-new-privileges:true"}) {
+		t.Errorf("non-opted-in web security_opt = %v, want no-new-privileges", web.SecurityOpt)
+	}
+
+	// The harness never opts in.
+	for _, h := range []string{svcProxy, svcAttacker, svcOOB, svcOracle} {
+		c := p.Services[h]
+		if len(c.CapAdd) != 0 {
+			t.Errorf("harness %s has cap_add %v, want none", h, c.CapAdd)
+		}
+		if !slices.Equal(c.SecurityOpt, []string{"no-new-privileges:true"}) {
+			t.Errorf("harness %s security_opt = %v, want no-new-privileges", h, c.SecurityOpt)
+		}
+	}
+
+	// The grant is recorded for the run report.
+	grants := strings.Join(rw.CapGrants, "\n")
+	for _, want := range []string{"service db:", "CHOWN", "SETGID", "SETUID", "relaxed no-new-privileges"} {
+		if !strings.Contains(grants, want) {
+			t.Errorf("cap-grant record %q is missing %q", grants, want)
+		}
+	}
+	if len(rw.CapGrants) != 1 {
+		t.Errorf("cap-grant record has %d entries, want 1: %v", len(rw.CapGrants), rw.CapGrants)
+	}
+}
+
+// TestRewriteCapOptInUnknownService fails loudly when the opt-in names a
+// service that is not in the compose file (a harness-spec typo must not
+// silently grant nothing).
+func TestRewriteCapOptInUnknownService(t *testing.T) {
+	dir := copyFixture(t, "benign")
+	writeFile(t, filepath.Join(dir, ".env"), "")
+	_, err := loadAndRewrite(t, dir, func(o *rewriteOptions) {
+		o.AddCaps = map[string][]string{"cache": {"CHOWN"}}
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a target service or job") {
+		t.Fatalf("rewrite error = %v, want it to reject the unknown service", err)
+	}
+}
+
+// TestRewriteCapOptInRejectsDangerousCaps proves the allowlist refuses every
+// boundary-crossing capability, even when a harness spec names it.
+func TestRewriteCapOptInRejectsDangerousCaps(t *testing.T) {
+	for _, cap := range []string{"NET_ADMIN", "CAP_NET_RAW", "SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "DAC_READ_SEARCH"} {
+		t.Run(cap, func(t *testing.T) {
+			dir := copyFixture(t, "benign")
+			writeFile(t, filepath.Join(dir, ".env"), "")
+			_, err := loadAndRewrite(t, dir, func(o *rewriteOptions) {
+				o.AddCaps = map[string][]string{"db": {"CHOWN", cap}}
+			})
+			if err == nil || !strings.Contains(err.Error(), "may not be re-added") {
+				t.Fatalf("rewrite error = %v, want %q rejected", err, cap)
+			}
+		})
 	}
 }
 
@@ -863,7 +960,7 @@ func TestRewriteRejects(t *testing.T) {
 		{name: "no entrypoint", compose: "services:\n  web:\n    image: nginx\n", wantErr: "no service publishes a port"},
 		{name: "unknown entry service", compose: web(""), opts: func(o *rewriteOptions) { o.EntryService = "api" }, wantErr: `entry service "api"`},
 		{name: "entry without network", compose: "services:\n  web:\n    image: nginx\n    network_mode: none\n    ports: [\"80:80\"]\n", wantErr: "network_mode: none"},
-		{name: "unsafe capability", compose: web(""), opts: func(o *rewriteOptions) { o.AddCaps = []string{"SYS_ADMIN"} }, wantErr: "may not be re-added"},
+		{name: "unsafe capability", compose: web(""), opts: func(o *rewriteOptions) { o.AddCaps = map[string][]string{"web": {"SYS_ADMIN"}} }, wantErr: "may not be re-added"},
 		// An environment-backed secret's name is joined onto the secrets
 		// directory; every secret and config name must be one safe path
 		// element.

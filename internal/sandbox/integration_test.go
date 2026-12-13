@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,115 @@ func TestIntegrationSandbox(t *testing.T) {
 	if len(cs)+len(ns)+len(vs.Volumes) != 0 {
 		t.Errorf("leftovers after Teardown: %d containers, %d networks, %d volumes", len(cs), len(ns), len(vs.Volumes))
 	}
+}
+
+// TestIntegrationOptInServiceIsolation is the red-team check for the
+// per-service capability opt-in: it boots a target whose entry service opts
+// into the full set the measured corpus's mysql:5.7 uses (CAP_SETGID,
+// CAP_SETUID, CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_FOWNER) and a relaxed
+// no-new-privileges, then proves from inside that running container that
+// granting those caps opened no escape. The opted-in service holds EXACTLY the
+// five allowlisted caps and nothing dangerous, its no-new-privileges really is
+// relaxed, and it STILL has no internet (IPv4), no public DNS, no host bind and
+// no route to the host — exactly the isolation a non-opted-in service has.
+func TestIntegrationOptInServiceIsolation(t *testing.T) {
+	runID := fmt.Sprintf("e1opt%d", time.Now().UnixNano()%1_000_000)
+	probe := dockerOrSkip(t, "run-"+runID)
+	defer func() { _ = probe.close() }()
+
+	sb, err := New(Config{
+		Target:      core.Target{SourceDir: copyFixture(t, "integration")},
+		RunID:       runID,
+		StateDir:    t.TempDir(),
+		AddCaps:     map[string][]string{"web": {"CAP_SETGID", "CAP_SETUID", "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER"}},
+		BootTimeout: 30 * time.Minute,
+		Logger:      slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := sb.Teardown(cctx); err != nil {
+			t.Errorf("cleanup teardown: %v", err)
+		}
+	})
+
+	if err := sb.Boot(ctx); err != nil {
+		t.Fatalf("Boot with an opted-in service failed: %v", err)
+	}
+	// The opt-in is recorded for the run report.
+	if grants := sb.CapGrants(); len(grants) != 1 || !strings.Contains(grants[0], "service web:") {
+		t.Errorf("CapGrants() = %q, want one entry naming service web", grants)
+	}
+
+	svc := func(argv ...string) core.ExecResult {
+		t.Helper()
+		res, err := sb.ExecService(ctx, "web", core.ExecRequest{Argv: argv, Timeout: 30 * time.Second})
+		if err != nil {
+			t.Fatalf("ExecService %v: %v", argv, err)
+		}
+		return res
+	}
+
+	// The granted caps really are present, and ONLY them: the bounding set
+	// equals exactly CHOWN|DAC_OVERRIDE|FOWNER|SETGID|SETUID, so nothing
+	// dangerous (NET_ADMIN, NET_RAW, SYS_ADMIN, ...) leaked in.
+	const grantMask = uint64(1<<0 | 1<<1 | 1<<3 | 1<<6 | 1<<7) // CHOWN=0, DAC_OVERRIDE=1, FOWNER=3, SETGID=6, SETUID=7
+	status := svc("cat", "/proc/self/status").Stdout
+	capBnd, ok := procStatusHex(status, "CapBnd")
+	if !ok {
+		t.Fatalf("no CapBnd in /proc/self/status:\n%s", status)
+	}
+	if capBnd != grantMask {
+		t.Errorf("opted-in web CapBnd = %#016x, want exactly %#016x (only CHOWN|SETGID|SETUID)", capBnd, grantMask)
+	}
+	if capEff, ok := procStatusHex(status, "CapEff"); !ok || capEff&^grantMask != 0 {
+		t.Errorf("opted-in web CapEff = %#016x (ok=%v), want no bits outside the grant", capEff, ok)
+	}
+	// no-new-privileges is relaxed for this opted-in service.
+	if nnp, ok := procStatusHex(status, "NoNewPrivs"); !ok || nnp != 0 {
+		t.Errorf("opted-in web NoNewPrivs = %d (ok=%v), want 0 (relaxed)", nnp, ok)
+	}
+
+	// ...and the isolation is unchanged: no host bind, no internet, no DNS.
+	if r := svc("ls", "/host-src"); r.ExitCode == 0 {
+		t.Errorf("host bind mount survived on the opted-in service: %s", r.Stdout)
+	}
+	if r := svc("python", "-c", "import socket; socket.create_connection(('1.1.1.1', 443), timeout=3)"); r.ExitCode == 0 {
+		t.Error("opted-in service reached the internet (1.1.1.1:443)")
+	}
+	if r := svc("python", "-c", "import socket; socket.getaddrinfo('one.one.one.one', 443)"); r.ExitCode == 0 {
+		t.Error("opted-in service resolved public DNS")
+	}
+	// No route to the host: every network gateway address is unreachable.
+	gws, err := sb.gateways(ctx)
+	if err != nil {
+		t.Fatalf("gateways: %v", err)
+	}
+	for _, gw := range gws {
+		script := fmt.Sprintf("import socket,sys\nfor p in (22,80,443,2375):\n try:\n  socket.create_connection((%q,p),timeout=3); sys.exit(7)\n except OSError: pass", gw)
+		if r := svc("python", "-c", script); r.ExitCode == 7 {
+			t.Errorf("opted-in service reached the host gateway %s", gw)
+		}
+	}
+}
+
+// procStatusHex reads a numeric field (e.g. CapBnd, NoNewPrivs) from
+// /proc/self/status output as an unsigned value. Capability masks are hex;
+// NoNewPrivs is a plain 0/1, which also parses as hex.
+func procStatusHex(status []byte, field string) (uint64, bool) {
+	for _, line := range strings.Split(string(status), "\n") {
+		name, val, ok := strings.Cut(line, ":")
+		if !ok || name != field {
+			continue
+		}
+		v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64)
+		return v, err == nil
+	}
+	return 0, false
 }
 
 // TestIntegrationTeardownAfterFailedBoot checks a Boot that fails after

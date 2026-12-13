@@ -222,6 +222,13 @@ func writeArtifacts(b *strings.Builder, in Input) {
 			fmt.Fprintf(b, "- %s\n", mdText(c))
 		}
 	}
+	if len(in.CapGrants) > 0 {
+		b.WriteString("\n## Per-service capability opt-ins\n\nThe harness spec opted these target services into a relaxed hardening " +
+			"(allowlisted capabilities re-granted and no-new-privileges relaxed). Network, port, mount and resource isolation are unchanged:\n\n")
+		for _, g := range in.CapGrants {
+			fmt.Fprintf(b, "- %s\n", mdText(g))
+		}
+	}
 }
 
 // --- small helpers ---

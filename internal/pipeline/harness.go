@@ -24,14 +24,30 @@ const harnessSpecFile = "zerotrust.yaml"
 // the run loudly rather than being silently ignored. No secrets live here —
 // tokens and the victim password are minted per run.
 type harnessSpec struct {
-	Entry    entrySpec    `yaml:"entry"`
-	Canaries []canarySpec `yaml:"canaries"`
-	Victim   *victimSpec  `yaml:"victim"`
+	Entry    entrySpec     `yaml:"entry"`
+	Canaries []canarySpec  `yaml:"canaries"`
+	Victim   *victimSpec   `yaml:"victim"`
+	Services []serviceSpec `yaml:"services"`
 }
 
 type entrySpec struct {
 	Service string `yaml:"service"`
 	Port    int    `yaml:"port"`
+}
+
+// serviceSpec is a per-service hardening opt-in. It is the only way a harness
+// spec can weaken a target service, it is off by default, and it is auditable:
+// the rewrite records every grant it applies. AddCapabilities re-grants the
+// named Linux capabilities (which must be in the sandbox allowlist —
+// CAP_SETGID, CAP_SETUID, CAP_CHOWN and a few other non-boundary-crossing caps;
+// a dangerous cap such as CAP_NET_ADMIN is refused) and relaxes
+// no-new-privileges for THAT service only, so a stock image whose entrypoint
+// starts as root and drops privilege (mysql/postgres/redis/nginx) can boot. It
+// never changes the service's network isolation, suppressed ports, stripped
+// host/socket mounts or resource limits.
+type serviceSpec struct {
+	Name            string   `yaml:"name"`
+	AddCapabilities []string `yaml:"add_capabilities"`
 }
 
 type canarySpec struct {
@@ -68,6 +84,10 @@ type parsedHarness struct {
 	entryPort    int
 	canaries     []oracle.CanaryPlant
 	victim       *oracle.Victim
+	// capGrants is the per-service capability opt-in, keyed by service name,
+	// passed to the sandbox. The sandbox enforces the capability allowlist and
+	// records every grant it applies.
+	capGrants map[string][]string
 	// notes are degradations of the oracle set the spec describes; each one
 	// makes the oracle stage partial.
 	notes []string
@@ -150,6 +170,12 @@ func buildParsedHarness(cfg Config, spec harnessSpec) (parsedHarness, error) {
 	}
 	ph.canaries = plants
 
+	grants, err := buildCapGrants(spec.Services)
+	if err != nil {
+		return parsedHarness{}, err
+	}
+	ph.capGrants = grants
+
 	if spec.Victim != nil {
 		v, note, verr := buildVictim(*spec.Victim)
 		if verr != nil {
@@ -192,6 +218,38 @@ func buildCanaryPlants(specs []canarySpec) ([]oracle.CanaryPlant, error) {
 		}
 	}
 	return plants, nil
+}
+
+// buildCapGrants turns the per-service hardening opt-ins into the sandbox's
+// service->capabilities map. It checks the spec is well formed here (a named
+// service, at least one capability, no duplicate service); the capability
+// allowlist itself is enforced by the sandbox, the trusted security boundary.
+func buildCapGrants(specs []serviceSpec) (map[string][]string, error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	grants := make(map[string][]string, len(specs))
+	for i, s := range specs {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			return nil, fmt.Errorf("services[%d]: name is required", i)
+		}
+		if _, dup := grants[name]; dup {
+			return nil, fmt.Errorf("services[%d]: service %q is listed more than once", i, name)
+		}
+		if len(s.AddCapabilities) == 0 {
+			return nil, fmt.Errorf("services[%d] (%s): add_capabilities must list at least one capability", i, name)
+		}
+		caps := make([]string, 0, len(s.AddCapabilities))
+		for _, c := range s.AddCapabilities {
+			if strings.TrimSpace(c) == "" {
+				return nil, fmt.Errorf("services[%d] (%s): add_capabilities has an empty entry", i, name)
+			}
+			caps = append(caps, c)
+		}
+		grants[name] = caps
+	}
+	return grants, nil
 }
 
 // buildVictim builds the oracle victim from the spec, wiring its check

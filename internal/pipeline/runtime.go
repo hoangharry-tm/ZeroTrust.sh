@@ -38,6 +38,7 @@ func newDockerRuntime(cfg Config, spec parsedHarness) (*dockerRuntime, error) {
 		RunID:        cfg.RunID,
 		EntryService: spec.entryService,
 		EntryPort:    spec.entryPort,
+		AddCaps:      spec.capGrants,
 		BootTimeout:  cfg.BootTimeout,
 		Logger:       cfg.Logger,
 	}
@@ -69,6 +70,7 @@ func (r *dockerRuntime) Meta() Meta {
 		EntryService:  svc,
 		EntryPort:     port,
 		SafetyChanges: r.sb.Changes(),
+		CapGrants:     r.sb.CapGrants(),
 		BaseURL:       r.sb.BaseURL(),
 	}
 }

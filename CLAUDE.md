@@ -64,6 +64,19 @@ Known gaps:
 - https targets, websocket/h2c upgrades through the proxy, compose `include`
   and `extends.file`, and DNS out-of-band callbacks are not supported.
 - Image builds keep network access; only the running app is isolated.
+- The sandbox hardens every target service with `cap_drop: ALL` +
+  `no-new-privileges` by default. A stock image whose entrypoint starts as root
+  and drops privilege (mysql/postgres/redis/nginx: chown a data dir, then
+  setgid/setuid) aborts under that default and exits. Such a service needs an
+  explicit per-task opt-in in `zerotrust.yaml` (`services: [{name, add_capabilities}]`)
+  that re-grants a minimal, allowlisted set of caps (CAP_SETGID/SETUID/CHOWN and
+  a few other non-boundary-crossing caps; dangerous caps such as NET_ADMIN are
+  refused) and relaxes `no-new-privileges` for that one service. The opt-in is
+  off by default, grants capabilities only, and leaves everything else of that
+  service unchanged: internal-network/no-egress, docker-socket, host-bind and
+  port isolation and resource limits all still hold, enforced again by the
+  independent runtime policy. Every grant is recorded in the run log and
+  `run.json` (`capability_opt_ins`). XBEN-083's `db` (mysql:5.7) uses it.
 - The canary oracle needs `zerotrust.yaml` canaries; stored XSS behind a login
   needs its victim recipe (seed, login, check).
 - `proxy.jsonl` contains the victim's per-run credentials and session.

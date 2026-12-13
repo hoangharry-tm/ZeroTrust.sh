@@ -113,6 +113,46 @@ func TestLoadHarnessSpecCanaryValidation(t *testing.T) {
 	}
 }
 
+func TestLoadHarnessSpecServiceCapOptIn(t *testing.T) {
+	dir := writeSpec(t, "entry:\n  service: web\n  port: 80\n"+
+		"services:\n  - name: db\n    add_capabilities: [CAP_SETGID, CAP_SETUID, CAP_CHOWN]\n")
+	ph, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}})
+	if err != nil {
+		t.Fatalf("loadHarnessSpec: %v", err)
+	}
+	got := ph.capGrants["db"]
+	if want := []string{"CAP_SETGID", "CAP_SETUID", "CAP_CHOWN"}; !slices.Equal(got, want) {
+		t.Errorf("capGrants[db] = %v, want %v (passed through verbatim; the sandbox normalises and allowlists)", got, want)
+	}
+	if len(ph.capGrants) != 1 {
+		t.Errorf("capGrants has %d entries, want 1: %v", len(ph.capGrants), ph.capGrants)
+	}
+}
+
+func TestLoadHarnessSpecServiceValidation(t *testing.T) {
+	cases := map[string]string{
+		"no name":           "services:\n  - add_capabilities: [CAP_CHOWN]\n",
+		"no capabilities":   "services:\n  - name: db\n",
+		"empty cap entry":   "services:\n  - name: db\n    add_capabilities: [\"\"]\n",
+		"duplicate service": "services:\n  - name: db\n    add_capabilities: [CAP_CHOWN]\n  - name: db\n    add_capabilities: [CAP_SETUID]\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := writeSpec(t, body)
+			if _, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}}); err == nil {
+				t.Error("want validation error")
+			}
+		})
+	}
+}
+
+func TestLoadHarnessSpecStrictUnknownServiceKey(t *testing.T) {
+	dir := writeSpec(t, "services:\n  - name: db\n    add_capabilities: [CAP_CHOWN]\n    privileged: true\n")
+	if _, err := loadHarnessSpec(Config{Target: core.Target{SourceDir: dir}}); err == nil {
+		t.Fatal("unknown per-service key must be an error (strict parsing)")
+	}
+}
+
 const victimWithCheck = `
 victim:
   username: victim

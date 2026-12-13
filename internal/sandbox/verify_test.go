@@ -46,8 +46,9 @@ func testPolicy(roots ...string) runtimePolicy {
 	return runtimePolicy{
 		project:  testProject,
 		internal: map[string]bool{netName(netAttack): true, netName(netTarget): true, netName(netOracle): true},
-		addCaps:  []string{"CHOWN"},
-		roots:    roots,
+		// No service opts in by default; TestVerifyOptInCaps covers the opt-in.
+		addCaps: map[string][]string{},
+		roots:   roots,
 	}
 }
 
@@ -261,6 +262,72 @@ func TestVerifyRejects(t *testing.T) {
 				}
 			}
 			err := verifyContainers(cs, testPolicy(secrets))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %v, want it to mention %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestVerifyOptInCaps is the runtime-policy side of the per-service opt-in: an
+// opted-in target service may hold its granted caps and lack no-new-privileges,
+// but nothing else may — not a cap outside the grant, not a non-opted-in
+// service's caps or missing no-new-privileges, and never a harness container.
+// The runtime policy is independent of the rewrite, so this is the check that
+// actually fails a booted container closed.
+func TestVerifyOptInCaps(t *testing.T) {
+	// db opts into SETGID/SETUID/CHOWN; web and the harness do not.
+	policy := func() runtimePolicy {
+		p := testPolicy()
+		p.addCaps = map[string][]string{"db": {"SETGID", "SETUID", "CHOWN"}}
+		return p
+	}
+
+	// Accept: the opted-in db holds exactly its granted caps (as the daemon
+	// reports them, CAP_-prefixed) and has no-new-privileges relaxed.
+	cs := compliantSet()
+	for i := range cs {
+		if cs[i].Config.Labels[labelService] == "db" {
+			cs[i].HostConfig.CapAdd = []string{"CAP_SETGID", "CAP_SETUID", "CAP_CHOWN"}
+			cs[i].HostConfig.SecurityOpt = nil
+		}
+	}
+	if err := verifyContainers(cs, policy()); err != nil {
+		t.Fatalf("opted-in db with its granted caps and relaxed no-new-privileges rejected: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		svc  string
+		mut  func(c *container.InspectResponse)
+		want string
+	}{
+		{"opted-in service adds a cap outside its grant", "db", func(c *container.InspectResponse) {
+			c.HostConfig.CapAdd = []string{"CAP_SETGID", "CAP_NET_ADMIN"}
+			c.HostConfig.SecurityOpt = nil
+		}, "adds capability CAP_NET_ADMIN"},
+		{"non-opted-in service holds a granted cap", "web", func(c *container.InspectResponse) {
+			c.HostConfig.CapAdd = []string{"CAP_SETGID"}
+		}, "adds capability CAP_SETGID"},
+		{"non-opted-in service drops no-new-privileges", "web", func(c *container.InspectResponse) {
+			c.HostConfig.SecurityOpt = nil
+		}, "missing no-new-privileges"},
+		{"harness holds an opted-in cap", svcAttacker, func(c *container.InspectResponse) {
+			c.HostConfig.CapAdd = []string{"CAP_SETGID"}
+		}, "adds capability CAP_SETGID"},
+		{"harness drops no-new-privileges", svcProxy, func(c *container.InspectResponse) {
+			c.HostConfig.SecurityOpt = nil
+		}, "missing no-new-privileges"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			set := compliantSet()
+			for i := range set {
+				if set[i].Config.Labels[labelService] == c.svc {
+					c.mut(&set[i])
+				}
+			}
+			err := verifyContainers(set, policy())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("error %v, want it to mention %q", err, c.want)
 			}

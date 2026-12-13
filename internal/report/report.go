@@ -98,6 +98,7 @@ type Input struct {
 	OracleNotes   []string
 	AttackGaps    []string // tools the agent engine could not wire (e.g. no OOB listener)
 	SafetyChanges []string // settings the compose safety rewrite removed
+	CapGrants     []string // per-service capability opt-ins the rewrite applied (weakened hardening)
 
 	EntryService string
 	EntryPort    int

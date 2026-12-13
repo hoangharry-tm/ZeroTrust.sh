@@ -44,8 +44,13 @@ these definitions alone and test against it.
 
 ### 1. Sandbox & environment — `internal/sandbox`
 Implements `core.Sandbox` and `core.Harness`. compose-go v2 load + safety
-rewrite (strip published ports/privileged/host binds, `cap_drop: ALL`, resource
-limits), `docker compose` subprocess on the rewritten file, moby client for
+rewrite (strip published ports/privileged/host binds, `cap_drop: ALL` +
+`no-new-privileges`, resource limits). A per-service opt-in (`Config.AddCaps`,
+wired from `zerotrust.yaml` `services:`) re-grants an allowlisted, minimal set
+of caps and relaxes `no-new-privileges` for a named service only — for stock
+images whose entrypoint drops privilege — and touches no other protection; the
+independent runtime policy enforces that the opt-in holds only the granted caps
+and nothing else. `docker compose` subprocess on the rewritten file, moby client for
 exec/lifecycle/reset, two internal networks (superseded by the Wave-2 "Topology"
 section below, which describes the three-network attack/target/oracle layout the
 code now uses) bridged only by a Go logging proxy
