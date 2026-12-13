@@ -195,7 +195,7 @@ func RunReplay(ctx context.Context, evs []events.Event, opts Options) error {
 	}
 	in := newInbox(len(evs) + 1) // the whole run is already in memory
 	m := newModel(opts, false, in)
-	m.arts = loadArtifacts(opts.RunDir, evs)
+	m.setArts(loadArtifacts(opts.RunDir, evs))
 	m.ctl = newReplayCtl(speed)
 	if testHookModel != nil {
 		testHookModel(m)

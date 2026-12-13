@@ -183,6 +183,10 @@ type candidate struct {
 	// does not list it (merge). Never displayed otherwise.
 	submitted bool
 	rawID     string
+	// unlisted is set once a verdict event arrives for a candidate a
+	// decoded run.json does not list: it shows as pending, never with the
+	// events' verdict, until merge drops it (useFinal).
+	unlisted bool
 }
 
 // runState is everything the TUI knows about a run, folded from events (and,
@@ -200,6 +204,9 @@ type runState struct {
 	runID       string
 	unknown     int
 	nextNum     int
+	// final is run.json's verdicts once it has decoded (useFinal), nil
+	// before: a live run before run.json is written, or no run directory.
+	final map[string]finalVerdict
 }
 
 func newRunState() *runState {
@@ -395,6 +402,7 @@ func (s *runState) apply(e events.Event) {
 			Oracle: cell(e.Oracle), Verdict: classifyVerdict(e.Verdict), Raw: rawVerdict(e.Verdict),
 			Detail: body(e.Detail), Time: t,
 		})
+		s.applyFinal(c)
 	case events.EventBudgetTick:
 		if e.Usage != nil {
 			u := *e.Usage
@@ -407,15 +415,50 @@ func (s *runState) apply(e events.Event) {
 	}
 }
 
+// useFinal makes a decoded run.json the source of every verdict shown from
+// now on, also before merge: a replay calls it before its first event. A
+// candidate shows a verdict only once one of its verdict events has
+// arrived, as before, but that verdict is run.json's (applyFinal), so no
+// frame shows CONFIRMED for an ID run.json does not confirm. Without a
+// decoded run.json (missing, corrupt, or a live run that has not written
+// it yet) it does nothing and the events' verdicts are shown.
+func (s *runState) useFinal(a *artifacts) {
+	if !a.finalOK {
+		return
+	}
+	s.final = a.final
+	for _, c := range s.cands {
+		s.applyFinal(c)
+	}
+}
+
+// applyFinal gives c, once any verdict event for it has arrived, its
+// run.json verdict, or marks it unlisted (pending) when run.json does not
+// list it. It does nothing before useFinal.
+func (s *runState) applyFinal(c *candidate) {
+	if s.final == nil || len(c.Verdicts) == 0 {
+		return
+	}
+	if f, ok := s.final[c.ID]; ok {
+		c.Final, c.FinalRaw, c.Notes = f.Verdict, f.Raw, f.Notes
+		return
+	}
+	c.unlisted = true
+}
+
 // verdictOf is a candidate's verdict: run.json's when known, otherwise the
 // strongest the oracle_verdict events carry (confirmed, then error, then
 // not_evaluated, then unconfirmed, matching how the engine settles them;
 // verdictUnknown only when no event carried a known verdict). "" means no
-// oracle has reported yet. Every value it returns was classified on the raw
-// string.
+// oracle has reported yet, or (unlisted) that a decoded run.json does not
+// list the candidate, which never shows the events' verdict. Every value
+// it returns was classified on the raw string.
 func (c *candidate) verdictOf() string {
 	if c.Final != "" {
 		return c.Final
+	}
+	if c.unlisted {
+		return ""
 	}
 	rank := map[string]int{verdictConfirmed: 4, verdictError: 3, verdictNotEvaluated: 2, verdictUnconfirmed: 1}
 	best, br := "", 0

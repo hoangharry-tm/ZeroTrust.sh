@@ -556,18 +556,21 @@ func writeHeaders(b *strings.Builder, h map[string][]string) {
 // When run.json decoded, it is canonical: a candidate it does not list is
 // dropped from the state whatever verdict its events gave it, as report.html
 // lists only run.json's candidates, and those events.jsonl submitted are
-// named on report.html's note (runfs.OrphanNote), added to a. Until merge
-// runs, the state is the events' alone: a live run shows the events'
-// verdicts while it runs, and merges once run.json is written after the
-// run ends; a replay folds the events in at their recorded pace and merges
-// when the last one is in, so its final state is report.html's. Before
-// that, a replay re-enacts the run: every candidate shows its events'
-// verdict, which may be CONFIRMED for one run.json does not confirm or
-// does not list, but no candidate shows a pocs file run.json does not
-// confirm (pocsShown). merge may run more than once: a second run finds
+// named on report.html's note (runfs.OrphanNote), added to a. A live run
+// shows the events' verdicts while it runs and merges once run.json is
+// written after the run ends. A replay has run.json from its first frame
+// (useFinal, called by setArts before the first event): it folds the
+// events in at their recorded pace, and a candidate's verdict appears when
+// its first verdict event does, but as run.json's verdict, or as pending
+// for a candidate run.json does not list; it never shows CONFIRMED for an
+// ID run.json does not confirm, nor a pocs file run.json does not confirm
+// (pocsShown). The merge, when the last event is in, adds what run.json
+// lists that no event mentioned and drops the unlisted, so the final state
+// is report.html's. merge may run more than once: a second run finds
 // nothing to drop and makes no second note.
 func (s *runState) merge(a *artifacts) {
 	if a.finalOK {
+		s.final = a.final
 		var orphans []string
 		kept := s.cands[:0]
 		for _, c := range s.cands {
@@ -624,8 +627,9 @@ func (a *artifacts) finalAllows(id string) bool {
 // pocsShown reports whether the evidence pane may use c's pocs file (its
 // oracle evidence and evidence-item count), as report.html shows a pocs
 // file only inside a finding run.json confirms. With run.json decoded,
-// that is the only test, also before merge has copied run.json's verdict
-// to c, so a candidate only the events confirm never shows the file.
+// that is the only test, also before c's verdict event has arrived (the
+// verdict shown is then run.json's too, useFinal), so a candidate only the
+// events confirm never shows the file.
 // Without it (missing, corrupt, or not yet written by a live run) c's
 // verdict from the events must be confirmed. report.html has no such
 // fallback: it is not written without a valid run.json.

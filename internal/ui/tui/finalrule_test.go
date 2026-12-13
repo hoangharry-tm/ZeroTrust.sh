@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -329,5 +330,90 @@ func TestMergeNotePastTheCap(t *testing.T) {
 	}
 	if last := a.notes[maxNotes].Text; last != "+7 more run-directory notes not shown" {
 		t.Errorf("closing note after the merge = %q", last)
+	}
+}
+
+// TestReplayNeverConfirmsAgainstRunJSON: in a replay, run.json decides
+// every verdict from the first frame, not only after the merge. The events
+// confirm "o" and "other"; run.json confirms only "other" and lists "o" as
+// unconfirmed, or does not list "o". At every replay step, wide and
+// compact, with "o" selected, no frame shows CONFIRMED for "o" and no more
+// rows carry the confirmed rule than run.json confirms. "o" shows pending
+// until its verdict event, then run.json's verdict (UNCONFIRMED) or, when
+// run.json does not list it, pending until the merge drops it.
+func TestReplayNeverConfirmsAgainstRunJSON(t *testing.T) {
+	oRow := regexp.MustCompile(`injection +GET /o-only`)
+	for _, listed := range []bool{true, false} {
+		name := "o unconfirmed in run.json"
+		if !listed {
+			name = "o not in run.json"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			run := map[string]any{"run_id": "r1", "confirmed": []map[string]any{{"id": "other", "class": "injection"}}}
+			if listed {
+				run["unconfirmed_candidates"] = []map[string]any{{"id": "o", "class": "injection", "verdict": "unconfirmed"}}
+			}
+			writeJSON(t, filepath.Join(dir, "run.json"), run)
+			evs := append(submitted("other", "/other", ""), submitted("o", "/o-only", "confirmed")...)
+			evs = append(evs, submitted("other", "/other", "confirmed")[1])
+			a := loadArtifacts(dir, evs)
+			for _, sz := range [][2]int{{100, 34}, {80, 24}} {
+				m := replayModel(t, nil, sz[0], sz[1], modeNone, false)
+				m.setArts(a)
+				check := func(step string, wantO string) {
+					t.Helper()
+					m.candSel = key("o")
+					out := plain(m.render())
+					rows, rules := 0, 0
+					for _, l := range lines(out) {
+						if strings.Contains(l, "│▌") {
+							rules++
+						}
+						if oRow.MatchString(l) {
+							if confirmedWord.MatchString(l) {
+								t.Errorf("%dx%d %s: o's row shows CONFIRMED: %q", sz[0], sz[1], step, l)
+							}
+							rows++
+							if wantO != "" && !strings.Contains(l, wantO) {
+								t.Errorf("%dx%d %s: o's row lacks %q: %q", sz[0], sz[1], step, wantO, l)
+							}
+						}
+					}
+					if (wantO != "") != (rows == 1) {
+						t.Errorf("%dx%d %s: o has %d table rows", sz[0], sz[1], step, rows)
+					}
+					// other's row is the one CONFIRMED allowed, plus its
+					// detail or foot only once the merge dropped o and the
+					// selection fell back to other.
+					allowed := 1
+					if c := m.selectedCand(); c != nil && c.ID == "other" {
+						allowed = 2
+					}
+					if n := len(confirmedWord.FindAllString(out, -1)); n > allowed {
+						t.Errorf("%dx%d %s: %d CONFIRMED words, %d allowed:\n%s", sz[0], sz[1], step, n, allowed, out)
+					}
+					if rules > 1 {
+						t.Errorf("%dx%d %s: %d rows carry the confirmed rule, run.json confirms 1", sz[0], sz[1], step, rules)
+					}
+				}
+				for i, e := range evs {
+					m.st.apply(e)
+					want := ""
+					switch {
+					case i == 1: // o submitted, no verdict event yet
+						want = "pending"
+					case i > 1 && listed:
+						want = "UNCONFIRMED"
+					case i > 1:
+						want = "pending"
+					}
+					check(fmt.Sprintf("after event %d", i+1), want)
+				}
+				m.done = true
+				m.st.merge(&m.arts)
+				check("after the merge", map[bool]string{true: "UNCONFIRMED", false: ""}[listed])
+			}
+		})
 	}
 }

@@ -239,7 +239,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmd, tick())
 	case artifactsMsg:
-		m.arts = msg.a
+		m.setArts(msg.a)
 		m.st.merge(&m.arts)
 		return m, nil
 	case tea.WindowSizeMsg:
@@ -490,4 +490,11 @@ func (m *model) clock() time.Time {
 		return m.now()
 	}
 	return m.st.last
+}
+
+// setArts installs what the run directory adds. A decoded run.json then
+// decides every verdict shown, from the next frame on (runState.useFinal).
+func (m *model) setArts(a artifacts) {
+	m.arts = a
+	m.st.useFinal(&m.arts)
 }
