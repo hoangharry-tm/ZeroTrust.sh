@@ -1,6 +1,6 @@
 ---
 title: zerotrust.yaml
-description: Reference for the harness spec, the optional file that tells the oracles where the app's secrets are and how its users log in.
+description: Reference for the harness spec, the optional file that tells the oracles where the app's secrets are and how its users log in, and which services may re-gain capabilities.
 ---
 
 Compose describes how to boot an app, not where its secrets are or how a user
@@ -44,6 +44,9 @@ victim:                # the browser oracle's victim account
     headers: {Content-Type: application/x-www-form-urlencoded}
     body: "username={{username}}&password={{password}}"
   check: {method: GET, path: /inbox}    # optional; must answer 2xx (no redirect) once logged in
+services:              # optional per-service hardening opt-in
+  - name: db
+    add_capabilities: [SETGID, SETUID, CHOWN, DAC_OVERRIDE, FOWNER]
 ```
 
 `testdata/vulnapp/zerotrust.yaml` in the repository is a working example
@@ -140,3 +143,32 @@ The login request and its response cross the logging proxy, so
 `proxy.jsonl` holds the victim's per-run password and session cookie. See
 [Run output](/docs/reports/#proxyjsonl).
 :::
+
+## `services`
+
+The one setting that weakens the sandbox's default hardening, and only for
+the services it names. By default every target container runs with
+`cap_drop: ALL` and `no-new-privileges`. Some stock images (database and web
+server images, typically) start their entrypoint as root, change the
+ownership of a data directory, and then drop to a service user; under that
+default they exit at boot. An entry here lets such a service re-gain the
+capabilities it needs.
+
+| key | type | meaning |
+| --- | --- | --- |
+| `name` | string | required; a compose service (or job) of the target |
+| `add_capabilities` | list of strings | required, non-empty; capabilities to re-grant, with or without the `CAP_` prefix, in any letter case |
+
+Only these capabilities are accepted: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
+`FSETID`, `KILL`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`. Any other, such
+as `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` or `SYS_PTRACE`, fails the run, as do
+a name that is not one of the target's services, a service listed twice, and
+an empty list.
+
+A service named here also runs without `no-new-privileges`. Nothing else
+about it changes: it stays on the internal target network with no published
+ports, no host or socket mounts, and its memory and process limits. The
+runtime policy checks the created container against the same allowlist
+before it starts, independently of the rewrite. Every grant is listed in
+`run.json` (`capability_opt_ins`) and in `report.md`. See
+[Sandbox](/docs/sandbox/#compose-is-rewritten-not-trusted).

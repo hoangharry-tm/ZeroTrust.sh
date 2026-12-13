@@ -44,8 +44,13 @@ these definitions alone and test against it.
 
 ### 1. Sandbox & environment — `internal/sandbox`
 Implements `core.Sandbox` and `core.Harness`. compose-go v2 load + safety
-rewrite (strip published ports/privileged/host binds, `cap_drop: ALL`, resource
-limits), `docker compose` subprocess on the rewritten file, moby client for
+rewrite (strip published ports/privileged/host binds, `cap_drop: ALL` +
+`no-new-privileges`, resource limits). A per-service opt-in (`Config.AddCaps`,
+wired from `zerotrust.yaml` `services:`) re-grants an allowlisted, minimal set
+of caps and relaxes `no-new-privileges` for a named service only — for stock
+images whose entrypoint drops privilege — and touches no other protection; the
+independent runtime policy enforces that the opt-in holds only the granted caps
+and nothing else. `docker compose` subprocess on the rewritten file, moby client for
 exec/lifecycle/reset, two internal networks (superseded by the Wave-2 "Topology"
 section below, which describes the three-network attack/target/oracle layout the
 code now uses) bridged only by a Go logging proxy
@@ -357,7 +362,9 @@ Stages, each recorded in the `RunManifest` with start/end times:
    Reset retries the sandbox. A candidate for which an applicable oracle
    never ran (disabled, e.g. OOB after `ErrOOBSinkDown`; not wired; or no
    module for its class) gets verdict `not_evaluated`, with a note saying
-   why. `unconfirmed` means every applicable oracle ran and none confirmed.
+   why — i.e. no applicable oracle could run. `unconfirmed` means at least
+   one applicable oracle ran and none saw the exploit (a refutation), even if
+   another listed oracle kind was skipped.
    The candidate list is recorded (all `error`) before confirmation starts,
    so a panic during it does not lose them.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
@@ -380,9 +387,9 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `run.json` — manifest (stage statuses and timings), zerotrust/tool/docker
   versions, provider and model, context mode, token usage and USD, stop
   reason, recon gaps, safety-rewrite changes, candidate and confirmed counts,
-  and each unconfirmed candidate with its verdict (`unconfirmed`: every
-  applicable oracle ran and none confirmed; `error`: confirmation could not
-  be completed; `not_evaluated`: an applicable oracle never ran) and the oracles' notes.
+  and each unconfirmed candidate with its verdict (`unconfirmed`: at least one
+  applicable oracle ran and none saw the exploit; `error`: confirmation could
+  not be completed; `not_evaluated`: no applicable oracle could run) and the oracles' notes.
 - `findings.sarif` — SARIF 2.1.0, confirmed findings only.
 - `report.md` — human-readable summary.
 - `proxy.jsonl` — the sandbox proxy log.

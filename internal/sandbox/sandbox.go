@@ -172,6 +172,19 @@ func (s *Sandbox) Changes() []string {
 	return slices.Clone(s.rw.Changes)
 }
 
+// CapGrants lists every per-service capability opt-in the safety rewrite
+// applied (which service, which allowlisted caps, and that no-new-privileges
+// was relaxed for it), for the run record. Empty before Boot and when no
+// service opted in.
+func (s *Sandbox) CapGrants() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.rw == nil {
+		return nil
+	}
+	return slices.Clone(s.rw.CapGrants)
+}
+
 // Boot loads and safety-rewrites the target's compose file, builds images
 // (with network access), creates every container without starting it, checks
 // the created containers and networks against the sandbox policy, starts the
@@ -256,6 +269,9 @@ func (s *Sandbox) boot(ctx context.Context) error {
 	s.roots = append(roots, secretsDir)
 	for _, c := range rw.Changes {
 		log.Info("sandbox: removed unsafe compose setting", "change", c)
+	}
+	for _, g := range rw.CapGrants {
+		log.Warn("sandbox: per-service capability opt-in applied", "grant", g)
 	}
 	if err := writeSecretFiles(secretsDir, rw.SecretFiles); err != nil {
 		return err
@@ -390,7 +406,7 @@ func (s *Sandbox) composeArgs(cmd, services []string) []string {
 }
 
 func (s *Sandbox) verify(ctx context.Context) error {
-	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: upper(s.cfg.AddCaps), roots: s.roots, proxyEnv: declaredProxyEnv(s.rw.Project)}
+	p := runtimePolicy{project: s.project, internal: map[string]bool{}, addCaps: normalizeAddCaps(s.cfg.AddCaps), roots: s.roots, proxyEnv: declaredProxyEnv(s.rw.Project)}
 	for _, key := range sandboxNetworks {
 		n, err := s.eng.network(ctx, p.net(key))
 		if err != nil {
@@ -860,10 +876,21 @@ func envList(env map[string]string) []string {
 	return out
 }
 
-func upper(ss []string) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = strings.ToUpper(s)
+// normalizeAddCaps normalises the per-service capability opt-in the way the
+// runtime policy compares against what the daemon reports: capability names
+// upper-cased with any CAP_ prefix dropped. It is independent of the rewrite,
+// so the check still holds even if the rewrite applied the wrong caps.
+func normalizeAddCaps(m map[string][]string) map[string][]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(m))
+	for svc, caps := range m {
+		norm := make([]string, len(caps))
+		for i, c := range caps {
+			norm[i] = normalizeCap(c)
+		}
+		out[svc] = norm
 	}
 	return out
 }

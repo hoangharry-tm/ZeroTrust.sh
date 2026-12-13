@@ -52,6 +52,11 @@ committed harness, raw data and environment that produced it. See
 - **Image builds have network access.** The target's Dockerfile `RUN` steps
   can reach the internet while the image is built; only the running app is
   isolated.
+- **The capability opt-in weakens the default hardening** for the services
+  [`services`](/docs/configuration/#services) names: they run with the granted
+  capabilities and without `no-new-privileges`. It is off unless
+  `zerotrust.yaml` asks for it, and every grant is recorded in `run.json` and
+  `report.md`.
 - **Isolation is container-level, not a virtual machine.** A container escape
   in the kernel or the runtime is out of scope.
 - **The victim Chrome runs with `--no-sandbox` inside `zt-oracle`.** Its

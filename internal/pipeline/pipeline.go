@@ -210,6 +210,7 @@ type Meta struct {
 	EntryService  string
 	EntryPort     int
 	SafetyChanges []string
+	CapGrants     []string // per-service capability opt-ins the rewrite applied
 	BaseURL       string
 }
 

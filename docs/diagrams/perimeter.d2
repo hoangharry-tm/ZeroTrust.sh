@@ -1,0 +1,68 @@
+# The sandbox perimeter: which container sits on which network, every
+# crossing from the host into it, and the one path a candidate takes at
+# confirmation. Topology source for
+# perimeter-light.svg and perimeter-dark.svg; see README.md in this directory.
+# Checked against internal/sandbox (rewrite.go, doc.go) and ADR 0001.
+
+direction: right
+
+classes: {
+  node: {
+    style: {
+      stroke-width: 2
+      border-radius: 2
+    }
+  }
+  confirm: {
+    style: {
+      stroke-width: 3
+    }
+  }
+}
+
+llm: "LLM provider\nOllama or a hosted API" {class: node}
+
+host: "zerotrust (on the host)" {
+  agent: "agent runtime\nplanner, specialists, typed tools\nLLM API key (never enters the sandbox)" {class: node}
+  oracles: "oracles\ncanary, out-of-band, browser" {class: node}
+  agent -> oracles: "candidate PoCs (submit_finding)" {class: confirm}
+}
+
+host.agent -> llm: "model calls"
+
+sandbox: "SANDBOX: three internal Docker networks, no route out, no host address, no IPv6" {
+  style: {
+    stroke-dash: 4
+    stroke-width: 2
+  }
+
+  attack: "attack network" {
+    zt-attacker: "zt-attacker\nattacker toolbox" {class: node}
+  }
+  target: "target network" {
+    app: "app under test\nreset per candidate" {class: node}
+    zt-oob: "zt-oob\ncallback sink" {class: node}
+    app -> zt-oob: "callback"
+  }
+  oracle: "oracle network" {
+    zt-oracle: "zt-oracle\nvictim Chrome, the oracle's requests" {class: node}
+  }
+
+  # The only container on more than one network. It forwards every request
+  # to the app's entrypoint, whatever URL or Host header it is sent.
+  zt-proxy: "zt-proxy\nlogging proxy, on all three networks" {class: node}
+
+  attack.zt-attacker -> zt-proxy
+  oracle.zt-oracle -> zt-proxy: {class: confirm}
+  zt-proxy -> target.app: {class: confirm}
+}
+
+# Crossings into the sandbox are Docker calls from the host; nothing inside
+# can reach the host. The SVGs draw the first two and name the rest in the
+# legend's "Not drawn" line, to keep the confirmation path readable.
+host.agent -> sandbox.attack.zt-attacker: "docker exec"
+host.oracles -> sandbox.oracle.zt-oracle: "docker exec" {class: confirm}
+host.agent -> sandbox.oracle.zt-oracle: "xss_check (attack only)"
+host.agent -> sandbox.target.zt-oob: "oob_poll reads records (Docker API)"
+host.oracles -> sandbox.target.zt-oob: "read records (Docker API)"
+host -> sandbox.target.app: "reset, canary and victim seeding (Docker)"

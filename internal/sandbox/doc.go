@@ -14,7 +14,11 @@
 //  2. Safety-rewrite it (rewrite.go): strip published ports, privilege,
 //     capabilities, host namespaces, host and device mounts, logging drivers,
 //     host-gateway entries and unsafe build options; add cap_drop: ALL,
-//     no-new-privileges and memory/pids limits; pin the proxy variables the
+//     no-new-privileges and memory/pids limits (a named target service may opt
+//     into re-granting an allowlisted, minimal set of caps and a relaxed
+//     no-new-privileges through Config.AddCaps, for stock images whose
+//     entrypoint drops privilege; nothing else about that service is relaxed);
+//     pin the proxy variables the
 //     docker CLI would copy in from the operator's config to empty; refuse
 //     namespace or volume sharing with anything but the target's own
 //     services; reject what cannot be made safe (build contexts or secret

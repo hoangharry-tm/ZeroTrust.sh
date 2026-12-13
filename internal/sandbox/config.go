@@ -61,10 +61,20 @@ type Config struct {
 	TargetLimits   Limits
 	AttackerLimits Limits
 
-	// AddCaps re-grants capabilities to target services after cap_drop: ALL,
-	// for images that must start as root (chown, setuid). Only a small fixed
-	// set is accepted; see safeAddCaps.
-	AddCaps []string
+	// AddCaps opts individual target services (or jobs) into a relaxed
+	// hardening, keyed by compose service/job name. For a named service it
+	// re-grants the listed Linux capabilities after cap_drop: ALL and relaxes
+	// no-new-privileges, which stock images whose entrypoint starts as root and
+	// drops to a service user (chown data dirs, setgid/setuid) need. It is the
+	// only knob that weakens a target's hardening, it is per-service and
+	// off by default, and every capability must be in the safeAddCaps
+	// allowlist (dangerous caps such as NET_ADMIN or SYS_ADMIN are refused). A
+	// service with no entry here keeps cap_drop: ALL and no-new-privileges.
+	// Opting a service in never touches any other protection: its internal
+	// networks (no egress), suppressed ports, stripped host/socket mounts,
+	// memory/pids limits and the rest all stay enforced. See rewrite and
+	// safeAddCaps.
+	AddCaps map[string][]string
 
 	// BootTimeout bounds Boot, including image builds. ExecTimeout is the
 	// default per-command timeout for Exec/ExecService. OutputLimit caps each

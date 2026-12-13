@@ -63,7 +63,8 @@ final. It contains:
   cap and attack timeout;
 - token usage, LLM call count, cost in USD, and the stop reason;
 - recon gaps and the engine's attack gaps;
-- the changes the safety rewrite made to the compose file;
+- the changes the safety rewrite made to the compose file, and any
+  per-service capability opt-ins it applied (`capability_opt_ins`);
 - candidate and confirmed counts, and a one-line summary of each confirmed
   finding;
 - every unconfirmed candidate, with its verdict (`unconfirmed`, `error` or
