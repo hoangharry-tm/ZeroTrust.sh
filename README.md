@@ -185,6 +185,11 @@ log to stderr in `plain` and `none`; the `tui` discards it, since stderr
 output would break the full-screen display, and the stage events are in
 `events.jsonl` anyway.
 
+In the `tui`, `q` or ctrl+c cancels the run and the display stays up until
+teardown finishes. Pressing it again leaves at once; the command then says on
+stderr that it is still tearing down the sandbox, and one more ctrl+c kills
+it, which can leave the sandbox's containers behind.
+
 `view` replays a finished run from its `events.jsonl`, in the `tui` or as
 `plain` lines, at the run's own pace divided by `--speed` (`--speed inf`
 prints it all at once). A `plain` replay also shortens any single wait to at

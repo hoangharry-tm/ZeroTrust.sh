@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 
 	"golang.org/x/term"
 
@@ -13,13 +14,15 @@ import (
 )
 
 // The seams between the CLI and the engine and UI packages. They are
-// variables only so the tests can stand in for Docker, the TUI and the HTML
-// report; production code never reassigns them.
+// variables only so the tests can stand in for Docker, the TUI, the HTML
+// report and the process's signal handling; production code never reassigns
+// them.
 var (
-	runEngine       = pipeline.Run
-	writeHTMLReport = htmlreport.Write
-	runTUILive      = tui.RunLive
-	runTUIReplay    = tui.RunReplay
+	runEngine        = pipeline.Run
+	writeHTMLReport  = htmlreport.Write
+	runTUILive       = tui.RunLive
+	runTUIReplay     = tui.RunReplay
+	releaseInterrupt = func() { signal.Reset(os.Interrupt) }
 )
 
 // uiMode is how a run or a replay is shown.

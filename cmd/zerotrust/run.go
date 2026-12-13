@@ -248,6 +248,12 @@ func runLogger(ui runUI, errOut io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{Level: slog.LevelInfo}))
 }
 
+// tearingDownNotice is printed to stderr when the operator leaves the tui
+// after cancelling but before the sandbox teardown has finished. The process
+// keeps waiting for teardown; a further ctrl+c is a real SIGINT that kills it
+// and can leave the sandbox's containers behind.
+const tearingDownNotice = "zerotrust: cancelled; tearing down the sandbox — ctrl+c again abandons cleanup"
+
 // drainTimeout bounds how long the plain renderer may take to print the
 // events queued when the run ends, so a blocked stdout cannot hang the exit.
 const drainTimeout = 5 * time.Second
@@ -262,6 +268,8 @@ const drainTimeout = 5 * time.Second
 //     tui fails or returns early, before or after calling start, the run
 //     goes on: a plain renderer is subscribed and the engine started (a
 //     no-op if it already was), so nothing waits on a run that never began.
+//     If the run was cancelled and the tui left before teardown finished,
+//     tearingDownNotice goes to errOut first.
 //   - plain: a plain.Renderer is subscribed to the bus, then the engine
 //     started.
 //   - none: no event sink at all (Config.Events stays nil). The engine
@@ -323,6 +331,15 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			if tuiErr != nil {
 				_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v; continuing with plain output\n", tuiErr)
 				tuiReported = true
+			}
+			if runCtx.Err() != nil {
+				// The run was cancelled (q or ctrl+c in the tui, or a
+				// signal) and the operator left before teardown finished.
+				// The tui read ctrl+c as a key, so the signal handler may
+				// still be armed and would swallow the next one; release
+				// it so the next ctrl+c does what the line says.
+				releaseInterrupt()
+				_, _ = fmt.Fprintln(errOut, tearingDownNotice)
 			}
 			renderer = plain.New(out, ui.color)
 			plainSub = bus.Subscribe(renderer.Handle)

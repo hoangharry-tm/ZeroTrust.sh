@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,8 +98,11 @@ type liveFunc = func(context.Context, context.CancelFunc, *events.Bus, <-chan st
 // install swaps the engine, report and tui seams for the test's duration.
 func install(t *testing.T, eng *fakeEngine, html func(string) (string, error), live liveFunc) {
 	t.Helper()
-	oldRun, oldHTML, oldLive := runEngine, writeHTMLReport, runTUILive
-	t.Cleanup(func() { runEngine, writeHTMLReport, runTUILive = oldRun, oldHTML, oldLive })
+	oldRun, oldHTML, oldLive, oldRelease := runEngine, writeHTMLReport, runTUILive, releaseInterrupt
+	t.Cleanup(func() {
+		runEngine, writeHTMLReport, runTUILive, releaseInterrupt = oldRun, oldHTML, oldLive, oldRelease
+	})
+	releaseInterrupt = func() { t.Error("signal handling released without a pending, cancelled teardown") }
 	runEngine = eng.run
 	if html == nil {
 		html = func(dir string) (string, error) { return filepath.Join(dir, "report.html"), nil }
@@ -309,10 +313,14 @@ func TestTUIQuitCancelsAndSummaryAfter(t *testing.T) {
 		}
 		return nil
 	})
-	err := executeRunWithin(t, context.Background(), &out, &bytes.Buffer{},
+	var errOut bytes.Buffer
+	err := executeRunWithin(t, context.Background(), &out, &errOut,
 		runUI{mode: uiTUI, title: "target / ollama m", budget: 3})
 	if !eng.ctxDone {
 		t.Error("q in the tui did not cancel the run")
+	}
+	if strings.Contains(errOut.String(), "tearing down") {
+		t.Errorf("teardown notice printed although the tui stayed until the run ended: %q", errOut.String())
 	}
 	if len(eng.cfgs) != 1 {
 		t.Errorf("engine ran %d times, want once", len(eng.cfgs))
@@ -326,6 +334,91 @@ func TestTUIQuitCancelsAndSummaryAfter(t *testing.T) {
 	// Subscribed before start, the tui sees every event of the run.
 	if want := len(fixtureEvents(t)); tuiSaw != want {
 		t.Errorf("the tui received %d events, want all %d", tuiSaw, want)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for one writer and one concurrent reader.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestTUILeftDuringTeardownPrintsNotice: an operator who cancels in the tui
+// and then leaves it (the second q) before teardown has finished is told on
+// stderr that the sandbox is being torn down and that another ctrl+c
+// abandons cleanup. The line comes after the tui returns and while the
+// engine is still tearing down, and the signal handler is released so that
+// ctrl+c really does kill the process.
+func TestTUILeftDuringTeardownPrintsNotice(t *testing.T) {
+	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusPartial}
+	var tuiReturned atomic.Bool
+	var errOut syncBuffer
+	install(t, eng, nil, func(_ context.Context, cancel context.CancelFunc, _ *events.Bus, _ <-chan struct{}, start func(), _ tui.Options) error {
+		start()
+		cancel() // first q: cancel the run
+		if strings.Contains(errOut.String(), "tearing down") {
+			t.Error("teardown notice printed while the tui still owned the terminal")
+		}
+		tuiReturned.Store(true)
+		return nil // second q: leave without waiting for teardown
+	})
+	released := 0
+	releaseInterrupt = func() { released++ }
+	fake := eng.run
+	runEngine = func(ctx context.Context, cfg pipeline.Config) (pipeline.Result, error) {
+		<-ctx.Done()
+		// Teardown: stays pending until the notice is out.
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(errOut.String(), tearingDownNotice) {
+			if time.Now().After(deadline) {
+				t.Error("no teardown notice while teardown was pending")
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !tuiReturned.Load() {
+			t.Error("teardown notice printed before the tui returned")
+		}
+		return fake(ctx, cfg)
+	}
+	var out bytes.Buffer
+	ch := make(chan error, 1)
+	go func() {
+		ch <- executeRun(context.Background(), &out, &errOut, basePipelineConfig(), runUI{mode: uiTUI})
+	}()
+	var err error
+	select {
+	case err = <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatal("executeRun did not return within 10s")
+	}
+	if !eng.ctxDone {
+		t.Error("q in the tui did not cancel the run")
+	}
+	if n := strings.Count(errOut.String(), tearingDownNotice); n != 1 {
+		t.Errorf("teardown notice printed %d times, want once: %q", n, errOut.String())
+	}
+	if released != 1 {
+		t.Errorf("signal handling released %d times, want once", released)
+	}
+	if code := exitOf(err); code != 2 {
+		t.Errorf("exit %d, want the engine's 2", code)
+	}
+	// The rest of the run, teardown included, is still shown and summarised.
+	if !strings.Contains(out.String(), "run 20261212-153000-a1b2: partial") {
+		t.Errorf("summary missing after the notice: %q", out.String())
 	}
 }
 
@@ -360,6 +453,9 @@ func TestTUIFailureFallsBackToPlain(t *testing.T) {
 			}
 			if eng.ctxDone {
 				t.Error("a tui failure must not cancel the run")
+			}
+			if strings.Contains(errOut.String(), "tearing down") {
+				t.Errorf("teardown notice printed for a run nobody cancelled: %q", errOut.String())
 			}
 			if len(eng.cfgs) != 1 {
 				t.Errorf("engine ran %d times, want once", len(eng.cfgs))
