@@ -96,7 +96,19 @@ func TestReadPoCs(t *testing.T) {
 // ending, is returned and one of limit+1 is too long, whether it ends in
 // "\n", in "\r\n" or at the end of the input. The line after an overlong
 // one is still read, and an overlong last line is reported, not dropped.
+// A lone "\r" at the end of the input is not a line ending: it is kept, and
+// counts against the cap.
 func TestReadLineCapIsExact(t *testing.T) {
+	t.Run("lone CR at EOF", func(t *testing.T) {
+		br := bufio.NewReader(strings.NewReader("abc\r"))
+		if line, long, err := ReadLine(br, 3); err != nil || !long || line != nil {
+			t.Fatalf("limit 3: %q, tooLong %v, %v; want too long", line, long, err)
+		}
+		br = bufio.NewReader(strings.NewReader("abc\r"))
+		if line, long, err := ReadLine(br, 4); err != nil || long || string(line) != "abc\r" {
+			t.Fatalf("limit 4: %q, tooLong %v, %v; want \"abc\\r\"", line, long, err)
+		}
+	})
 	const limit = 32
 	for _, end := range []struct{ name, s string }{{"LF", "\n"}, {"CRLF", "\r\n"}, {"EOF", ""}} {
 		for _, n := range []int{limit - 1, limit, limit + 1, limit + 2, limit + 3, 5 * limit} {
