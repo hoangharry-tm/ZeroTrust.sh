@@ -508,12 +508,35 @@ h1#_top {
 	white-space: nowrap;
 }
 
+/* Phones: a cell may hyphenate its prose, and the first column's code may
+   wrap at a hyphen or space it already has (never inside a word), so no
+   table needs a sideways scroll at 320px. Code is never hyphenated. Flag
+   tables (below, later in this file) keep their flags whole. */
+@media (max-width: 24rem) {
+	.sl-markdown-content td:not(:where(.not-content *)) {
+		hyphens: auto;
+	}
+	.sl-markdown-content td code:not(:where(.not-content *)) {
+		hyphens: manual;
+	}
+	.sl-markdown-content td:first-child code:not(:where(.not-content *)) {
+		white-space: normal;
+	}
+}
+
 /* Flag tables (wrapped in <div class="flags"> in the Markdown) stack each
    row below the width their three columns need with unbroken flags: the
    flag and its default on one line, the meaning below at full width. The
    header row stays for screen readers only. */
 .sl-markdown-content .flags {
 	container: flags / inline-size;
+	margin-block: var(--zt-space-24);
+}
+
+/* The wrapper carries the table's spacing; the container does not let the
+   two margins collapse, which left wider gaps than around other tables. */
+.sl-markdown-content .flags table:not(:where(.not-content *)) {
+	margin-block: 0;
 }
 
 @container flags (max-width: 34rem) {
