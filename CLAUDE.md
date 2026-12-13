@@ -83,8 +83,9 @@ Known gaps:
 - The victim Chrome runs with --no-sandbox inside zt-oracle. zt-oracle is
   replaced on every StopAttacker and Reset, but within one phase a page that
   compromised Chrome can disturb the in-container supervisor loop.
-- Unconfirmed candidates carry a verdict: `unconfirmed` (every applicable
-  oracle ran), `error` or `not_evaluated`; only the first is a refutation.
+- Unconfirmed candidates carry a verdict: `unconfirmed` (at least one applicable
+  oracle ran and none saw the exploit), `error` or `not_evaluated` (no applicable
+  oracle could run); only the first is a refutation.
 - The CI integration job has not yet been proven on a GitHub runner (first
   run of the sandbox on rootful Linux Docker).
 

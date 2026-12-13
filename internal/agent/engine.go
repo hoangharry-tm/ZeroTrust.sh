@@ -283,11 +283,15 @@ func (e *Engine) plan(ctx context.Context, pack core.ContextPack, b *budget) ([]
 // When renudge is set (the attack path), a specialist that ends its run having
 // sent no probe and submitted no finding is re-prompted with a trusted
 // instruction to act, up to maxRenudges times, continuing the same session so
-// the model sees its own prior turn. Each re-nudge is an ordinary model call on
-// the same runner: it accrues against the shared USD budget and the
-// per-invocation call cap exactly like the first turn, and a cap or budget stop
-// mid-re-nudge still ends the run with that error. The planner never re-nudges
-// (its loop is ended by submit_plan's escalation).
+// the model sees its own prior turn. Each re-nudge is a separate r.Run on the
+// same runner, so MaxLLMCalls is enforced per invocation: every Run (the first
+// turn and each re-nudge alike) gets the full call cap afresh — ADK builds a
+// fresh internal run config with a zeroed call counter per Run — so it is not a
+// shared cumulative ceiling. The only run-wide hard ceiling is the shared USD
+// budget (--budget-usd, enforced by the budget plugin across every invocation);
+// the extra re-nudge attempts are bounded separately by maxRenudges. A cap or
+// budget stop mid-re-nudge still ends the run with that error. The planner never
+// re-nudges (its loop is ended by submit_plan's escalation).
 func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *budget, maxCalls int, renudge bool) error {
 	pl, err := b.plugin()
 	if err != nil {

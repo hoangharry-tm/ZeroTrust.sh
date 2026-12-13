@@ -294,6 +294,38 @@ func TestRunZeroAttackTrafficIsPartial(t *testing.T) {
 		}
 	})
 
+	t.Run("a proxy-log read error leaves a clean attack alone", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyErr = errors.New("proxy-log snapshot failed") // the end-of-attack read errors
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // clean finish that would otherwise be complete
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		// A read error is not evidence of zero traffic: the guard leaves the
+		// stage alone rather than fabricate a gap it cannot justify. If the guard
+		// dropped its ok check and flagged on a read error, this stays red.
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusComplete {
+			t.Errorf("attack stage = %s, want complete when the proxy-log read errors", got)
+		}
+		if res.Overall != core.StatusComplete || res.ExitCode() != 0 {
+			t.Errorf("overall=%s exit=%d, want complete/0", res.Overall, res.ExitCode())
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want no zero-traffic gap on a read error", rec.AttackGaps)
+		}
+	})
+
 	t.Run("an attack that already stopped for a cap is not re-flagged", func(t *testing.T) {
 		cfg := baseCfg(t)
 		h := newFakeHarness()
