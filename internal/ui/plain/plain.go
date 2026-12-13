@@ -5,6 +5,10 @@
 // every line is final once written, and a verdict is an upper-case word in a
 // fixed-width column, so the meaning never depends on colour.
 //
+// A replay of a finished run hands it the run's decoded run.json
+// (UseRunJSON), which then decides every verdict printed, as in the TUI and
+// report.html; a live run, which has no run.json yet, prints the events'.
+//
 // Every field of an event is passed through internal/ui/sanitize before it is
 // written; colour, when enabled, uses the 16-colour mapping of
 // internal/ui/theme.
@@ -20,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
 )
@@ -67,12 +72,32 @@ type Renderer struct {
 
 	usage  *events.Usage     // latest budget tick
 	titles map[string]string // candidate ID -> sanitised title
+
+	// final is a decoded run.json (UseRunJSON), nil for a live run or a
+	// replay without one; orphans is every candidate_submitted ID it does
+	// not list, cut to maxNote bytes, for the shared orphan note.
+	final   *RunJSON
+	orphans map[string]bool
 }
 
 // New returns a Renderer writing to w. color enables ANSI SGR colour; pass
 // false under NO_COLOR, for a non-terminal, or for TERM=dumb.
 func New(w io.Writer, color bool) *Renderer {
-	return &Renderer{w: w, color: color, titles: map[string]string{}}
+	return &Renderer{w: w, color: color, titles: map[string]string{}, orphans: map[string]bool{}}
+}
+
+// UseRunJSON makes a decoded run.json decide every verdict this Renderer
+// prints, as it does in the TUI and report.html: a verdict line for a
+// candidate run.json lists carries run.json's verdict, so no line says
+// CONFIRMED for an ID run.json does not confirm; a candidate it does not
+// list gets no verdict line, and Close names it on the shared orphan note
+// with the other shared notes and run.json's confirmed count. Call it
+// before the first event. Without it (a live run, which has no run.json
+// yet) the events' verdicts are printed.
+func (r *Renderer) UseRunJSON(j *RunJSON) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.final = j
 }
 
 // Handle renders e. Kinds it does not show (agent and tool calls, unknown
@@ -137,6 +162,21 @@ func (r *Renderer) Close() {
 		return
 	}
 	r.closed = true
+	if j := r.final; j != nil {
+		notes := append([]string(nil), j.notes...)
+		var orphans []string
+		for id := range r.orphans {
+			orphans = append(orphans, id)
+		}
+		if len(orphans) > 0 {
+			notes = append(notes, runfs.OrphanNote(orphans))
+		}
+		for _, n := range notes {
+			r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("note", theme.VerdictWidth)), sanitize.LineLimit(n, maxNote))
+		}
+		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("run.json", theme.VerdictWidth)),
+			fmt.Sprintf("%d confirmed of %d candidates", j.confirmed, len(j.verdicts)))
+	}
 	if r.usage != nil {
 		label := "final  "
 		if r.incomplete {
@@ -171,6 +211,9 @@ func (r *Renderer) candidate(e events.Event) {
 	title := sanitize.LineLimit(e.Title, maxTitle)
 	if e.CandidateID != "" {
 		r.titles[e.CandidateID] = title
+		if _, ok := r.final.lookup(e.CandidateID); r.final != nil && !ok {
+			r.orphans[e.CandidateID[:min(len(e.CandidateID), maxNote)]] = true
+		}
 	}
 	parts := []string{fit(e.Class, classWidth)}
 	if title != "" {
@@ -186,7 +229,24 @@ func (r *Renderer) candidate(e events.Event) {
 }
 
 func (r *Renderer) verdict(e events.Event) {
+	// With run.json, its entry decides the word; the event's oracle and
+	// detail stay, as the TUI keeps them beside run.json's verdict.
+	if r.final != nil {
+		v, ok := r.final.lookup(e.CandidateID)
+		if !ok {
+			return // not a finding: Close names it on the orphan note
+		}
+		e.Verdict = v.raw
+		if v.confirmed {
+			e.Verdict = "confirmed"
+		}
+	}
 	word, style, known := verdictWord(e.Verdict)
+	if v, _ := r.final.lookup(e.CandidateID); r.final != nil && !v.confirmed && known && e.Verdict == "confirmed" {
+		// An unconfirmed entry whose verdict reads "confirmed" is never
+		// shown as CONFIRMED.
+		word, style, known = "UNKNOWN", theme.ANSI.Faint, false
+	}
 	var parts []string
 	if !known {
 		// The raw value, sanitised, after the column: never in it.

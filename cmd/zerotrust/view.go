@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/tui"
 )
 
@@ -41,6 +43,8 @@ func newViewCmd() *cobra.Command {
 		Long: "view replays a finished run from RUN_DIR/events.jsonl, in the tui or as plain\n" +
 			"lines, with the run's own timing divided by --speed. A truncated last line (an\n" +
 			"interrupted run) is reported as a warning and the events before it are shown.\n" +
+			"Verdicts come from RUN_DIR/run.json when it decodes, else from the events, with\n" +
+			"a warning.\n" +
 			"With --html it (re)generates RUN_DIR/report.html from the files in RUN_DIR,\n" +
 			"prints its path, and exits without a replay.\n\n" +
 			"Exit status: 0 on success, 1 on any error.",
@@ -105,6 +109,14 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 	default:
 		printWarning(errOut, warning)
 		r := plain.New(out, env.plainColor())
+		// A decoded run.json decides every verdict printed, as in the tui
+		// and report.html; without one the events' verdicts are printed,
+		// and stderr says so.
+		if j, err := plain.LoadRunJSON(runDir); err == nil {
+			r.UseRunJSON(j)
+		} else {
+			printWarning(errOut, runJSONWarning(err))
+		}
 		err = events.Replay(ctx, evs, events.ReplayOptions{Speed: f.speed, MaxGap: viewMaxGap}, func(e events.Event) bool {
 			r.Handle(e)
 			return true
@@ -159,6 +171,15 @@ func loadEvents(runDir string) ([]events.Event, string, error) {
 		return nil, "", fmt.Errorf("%s holds no events", path)
 	}
 	return evs, warning, nil
+}
+
+// runJSONWarning is the warning for a run.json a plain replay cannot use.
+// The error may carry an untrusted path or JSON excerpt; it is sanitised.
+func runJSONWarning(err error) string {
+	if errors.Is(err, fs.ErrNotExist) {
+		return "run.json not found: verdicts come from events.jsonl only"
+	}
+	return sanitize.LineLimit("run.json unusable ("+err.Error()+"): verdicts come from events.jsonl only", 2<<10)
 }
 
 func printWarning(w io.Writer, warning string) {

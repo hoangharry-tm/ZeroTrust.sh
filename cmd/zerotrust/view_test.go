@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -49,8 +51,8 @@ func TestViewPlainReplay(t *testing.T) {
 	if out.String() != string(want) {
 		t.Errorf("view output differs from the plain golden:\n%s", out.String())
 	}
-	if errOut.Len() != 0 {
-		t.Errorf("stderr = %q", errOut.String())
+	if errOut.String() != "zerotrust: warning: run.json not found: verdicts come from events.jsonl only\n" {
+		t.Errorf("stderr = %q, want the missing-run.json warning", errOut.String())
 	}
 }
 
@@ -214,5 +216,58 @@ func TestViewRefusesOversizeEvents(t *testing.T) {
 	viewMaxEventsBytes = info.Size()
 	if err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain()); err != nil {
 		t.Errorf("a file exactly at the cap: %v", err)
+	}
+}
+
+// TestViewPlainFollowsRunJSON: a plain replay of a run directory whose
+// run.json decodes prints run.json's verdicts and confirmed count, not the
+// events'. With run.json as written, the output is the events' golden plus
+// the closing count; with candidate 007 moved to unconfirmed, its verdict
+// line is UNCONFIRMED and the count drops to 3.
+func TestViewPlainFollowsRunJSON(t *testing.T) {
+	src := "../../internal/ui/htmlreport/testdata/vulnapp-run/"
+	for _, moved := range []bool{false, true} {
+		dir := runDirWith(t, "vulnapp-full.jsonl", "")
+		b, err := os.ReadFile(src + "run.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved {
+			var r map[string]any
+			if err := json.Unmarshal(b, &r); err != nil {
+				t.Fatal(err)
+			}
+			conf := r["confirmed"].([]any)
+			r["confirmed"] = conf[:3]
+			r["unconfirmed_candidates"] = append(r["unconfirmed_candidates"].([]any), map[string]any{"id": "20261212-153000-a1b2-007", "verdict": "unconfirmed"})
+			if b, err = json.Marshal(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "run.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		if err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain()); err != nil {
+			t.Fatal(err)
+		}
+		if errOut.Len() != 0 {
+			t.Errorf("stderr = %q", errOut.String())
+		}
+		ssti := regexp.MustCompile(`(UN)?CONFIRMED +ssti .*Jinja2 SSTI`)
+		m := ssti.FindStringSubmatch(out.String())
+		switch {
+		case m == nil:
+			t.Errorf("no verdict line for 007:\n%s", out.String())
+		case moved != (m[1] == "UN"):
+			t.Errorf("moved=%v: 007's verdict line is %q", moved, m[0])
+		}
+		count := "4 confirmed of 7 candidates"
+		if moved {
+			count = "3 confirmed of 7 candidates"
+		}
+		if !strings.Contains(out.String(), "run.json       "+count) {
+			t.Errorf("closing count is not run.json's %q:\n%s", count, out.String())
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
+	plainui "github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
@@ -470,5 +472,65 @@ func TestRepeatedIDParity(t *testing.T) {
 	}
 	if out := plain(m.render()); strings.Contains(out, "second-") {
 		t.Errorf("TUI shows a repeated entry:\n%s", out)
+	}
+}
+
+// TestRunJSONNotesParityWithPlain: for one run directory with a repeated
+// ID, an ID in both lists and an orphan, the TUI, report.html and a plain
+// replay make the same three shared notes and agree on run.json's
+// confirmed count.
+func TestRunJSONNotesParityWithPlain(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"confirmed":              []map[string]any{{"id": "c"}, {"id": "c"}, {"id": "d"}},
+		"unconfirmed_candidates": []map[string]any{{"id": "d", "verdict": "error"}, {"id": "u", "verdict": "unconfirmed"}, {"id": "u", "verdict": "error"}}})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	capPoC(t, dir, "c")
+	var evs []events.Event
+	for _, id := range []string{"c", "d", "u", "o"} {
+		evs = append(evs, submitted(id, "/"+id, "confirmed")...)
+	}
+	writeEvents(t, dir, evs)
+
+	a := loadArtifacts(dir, evs)
+	m := replayModel(t, nil, 100, 34, modeNone, false)
+	m.setArts(a)
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	page := reportPage(t, dir)
+	j, err := plainui.LoadRunJSON(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	r := plainui.New(&buf, false)
+	r.UseRunJSON(j)
+	for _, e := range evs {
+		r.Handle(e)
+	}
+	r.Close()
+	text := buf.String()
+	for _, n := range []string{runfs.RepeatNote([]string{"c", "u"}), runfs.ContradictionNote([]string{"d"}), runfs.OrphanNote([]string{"o"})} {
+		bothHave(t, m.arts, page, n)
+		if !strings.Contains(text, n) {
+			t.Errorf("plain lacks %q:\n%s", n, text)
+		}
+	}
+	if !strings.Contains(page, "1 confirmed of 3 candidates") || !strings.Contains(text, "1 confirmed of 3 candidates") {
+		t.Errorf("report.html or plain does not count run.json's 1 of 3:\n%s", text)
+	}
+	conf := 0
+	for _, c := range m.st.cands {
+		if c.verdictOf() == verdictConfirmed {
+			conf++
+		}
+	}
+	if conf != 1 || len(m.st.cands) != 3 {
+		t.Errorf("TUI: %d confirmed of %d, want 1 of 3", conf, len(m.st.cands))
 	}
 }
