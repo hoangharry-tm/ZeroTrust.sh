@@ -23,8 +23,10 @@ type Options struct {
 
 var errNotBuilt = errors.New("tui: not built in this branch")
 
-// RunLive renders a live run. In this stand-in it always fails.
-func RunLive(_ context.Context, _ context.CancelFunc, _ *events.Bus, _ <-chan struct{}, _ Options) error {
+// RunLive renders a live run: it subscribes to bus first, then calls start
+// once to launch the engine. In this stand-in it always fails, without
+// calling start.
+func RunLive(_ context.Context, _ context.CancelFunc, _ *events.Bus, _ <-chan struct{}, _ func(), _ Options) error {
 	return errNotBuilt
 }
 

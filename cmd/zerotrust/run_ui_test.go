@@ -91,8 +91,11 @@ func fixtureEvents(t *testing.T) []events.Event {
 	return evs
 }
 
+// liveFunc is tui.RunLive's signature.
+type liveFunc = func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, func(), tui.Options) error
+
 // install swaps the engine, report and tui seams for the test's duration.
-func install(t *testing.T, eng *fakeEngine, html func(string) (string, error), live func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, tui.Options) error) {
+func install(t *testing.T, eng *fakeEngine, html func(string) (string, error), live liveFunc) {
 	t.Helper()
 	oldRun, oldHTML, oldLive := runEngine, writeHTMLReport, runTUILive
 	t.Cleanup(func() { runEngine, writeHTMLReport, runTUILive = oldRun, oldHTML, oldLive })
@@ -102,7 +105,7 @@ func install(t *testing.T, eng *fakeEngine, html func(string) (string, error), l
 	}
 	writeHTMLReport = html
 	if live == nil {
-		live = func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, tui.Options) error {
+		live = func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, func(), tui.Options) error {
 			t.Error("the tui must not start in this mode")
 			return nil
 		}
@@ -244,20 +247,40 @@ func TestReportHTMLWrittenAndExitCodes(t *testing.T) {
 	}
 }
 
+// executeRunWithin runs executeRun and fails the test if it does not return
+// within 10s, so a run that waits on an engine never started fails fast.
+func executeRunWithin(t *testing.T, ctx context.Context, out, errOut *bytes.Buffer, ui runUI) error {
+	t.Helper()
+	ch := make(chan error, 1)
+	go func() { ch <- executeRun(ctx, out, errOut, basePipelineConfig(), ui) }()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("executeRun did not return within 10s")
+		return nil
+	}
+}
+
 // TestSignalCancelReachesEngine: cancelling the command's context (what
 // SIGINT/SIGTERM do through signalContext) reaches the engine in every mode.
 func TestSignalCancelReachesEngine(t *testing.T) {
 	for _, mode := range []uiMode{uiNone, uiPlain, uiTUI} {
 		eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusPartial, block: make(chan struct{})}
-		install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, _ *events.Bus, done <-chan struct{}, _ tui.Options) error {
+		install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, _ *events.Bus, done <-chan struct{}, start func(), _ tui.Options) error {
+			start()
 			<-done
 			return nil
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() { time.Sleep(50 * time.Millisecond); cancel() }()
-		err := executeRun(ctx, &bytes.Buffer{}, &bytes.Buffer{}, basePipelineConfig(), runUI{mode: mode})
+		start := time.Now()
+		err := executeRunWithin(t, ctx, &bytes.Buffer{}, &bytes.Buffer{}, runUI{mode: mode})
 		if !eng.ctxDone {
 			t.Errorf("%s: the engine never saw the cancellation", mode)
+		}
+		if el := time.Since(start); el > 2*time.Second {
+			t.Errorf("%s: cancellation took %v to reach the engine", mode, el)
 		}
 		if code := exitOf(err); code != 2 {
 			t.Errorf("%s: exit %d, want the engine's 2", mode, code)
@@ -268,13 +291,16 @@ func TestSignalCancelReachesEngine(t *testing.T) {
 func TestTUIQuitCancelsAndSummaryAfter(t *testing.T) {
 	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusPartial, block: make(chan struct{})}
 	var out bytes.Buffer
+	var mu sync.Mutex
 	var tuiSaw int
-	install(t, eng, nil, func(_ context.Context, cancel context.CancelFunc, bus *events.Bus, done <-chan struct{}, opts tui.Options) error {
+	install(t, eng, nil, func(_ context.Context, cancel context.CancelFunc, bus *events.Bus, done <-chan struct{}, start func(), opts tui.Options) error {
 		if bus == nil || opts.Title != "target / ollama m" || opts.BudgetUSD != 3 {
 			t.Errorf("tui options: bus=%v %+v", bus, opts)
 		}
-		var mu sync.Mutex
 		sub := bus.Subscribe(func(events.Event) { mu.Lock(); tuiSaw++; mu.Unlock() })
+		start()
+		start() // start is once-only
+		time.Sleep(20 * time.Millisecond)
 		cancel() // the operator pressed q before the run ended
 		<-done
 		<-sub.Done()
@@ -283,10 +309,13 @@ func TestTUIQuitCancelsAndSummaryAfter(t *testing.T) {
 		}
 		return nil
 	})
-	err := executeRun(context.Background(), &out, &bytes.Buffer{}, basePipelineConfig(),
+	err := executeRunWithin(t, context.Background(), &out, &bytes.Buffer{},
 		runUI{mode: uiTUI, title: "target / ollama m", budget: 3})
 	if !eng.ctxDone {
 		t.Error("q in the tui did not cancel the run")
+	}
+	if len(eng.cfgs) != 1 {
+		t.Errorf("engine ran %d times, want once", len(eng.cfgs))
 	}
 	if code := exitOf(err); code != 2 {
 		t.Errorf("exit %d, want the engine's 2", code)
@@ -294,46 +323,72 @@ func TestTUIQuitCancelsAndSummaryAfter(t *testing.T) {
 	if !strings.Contains(out.String(), "run 20261212-153000-a1b2: partial") {
 		t.Errorf("summary missing after the tui: %q", out.String())
 	}
-	if tuiSaw == 0 {
-		t.Error("the tui received no events")
+	// Subscribed before start, the tui sees every event of the run.
+	if want := len(fixtureEvents(t)); tuiSaw != want {
+		t.Errorf("the tui received %d events, want all %d", tuiSaw, want)
 	}
 }
 
+// TestTUIFailureFallsBackToPlain: a tui that fails, before or after calling
+// start, neither stops nor hangs the run; the rest is shown as plain lines,
+// the error is reported once, and the exit status is 1.
 func TestTUIFailureFallsBackToPlain(t *testing.T) {
-	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete, block: make(chan struct{})}
-	install(t, eng, nil, func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, tui.Options) error {
-		defer close(eng.block) // let the run finish only after the fallback is in place
-		return errors.New("no tty")
-	})
-	var out, errOut bytes.Buffer
-	err := executeRun(context.Background(), &out, &errOut, basePipelineConfig(), runUI{mode: uiTUI})
-	var stderr bytes.Buffer
-	if code := exitStatus(&stderr, err); code != 1 {
-		t.Errorf("exit %d, want 1 for a failed tui", code)
-	}
-	if strings.Count(errOut.String(), "zerotrust: tui: no tty") != 1 || stderr.Len() != 0 {
-		t.Errorf("tui error must be reported exactly once: %q / %q", errOut.String(), stderr.String())
-	}
-	if eng.ctxDone {
-		t.Error("a tui failure must not cancel the run")
-	}
-	if !strings.Contains(out.String(), "confirmed findings:") {
-		t.Errorf("summary missing: %q", out.String())
+	for _, c := range []struct {
+		name       string
+		callStart  bool
+		wantEvents bool // the fallback saw the whole run
+	}{
+		{"fails after start", true, false},
+		{"fails before start", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
+			install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, _ *events.Bus, _ <-chan struct{}, start func(), _ tui.Options) error {
+				if c.callStart {
+					start()
+				}
+				return errors.New("no tty")
+			})
+			var out, errOut bytes.Buffer
+			err := executeRunWithin(t, context.Background(), &out, &errOut, runUI{mode: uiTUI})
+			var stderr bytes.Buffer
+			if code := exitStatus(&stderr, err); code != 1 {
+				t.Errorf("exit %d, want 1 for a failed tui", code)
+			}
+			if strings.Count(errOut.String(), "zerotrust: tui: no tty") != 1 || stderr.Len() != 0 {
+				t.Errorf("tui error must be reported exactly once: %q / %q", errOut.String(), stderr.String())
+			}
+			if eng.ctxDone {
+				t.Error("a tui failure must not cancel the run")
+			}
+			if len(eng.cfgs) != 1 {
+				t.Errorf("engine ran %d times, want once", len(eng.cfgs))
+			}
+			if c.wantEvents && (!strings.Contains(out.String(), "sandbox   started") || !strings.Contains(out.String(), "CONFIRMED")) {
+				t.Errorf("plain fallback missed events:\n%s", out.String())
+			}
+			if !strings.Contains(out.String(), "confirmed findings:") {
+				t.Errorf("summary missing: %q", out.String())
+			}
+		})
 	}
 }
 
-func TestTUIPanicDoesNotKillRun(t *testing.T) {
+func TestTUIPanicBeforeStartDoesNotKillRun(t *testing.T) {
 	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
-	install(t, eng, nil, func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, tui.Options) error {
+	install(t, eng, nil, func(context.Context, context.CancelFunc, *events.Bus, <-chan struct{}, func(), tui.Options) error {
 		panic("boom")
 	})
-	var errOut bytes.Buffer
-	err := executeRun(context.Background(), &bytes.Buffer{}, &errOut, basePipelineConfig(), runUI{mode: uiTUI})
+	var out, errOut bytes.Buffer
+	err := executeRunWithin(t, context.Background(), &out, &errOut, runUI{mode: uiTUI})
 	if code := exitOf(err); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
 	if !strings.Contains(errOut.String(), "tui panicked: boom") {
 		t.Errorf("stderr = %q", errOut.String())
+	}
+	if !strings.Contains(out.String(), "CONFIRMED") {
+		t.Errorf("plain fallback missing:\n%s", out.String())
 	}
 	if readRunJSON(t, eng) != fixtureRunJSON {
 		t.Error("run.json changed")
@@ -374,7 +429,8 @@ func TestRunLoggerModes(t *testing.T) {
 
 func TestVerboseInTUINotesWhereLogsAre(t *testing.T) {
 	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
-	install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, _ *events.Bus, done <-chan struct{}, _ tui.Options) error {
+	install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, _ *events.Bus, done <-chan struct{}, start func(), _ tui.Options) error {
+		start()
 		<-done
 		return nil
 	})

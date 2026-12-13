@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -252,12 +253,16 @@ const drainTimeout = 5 * time.Second
 
 // executeRun runs the pipeline in a goroutine under a cancellable child of
 // ctx (so SIGINT and SIGTERM, which cancel ctx, reach it in every mode) and
-// shows it as ui.mode says:
+// shows it as ui.mode says. The engine starts only once its observer is
+// subscribed, so no event is missed:
 //
-//   - tui: the tui reads the event bus, and its quit key is the only path
-//     from input to the engine, through cancel. If the tui fails, the run
-//     goes on and the rest of it is shown as plain lines.
-//   - plain: a plain.Renderer subscribed to the bus writes to out.
+//   - tui: the tui subscribes to the event bus, then calls start. Its quit
+//     key is the only path from input to the engine, through cancel. If the
+//     tui fails or returns early, before or after calling start, the run
+//     goes on: a plain renderer is subscribed and the engine started (a
+//     no-op if it already was), so nothing waits on a run that never began.
+//   - plain: a plain.Renderer is subscribed to the bus, then the engine
+//     started.
 //   - none: no event sink at all (Config.Events stays nil). The engine
 //     records events.jsonl whatever the sink, so a bus nobody reads would
 //     only copy and drop events.
@@ -276,49 +281,54 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 		pcfg.Events = bus
 	}
 
-	var plainSub *events.Subscription
-	var renderer *plain.Renderer
-	if ui.mode == uiPlain {
-		renderer = plain.New(out, ui.color)
-		plainSub = bus.Subscribe(renderer.Handle)
-	}
-
 	var (
 		res     pipeline.Result
 		runErr  error
 		htmlErr error
 		done    = make(chan struct{})
 	)
-	go func() {
-		defer close(done)
-		res, runErr = runEngineSafely(runCtx, pcfg)
-		if res.Dir != "" {
-			_, htmlErr = writeHTMLReport(res.Dir)
-		}
-		if bus != nil {
-			bus.Close() // subscribers deliver what is queued, then stop
-		}
-	}()
+	startEngine := sync.OnceFunc(func() {
+		go func() {
+			defer close(done)
+			res, runErr = runEngineSafely(runCtx, pcfg)
+			if res.Dir != "" {
+				_, htmlErr = writeHTMLReport(res.Dir)
+			}
+			if bus != nil {
+				bus.Close() // subscribers deliver what is queued, then stop
+			}
+		}()
+	})
 
+	var plainSub *events.Subscription
+	var renderer *plain.Renderer
 	var tuiErr error
 	tuiReported := false
-	if ui.mode == uiTUI {
+	switch ui.mode {
+	case uiPlain:
+		renderer = plain.New(out, ui.color)
+		plainSub = bus.Subscribe(renderer.Handle)
+		startEngine()
+	case uiTUI:
 		tuiErr = runTUISafely(func() error {
-			return runTUILive(runCtx, cancel, bus, done, tui.Options{Title: ui.title, BudgetUSD: ui.budget})
+			return runTUILive(runCtx, cancel, bus, done, startEngine, tui.Options{Title: ui.title, BudgetUSD: ui.budget})
 		})
 		select {
 		case <-done:
 		default:
-			// The tui is gone (it failed, or ctx ended and it returned
-			// early) but the run, at least its teardown, goes on: show
-			// the rest of it as plain lines.
+			// The tui is gone (it failed, panicked or returned early,
+			// perhaps before it ever called start) but the run, at least
+			// its teardown, goes on: show the rest of it as plain lines.
 			if tuiErr != nil {
 				_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v; continuing with plain output\n", tuiErr)
 				tuiReported = true
 			}
 			renderer = plain.New(out, ui.color)
 			plainSub = bus.Subscribe(renderer.Handle)
+			startEngine()
 		}
+	default:
+		startEngine()
 	}
 	<-done
 	if plainSub != nil {
