@@ -20,6 +20,8 @@ Exactly one argument, the target's source directory, is required.
 
 ### Flags
 
+<div class="flags">
+
 | flag | default | meaning |
 | --- | --- | --- |
 | `--model` | none | Model name for the chosen provider. Required; there is no default. |
@@ -37,6 +39,8 @@ Exactly one argument, the target's source directory, is required.
 | `--max-llm-calls` | `0` | Cap on LLM calls per agent invocation. `0` leaves the agent framework's default in place; negative values are rejected. |
 | `--ui` | `auto` | How to show the run: `auto`, `tui`, `plain` or `none`. See [Display](#display). |
 | `--verbose` | `false` | Log stage events to stderr. Not shown in the tui; see [Display](#display). |
+
+</div>
 
 ### Providers and spend
 
@@ -144,11 +148,15 @@ regenerates `RUN_DIR/report.html` instead.
 
 Exactly one argument, an existing run directory, is required.
 
+<div class="flags">
+
 | flag | default | meaning |
 | --- | --- | --- |
 | `--ui` | `auto` | `auto`, `tui` or `plain`, chosen and coloured as for `run`. `none` is refused. |
 | `--speed` | `1` | Replay speed multiplier, greater than zero. `1` is real time, `2` twice as fast, `inf` shows every event at once. Each wait between events is also capped after scaling: at 5 s in plain output, 3 s in the tui. |
 | `--html` | `false` | Regenerate `RUN_DIR/report.html` from the files in `RUN_DIR`, print its path to stdout, and exit without a replay. |
+
+</div>
 
 `events.jsonl` must exist, be a regular file and hold at least one event. A
 symlink is refused rather than followed out of the run directory, a FIFO or
