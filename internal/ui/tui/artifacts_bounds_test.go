@@ -439,3 +439,44 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 		}
 	})
 }
+
+// TestProxyRouteLookupEdges: the TUI's route lookup (the last exchange on a
+// route the events mention) takes a cited entry too, not only the uncited
+// ones, and never takes a line that does not decode as a whole entry, which
+// it does not count either, as report.html never decodes an uncited line.
+func TestProxyRouteLookupEdges(t *testing.T) {
+	evs := []events.Event{{Method: "GET", Route: "/r"}}
+	route := routeKey("GET", "/r")
+	t.Run("cited entry is the last on its route", func(t *testing.T) {
+		dir := t.TempDir()
+		confirmedRun(t, dir, "a")
+		writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc", core.Evidence{Kind: core.OracleCanary, ProxyLogRef: "px-cited"}))
+		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
+			`{"id":"px-old","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":500}}`+"\n"+
+				`{"id":"px-cited","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n")
+		a := loadArtifacts(dir, evs)
+		if x := a.proxy[route]; x == nil || !strings.Contains(x.Source, "px-cited") {
+			t.Errorf("route %q: %+v, want the cited entry px-cited", route, x)
+		}
+	})
+	t.Run("undecodable later copy is not routed", func(t *testing.T) {
+		dir := t.TempDir()
+		confirmedRun(t, dir, "a")
+		writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc"))
+		// The second line's ID and request decode, its response does not:
+		// a partial decode must not replace the good entry.
+		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
+			`{"id":"px-good","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
+				`{"id":"px-bad","request":{"method":"GET","url":"http://zt-target/r"},"response":5}`+"\n")
+		a := loadArtifacts(dir, evs)
+		if x := a.proxy[route]; x == nil || !strings.Contains(x.Source, "px-good") {
+			t.Errorf("route %q: %+v, want the earlier good entry px-good", route, x)
+		}
+		if notes := noteTexts(a); strings.Contains(notes, "proxy.jsonl") {
+			t.Errorf("an uncited line was noted:\n%s", notes)
+		}
+		if page := reportPage(t, dir); strings.Contains(page, "proxy.jsonl:") {
+			t.Error("report.html noted an uncited line")
+		}
+	})
+}

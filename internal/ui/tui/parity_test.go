@@ -183,31 +183,56 @@ func TestProxyCapCutsALineParity(t *testing.T) {
 // that no evidence cites is never decoded in full, so neither view counts
 // it, even though the TUI looks at every line for its route lookup. A cited
 // entry that does not decode is counted by both, also when only an
-// evidence item after the one the TUI's pane shows cites it.
+// evidence item after the one the TUI's pane shows cites it. Only the
+// first runfs.MaxEvidenceItems items of a kept file cite: an item past
+// them, or a file dropped as a repeat of a finding ID, cites nothing in
+// either view.
 func TestProxyCorruptLineParity(t *testing.T) {
 	const uncited = `{"id":"zz","request":5}`
+	// citeAt is n evidence items of which only item at (from 0) cites ref.
+	citeAt := func(n, at int, ref string) []core.Evidence {
+		ev := make([]core.Evidence, n)
+		for i := range ev {
+			ev[i].Kind = core.OracleCanary
+		}
+		ev[at].ProxyLogRef = ref
+		return ev
+	}
+	const late = `{"id":"px-late","request":5}` + "\n"
 	for _, tc := range []struct {
 		name, proxy string
 		ev          []core.Evidence
-		want        string // the corrupt-line note, or "" for none
+		extra       map[string]core.Finding // more pocs files, by name
+		want        string                  // the corrupt-line note, or "" for none
 	}{
-		{"uncited malformed", uncited + "\n", []core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}}, ""},
+		{"malformed line cited only past item 64", late,
+			citeAt(runfs.MaxEvidenceItems+1, runfs.MaxEvidenceItems, "px-late"), nil, ""},
+		{"malformed line cited at item 64", late,
+			citeAt(runfs.MaxEvidenceItems+1, runfs.MaxEvidenceItems-1, "px-late"), nil,
+			"proxy.jsonl: 1 line(s) could not be decoded and were skipped"},
+		{"malformed line cited only by a dropped duplicate file", `{"id":"px-dup","request":5}` + "\n",
+			[]core.Evidence{{Kind: core.OracleCanary}},
+			map[string]core.Finding{"b.json": pocFinding("a", "/dup", core.Evidence{Kind: core.OracleCanary, ProxyLogRef: "px-dup"})}, ""},
+		{"uncited malformed", uncited + "\n", []core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}}, nil, ""},
 		{"cited malformed", `{"id":"px-1","request":5}` + "\n" + uncited + "\n",
-			[]core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}},
+			[]core.Evidence{{Kind: core.OracleCanary, ProxyLogRef: "px-1"}}, nil,
 			"proxy.jsonl: 1 line(s) could not be decoded and were skipped"},
 		{"cited past the shown item", `{"id":"px-2","response":"no"}` + "\n",
 			[]core.Evidence{
 				{Kind: core.OracleCanary, Request: &core.HTTPRequest{Method: "GET", URL: "http://zt-target/shown"}},
 				{Kind: core.OracleCanary, ProxyLogRef: "px-2"},
-			},
+			}, nil,
 			"proxy.jsonl: 1 line(s) could not be decoded and were skipped"},
-		{"head not decodable", `{"id":5}` + "\n" + `not json` + "\n", nil,
+		{"head not decodable", `{"id":5}` + "\n" + `not json` + "\n", nil, nil,
 			"proxy.jsonl: 2 line(s) could not be decoded and were skipped"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			confirmedRun(t, dir, "a")
 			writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc", tc.ev...))
+			for name, f := range tc.extra {
+				writeJSON(t, filepath.Join(dir, "pocs", name), f)
+			}
 			mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), tc.proxy)
 			// The TUI's route lookup looks at the uncited line too.
 			evs := []events.Event{{Method: "GET", Route: "/"}}
@@ -299,6 +324,34 @@ func TestEvidenceCapLineParity(t *testing.T) {
 				t.Errorf("report.html should show items 1 to %d and no more", runfs.MaxEvidenceItems)
 			}
 		})
+	}
+}
+
+// TestEvidenceCapFromDroppedDuplicateParity: the evidence-item count comes
+// from the file kept for a finding ID. A later file that repeats the ID is
+// dropped whole, so its larger count gives neither view a cap line or a
+// cap note.
+func TestEvidenceCapFromDroppedDuplicateParity(t *testing.T) {
+	dir := evidenceCapRun(t, "a", runfs.MaxEvidenceItems)
+	n := runfs.MaxEvidenceItems + 6
+	var ev []core.Evidence
+	for range n {
+		ev = append(ev, core.Evidence{Kind: core.OracleCanary})
+	}
+	writeJSON(t, filepath.Join(dir, "pocs", "b.json"), pocFinding("a", "/dup", ev...))
+	a := loadArtifacts(dir, nil)
+	page := reportPage(t, dir)
+	bothHave(t, a, page, "pocs/b.json repeats finding id a")
+	shown := fmt.Sprintf("of %d evidence items shown", n)
+	if strings.Contains(page, shown) || strings.Contains(page, `class="callout warn evcap"`) {
+		t.Error("report.html shows a cap line taken from the dropped duplicate")
+	}
+	if wide, compact := candFrame(t, a, "a", 100, 34), candFrame(t, a, "a", 80, 24); strings.Contains(wide, shown) || strings.Contains(compact, shown) {
+		t.Errorf("TUI shows a cap line taken from the dropped duplicate:\n%s\n%s", wide, compact)
+	}
+	note := runfs.EvidenceNote("b.json", n)
+	if strings.Contains(noteTexts(a), note) || strings.Contains(page, note) {
+		t.Error("a cap note was made for the dropped duplicate")
 	}
 }
 
