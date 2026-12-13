@@ -62,17 +62,31 @@ type findingSink struct {
 	mu       sync.Mutex
 	findings []core.Finding
 	seq      int
+
+	events core.EventSink // nil: no candidate_submitted events
+	runID  string         // for the candidate's run-unique ID in events
 }
 
 // add records a finding, assigns it a provisional run-local ID, and returns the
 // ID. The pipeline is free to reassign IDs when it persists the finding; the
 // ID here only identifies the finding within this run.
-func (s *findingSink) add(f core.Finding) string {
+//
+// Once the finding is recorded, a candidate_submitted event is published from
+// a copy of it, naming the submitting agent.
+func (s *findingSink) add(f core.Finding, agentName string) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.seq++
 	f.ID = fmt.Sprintf("agent-%d", s.seq)
 	s.findings = append(s.findings, f)
+	n := s.seq
+	s.mu.Unlock()
+
+	ev := core.Event{Kind: core.EventCandidateSubmitted, Stage: string(core.StageAttack), Agent: agentName,
+		CandidateID: f.ID, Class: string(f.Class), Title: f.Title, Route: f.Location.Route}
+	if s.runID != "" {
+		ev.CandidateID = core.CandidateID(s.runID, n)
+	}
+	emit(s.events, ev)
 	return f.ID
 }
 
@@ -535,7 +549,7 @@ func newSubmitFindingTool(m core.SpecialistModule, sink *findingSink) (tool.Tool
 		Name: toolSubmitFinding,
 		Description: "Record a confirmed-ready finding with a replayable PoC. Submit only when you have a concrete request " +
 			"sequence and the signal (canary, OOB token, or browser execution) the oracle can confirm.",
-	}, func(_ adkagent.Context, in submitFindingArgs) (submitFindingResult, error) {
+	}, func(ctx adkagent.Context, in submitFindingArgs) (submitFindingResult, error) {
 		if strings.TrimSpace(in.Title) == "" {
 			return submitFindingResult{}, fmt.Errorf("title is required")
 		}
@@ -568,7 +582,7 @@ func newSubmitFindingTool(m core.SpecialistModule, sink *findingSink) (tool.Tool
 			},
 			Specialist: m.BenchmarkTag(),
 		}
-		id := sink.add(f)
+		id := sink.add(f, agentName(ctx))
 		return submitFindingResult{ID: id, Status: "recorded"}, nil
 	})
 }

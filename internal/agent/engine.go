@@ -60,6 +60,15 @@ type EngineConfig struct {
 	// any XSS payload so a confirmed injection actually fires the probe. Empty
 	// disables the hint (the generic xss_check guidance still applies).
 	XSSProbe string
+
+	// Events receives the attack's observe-only events (agent invocations,
+	// tool calls, budget ticks, submitted candidates); nil discards them. It
+	// is fed values only and never read back. The pipeline passes its run
+	// core.Emitter, which never blocks.
+	Events core.EventSink
+	// RunID names the run, so candidate_submitted events carry the
+	// candidate's run-unique ID (core.CandidateID). Empty leaves it unset.
+	RunID string
 }
 
 // Engine drives one attack run: it plans an attack queue from the context pack,
@@ -80,6 +89,8 @@ type Engine struct {
 	maxLLMCalls int
 	budgetCfg   BudgetConfig
 	logger      *slog.Logger
+	events      core.EventSink
+	runID       string
 	session     atomic.Uint64
 }
 
@@ -116,6 +127,10 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	events := cfg.Events
+	if events == nil {
+		events = core.NopSink{}
+	}
 	return &Engine{
 		model:       cfg.Model,
 		sandbox:     cfg.Sandbox,
@@ -130,6 +145,8 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		maxLLMCalls: cfg.Budget.MaxLLMCalls,
 		budgetCfg:   cfg.Budget,
 		logger:      logger,
+		events:      events,
+		runID:       cfg.RunID,
 	}, nil
 }
 
@@ -144,7 +161,7 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		return Result{}, fmt.Errorf("agent: invalid context pack: %w", err)
 	}
 	b := newBudget(e.budgetCfg.priceFor(e.model.Name()), e.budgetCfg.MaxUSD)
-	findings := &findingSink{}
+	findings := &findingSink{events: e.events, runID: e.runID}
 	gaps := newGapSet()
 
 	finish := func(stopped string) Result {
@@ -238,12 +255,16 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 	if err != nil {
 		return err
 	}
+	ev, err := eventsPlugin(e.events, b)
+	if err != nil {
+		return err
+	}
 	r, err := runner.New(runner.Config{
 		AppName:           engineAppName,
 		Agent:             a,
 		SessionService:    session.InMemoryService(),
 		AutoCreateSession: true,
-		PluginConfig:      runner.PluginConfig{Plugins: []*plugin.Plugin{pl}},
+		PluginConfig:      runner.PluginConfig{Plugins: []*plugin.Plugin{pl, ev}}, // budget first: events observe its settled total
 	})
 	if err != nil {
 		return err
@@ -253,6 +274,7 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 		cfg.MaxLLMCalls = e.maxLLMCalls
 	}
 	sid := fmt.Sprintf("s%d", e.session.Add(1))
+	emit(e.events, core.Event{Kind: core.EventAgentInvoked, Stage: string(core.StageAttack), Agent: a.Name()})
 	msgContent := genai.NewContentFromText(msg, genai.RoleUser)
 	for _, runErr := range r.Run(ctx, engineUser, sid, msgContent, cfg) {
 		if runErr != nil {
