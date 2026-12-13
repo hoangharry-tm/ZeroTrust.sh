@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -115,9 +116,10 @@ func TestRunWritesEventsJSONL(t *testing.T) {
 	if v := verdicts["testrun-001-001"]; v.Verdict != "confirmed" || v.Oracle != "canary" {
 		t.Errorf("verdict for 001 = %+v, want confirmed by canary", v)
 	}
-	// The OOB oracle is not wired, so the decoy is not_evaluated, as run.json says.
-	if v := verdicts["testrun-001-002"]; v.Verdict != "not_evaluated" || v.Detail == "" {
-		t.Errorf("verdict for 002 = %+v, want not_evaluated with the oracle notes", v)
+	// The canary oracle ran and refuted the decoy, so it is unconfirmed even
+	// though the OOB oracle is not wired; the detail keeps the skip note.
+	if v := verdicts["testrun-001-002"]; v.Verdict != "unconfirmed" || !strings.Contains(v.Detail, "oob oracle not wired") {
+		t.Errorf("verdict for 002 = %+v, want unconfirmed with the oracle notes", v)
 	}
 	if len(verdicts) != res.CandidateCount {
 		t.Errorf("oracle_verdict events = %d, want one per candidate (%d)", len(verdicts), res.CandidateCount)
