@@ -11,7 +11,7 @@ isolates and what it does not, see
 
 Report it privately through GitHub's private vulnerability reporting on the
 [repository](https://github.com/hoangharry-tm/ZeroTrust.sh/security). Do not
-open a public issue for a security problem.
+put the details of a security problem in a public issue.
 
 :::note
 Private vulnerability reporting will be enabled when the repository goes
