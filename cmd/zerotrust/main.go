@@ -3,7 +3,8 @@
 // It boots a web application from its source and compose file in an isolated
 // sandbox, lets an agent team attack it, and reports only vulnerabilities whose
 // exploit a deterministic oracle confirmed. The command surface is `run` (the
-// full pipeline) and `doctor` (the dependency preflight).
+// full pipeline), `view` (replay a finished run) and `doctor` (the dependency
+// preflight).
 //
 // Exit status mirrors the run's worst stage: 0 complete, 2 partial, 1 failed or
 // could-not-start.
@@ -110,6 +111,6 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true, // don't dump usage on a runtime error
 		SilenceErrors: true, // main() prints the error itself, once
 	}
-	root.AddCommand(newRunCmd(), newDoctorCmd())
+	root.AddCommand(newRunCmd(), newViewCmd(), newDoctorCmd())
 	return root
 }
