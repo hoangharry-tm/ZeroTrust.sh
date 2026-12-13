@@ -184,3 +184,17 @@ func TestTimesAndCountsAreMuted(t *testing.T) {
 		}
 	}
 }
+
+// TestVerdictCellUnknownWord pins the exact word for a verdict the TUI does
+// not know: always UNKNOWN, faint, never derived from the value (not
+// "?UNKNOWN", not the raw value upper-cased, not a known word).
+func TestVerdictCellUnknownWord(t *testing.T) {
+	for _, v := range []string{verdictUnknown, "Confirmed", "confirmed ", "\x1b[32mconfirmed", "weird"} {
+		if w, r := verdictCell(v); w != "UNKNOWN" || r != rFaint {
+			t.Errorf("verdictCell(%q) = %q, %v; want UNKNOWN, faint", v, w, r)
+		}
+	}
+	if w, _ := verdictCell(""); w != "pending" {
+		t.Errorf("verdictCell(\"\") = %q, want pending", w)
+	}
+}

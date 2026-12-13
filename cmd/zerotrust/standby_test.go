@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
@@ -90,6 +91,48 @@ func TestStandbyTakeoverLine(t *testing.T) {
 			}
 			if label := map[bool]string{false: "final", true: "last"}[c.dropped]; !strings.Contains(lines[1], label) {
 				t.Errorf("budget line %q, want %q", lines[1], label)
+			}
+		})
+	}
+}
+
+type fakeDrain struct {
+	done    chan struct{}
+	dropped uint64
+}
+
+func (f fakeDrain) Done() <-chan struct{} { return f.done }
+func (f fakeDrain) Dropped() uint64       { return f.dropped }
+
+// The closing budget line is "final" only when the subscription delivered
+// everything: a drain timeout or a drop makes it "last".
+func TestDrainPlainMarksIncomplete(t *testing.T) {
+	closed := make(chan struct{})
+	close(closed)
+	fired := make(chan time.Time, 1)
+	fired <- time.Time{}
+	for _, c := range []struct {
+		name    string
+		sub     fakeDrain
+		timeout <-chan time.Time
+		want    string
+	}{
+		{"delivered", fakeDrain{done: closed}, nil, "final"},
+		{"timed out", fakeDrain{done: make(chan struct{})}, fired, "last"},
+		{"dropped", fakeDrain{done: closed, dropped: 1}, nil, "last"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var out bytes.Buffer
+			r := plain.New(&out, false)
+			r.Handle(events.Event{Kind: events.EventBudgetTick, Usage: &events.Usage{USD: 0.1}})
+			drainPlain(c.sub, r, c.timeout)
+			if got := out.String(); !strings.Contains(got, " "+c.want+" ") {
+				t.Errorf("budget line %q, want %q", got, c.want)
+			}
+			out.Reset()
+			r.Handle(events.Event{Kind: events.EventWarning, Detail: "late"})
+			if out.Len() != 0 {
+				t.Errorf("renderer not closed: %q", out.String())
 			}
 		})
 	}

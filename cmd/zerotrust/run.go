@@ -266,8 +266,30 @@ func runLogger(ui runUI, errOut io.Writer) *slog.Logger {
 const tearingDownNotice = "zerotrust: cancelled; tearing down the sandbox — ctrl+c again abandons cleanup"
 
 // drainTimeout bounds how long the plain renderer may take to print the
-// events queued when the run ends, so a blocked stdout cannot hang the exit.
+// events queued when the run ends, so a slow stdout cannot hold up the exit
+// with a backlog. (A stdout that blocks outright still blocks the summary.)
 const drainTimeout = 5 * time.Second
+
+// drainable is the part of an events.Subscription drainPlain needs.
+type drainable interface {
+	Done() <-chan struct{}
+	Dropped() uint64
+}
+
+// drainPlain waits until sub has delivered what is queued, or timeout fires,
+// then closes r. A timeout or a dropped event marks r incomplete, so its
+// closing budget line says "last", not "final".
+func drainPlain(sub drainable, r *plain.Renderer, timeout <-chan time.Time) {
+	select {
+	case <-sub.Done():
+	case <-timeout:
+		r.Incomplete()
+	}
+	if sub.Dropped() > 0 {
+		r.Incomplete()
+	}
+	r.Close()
+}
 
 // executeRun runs the pipeline in a goroutine under a cancellable child of
 // ctx (so SIGINT and SIGTERM, which cancel ctx, reach it in every mode) and
@@ -387,15 +409,7 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 	}
 	<-done
 	if plainSub != nil {
-		select {
-		case <-plainSub.Done():
-		case <-time.After(drainTimeout):
-			renderer.Incomplete()
-		}
-		if plainSub.Dropped() > 0 {
-			renderer.Incomplete()
-		}
-		renderer.Close()
+		drainPlain(plainSub, renderer, time.After(drainTimeout))
 	}
 
 	appFailed := false
