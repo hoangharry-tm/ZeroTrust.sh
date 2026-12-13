@@ -296,6 +296,23 @@ func TestReaderLineCap(t *testing.T) {
 		t.Fatalf("want io.EOF, got %v", err)
 	}
 
+	// The CR of a CRLF does not count toward the cap, even when the CR ends
+	// one internal 4096-byte read and the LF starts the next.
+	prefix, suffix := `{"seq":1,"kind":"gap","detail":"`, `"}`
+	edge := prefix + strings.Repeat("w", 4095-len(prefix)-len(suffix)) + suffix
+	r = NewReaderSize(strings.NewReader(edge+"\r\n"), len(edge))
+	if _, err := r.Next(); err != nil {
+		t.Fatalf("CRLF line at the cap, split across reads, rejected: %v", err)
+	}
+	r = NewReaderSize(strings.NewReader(exact+"\r\n"), len(exact))
+	if _, err := r.Next(); err != nil {
+		t.Fatalf("CRLF line at the cap rejected: %v", err)
+	}
+	r = NewReaderSize(strings.NewReader(exact+"x\r\n"), len(exact))
+	if _, err := r.Next(); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("line one over the cap: err = %v, want ErrLineTooLong", err)
+	}
+
 	// The default cap rejects a multi-megabyte line without buffering it all.
 	huge := strings.Repeat("z", 4<<20)
 	_, err = ReadJSONL(strings.NewReader(huge))

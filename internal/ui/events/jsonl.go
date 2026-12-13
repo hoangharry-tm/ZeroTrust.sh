@@ -53,7 +53,7 @@ type Reader struct {
 func NewReader(r io.Reader) *Reader { return NewReaderSize(r, MaxLineBytes) }
 
 // NewReaderSize returns a Reader over r that rejects lines longer than
-// maxLine bytes (excluding the newline). maxLine <= 0 means MaxLineBytes.
+// maxLine bytes (excluding the LF or CRLF). maxLine <= 0 means MaxLineBytes.
 func NewReaderSize(r io.Reader, maxLine int) *Reader {
 	if maxLine <= 0 {
 		maxLine = MaxLineBytes
@@ -119,6 +119,9 @@ func (r *Reader) readLine() (line []byte, complete bool, err error) {
 		n := len(r.buffer)
 		if rerr == nil {
 			n-- // the newline does not count
+		}
+		if n > 0 && r.buffer[n-1] == '\r' {
+			n-- // nor the CR of a CRLF (its LF may still be in the next chunk)
 		}
 		if n > r.max {
 			return nil, false, &LineError{Line: r.line + 1, Err: ErrLineTooLong}
