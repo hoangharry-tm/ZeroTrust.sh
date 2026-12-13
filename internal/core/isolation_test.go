@@ -33,29 +33,44 @@ func forbiddenForEngine(path string) bool {
 		strings.HasPrefix(path, "github.com/charmbracelet/")
 }
 
+// buildTagSets are the build configurations the check covers: the default
+// one, and the integration tag, so integration-tagged engine files (which a
+// plain build never sees) are held to the same rule.
+var buildTagSets = [][]string{nil, {"-tags", "integration"}}
+
 // TestEngineDoesNotDependOnUI backs the depguard rule in .golangci.yml with a
-// check that runs under plain `go test`: it lists the full dependency graph of
-// every engine package, test files included, and fails on any UI import.
+// check that runs under plain `go test`: for each build configuration it lists
+// the full dependency graph of every engine package, test files included, and
+// fails on any UI import.
 func TestEngineDoesNotDependOnUI(t *testing.T) {
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatalf("the go tool is needed to list engine dependencies: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	args := append([]string{"list", "-deps", "-test", "-f", "{{.ImportPath}}"}, enginePackages...)
-	out, err := exec.CommandContext(ctx, goBin, args...).Output()
-	if err != nil {
-		t.Fatalf("go list -deps: %v", err)
-	}
-	deps := strings.Fields(string(out))
-	if len(deps) < len(enginePackages) {
-		t.Fatalf("go list returned %d packages, want at least %d", len(deps), len(enginePackages))
-	}
-	for _, dep := range deps {
-		if forbiddenForEngine(dep) {
-			t.Errorf("engine depends on %s: the events seam is one-way, the engine must not import UI code", dep)
+	for _, tags := range buildTagSets {
+		name := "default"
+		if len(tags) > 0 {
+			name = strings.Join(tags, " ")
 		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			args := append([]string{"list", "-deps", "-test", "-f", "{{.ImportPath}}"}, tags...)
+			args = append(args, enginePackages...)
+			out, err := exec.CommandContext(ctx, goBin, args...).Output()
+			if err != nil {
+				t.Fatalf("go list -deps %s: %v", name, err)
+			}
+			deps := strings.Fields(string(out))
+			if len(deps) < len(enginePackages) {
+				t.Fatalf("go list returned %d packages, want at least %d", len(deps), len(enginePackages))
+			}
+			for _, dep := range deps {
+				if forbiddenForEngine(dep) {
+					t.Errorf("engine depends on %s (%s): the events seam is one-way, the engine must not import UI code", dep, name)
+				}
+			}
+		})
 	}
 }
 

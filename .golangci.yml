@@ -1,4 +1,9 @@
 version: "2"
+run:
+  # Lint integration-tagged files too, so the depguard rule below also holds
+  # for engine code that only an integration build compiles.
+  build-tags:
+    - integration
 linters:
   default: none
   enable:
