@@ -225,6 +225,20 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	}
 	a.finalOK = true
 	a.runID, a.model, a.target, a.budget = cell(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
+	// An ID in both lists is shown once, as not confirmed: the unconfirmed
+	// entry below replaces the confirmed one, as report.html drops the
+	// confirmed entry. It gets no oracle evidence, no cap line and no
+	// missing-evidence note.
+	confIDs, uncIDs := make([]string, 0, len(r.Confirmed)), make([]string, 0, len(r.Unconfirmed))
+	for _, c := range r.Confirmed {
+		confIDs = append(confIDs, c.ID)
+	}
+	for _, c := range r.Unconfirmed {
+		uncIDs = append(uncIDs, c.ID)
+	}
+	if both := runfs.BothListed(confIDs, uncIDs); len(both) > 0 {
+		a.note(runfs.ContradictionNote(both))
+	}
 	for _, c := range r.Confirmed {
 		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
 	}
@@ -599,8 +613,8 @@ func (s *runState) merge(a *artifacts) {
 
 // finalAllows is the run.json half of the rule for using a candidate's
 // pocs file, shared by resolvePoCs and pocsShown: with run.json decoded,
-// only a candidate it confirms; without it, any candidate, and the events
-// decide.
+// only a candidate it confirms (an ID it also lists as unconfirmed is not:
+// loadRunJSON); without it, any candidate, and the events decide.
 func (a *artifacts) finalAllows(id string) bool {
 	return !a.finalOK || a.final[id].Verdict == verdictConfirmed
 }

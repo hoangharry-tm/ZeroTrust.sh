@@ -325,7 +325,14 @@ func TestReadPoCFromSize(t *testing.T) {
 	}
 }
 
-func TestOrphanNote(t *testing.T) {
+func TestBothListedAndNotes(t *testing.T) {
+	got := BothListed([]string{"b", "a", "c", "b"}, []string{"b", "x", "a", "b"})
+	if strings.Join(got, ",") != "a,b" {
+		t.Errorf("BothListed = %q", got)
+	}
+	if n := ContradictionNote(got); !strings.HasSuffix(n, "as not confirmed: a, b") || !strings.HasPrefix(n, "run.json lists 2 candidate(s)") {
+		t.Errorf("ContradictionNote = %q", n)
+	}
 	if n := OrphanNote([]string{"z", "o"}); !strings.HasPrefix(n, "2 candidate(s) in events.jsonl are not in run.json") || !strings.HasSuffix(n, ": o, z") {
 		t.Errorf("OrphanNote = %q", n)
 	}

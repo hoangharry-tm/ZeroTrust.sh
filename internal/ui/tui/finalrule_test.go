@@ -181,6 +181,78 @@ func findingRows(page string) (rows, confirmed int) {
 	return strings.Count(page, `<summary class="row">`), strings.Count(page, `<summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">`)
 }
 
+// TestBothListedParity: an ID run.json lists both as confirmed and as
+// unconfirmed is shown once by both views, as not confirmed with the
+// unconfirmed entry's verdict, without its pocs evidence or cap line and
+// without a missing-evidence note, and both make the same note.
+func TestBothListedParity(t *testing.T) {
+	for _, withPoC := range []bool{true, false} {
+		name := "pocs file"
+		if !withPoC {
+			name = "no pocs file"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+				"confirmed":              []map[string]any{{"id": "d", "class": "injection"}, {"id": "c", "class": "injection"}},
+				"unconfirmed_candidates": []map[string]any{{"id": "d", "verdict": "error"}}})
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			capPoC(t, dir, "c")
+			if withPoC {
+				capPoC(t, dir, "d")
+			}
+			evs := append(submitted("d", "/d", "confirmed"), submitted("c", "/c", "confirmed")...)
+			writeEvents(t, dir, evs)
+			a := loadArtifacts(dir, evs)
+			page := reportPage(t, dir)
+			bothHave(t, a, page, runfs.ContradictionNote([]string{"d"}))
+			if strings.Contains(noteTexts(a), "pocs/d.json is missing") || strings.Contains(page, "pocs/d.json was not readable") {
+				t.Error("a missing-evidence note was made for d, which is not confirmed")
+			}
+			if rows, conf := findingRows(page); rows != 2 || conf != 1 {
+				t.Errorf("report.html: %d rows, %d confirmed; want 2 and 1 (c only)", rows, conf)
+			}
+			if !strings.Contains(page, "1 confirmed of 2 candidates") {
+				t.Error("report.html counts d as confirmed or twice")
+			}
+			if strings.Contains(page, "/evidence-d") {
+				t.Error("report.html shows d's evidence")
+			}
+			if n := strings.Count(page, `<p class="callout warn evcap">`); n != 1 { // c's only
+				t.Errorf("report.html shows %d cap lines, want 1 (c's)", n)
+			}
+
+			wide, compact := frames(t, evs, a, "d", true)
+			m := replayModel(t, evs, 100, 34, modeNone, false)
+			m.arts = a
+			m.done = true
+			m.st.merge(&m.arts)
+			n := 0
+			for _, c := range m.st.cands {
+				if c.ID == "d" {
+					n++
+					if v := c.verdictOf(); v != verdictError {
+						t.Errorf("TUI verdict of d = %q, want error", v)
+					}
+				}
+			}
+			if n != 1 || len(m.st.cands) != 2 {
+				t.Errorf("TUI lists d %d times among %d candidates", n, len(m.st.cands))
+			}
+			for _, f := range []string{wide, compact} {
+				if strings.Contains(f, "pocs/d.json") || strings.Contains(f, shownCap) || strings.Contains(f, "/evidence-d") || strings.Contains(f, "VERDICT    CONFIRMED") {
+					t.Errorf("TUI shows d as confirmed or with its pocs file:\n%s", f)
+				}
+			}
+			if !strings.Contains(wide, "VERDICT    ERROR") {
+				t.Errorf("TUI should show d's unconfirmed-entry verdict:\n%s", wide)
+			}
+		})
+	}
+}
+
 // TestOrphanCandidateParity: with run.json decoded, a candidate only
 // events.jsonl submits, confirmed there, is in neither view's findings once
 // the replay has merged run.json, and both views name it on the same note.

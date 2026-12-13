@@ -221,6 +221,35 @@ func EvidenceNote(file string, n int) string {
 	return fmt.Sprintf("pocs/%s holds %d evidence items; only the first %d are used", file, n, MaxEvidenceItems)
 }
 
+// BothListed is the IDs run.json lists both as confirmed and as
+// unconfirmed, each once, sorted. Both views show such a candidate once, as
+// not confirmed (with the unconfirmed entry's verdict), without its oracle
+// evidence, and make ContradictionNote for it.
+func BothListed(confirmed, unconfirmed []string) []string {
+	unc := make(map[string]bool, len(unconfirmed))
+	for _, id := range unconfirmed {
+		unc[id] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range confirmed {
+		if unc[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ContradictionNote is the note for the IDs BothListed returned. The IDs
+// are raw and come last, so a view's cap on a note cuts them, not the words
+// that say what is wrong; the caller sanitises the note.
+func ContradictionNote(ids []string) string {
+	return fmt.Sprintf("run.json lists %d candidate(s) as both confirmed and unconfirmed; each is shown once, as not confirmed: %s",
+		len(ids), strings.Join(ids, ", "))
+}
+
 // OrphanNote is the note for the candidates events.jsonl submits that a
 // decoded run.json does not list. run.json is canonical, so neither view
 // lists them as findings, whatever verdict the events gave them. ids are

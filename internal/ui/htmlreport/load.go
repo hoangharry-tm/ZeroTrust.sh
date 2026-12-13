@@ -117,11 +117,43 @@ func load(runDir string) (*inputs, error) {
 	if strings.TrimSpace(in.run.RunID) == "" {
 		return nil, errors.New("htmlreport: invalid run.json: no run_id")
 	}
+	in.dropContradicted()
 
 	in.loadPoCs(runDir)
 	in.loadEvents(runDir)
 	in.loadProxy(runDir)
 	return in, nil
+}
+
+// dropContradicted drops from run.json's confirmed list every ID it also
+// lists as unconfirmed, so the finding is shown once, as not confirmed
+// (its unconfirmed entry), without oracle evidence, and counts as no
+// confirmed finding anywhere in the report. The TUI applies the same rule
+// (runfs.BothListed) and makes the same note.
+func (in *inputs) dropContradicted() {
+	conf, unc := make([]string, 0, len(in.run.Confirmed)), make([]string, 0, len(in.run.Unconfirmed))
+	for _, c := range in.run.Confirmed {
+		conf = append(conf, c.ID)
+	}
+	for _, c := range in.run.Unconfirmed {
+		unc = append(unc, c.ID)
+	}
+	both := runfs.BothListed(conf, unc)
+	if len(both) == 0 {
+		return
+	}
+	drop := make(map[string]bool, len(both))
+	for _, id := range both {
+		drop[id] = true
+	}
+	kept := in.run.Confirmed[:0]
+	for _, c := range in.run.Confirmed {
+		if !drop[c.ID] {
+			kept = append(kept, c)
+		}
+	}
+	in.run.Confirmed = kept
+	in.notes = append(in.notes, runfs.ContradictionNote(both))
 }
 
 func (in *inputs) loadPoCs(runDir string) {
