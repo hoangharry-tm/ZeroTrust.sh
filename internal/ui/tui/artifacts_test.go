@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 )
 
 const runID = "20261212-153000-a1b2"
@@ -190,5 +193,172 @@ func TestRunReplayContextCancel(t *testing.T) {
 	case <-errc:
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunReplay did not exit when ctx ended")
+	}
+}
+
+// TestViewRunDirEvidenceMatchesReport replays the report fixture's run
+// directory through RunReplay, the path `zerotrust view DIR` takes, and
+// checks that every confirmed candidate's evidence pane shows the exchange
+// report.html shows for it: the oracle's evidence item, with the request or
+// response it leaves out taken from the proxy.jsonl entry it cites by
+// proxy_log_ref. Candidate #3 (the browser oracle) cites its response that
+// way, and #7 cites both its request and response.
+func TestViewRunDirEvidenceMatchesReport(t *testing.T) {
+	dir := filepath.Join("..", "htmlreport", "testdata", "vulnapp-run")
+	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := events.ReadJSONL(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last uint64
+	for _, e := range evs {
+		last = max(last, e.Seq)
+	}
+
+	// The expected exchange per confirmed candidate, read straight from the
+	// fixture: the first evidence item with a request, a response or a
+	// proxy_log_ref, completed from the cited proxy.jsonl entry.
+	proxyByID := map[string]core.ProxyLogEntry{}
+	pb, err := os.ReadFile(filepath.Join(dir, "proxy.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ln := range strings.Split(strings.TrimSpace(string(pb)), "\n") {
+		var e core.ProxyLogEntry
+		if err := json.Unmarshal([]byte(ln), &e); err != nil {
+			t.Fatal(err)
+		}
+		if _, seen := proxyByID[e.ID]; !seen {
+			proxyByID[e.ID] = e
+		}
+	}
+	type want struct {
+		reqLine, status, body string
+	}
+	wants := map[string]want{}
+	pocs, err := filepath.Glob(filepath.Join(dir, "pocs", "*.json"))
+	if err != nil || len(pocs) == 0 {
+		t.Fatalf("no pocs in the fixture: %v", err)
+	}
+	for _, p := range pocs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fd core.Finding
+		if err := json.Unmarshal(b, &fd); err != nil {
+			t.Fatal(err)
+		}
+		ev := fd.Confirmation.Evidence[0]
+		req, resp := ev.Request, ev.Response
+		if pe, ok := proxyByID[ev.ProxyLogRef]; ok {
+			if req == nil {
+				req = &pe.Request
+			}
+			if resp == nil {
+				resp = pe.Response
+			}
+		}
+		if req == nil || resp == nil {
+			t.Fatalf("%s: fixture evidence lacks a request or response even with its proxy entry", p)
+		}
+		bodyLine, _, _ := strings.Cut(string(resp.Body), "\n")
+		wants[fd.ID] = want{req.Method + " " + requestURI(req.URL), "HTTP " + strconv.Itoa(resp.Status), bodyLine}
+	}
+
+	captured := make(chan *model, 1)
+	testHookModel = func(m *model) { captured <- m }
+	defer func() { testHookModel = nil }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close(); _ = w.Close() }()
+	var shown atomic.Uint64
+	errc := make(chan error, 1)
+	go func() {
+		errc <- RunReplay(context.Background(), evs, Options{RunDir: dir, Speed: 1e6, Input: r, Output: io.Discard,
+			Shown: func(seq uint64) { shown.Store(seq) }})
+	}()
+	m := <-captured
+	waitFor(t, "the replay to show every event", func() bool { return shown.Load() >= last })
+	time.Sleep(300 * time.Millisecond) // let the end-of-replay merge land
+	if _, err := w.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatalf("RunReplay: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunReplay did not exit on q")
+	}
+	if !m.done {
+		t.Fatal("the replay did not finish before q")
+	}
+	for _, n := range m.arts.notes {
+		t.Errorf("unexpected run-directory note: %s", n.Text)
+	}
+
+	m.setMode(modeNone, true)
+	m.w, m.h = 100, 30
+	for id, wt := range wants {
+		c := m.st.candByID[id]
+		if c == nil {
+			t.Fatalf("candidate %s missing from the view", id)
+		}
+		x := exchangeFor(c, m.arts)
+		if x == nil || !strings.HasPrefix(x.ReqHead, wt.reqLine) || !strings.HasPrefix(x.RespHead, wt.status) || !strings.HasPrefix(x.RespBody, body(wt.body)) {
+			t.Errorf("#%d %s: evidence pane differs from report.html's\nwant %q / %q / %q\ngot  %+v", c.Num, id, wt.reqLine, wt.status, wt.body, x)
+			continue
+		}
+		m.candSel = id
+		out := plain(m.render())
+		if !strings.Contains(out, wt.status) {
+			t.Errorf("#%d frame lacks the response status %q:\n%s", c.Num, wt.status, out)
+		}
+	}
+}
+
+// TestProxyLogRefEdges: a proxy_log_ref proxy.jsonl lacks is a visible note
+// (and the pane falls back to the PoC's request), and a cited entry without
+// a response says so instead of showing a blank pane.
+func TestProxyLogRefEdges(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poc := func(id, ref string) {
+		writeJSON(t, filepath.Join(dir, "pocs", id+".json"), core.Finding{
+			ID:  id,
+			PoC: core.PoC{Requests: []core.HTTPRequest{{Method: "GET", URL: "http://zt-target/poc-" + id}}},
+			Confirmation: core.Confirmation{Verdict: core.VerdictConfirmed, Evidence: []core.Evidence{
+				{Kind: core.OracleCanary, ProxyLogRef: ref}}},
+		})
+	}
+	poc("a", "px-missing")
+	poc("b", "px-noresp")
+	line := `{"id":"px-noresp","request":{"method":"POST","url":"http://zt-target/held"}}`
+	if err := os.WriteFile(filepath.Join(dir, "proxy.jsonl"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := loadArtifacts(dir, nil)
+	if x := a.evidence["a"]; x == nil || !strings.HasPrefix(x.ReqHead, "GET /poc-a") || x.RespHead != "" {
+		t.Errorf("missing ref should fall back to the PoC request: %+v", x)
+	}
+	if x := a.evidence["b"]; x == nil || !strings.HasPrefix(x.ReqHead, "POST /held") || x.RespHead != "(no response recorded)" {
+		t.Errorf("cited entry without a response: %+v", x)
+	}
+	joined := ""
+	for _, n := range a.notes {
+		joined += n.Text + "\n"
+	}
+	if !strings.Contains(joined, "pocs/a.json: proxy_log_ref px-missing was not found in proxy.jsonl") {
+		t.Errorf("no note for the missing ref:\n%s", joined)
 	}
 }

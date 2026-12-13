@@ -51,6 +51,21 @@ type artifacts struct {
 	final    map[string]finalVerdict
 	evidence map[string]*exchange // candidate ID -> oracle evidence (pocs)
 	proxy    map[string]*exchange // "METHOD /path?query" -> last proxy exchange
+
+	// pocs holds each confirmed finding's evidence until proxy.jsonl has
+	// been read, so evidence that cites a proxy log entry by ID
+	// (proxy_log_ref) gets that entry's request and response, as in
+	// report.html.
+	pocs   []pocEvidence
+	refs   map[string]*core.ProxyLogEntry // proxy_log_ref -> first entry with that ID
+	refsOK bool                           // proxy.jsonl was opened
+}
+
+// pocEvidence is what one pocs/*.json file offers the evidence pane.
+type pocEvidence struct {
+	id, file string
+	evidence []core.Evidence
+	first    *core.HTTPRequest // the PoC's first request, the last resort
 }
 
 type finalVerdict struct {
@@ -102,7 +117,16 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 			want[routeKey(e.Method, e.Route)] = true
 		}
 	}
+	a.refs = map[string]*core.ProxyLogEntry{}
+	for _, p := range a.pocs {
+		for _, ev := range p.evidence {
+			if ev.ProxyLogRef != "" {
+				a.refs[ev.ProxyLogRef] = nil
+			}
+		}
+	}
 	a.loadProxy(filepath.Join(dir, "proxy.jsonl"), want)
+	a.resolvePoCs()
 	return a
 }
 
@@ -206,30 +230,67 @@ func (a *artifacts) loadPoCs(dir string) {
 			a.note("pocs/" + de.Name() + " corrupt: " + err.Error())
 			continue
 		}
-		if x := pocExchange(f); x != nil {
-			a.evidence[key(f.ID)] = x
+		p := pocEvidence{id: key(f.ID), file: de.Name(), evidence: f.Confirmation.Evidence}
+		if len(f.PoC.Requests) > 0 {
+			p.first = &f.PoC.Requests[0]
 		}
+		a.pocs = append(a.pocs, p)
 	}
 }
 
-// pocExchange picks the oracle's own evidence (what it sent and saw), else
-// the PoC's first request.
-func pocExchange(f core.Finding) *exchange {
-	for _, ev := range f.Confirmation.Evidence {
-		if ev.Request != nil || ev.Response != nil {
-			x := &exchange{Source: "pocs"}
-			if ev.Request != nil {
-				x.ReqHead, x.ReqBody = formatRequest(*ev.Request)
-			}
-			if ev.Response != nil {
-				x.RespHead, x.RespBody = formatResponse(*ev.Response)
-			}
-			return x
+// resolvePoCs turns each finding's evidence into the exchange the evidence
+// pane shows, once proxy.jsonl has been read.
+func (a *artifacts) resolvePoCs() {
+	for _, p := range a.pocs {
+		if x := a.pocExchange(p); x != nil {
+			a.evidence[p.id] = x
 		}
 	}
-	if len(f.PoC.Requests) > 0 {
+	a.pocs = nil
+}
+
+// pocExchange picks the oracle's own evidence, in order: the first item
+// with a request or response, where a part the item leaves out comes from
+// the proxy log entry it cites (proxy_log_ref), as report.html shows it.
+// Without such an item it falls back to the PoC's first request.
+func (a *artifacts) pocExchange(p pocEvidence) *exchange {
+	for _, ev := range p.evidence {
+		req, resp := ev.Request, ev.Response
+		noResp := false
+		if ev.ProxyLogRef != "" {
+			switch pe := a.refs[ev.ProxyLogRef]; {
+			case pe != nil:
+				if req == nil {
+					req = &pe.Request
+				}
+				if resp == nil {
+					resp = pe.Response
+					noResp = resp == nil
+				}
+			case a.refsOK:
+				a.note("pocs/" + p.file + ": proxy_log_ref " + ev.ProxyLogRef + " was not found in proxy.jsonl")
+			default:
+				a.note("pocs/" + p.file + ": proxy_log_ref " + ev.ProxyLogRef + " cites proxy.jsonl, which was not read")
+			}
+		}
+		if req == nil && resp == nil {
+			continue
+		}
 		x := &exchange{Source: "pocs"}
-		x.ReqHead, x.ReqBody = formatRequest(f.PoC.Requests[0])
+		if req != nil {
+			x.ReqHead, x.ReqBody = formatRequest(*req)
+		}
+		switch {
+		case resp != nil:
+			x.RespHead, x.RespBody = formatResponse(*resp)
+		case noResp:
+			x.RespHead = "(no response recorded)"
+		}
+		return x
+	}
+	if p.first != nil {
+		x := &exchange{Source: "pocs"}
+		x.ReqHead, x.ReqBody = formatRequest(*p.first)
 		return x
 	}
 	return nil
@@ -244,6 +305,7 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 		return
 	}
 	defer func() { _ = f.Close() }()
+	a.refsOK = true
 	r := bufio.NewReaderSize(runfs.LimitReader(f, maxProxyTotal), 64<<10)
 	bad, long := 0, 0
 	for {
@@ -257,6 +319,9 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 				if json.Unmarshal(line, &e) != nil {
 					bad++
 					continue
+				}
+				if pe, cited := a.refs[e.ID]; cited && pe == nil {
+					a.refs[e.ID] = &e
 				}
 				k := routeKey(e.Request.Method, requestURI(e.Request.URL))
 				if want[k] {

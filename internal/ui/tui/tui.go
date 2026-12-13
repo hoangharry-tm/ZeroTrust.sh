@@ -63,8 +63,8 @@ type Options struct {
 // does not freeze the replay.
 const replayMaxGap = 3 * time.Second
 
-// testHookModel, when set by a test, receives the live model before the
-// program starts.
+// testHookModel, when set by a test, receives the live or replay model
+// before the program starts.
 var testHookModel func(*model)
 
 // ErrNoBus reports a RunLive call without a Bus.
@@ -197,6 +197,9 @@ func RunReplay(ctx context.Context, evs []events.Event, opts Options) error {
 	m := newModel(opts, false, in)
 	m.arts = loadArtifacts(opts.RunDir, evs)
 	m.ctl = newReplayCtl(speed)
+	if testHookModel != nil {
+		testHookModel(m)
+	}
 
 	rctx, rcancel := context.WithCancel(ctx)
 	stop := make(chan struct{})
