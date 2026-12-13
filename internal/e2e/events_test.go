@@ -206,8 +206,8 @@ func assertEventsFile(t *testing.T, res pipeline.Result) []core.Event {
 }
 
 // normalizedRunJSON reads run.json and removes what legitimately differs
-// between two runs of the same fixture: the run ID (also inside candidate IDs
-// and PoC paths), the per-run copy of the source tree, and wall-clock times.
+// between two runs of the same fixture: the run ID, the per-run copy of the
+// source tree, wall-clock times, and the candidates' submission order.
 func normalizedRunJSON(t *testing.T, res pipeline.Result) map[string]any {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(res.Dir, "run.json"))
@@ -245,7 +245,27 @@ func normalizedRunJSON(t *testing.T, res pipeline.Result) map[string]any {
 			return v
 		}
 	}
-	return walk(m).(map[string]any)
+	m = walk(m).(map[string]any)
+	// The scripted team submits a class's real finding and its decoy as
+	// parallel tool calls in one turn, and ADK runs parallel calls
+	// concurrently, so submission order (and with it each candidate's
+	// <run-id>-NNN and PoC path) varies from run to run with or without a
+	// sink. Compare the candidate lists by title instead.
+	for _, key := range []string{"confirmed", "unconfirmed_candidates"} {
+		list, _ := m[key].([]any)
+		for _, e := range list {
+			if rec, ok := e.(map[string]any); ok {
+				delete(rec, "id")
+				delete(rec, "poc_path")
+			}
+		}
+		slices.SortFunc(list, func(a, b any) int {
+			at, _ := a.(map[string]any)["title"].(string)
+			bt, _ := b.(map[string]any)["title"].(string)
+			return strings.Compare(at, bt)
+		})
+	}
+	return m
 }
 
 // verdicts maps each unconfirmed candidate's title to its verdict.
