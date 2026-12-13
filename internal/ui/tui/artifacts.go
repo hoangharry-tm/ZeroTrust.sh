@@ -527,7 +527,7 @@ func (s *runState) merge(a artifacts) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		f := a.final[id]
-		c := s.candidateFor(id)
+		c := s.candidateForKey(id) // a.final is keyed already
 		c.Final, c.FinalRaw, c.Notes = f.Verdict, f.Raw, f.Notes
 		if c.Class == "" {
 			c.Class = f.Class

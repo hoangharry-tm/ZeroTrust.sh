@@ -37,6 +37,17 @@ func TestLongIDsStayApartParity(t *testing.T) {
 	if len(s.cands) != 2 {
 		t.Errorf("TUI shows %d candidates, want 2", len(s.cands))
 	}
+	// The candidates run.json adds carry the same key as the evidence, so
+	// the pane finds it: a key is not keyed a second time.
+	for id, want := range map[string]string{id1: "GET /one", id2: "GET /two"} {
+		c := s.candByID[key(id)]
+		if c == nil {
+			t.Fatalf("no candidate under the key of %.8s…", id)
+		}
+		if x := exchangeFor(c, a); x == nil || !strings.HasPrefix(x.ReqHead, want) {
+			t.Errorf("pane for %.8s…%s: %+v, want %q", id, id[len(id)-2:], x, want)
+		}
+	}
 	if k := key(id1); len(k) > maxCell+65 {
 		t.Errorf("key of a long ID is %d bytes, want it bounded", len(k))
 	}

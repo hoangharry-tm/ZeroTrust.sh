@@ -268,8 +268,15 @@ func (s *runState) shortenAgents() {
 	}
 }
 
+// candidateFor is the candidate with the raw ID id, added if new.
 func (s *runState) candidateFor(id string) *candidate {
-	id = key(id)
+	return s.candidateForKey(key(id))
+}
+
+// candidateForKey is the candidate whose key (key of its raw ID) is id,
+// added if new. A key is not keyed again: for a long ID that would give a
+// second, different key, and the artifacts, keyed once, would not match.
+func (s *runState) candidateForKey(id string) *candidate {
 	if c, ok := s.candByID[id]; ok {
 		return c
 	}
