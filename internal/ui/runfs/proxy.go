@@ -15,14 +15,17 @@ import (
 // (MaxProxyBytes outside tests), as both views read it, so they skip and
 // count the same lines.
 //
-// A line counts as corrupt when it does not decode as {"id": string}, or
-// when it is the first line with an ID that cited reports as cited (by
-// evidence the views show) and does not decode as a whole entry. cite gets
-// the first whole entry for each cited ID. Every other line with an ID
-// head, an uncited entry or a later copy of a cited one, goes to rest
-// undecoded (rest may be nil); what rest makes of it is never counted, so
-// a view that looks at more lines than the cited ones (the TUI's route
-// lookup) notes no more than one that does not.
+// A line counts as corrupt when it does not decode as {"id": string}. A
+// line whose ID cited reports as cited (by evidence the views show) is
+// decoded as a whole entry while cite does not yet have one for that ID:
+// each such line that fails is counted as corrupt, and the next line with
+// that ID is tried in its place, so bad, bad, good counts two and gives
+// cite the third. cite gets the first whole entry for each cited ID. Every
+// other line with an ID head, an uncited entry or a copy of a cited one
+// after cite has its entry, goes to rest undecoded (rest may be nil); what
+// rest makes of it is never counted, so a view that looks at more lines
+// than the cited ones (the TUI's route lookup) notes no more than one that
+// does not.
 //
 // Notes, worded here for both views, go to note: a line over
 // MaxProxyLineBytes, a corrupt line, the read cap, a read error. Values in
