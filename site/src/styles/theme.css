@@ -431,6 +431,13 @@ h1#_top {
 	border-radius: var(--zt-radius-sm);
 }
 
+/* Expressive Code's copy button defaults to a 0.2rem radius; the house
+   limit is 2px. Its inner div and border pseudo-element inherit it. */
+.expressive-code .copy button,
+.expressive-code .copy button div {
+	border-radius: var(--zt-radius-sm);
+}
+
 /* ---- tables: a hairline grid ------------------------------------------ */
 
 .sl-markdown-content table:not(:where(.not-content *)) {
