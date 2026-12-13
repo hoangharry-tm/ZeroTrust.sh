@@ -115,21 +115,21 @@ var _ core.Oracle = fakeOracle{}
 
 // --- scripts ---
 
-// ssrfScript plays the planner (one SSRF item, then done) and the SSRF exploit
-// agent: read the source to locate the sink, mint an OOB token, fire the
-// request, poll the callback, submit the finding, then done. Every turn reports
-// token usage so the budget accrues.
+// ssrfScript plays the planner (one SSRF item) and the SSRF exploit agent: read
+// the source to locate the sink, mint an OOB token, fire the request, poll the
+// callback, submit the finding, then done. Every turn reports token usage so the
+// budget accrues. The planner is a single turn: submit_plan ends the planner's
+// invocation on the first accepted plan, so there is no trailing planner turn.
 func ssrfScript() []FakeStep {
 	payloadURL := "/fetch?url=http://" + fakeOOBToken + ".oob.test/"
 	return []FakeStep{
-		// planner
+		// planner (ends on the accepted plan — no follow-up turn)
 		{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
 			"items": []any{map[string]any{
 				"class": "ssrf", "method": "GET", "path": "/fetch",
 				"rationale": "url parameter reaches a server-side fetch",
 			}},
 		}}}, PromptTokens: 200, OutputTokens: 40},
-		{Text: "planned", PromptTokens: 200, OutputTokens: 5},
 		// exploit: investigate source first (source tools are wired in source mode)
 		{Calls: []FakeCall{{Name: toolSearchCode, Args: map[string]any{"query": "requests.get", "glob": ".py"}}}, PromptTokens: 260, OutputTokens: 10},
 		{Calls: []FakeCall{{Name: toolReadCode, Args: map[string]any{"path": "app.py"}}}, PromptTokens: 280, OutputTokens: 10},
@@ -223,12 +223,13 @@ func TestEngineEndToEndProducesAConfirmableFinding(t *testing.T) {
 		t.Error("oob_token tool never reached the listener")
 	}
 
-	// The whole loop was one FakeModel: planner (2) + exploit (7) calls.
-	if got := model.Calls(); got != 9 {
-		t.Errorf("model calls = %d, want 9", got)
+	// The whole loop was one FakeModel: planner (1, ended on the accepted plan)
+	// + exploit (7) calls.
+	if got := model.Calls(); got != 8 {
+		t.Errorf("model calls = %d, want 8", got)
 	}
-	if res.Usage.LLMCalls != 9 {
-		t.Errorf("usage llm calls = %d, want 9", res.Usage.LLMCalls)
+	if res.Usage.LLMCalls != 8 {
+		t.Errorf("usage llm calls = %d, want 8", res.Usage.LLMCalls)
 	}
 	if res.Usage.USD <= 0 || res.Usage.PromptTokens == 0 {
 		t.Errorf("usage not accounted: %+v", res.Usage)
@@ -281,9 +282,11 @@ func TestEngineBudgetCapStopsRun(t *testing.T) {
 
 func TestEngineMaxLLMCallsStopsRun(t *testing.T) {
 	ctx := context.Background()
+	// An unregistered class keeps every plan rejected, so submit_plan never
+	// ends the invocation and the planner loops until the call cap stops it.
 	loop := NewFakeModel("looping",
 		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
-			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+			"items": []any{map[string]any{"class": "none", "path": "/x"}},
 		}}}, PromptTokens: 10, OutputTokens: 10},
 	).RepeatLast(true)
 

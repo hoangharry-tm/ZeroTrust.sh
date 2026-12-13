@@ -614,7 +614,7 @@ func newSubmitPlanTool(reg *Registry, sink *planSink) (tool.Tool, error) {
 		Name: toolSubmitPlan,
 		Description: "Record the attack queue: an ordered list of (class, surface) items to probe. " +
 			"Only classes with a registered specialist are accepted.",
-	}, func(_ adkagent.Context, in submitPlanArgs) (submitPlanResult, error) {
+	}, func(ctx adkagent.Context, in submitPlanArgs) (submitPlanResult, error) {
 		var items []core.AttackPlanItem
 		rejected := 0
 		for _, it := range in.Items {
@@ -634,6 +634,19 @@ func newSubmitPlanTool(reg *Registry, sink *planSink) (tool.Tool, error) {
 			})
 		}
 		sink.set(items)
+		// A valid plan is the planner's whole job: end the invocation so the
+		// model is not re-prompted into submitting plan after plan (each
+		// replacing the last). Escalate ends it even if the planner is ever
+		// nested; SkipSummarization ends this single-agent run without the
+		// extra summarize-the-result model call. An all-rejected plan does not
+		// end the loop — the planner may retry — and the per-invocation call cap
+		// (plannerCallCap) bounds that.
+		if len(items) > 0 {
+			if a := ctx.Actions(); a != nil {
+				a.Escalate = true
+				a.SkipSummarization = true
+			}
+		}
 		return submitPlanResult{Accepted: len(items), Rejected: rejected}, nil
 	})
 }

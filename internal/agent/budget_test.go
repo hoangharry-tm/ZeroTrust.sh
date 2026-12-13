@@ -33,11 +33,14 @@ func (m noUsageModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 	}
 }
 
-// loopingPlanner never finishes: it submits a plan on every turn.
+// loopingPlanner never finishes: it submits a plan on every turn. The class is
+// deliberately unregistered, so every item is rejected and the plan is never
+// accepted — submit_plan only ends the invocation on an accepted plan, so the
+// planner keeps looping and the USD/usage/call cap is what stops it.
 func loopingPlanner(promptTokens, outputTokens int32) *FakeModel {
 	return NewFakeModel("looping",
 		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
-			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+			"items": []any{map[string]any{"class": "none", "path": "/x"}},
 		}}}, PromptTokens: promptTokens, OutputTokens: outputTokens},
 	).RepeatLast(true)
 }

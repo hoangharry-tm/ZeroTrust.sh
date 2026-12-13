@@ -31,6 +31,52 @@ const (
 // image also carries python3 and chromium, deliberately not offered here.
 var defaultRunTools = []string{"curl", "sqlmap", "ffuf", "nuclei"}
 
+// maxRenudges bounds how many times a single exploit specialist that ended a
+// turn without acting is re-prompted to use a tool. Each re-nudge is a model
+// call, counted against the shared USD budget and the per-invocation call cap
+// like any other; this count only caps the extra attempts so a stubborn model
+// cannot spin.
+const maxRenudges = 2
+
+// renudgePrompt is the trusted instruction sent when a specialist ends a turn
+// having sent no probe and submitted nothing. It carries no target-derived
+// text, so it is never fenced as untrusted data: it is a direct harness
+// instruction to act.
+const renudgePrompt = "Narration is not an action. You have not sent a probe or submitted a finding yet. " +
+	"Use a tool now — send a probe with http_request or run_tool, or call submit_finding — before you conclude. " +
+	"You may decide you cannot confirm an exploit only after you have probed the target at least once."
+
+// plannerMaxLLMCalls is the fallback per-invocation call cap for the planner.
+// The planner's submit_plan ends the invocation on the first accepted plan, so
+// a well-behaved planner makes one call; this bounds a planner that keeps
+// emitting rejected plans or narration, independent of the run-wide cap (which
+// may be ADK's default or disabled).
+const plannerMaxLLMCalls = 4
+
+// isActionTool reports whether a tool name counts as the specialist acting on
+// the target rather than merely preparing: a probe through the sandbox, or a
+// submitted candidate. Reading or searching source is preparation, not action,
+// so it does not satisfy the "must probe first" rule the re-nudge enforces.
+func isActionTool(name string) bool {
+	switch name {
+	case toolHTTPRequest, toolRunTool, toolSubmitFinding:
+		return true
+	default:
+		return false
+	}
+}
+
+// plannerCallCap resolves the planner's per-invocation call cap from the
+// run-wide MaxLLMCalls. It always bounds the planner at plannerMaxLLMCalls,
+// even when the run-wide cap is ADK's default (0) or disabled (negative), but
+// honours a smaller explicit positive cap.
+func plannerCallCap(configured int) int {
+	if configured > 0 && configured < plannerMaxLLMCalls {
+		return configured
+	}
+	return plannerMaxLLMCalls
+}
+
 // EngineConfig configures an Engine. Model and Sandbox are required; the rest
 // default (a nil Registry uses DefaultRegistry, nil RunTools uses
 // defaultRunTools, a nil Logger uses slog.Default). OOB and Browser may be nil:
@@ -194,7 +240,7 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 			gaps.add(g)
 		}
 		input := exploitInput(item, e.sandbox.BaseURL(), pack, e.canaries, e.xssProbe)
-		if runErr := e.runAgent(ctx, a, input, b); runErr != nil {
+		if runErr := e.runAgent(ctx, a, input, b, e.maxLLMCalls, true); runErr != nil {
 			e.logger.DebugContext(ctx, "agent: exploit run stopped", slog.String("class", string(item.Class)), slog.Any("err", runErr))
 			r := finish(stopReason(runErr))
 			r.Plan = plan
@@ -223,7 +269,7 @@ func (e *Engine) plan(ctx context.Context, pack core.ContextPack, b *budget) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := e.runAgent(ctx, a, plannerInput(pack, e.registry), b); err != nil {
+	if err := e.runAgent(ctx, a, plannerInput(pack, e.registry), b, plannerCallCap(e.maxLLMCalls), false); err != nil {
 		return sink.all(), err
 	}
 	return sink.all(), nil
@@ -231,9 +277,18 @@ func (e *Engine) plan(ctx context.Context, pack core.ContextPack, b *budget) ([]
 
 // runAgent runs one agent invocation to completion, draining its event stream.
 // It registers the shared budget plugin (so cost accumulates across the planner
-// and every exploit agent) and wires MaxLLMCalls into the run config. The first
+// and every exploit agent) and wires maxCalls into the run config. The first
 // error the stream yields ends the invocation.
-func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *budget) error {
+//
+// When renudge is set (the attack path), a specialist that ends its run having
+// sent no probe and submitted no finding is re-prompted with a trusted
+// instruction to act, up to maxRenudges times, continuing the same session so
+// the model sees its own prior turn. Each re-nudge is an ordinary model call on
+// the same runner: it accrues against the shared USD budget and the
+// per-invocation call cap exactly like the first turn, and a cap or budget stop
+// mid-re-nudge still ends the run with that error. The planner never re-nudges
+// (its loop is ended by submit_plan's escalation).
+func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *budget, maxCalls int, renudge bool) error {
 	pl, err := b.plugin()
 	if err != nil {
 		return err
@@ -249,17 +304,34 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 		return err
 	}
 	cfg := adkagent.RunConfig{}
-	if e.maxLLMCalls != 0 {
-		cfg.MaxLLMCalls = e.maxLLMCalls
+	if maxCalls != 0 {
+		cfg.MaxLLMCalls = maxCalls
 	}
 	sid := fmt.Sprintf("s%d", e.session.Add(1))
 	msgContent := genai.NewContentFromText(msg, genai.RoleUser)
-	for _, runErr := range r.Run(ctx, engineUser, sid, msgContent, cfg) {
-		if runErr != nil {
-			return runErr
+
+	acted := false
+	for nudges := 0; ; nudges++ {
+		for ev, runErr := range r.Run(ctx, engineUser, sid, msgContent, cfg) {
+			if runErr != nil {
+				return runErr
+			}
+			for fc := range ev.FunctionCalls() {
+				if isActionTool(fc.Name) {
+					acted = true
+				}
+			}
 		}
+		if !renudge || acted || nudges >= maxRenudges {
+			return nil
+		}
+		// The specialist ended its turn without probing the target or
+		// submitting a finding. Re-prompt it, on the same session, with a
+		// trusted instruction to act. The nudge is our own text, never mixed
+		// with target-derived content.
+		e.logger.DebugContext(ctx, "agent: re-nudging a specialist that produced no probe", slog.Int("attempt", nudges+1))
+		msgContent = genai.NewContentFromText(renudgePrompt, genai.RoleUser)
 	}
-	return nil
 }
 
 // stopUsageUnreported is Result.Stopped when a priced model reported no usage.
