@@ -52,7 +52,7 @@
         <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
         {{- if .Evidence}}
         <h4 class="lab sub-h">Oracle evidence</h4>
-        <div class="scroll"><table class="grid">
+        <div class="scroll"><table class="grid flow evid">
           <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
           <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
         </table></div>
@@ -97,9 +97,9 @@
 <section class="s" id="stages">
   <header><h2>Stages</h2><p>The run manifest: each pipeline stage, its status and its timing. A partial or failed stage makes the run exit non-zero.</p></header>
   {{- if .Stages}}
-  <div class="scroll"><table class="grid">
+  <div class="scroll"><table class="grid flow stages">
     <thead><tr><th class="lab">Stage</th><th class="lab">Status</th><th class="lab num">Started</th><th class="lab num">Ended</th><th class="lab num">Duration</th><th class="lab">Detail</th></tr></thead>
-    <tbody>{{range .Stages}}<tr><td class="mono">{{.Stage}}</td><td class="mono {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
+    <tbody>{{range .Stages}}<tr><td class="mono">{{.Stage}}</td><td class="mono {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty none">—</td>{{end}}</tr>{{end}}</tbody>
   </table></div>
   {{- else}}
   <p class="muted">run.json has no manifest.</p>
@@ -113,7 +113,7 @@
   {{- if .HasTrace}}
   {{- with .TraceNote}}<p class="callout">{{.}}</p>{{end}}
   {{- if .Trace}}
-  <div class="scroll"><table class="grid trace">
+  <div class="scroll"><table class="grid flow trace">
     <thead><tr><th class="lab num">Time</th><th class="lab">Stage</th><th class="lab">Event</th></tr></thead>
     <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
   </table></div>

@@ -106,6 +106,11 @@ func TestGolden(t *testing.T) {
 		"Agent-written",
 		"PoC request 1 of 1 is byte-identical to the Evidence 1 request above and is not repeated.",
 		`content: "+" / ""`,
+		// narrow screens reflow these tables instead of scrolling them
+		`<table class="grid flow evid">`, `<table class="grid flow stages">`, `<table class="grid flow trace">`,
+		`table.flow, table.flow tbody, table.flow td { display: block; }`,
+		// a short identifier column keeps its width
+		`table.grid td.mono.brk { min-width: calc(10ch + 24px); }`,
 	} {
 		if !strings.Contains(got, s) {
 			t.Errorf("report lacks %q", s)
