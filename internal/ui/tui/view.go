@@ -486,11 +486,20 @@ func (m *model) leftPane(lay layout) []line {
 // above them, and whether a counting line sits above or below. It moves
 // the window from off only as far as the selection needs, then pulls it up
 // while it would end in blank lines.
+//
+// A window shows at most view list rows, so none that starts before
+// sel-view+1 can hold the selection: off jumps there first, and only the
+// last few steps, where pins and counting lines decide, are taken one row
+// at a time. A jump to the end of a long tree costs a handful of layouts,
+// not one per row.
 func leftWindow(rows []leftRow, off, sel, view int) (int, int, []int, bool, bool) {
 	total := len(rows)
 	off = clampInt(off, 0, max(0, total-1))
 	if sel >= 0 && sel < off {
 		off = sel
+	}
+	if sel >= 0 && off < sel-view+1 {
+		off = sel - view + 1
 	}
 	for sel >= 0 && off < sel {
 		if _, n, _, _ := leftLayout(rows, off, view); sel < off+n {
