@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -315,7 +316,8 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 	m.st.merge(&m.arts)
 	m.candSel = "a"
 	out := plain(m.render())
-	if !strings.Contains(out, "SOURCE     request and response from proxy.jsonl px-1 · o") {
+	if !strings.Contains(out, "SOURCE     request and response from proxy.jsonl px-1 ·") ||
+		!strings.Contains(out, "           oracle evidence, pocs/1.json") {
 		t.Errorf("frame lacks the SOURCE row:\n%s", out)
 	}
 }
@@ -479,4 +481,55 @@ func TestProxyRouteLookupEdges(t *testing.T) {
 			t.Error("report.html noted an uncited line")
 		}
 	})
+}
+
+// TestWideSourceKeepsThePoCFile: at 100 columns the evidence pane's
+// SOURCE row is too narrow for a proxy-filled source and its pocs file on
+// one line, so it takes two, broken between words, and names the whole
+// file; a source that fits keeps one line.
+func TestWideSourceKeepsThePoCFile(t *testing.T) {
+	dir := filepath.Join("..", "htmlreport", "testdata", "vulnapp-run")
+	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := events.ReadJSONL(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := func(w, h int, id string) []string {
+		m := replayModel(t, evs, w, h, modeNone, false)
+		m.arts = loadArtifacts(dir, evs)
+		m.done = true
+		m.st.merge(&m.arts)
+		m.candSel = id
+		m.focus, m.detailSrc = paneDetail, paneCands
+		return lines(plain(m.render()))
+	}
+	source := func(out []string) int {
+		return slices.IndexFunc(out, func(l string) bool { return strings.Contains(l, "SOURCE     ") })
+	}
+	for _, h := range []int{30, 34} {
+		out := frame(100, h, runID+"-003")
+		i := source(out)
+		if i < 0 || i+1 >= len(out) {
+			t.Fatalf("100x%d: no SOURCE row:\n%s", h, strings.Join(out, "\n"))
+		}
+		first, second := out[i], out[i+1]
+		if !strings.Contains(first, "SOURCE     response from proxy.jsonl px-000057 · oracle ") ||
+			!strings.Contains(second, "           evidence, pocs/"+runID+"-003.json ") ||
+			strings.Contains(first+second, "…") {
+			t.Errorf("100x%d: the SOURCE rows do not name the whole pocs file:\n%s\n%s", h, first, second)
+		}
+	}
+	// A file name is never split: here it moves whole to the second line.
+	out := frame(100, 30, runID+"-006")
+	if i := source(out); i < 0 || !strings.Contains(out[i], "SOURCE     oracle evidence, ") || !strings.Contains(out[i+1], "           pocs/"+runID+"-006.json ") {
+		t.Errorf("100x30: the file name should move whole to the second line:\n%s", strings.Join(out, "\n"))
+	}
+	out = frame(120, 34, runID+"-006")
+	if i := source(out); i < 0 || !strings.Contains(out[i], "SOURCE     oracle evidence, pocs/"+runID+"-006.json ") || strings.Contains(out[i+1], "pocs/") {
+		t.Errorf("120x34: a source that fits should keep one line:\n%s", strings.Join(out, "\n"))
+	}
 }

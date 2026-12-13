@@ -102,6 +102,26 @@ func labelRows(iw int, label string, value string, vr role, maxLines int) []line
 	return out
 }
 
+// wordWrap breaks one line of sanitised text at spaces, and only there,
+// to w cells per line, for labelRows to lay out: a word, such as a file
+// name, stays whole on its line, and labelRows cuts only one longer than w.
+func wordWrap(s string, w int) string {
+	var out []string
+	cur := ""
+	for _, word := range strings.Fields(s) {
+		switch {
+		case cur == "":
+			cur = word
+		case width(cur)+1+width(word) <= w:
+			cur += " " + word
+		default:
+			out = append(out, cur)
+			cur = word
+		}
+	}
+	return strings.Join(append(out, cur), "\n")
+}
+
 // exchangeRows lays out REQUEST beside the RESPONSE well. The well is the
 // one boxed element: surface-2 in truecolor, captioned UNTRUSTED in every
 // mode, so the response is visibly data, never instructions.
@@ -207,7 +227,9 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	}
 	labels = append(labels, labelRows(iw, "VERDICT", word, wr, 1)...)
 	if x != nil && x.Source != "" {
-		labels = append(labels, labelRows(iw, "SOURCE", x.Source, rMuted, 1)...)
+		// Two lines, broken between words, so a narrow pane still names
+		// the pocs file that ends the source.
+		labels = append(labels, labelRows(iw, "SOURCE", wordWrap(x.Source, iw-1-labelW-1), rMuted, 2)...)
 	}
 	if evCap != "" {
 		labels = append(labels, labelRows(iw, "EVIDENCE", evCap, rAccent, 1)...)
