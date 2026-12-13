@@ -359,7 +359,7 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 		if req == nil && resp == nil {
 			continue
 		}
-		x := &exchange{Source: "oracle evidence · " + file}
+		x := &exchange{}
 		if req != nil {
 			x.ReqHead, x.ReqBody = formatRequest(*req)
 		}
@@ -369,13 +369,16 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 		case noResp:
 			x.RespHead = "(no response recorded)"
 		}
+		// What came from proxy.jsonl leads: a narrow pane cuts the end.
 		switch {
 		case fromReq && fromResp:
-			x.Source += " · request and response from proxy.jsonl " + cell(pe.ID)
+			x.Source = "request and response from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
 		case fromResp:
-			x.Source += " · response from proxy.jsonl " + cell(pe.ID)
+			x.Source = "response from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
 		case fromReq:
-			x.Source += " · request from proxy.jsonl " + cell(pe.ID)
+			x.Source = "request from proxy.jsonl " + cell(pe.ID) + " · oracle evidence, " + file
+		default:
+			x.Source = "oracle evidence, " + file
 		}
 		return x
 	}
@@ -383,7 +386,7 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 		a.note(file + ": only its first " + strconv.Itoa(maxPoCLookups) + " evidence items were looked at, and none carries a request or response")
 	}
 	if p.first != nil {
-		x := &exchange{Source: "PoC request 1 · " + file + " · agent-written"}
+		x := &exchange{Source: "PoC request 1, agent-written · " + file}
 		x.ReqHead, x.ReqBody = formatRequest(*p.first)
 		return x
 	}

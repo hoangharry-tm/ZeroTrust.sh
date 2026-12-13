@@ -303,7 +303,7 @@ func TestProxyReadCapIsNoted(t *testing.T) {
 func TestEvidenceSourceIsShown(t *testing.T) {
 	dir := parityRun(t)
 	a := loadArtifacts(dir, nil)
-	if x := a.evidence["a"]; x == nil || x.Source != "oracle evidence · pocs/1.json · request and response from proxy.jsonl px-1" {
+	if x := a.evidence["a"]; x == nil || x.Source != "request and response from proxy.jsonl px-1 · oracle evidence, pocs/1.json" {
 		t.Fatalf("source = %+v", x)
 	}
 	m := replayModel(t, nil, 100, 34, modeNone, false)
@@ -312,7 +312,7 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 	m.st.merge(a)
 	m.candSel = "a"
 	out := plain(m.render())
-	if !strings.Contains(out, "SOURCE     oracle evidence · pocs/1.json · request and") {
+	if !strings.Contains(out, "SOURCE     request and response from proxy.jsonl px-1 · o") {
 		t.Errorf("frame lacks the SOURCE row:\n%s", out)
 	}
 }
