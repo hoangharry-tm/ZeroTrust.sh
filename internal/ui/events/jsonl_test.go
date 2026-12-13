@@ -235,6 +235,10 @@ func TestReader(t *testing.T) {
 		{"truncated tail", line(1) + "\n" + `{"seq":2,"ti`, 1, ErrTruncated},
 		{"malformed middle", line(1) + "\n{not json}\n" + line(3) + "\n", 1, errAnyJSON},
 		{"trailing garbage", line(1) + "{}\n", 0, errAnyJSON},
+		{"null line", line(1) + "\nnull\n", 1, ErrNotObject},
+		{"array line", "[]\n", 0, ErrNotObject},
+		{"string line", "\"seq\"\n", 0, ErrNotObject},
+		{"number line", "  42\r\n", 0, ErrNotObject},
 		{"unknown fields and kinds kept", `{"seq":1,"kind":"future_kind","novel":true}` + "\n", 1, nil},
 		{"invalid utf-8 bytes", "{\"seq\":1,\"kind\":\"gap\",\"detail\":\"a\xffb\"}\n", 1, nil},
 	}

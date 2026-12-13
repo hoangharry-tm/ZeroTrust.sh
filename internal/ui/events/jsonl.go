@@ -14,6 +14,10 @@ import (
 // hostile and is rejected instead of buffered.
 const MaxLineBytes = 64 << 10
 
+// ErrNotObject reports a line that is valid or invalid JSON but not an
+// object (null, an array, a string, a number).
+var ErrNotObject = errors.New("events: line is not a JSON object")
+
 // ErrLineTooLong reports a line over the Reader's cap.
 var ErrLineTooLong = errors.New("events: line exceeds size cap")
 
@@ -23,7 +27,7 @@ var ErrLineTooLong = errors.New("events: line exceeds size cap")
 var ErrTruncated = errors.New("events: truncated last line")
 
 // LineError locates a problem in an events.jsonl stream. Err is
-// ErrLineTooLong, ErrTruncated or the JSON decoding error.
+// ErrLineTooLong, ErrTruncated, ErrNotObject or the JSON decoding error.
 type LineError struct {
 	Line int // 1-based line number
 	Err  error
@@ -74,6 +78,12 @@ func (r *Reader) Next() (Event, error) {
 				r.err = io.EOF
 			}
 			continue
+		}
+		if trimmed[0] != '{' {
+			// null, arrays, strings and numbers would decode into a
+			// zero-value Event; only an object is an event.
+			r.err = &LineError{Line: r.line, Err: ErrNotObject}
+			break
 		}
 		var e Event
 		if jerr := json.Unmarshal(trimmed, &e); jerr != nil {
