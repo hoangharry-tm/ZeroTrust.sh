@@ -559,8 +559,10 @@ h1#_top {
 	.sl-markdown-content .flags td:nth-child(3) {
 		flex-basis: 100%;
 	}
-	/* The meaning now has the full width: its code reads as prose does. */
+	/* The meaning now has the full width: its code reads as prose does,
+	   inline, so a comma after it never starts a line. */
 	.sl-markdown-content .flags td code:not(:where(.not-content *)) {
+		display: inline;
 		white-space: nowrap;
 	}
 }
