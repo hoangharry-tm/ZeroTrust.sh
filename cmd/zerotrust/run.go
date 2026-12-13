@@ -265,11 +265,11 @@ const drainTimeout = 5 * time.Second
 //
 //   - tui: a standby plain fallback subscribes to the bus, then the tui
 //     subscribes and calls start. Its quit key is the only path from input
-//     to the engine, through cancel. If the tui fails or returns early,
-//     before or after calling start, the run goes on: the standby prints
-//     the events the tui never showed and every later one, and the engine
-//     is started (a no-op if it already was), so nothing waits on a run that
-//     never began.
+//     to the engine, through cancel. If the tui fails (even after the run
+//     ended) or returns early, before or after calling start, the run goes
+//     on: the standby prints the events the tui never showed and every
+//     later one, and the engine is started (a no-op if it already was), so
+//     nothing waits on a run that never began.
 //     If the run was cancelled and the tui left before teardown finished,
 //     tearingDownNotice goes to errOut first.
 //   - plain: a plain.Renderer is subscribed to the bus, then the engine
@@ -329,12 +329,19 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			return runTUILive(runCtx, cancel, bus, done, startEngine,
 				tui.Options{Title: ui.title, BudgetUSD: ui.budget, Shown: sb.setShown})
 		})
+		finished := false
 		select {
 		case <-done:
+			finished = true
 		default:
+		}
+		// A tui that failed hands over even when the run has ended: it may
+		// have failed before drawing the last events, and the standby still
+		// holds them.
+		if tuiErr != nil || !finished {
 			// The tui is gone (it failed, panicked or returned early,
-			// perhaps before it ever called start) but the run, at least
-			// its teardown, goes on: show the rest of it as plain lines.
+			// perhaps before it ever called start) and the run, at least
+			// its teardown, may go on: show the rest of it as plain lines.
 			if tuiErr != nil {
 				_, _ = fmt.Fprintf(errOut, "zerotrust: tui: %v; continuing with plain output\n", tuiErr)
 				tuiReported = true
@@ -344,7 +351,7 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			// go through its quit key, which cancels first (Bubble Tea's
 			// own SIGTERM quit is mapped onto it). So when the operator
 			// quit, runCtx is already done here, not merely about to be.
-			if runCtx.Err() != nil {
+			if !finished && runCtx.Err() != nil {
 				// The run was cancelled (q or ctrl+c in the tui, or a
 				// signal) and the operator left before teardown finished.
 				// The tui read ctrl+c as a key, so the signal handler may

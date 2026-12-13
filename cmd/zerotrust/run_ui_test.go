@@ -471,49 +471,70 @@ func TestTUIFailureFallsBackToPlain(t *testing.T) {
 	}
 }
 
-// TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow: when the tui leaves early,
-// the plain fallback starts exactly after the last event the tui folded into
-// its view (tui.Options.Shown) — nothing lost in the switch, nothing shown
-// twice.
+// TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow: when the tui fails, the
+// plain fallback prints the events after the last one the tui folded into
+// its view (tui.Options.Shown), whether the run is still going when the tui
+// returns or has already ended. Each case fixes that order, so the outcome
+// never depends on scheduling.
 func TestTUIFallbackPrintsOnlyWhatTheTUIDidNotShow(t *testing.T) {
 	evs := fixtureEvents(t)
 	cut := len(evs) / 2
-	eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
-	install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, bus *events.Bus, _ <-chan struct{}, start func(), opts tui.Options) error {
-		seen := make(chan struct{})
-		var n atomic.Int32
-		sub := bus.Subscribe(func(events.Event) {
-			if int(n.Add(1)) == len(evs) {
-				close(seen)
+	for _, c := range []struct {
+		name string
+		// afterEnd: the tui waits for the run to end before failing;
+		// otherwise the fake engine waits for the tui to return.
+		afterEnd bool
+	}{
+		{"run still going", false},
+		{"run already ended", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eng := &fakeEngine{t: t, root: t.TempDir(), overall: core.StatusComplete}
+			tuiReturned := make(chan struct{})
+			if !c.afterEnd {
+				eng.block = tuiReturned
+			}
+			install(t, eng, nil, func(_ context.Context, _ context.CancelFunc, bus *events.Bus, done <-chan struct{}, start func(), opts tui.Options) error {
+				defer close(tuiReturned)
+				seen := make(chan struct{})
+				var n atomic.Int32
+				sub := bus.Subscribe(func(events.Event) {
+					if int(n.Add(1)) == len(evs) {
+						close(seen)
+					}
+				})
+				start() // the fake engine emits the whole run now
+				select {
+				case <-seen:
+				case <-time.After(5 * time.Second):
+					t.Error("the tui's subscription never received the run")
+				}
+				sub.Unsubscribe()
+				opts.Shown(evs[cut-1].Seq) // the tui drew the first half, then failed
+				if c.afterEnd {
+					<-done
+				}
+				return errors.New("terminal lost")
+			})
+			var out, errOut bytes.Buffer
+			err := executeRunWithin(t, context.Background(), &out, &errOut, runUI{mode: uiTUI})
+			if code := exitOf(err); code != 1 {
+				t.Errorf("exit %d, want 1 for a failed tui", code)
+			}
+			var want bytes.Buffer
+			r := plain.New(&want, false)
+			for _, e := range evs[cut:] {
+				r.Handle(e)
+			}
+			r.Close()
+			got, _, _ := strings.Cut(out.String(), "\nrun 20261212-153000-a1b2:")
+			if strings.TrimRight(got, "\n") != strings.TrimRight(want.String(), "\n") {
+				t.Errorf("fallback output is not exactly the events after the tui's last frame:\n--- got\n%s\n--- want\n%s", got, want.String())
+			}
+			if strings.Contains(errOut.String(), "could not be kept") || strings.Contains(errOut.String(), "tearing down") {
+				t.Errorf("stderr = %q", errOut.String())
 			}
 		})
-		start() // the fake engine emits the whole run now
-		select {
-		case <-seen:
-		case <-time.After(5 * time.Second):
-			t.Error("the tui's subscription never received the run")
-		}
-		sub.Unsubscribe()
-		opts.Shown(evs[cut-1].Seq) // the tui drew the first half, then failed
-		return errors.New("terminal lost")
-	})
-	var out, errOut bytes.Buffer
-	err := executeRunWithin(t, context.Background(), &out, &errOut, runUI{mode: uiTUI})
-	if code := exitOf(err); code != 1 {
-		t.Errorf("exit %d, want 1 for a failed tui", code)
-	}
-	var want bytes.Buffer
-	r := plain.New(&want, false)
-	for _, e := range evs[cut:] {
-		r.Handle(e)
-	}
-	r.Close()
-	got, _, _ := strings.Cut(out.String(), "\nrun 20261212-153000-a1b2:")
-	if strings.TrimRight(got, "\n") != strings.TrimRight(want.String(), "\n") {
-		t.Errorf("fallback output is not exactly the events after the tui's last frame:\n--- got\n%s\n--- want\n%s", got, want.String())
-	}
-	if strings.Contains(errOut.String(), "could not be kept") {
-		t.Errorf("events reported lost: %q", errOut.String())
 	}
 }
 
