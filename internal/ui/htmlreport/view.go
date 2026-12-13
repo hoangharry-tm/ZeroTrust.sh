@@ -2,7 +2,6 @@ package htmlreport
 
 import (
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -208,24 +207,14 @@ func thousands(n int64) string {
 	return b.String()
 }
 
-// absurdUSD is where a dollar figure stops being shown in full: run.json is
-// pipeline-written, but a corrupt value must not print 300 digits.
-const absurdUSD = 1e9
-
-// money formats a dollar value: a sign before the "$", and %g for a value
-// too large to be real.
+// money formats a dollar value, or "invalid" for a value no run reports
+// (sanitize.ValidUSD): run.json is pipeline-written, but a corrupt value
+// must not pass for a real cost or print 300 digits.
 func money(v float64, format func(float64) string) string {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if !sanitize.ValidUSD(v) {
 		return "invalid"
 	}
-	sign := ""
-	if v < 0 {
-		sign, v = "-", -v
-	}
-	if v >= absurdUSD {
-		return sign + "$" + strconv.FormatFloat(v, 'g', 4, 64)
-	}
-	return sign + "$" + format(v)
+	return "$" + format(v)
 }
 
 // usd formats spend and budgets: four decimals under a dollar, two above.

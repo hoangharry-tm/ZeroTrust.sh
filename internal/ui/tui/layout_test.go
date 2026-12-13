@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -97,11 +98,51 @@ func TestGauge(t *testing.T) {
 		{1, "━━━━━━━━", ""},
 		{2, "━━━━━━━━", ""},
 		{-1, "", "────────"},
+		{math.NaN(), "", "────────"},
+		{math.Inf(1), "━━━━━━━━", ""},
+		{math.Inf(-1), "", "────────"},
 	}
 	for _, c := range cases {
 		f, tr := gauge(c.frac, 8)
 		if f != c.filled || tr != c.track {
 			t.Errorf("gauge(%v) = %q %q, want %q %q", c.frac, f, tr, c.filled, c.track)
+		}
+	}
+}
+
+// TestClampFrac pins the clamp itself, NaN included: on arm64 int(NaN) is 0
+// and the gauge looks right either way, so only this catches a clamp that
+// lets NaN through to the amd64 conversion.
+func TestClampFrac(t *testing.T) {
+	for in, want := range map[float64]float64{-1: 0, 0: 0, 0.4: 0.4, 1: 1, 7: 1, math.Inf(1): 1, math.Inf(-1): 0} {
+		if got := clampFrac(in); got != want {
+			t.Errorf("clampFrac(%v) = %v, want %v", in, got, want)
+		}
+	}
+	if got := clampFrac(math.NaN()); got != 0 {
+		t.Errorf("clampFrac(NaN) = %v, want 0", got)
+	}
+}
+
+// TestHeaderAbsurdMoney: spend or budgets no run reports (NaN, ±Inf,
+// negative, ±1e308) show as "invalid" and never widen the header.
+func TestHeaderAbsurdMoney(t *testing.T) {
+	nan, inf := math.NaN(), math.Inf(1)
+	for _, c := range []struct{ usd, budget float64 }{
+		{nan, 5}, {inf, 5}, {-inf, 5}, {1e308, 5}, {-1e308, 5}, {-0.5, 5},
+		{0.5, 1e308}, {0.5, inf}, {nan, 0}, {1e308, 0}, {-2, 0},
+	} {
+		for _, w := range []int{80, 100} {
+			m := replayModel(t, nil, w, 30, modeNone, true)
+			m.st.apply(events.Event{Kind: events.EventBudgetTick, Usage: &events.Usage{USD: c.usd, BudgetUSD: c.budget}})
+			lay := computeLayout(w, 30)
+			hdr := m.header(lay)
+			if hdr.width() > lay.W {
+				t.Errorf("usd %v budget %v at %d columns: header is %d wide", c.usd, c.budget, w, hdr.width())
+			}
+			if h := plain(m.paint.paint(hdr)); !strings.Contains(h, "invalid") {
+				t.Errorf("usd %v budget %v: header %q does not mark the figure invalid", c.usd, c.budget, h)
+			}
 		}
 	}
 }

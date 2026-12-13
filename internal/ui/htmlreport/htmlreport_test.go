@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -544,9 +545,10 @@ func TestMoneyFormatting(t *testing.T) {
 	for _, c := range []struct {
 		got, want string
 	}{
-		{usd(0), "$0"}, {usd(0.035912), "$0.0359"}, {usd(2), "$2.00"}, {usd(-0.5), "-$0.5000"},
-		{usd(1e300), "$1e+300"}, {usd(-3e12), "-$3e+12"},
-		{priceUSD(0.6), "$0.60"}, {priceUSD(0.125), "$0.125"}, {priceUSD(1e15), "$1e+15"},
+		{usd(0), "$0"}, {usd(0.035912), "$0.0359"}, {usd(2), "$2.00"}, {usd(1e9), "$1000000000.00"},
+		{usd(-0.5), "invalid"}, {usd(1e300), "invalid"}, {usd(-3e12), "invalid"},
+		{usd(math.NaN()), "invalid"}, {usd(math.Inf(1)), "invalid"}, {usd(math.Inf(-1)), "invalid"},
+		{priceUSD(0.6), "$0.60"}, {priceUSD(0.125), "$0.125"}, {priceUSD(1e15), "invalid"}, {priceUSD(-1), "invalid"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)

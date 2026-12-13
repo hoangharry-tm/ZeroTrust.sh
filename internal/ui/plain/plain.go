@@ -13,7 +13,6 @@ package plain
 import (
 	"fmt"
 	"io"
-	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,14 +233,10 @@ func verdictWord(v string) (word string, style theme.ANSIStyle, known bool) {
 	return "UNKNOWN", theme.ANSI.Faint, false
 }
 
-// maxUSD bounds a believable dollar figure in a budget line.
-const maxUSD = 1e9
-
-// money formats a dollar figure, or "invalid" for a value no run reports:
-// negative, not finite, or beyond maxUSD (which would also print hundreds of
-// digits).
+// money formats a dollar figure, or "invalid" for a value no run reports
+// (sanitize.ValidUSD).
 func money(v float64, prec int) string {
-	if math.IsNaN(v) || v < 0 || v > maxUSD { // +Inf > maxUSD, -Inf < 0
+	if !sanitize.ValidUSD(v) {
 		return "invalid"
 	}
 	return "$" + strconv.FormatFloat(v, 'f', prec, 64)

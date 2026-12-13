@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
 )
 
@@ -76,9 +77,19 @@ func (m *model) budget() (usd, budget float64, known bool) {
 	return usd, budget, known
 }
 
+// clampFrac clamps a gauge fraction to [0, 1], NaN to 0. math.Max and
+// math.Min pass NaN through, and converting NaN to an int is not portable:
+// on amd64 it is math.MinInt64, which made strings.Repeat panic.
+func clampFrac(frac float64) float64 {
+	if !(frac > 0) {
+		return 0
+	}
+	return math.Min(1, frac)
+}
+
 // gauge is the budget bar: block characters plus, always, the text value.
 func gauge(frac float64, cells int) (filled, track string) {
-	frac = math.Max(0, math.Min(1, frac))
+	frac = clampFrac(frac)
 	halves := int(math.Round(frac * float64(cells*2)))
 	if frac > 0 && halves == 0 {
 		halves = 1 // anything spent shows
@@ -91,7 +102,14 @@ func gauge(frac float64, cells int) (filled, track string) {
 	return filled, strings.Repeat("─", cells-full-half)
 }
 
-func money(v float64) string { return "$" + strconv.FormatFloat(v, 'f', 2, 64) }
+// money formats a header dollar figure, or "invalid" for a value no run
+// reports (sanitize.ValidUSD).
+func money(v float64) string {
+	if !sanitize.ValidUSD(v) {
+		return "invalid"
+	}
+	return "$" + strconv.FormatFloat(v, 'f', 2, 64)
+}
 
 func (m *model) header(lay layout) line {
 	wide := lay.W >= 90
