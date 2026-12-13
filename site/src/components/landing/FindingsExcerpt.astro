@@ -18,6 +18,7 @@ const rows = [...frame.candidates].sort(
 );
 ---
 
+<div class="excerpt">
 <div class="scroll" role="region" tabindex="0" aria-label="Findings excerpt, scrolls sideways">
 	<table class="findings">
 		<caption>Illustrative excerpt; synthetic data, not a recorded run.</caption>
@@ -50,8 +51,12 @@ const rows = [...frame.candidates].sort(
 <p class="legend">
 	Every confirmed finding was re-run against a freshly reset copy of the target and reproduced.
 </p>
+</div>
 
 <style>
+	.excerpt {
+		min-width: 0;
+	}
 	.scroll {
 		overflow-x: auto;
 		min-width: 0;
