@@ -117,6 +117,11 @@ func Write(runDir string) (string, error) {
 		_ = tmp.Close()
 		return "", fmt.Errorf("htmlreport: write report.html: %w", err)
 	}
+	// Flush to disk before the rename makes the new page visible.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("htmlreport: write report.html: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("htmlreport: write report.html: %w", err)
 	}

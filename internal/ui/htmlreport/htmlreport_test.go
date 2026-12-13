@@ -1,11 +1,13 @@
 package htmlreport
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 )
@@ -442,7 +445,7 @@ func TestMissingAndCorruptInputs(t *testing.T) {
 			"pocs/20261212-153000-a1b2-003.json is not a valid finding",
 			"pocs/zz-empty.json is not a valid finding",
 			"events.jsonl was read only up to a problem (1 events kept)",
-			"proxy.jsonl stopped decoding after 1 entries",
+			"proxy.jsonl: 1 line(s) could not be decoded and were skipped",
 			"was not found in proxy.jsonl",
 		} {
 			if !strings.Contains(page, want) {
@@ -520,4 +523,125 @@ func TestReportSize(t *testing.T) {
 	if len(page) > 512<<10 {
 		t.Errorf("fixture report is %d bytes; expected well under 512 KiB", len(page))
 	}
+}
+
+func TestTraceKeepsFirstRowsAndCountsTheRest(t *testing.T) {
+	in, err := load(fixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, note := buildTrace(in.events[:3], in.evTotal)
+	if len(rows) != 3 || !strings.Contains(note, fmt.Sprintf("%d more events in events.jsonl", in.evTotal-3)) {
+		t.Fatalf("rows = %d, note = %q", len(rows), note)
+	}
+	if len(in.ix.submitted) != 7 || len(in.ix.verdict) != 7 {
+		t.Fatalf("index holds %d submitted / %d verdicts", len(in.ix.submitted), len(in.ix.verdict))
+	}
+}
+
+func TestReadLineSkipsOverlongLines(t *testing.T) {
+	br := bufio.NewReaderSize(strings.NewReader("short\n"+strings.Repeat("x", 100)+"\nlast"), 16)
+	var got []string
+	for {
+		line, long, err := readLine(br, 20)
+		if long {
+			got = append(got, "<long>")
+		} else if len(line) > 0 {
+			got = append(got, string(line))
+		}
+		if err != nil {
+			break
+		}
+	}
+	if strings.Join(got, ",") != "short,<long>,last" {
+		t.Fatalf("lines = %q", got)
+	}
+}
+
+// Inputs that are symlinks are never followed, and a FIFO never blocks Write.
+func TestSymlinksAndFIFOsAreRefused(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.jsonl")
+	if err := os.WriteFile(secret, []byte(`{"seq":1,"time":"2026-01-01T00:00:00Z","kind":"warning","detail":"OUTSIDE-SECRET"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(outside, "pocs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("symlinked inputs", func(t *testing.T) {
+		dir := copyDir(t, fixtureDir)
+		for _, f := range []string{"events.jsonl", "proxy.jsonl", "pocs/20261212-153000-a1b2-003.json"} {
+			if err := os.Remove(filepath.Join(dir, f)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(secret, filepath.Join(dir, f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page := writeReport(t, dir)
+		if strings.Contains(page, "OUTSIDE-SECRET") {
+			t.Fatal("a symlinked input was followed outside the run directory")
+		}
+		for _, want := range []string{
+			"events.jsonl was skipped: not a regular file: it is a symlink (not followed)",
+			"proxy.jsonl was skipped: not a regular file: it is a symlink (not followed)",
+			"pocs/20261212-153000-a1b2-003.json was skipped: it is a symlink (not followed)",
+		} {
+			if !strings.Contains(page, want) {
+				t.Errorf("page lacks %q", want)
+			}
+		}
+	})
+	t.Run("symlinked pocs dir", func(t *testing.T) {
+		dir := copyDir(t, fixtureDir)
+		if err := os.RemoveAll(filepath.Join(dir, "pocs")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "pocs"), filepath.Join(dir, "pocs")); err != nil {
+			t.Fatal(err)
+		}
+		if page := writeReport(t, dir); !strings.Contains(page, "pocs/ was skipped: it is a symlink (not followed), not a directory") {
+			t.Error("symlinked pocs/ not reported")
+		}
+	})
+	t.Run("symlinked run.json", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outside, "run.json"), []byte(`{"run_id":"x"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "run.json"), filepath.Join(dir, "run.json")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Write(dir); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Errorf("Write = %v, want a symlink refusal", err)
+		}
+	})
+	t.Run("fifo events", func(t *testing.T) {
+		dir := copyDir(t, fixtureDir)
+		ev := filepath.Join(dir, "events.jsonl")
+		if err := os.Remove(ev); err != nil {
+			t.Fatal(err)
+		}
+		if err := mkfifo(ev); err != nil {
+			t.Skipf("mkfifo: %v", err)
+		}
+		done := make(chan string, 1)
+		go func() {
+			path, err := Write(dir)
+			if err != nil {
+				done <- "error: " + err.Error()
+				return
+			}
+			b, _ := os.ReadFile(path)
+			done <- string(b)
+		}()
+		select {
+		case page := <-done:
+			if !strings.Contains(page, "events.jsonl was skipped: not a regular file: it is a FIFO") {
+				t.Errorf("FIFO not reported; got %.200q", page)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Write hung on a FIFO at events.jsonl")
+		}
+	})
 }

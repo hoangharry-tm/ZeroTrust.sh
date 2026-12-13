@@ -229,21 +229,23 @@ type eventIndex struct {
 	verdict   map[string]events.Event // last oracle_verdict by candidate ID
 }
 
-func indexEvents(evs []events.Event) eventIndex {
-	ix := eventIndex{submitted: map[string]events.Event{}, verdict: map[string]events.Event{}}
-	for _, e := range evs {
-		switch e.Kind {
-		case events.EventCandidateSubmitted:
-			if _, ok := ix.submitted[e.CandidateID]; !ok && e.CandidateID != "" {
-				ix.submitted[e.CandidateID] = e
-			}
-		case events.EventOracleVerdict:
-			if e.CandidateID != "" {
-				ix.verdict[e.CandidateID] = e
-			}
-		}
+func newEventIndex() eventIndex {
+	return eventIndex{submitted: map[string]events.Event{}, verdict: map[string]events.Event{}}
+}
+
+// add records what e says about a candidate.
+func (ix eventIndex) add(e events.Event) {
+	if e.CandidateID == "" {
+		return
 	}
-	return ix
+	switch e.Kind {
+	case events.EventCandidateSubmitted:
+		if _, ok := ix.submitted[e.CandidateID]; !ok {
+			ix.submitted[e.CandidateID] = e
+		}
+	case events.EventOracleVerdict:
+		ix.verdict[e.CandidateID] = e
+	}
 }
 
 func eventRoute(e events.Event) string {
@@ -321,13 +323,13 @@ func build(in *inputs) page {
 		{Label: "Attack timeout", Value: line(s.AttackTimeout)},
 	}
 
-	ix := indexEvents(in.events)
+	ix := in.ix
 	p.Findings = buildFindings(in, ix)
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
 	p.HasTrace = in.hasEvents
 	if in.hasEvents {
-		p.Trace, p.TraceNote = buildTrace(in.events)
+		p.Trace, p.TraceNote = buildTrace(in.events, in.evTotal)
 	}
 	p.Gaps = []gapGroup{
 		{Title: "Recon gaps", Items: texts(r.ReconGaps)},
@@ -626,11 +628,13 @@ func buildEnv(r runFile) []kv {
 	return env
 }
 
-func buildTrace(evs []events.Event) ([]traceView, string) {
+func buildTrace(evs []events.Event, total int) ([]traceView, string) {
 	note := ""
 	if len(evs) > maxTraceRows {
-		note = fmt.Sprintf("Showing the first %d of %d events.", maxTraceRows, len(evs))
 		evs = evs[:maxTraceRows]
+	}
+	if total > len(evs) {
+		note = fmt.Sprintf("Showing the first %d events; %d more events in events.jsonl.", len(evs), total-len(evs))
 	}
 	out := make([]traceView, 0, len(evs))
 	prev := "\x00"
