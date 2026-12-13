@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,5 +39,10 @@ func TestLongIDsStayApartParity(t *testing.T) {
 	}
 	if k := key(id1); len(k) > maxCell+65 {
 		t.Errorf("key of a long ID is %d bytes, want it bounded", len(k))
+	}
+	// The key carries the whole SHA-256 of the ID, in hex, not a cut of it.
+	sum := sha256.Sum256([]byte(id1))
+	if k := key(id1); !strings.HasSuffix(k, "#"+hex.EncodeToString(sum[:])) {
+		t.Errorf("key of a long ID does not end in its full digest: %q", k[maxCell:])
 	}
 }

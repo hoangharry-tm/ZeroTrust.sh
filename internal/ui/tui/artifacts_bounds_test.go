@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
@@ -321,8 +322,10 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 
 // TestRunDirNoteIsCappedOneLine: a run-directory note built from a hostile
 // file name and finding ID, made of bidi overrides, escapes and line breaks,
-// stays one line of at most maxNoteText bytes with none of them raw.
+// stays one line of at most 2 KiB with none of them raw. The cap is
+// written out, not read from maxNoteText, so raising the constant fails.
 func TestRunDirNoteIsCappedOneLine(t *testing.T) {
+	const noteCap = 2048
 	const hostile = "\u202e\x1b[2J\n"
 	dir := t.TempDir()
 	longID := strings.Repeat(hostile, 1000) // over maxNoteText once sanitised
@@ -338,8 +341,8 @@ func TestRunDirNoteIsCappedOneLine(t *testing.T) {
 	a := loadArtifacts(dir, nil)
 	var missing, corrupt, repeat bool
 	for _, n := range a.notes {
-		if len(n.Text) > maxNoteText {
-			t.Errorf("note is %d bytes, over the %d cap: %.80q", len(n.Text), maxNoteText, n.Text)
+		if len(n.Text) > noteCap {
+			t.Errorf("note is %d bytes, over the %d cap: %.80q", len(n.Text), noteCap, n.Text)
 		}
 		if strings.ContainsAny(n.Text, "\n\r\x1b\u202e") {
 			t.Errorf("note keeps a raw control: %.80q", n.Text)
@@ -354,40 +357,85 @@ func TestRunDirNoteIsCappedOneLine(t *testing.T) {
 }
 
 // TestCompactFootKeepsTheProxyID: on a short terminal the evidence pane's
-// one-line foot names its source with the proxy log entry's ID first, so
-// the 80-column pane cuts the words after it, not the ID.
+// one-line foot names its source with what matters most first: the proxy
+// log entry's ID when proxy.jsonl supplied any part of the exchange
+// (request and response, response only, request only, or the last
+// exchange on the route), else the pocs file. The 80-column pane then cuts
+// the words after it, not the ID.
 func TestCompactFootKeepsTheProxyID(t *testing.T) {
-	dir := filepath.Join("..", "htmlreport", "testdata", "vulnapp-run")
-	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
-	if err != nil {
-		t.Fatal(err)
+	foot := func(m *model, id string) string {
+		m.candSel = id
+		return lines(plain(m.render()))[computeLayout(80, 24).TopH-1]
 	}
-	evs, err := events.ReadJSONL(f)
-	_ = f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := replayModel(t, evs, 80, 24, modeNone, false)
-	m.arts = loadArtifacts(dir, evs)
-	m.done = true
-	m.st.merge(m.arts)
-	fromProxy := 0
-	for _, c := range m.st.cands {
-		x := m.arts.evidence[c.ID]
-		if x == nil || !strings.Contains(x.Source, "from proxy.jsonl px-") {
-			continue
+	t.Run("fixture", func(t *testing.T) {
+		dir := filepath.Join("..", "htmlreport", "testdata", "vulnapp-run")
+		f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+		if err != nil {
+			t.Fatal(err)
 		}
-		fromProxy++
-		id := x.Source[strings.Index(x.Source, "px-"):]
-		id = id[:strings.IndexByte(id, ' ')]
-		m.candSel = c.ID
-		out := plain(m.render())
-		foot := lines(out)[computeLayout(80, 24).TopH-1]
-		if !strings.Contains(foot, "CONFIRMED  "+id+" · ") {
-			t.Errorf("%s: the foot does not show %s whole: %q", c.ID, id, foot)
+		evs, err := events.ReadJSONL(f)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if fromProxy == 0 {
-		t.Fatal("the fixture has no evidence filled from proxy.jsonl")
-	}
+		m := replayModel(t, evs, 80, 24, modeNone, false)
+		m.arts = loadArtifacts(dir, evs)
+		m.done = true
+		m.st.merge(m.arts)
+		fromProxy, fromFile := 0, 0
+		for _, c := range m.st.cands {
+			x := m.arts.evidence[c.ID]
+			switch {
+			case x == nil:
+			case strings.Contains(x.Source, "from proxy.jsonl px-"):
+				fromProxy++
+				id := x.Source[strings.Index(x.Source, "px-"):]
+				id = id[:strings.IndexByte(id, ' ')]
+				if got := foot(m, c.ID); !strings.Contains(got, "CONFIRMED  "+id+" · ") {
+					t.Errorf("%s: the foot does not lead with %s: %q", c.ID, id, got)
+				}
+			case strings.HasPrefix(x.Source, "oracle evidence, pocs/"):
+				fromFile++
+				if got := foot(m, c.ID); !strings.Contains(got, "CONFIRMED  pocs/") {
+					t.Errorf("%s: the foot does not lead with the pocs file: %q", c.ID, got)
+				}
+			}
+		}
+		if fromProxy == 0 || fromFile == 0 {
+			t.Fatalf("the fixture lacks evidence filled from proxy.jsonl (%d) or carried whole (%d)", fromProxy, fromFile)
+		}
+	})
+	t.Run("request only and route", func(t *testing.T) {
+		dir := t.TempDir()
+		confirmedRun(t, dir, "r")
+		writeJSON(t, filepath.Join(dir, "pocs", "r.json"), pocFinding("r", "/poc",
+			core.Evidence{Kind: core.OracleCanary, Response: &core.HTTPResponse{Status: 200}, ProxyLogRef: "px-req"}))
+		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"), strings.Join([]string{
+			`{"id":"px-req","request":{"method":"GET","url":"http://zt-target/r"}}`,
+			`{"id":"px-route","request":{"method":"GET","url":"http://zt-target/route"},"response":{"status":200}}`,
+		}, "\n")+"\n")
+		t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+		var evs []events.Event
+		for _, c := range [][2]string{{"r", "/r"}, {"p", "/route"}} {
+			evs = append(evs,
+				events.Event{Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: c[0], Class: "injection", Method: "GET", Route: c[1]},
+				events.Event{Kind: events.EventOracleVerdict, Time: t0, Stage: "confirm", CandidateID: c[0], Oracle: "canary", Verdict: "confirmed"})
+		}
+		m := replayModel(t, evs, 80, 24, modeNone, false)
+		m.arts = loadArtifacts(dir, evs)
+		m.done = true
+		m.st.merge(m.arts)
+		for id, want := range map[string]string{
+			"r": "px-req · request from proxy.jsonl",
+			"p": "px-route · proxy.jsonl, the last exchange on this route",
+		} {
+			c := m.st.candidateFor(id)
+			if x := exchangeFor(c, m.arts); x == nil || x.brief() != want {
+				t.Errorf("%s: brief %+v, want %q", id, x, want)
+			}
+			if got := foot(m, id); !strings.Contains(got, "CONFIRMED  "+want[:strings.Index(want, " · ")+len(" · ")]) {
+				t.Errorf("%s: foot %q does not lead with the ID of %q", id, got, want)
+			}
+		}
+	})
 }
