@@ -62,11 +62,12 @@ var Light = Palette{
 
 // ANSIStyle is one semantic token for 16-colour terminals, the baseline the
 // TUI is designed for. Index is an ANSI colour 0-15, or -1 for the terminal's
-// default foreground. Faint is SGR 2; Reverse is SGR 7.
+// default foreground. Faint is SGR 2, Reverse is SGR 7 and Bold is SGR 1.
 type ANSIStyle struct {
 	Index   int
 	Faint   bool
 	Reverse bool
+	Bold    bool
 }
 
 // ANSIPalette holds the six semantic tokens of the 16-colour palette.
@@ -81,18 +82,18 @@ type ANSIPalette struct {
 	Accent ANSIStyle
 	// Alarm: red: CONFIRMED only.
 	Alarm ANSIStyle
-	// Selection: reverse video: the selected row.
+	// Selection: bold plus the selection marker: the selected row.
 	Selection ANSIStyle
 }
 
 // ANSI is the 16-colour palette.
 var ANSI = ANSIPalette{
-	Fg:        ANSIStyle{Index: -1, Faint: false, Reverse: false},
-	Muted:     ANSIStyle{Index: -1, Faint: true, Reverse: false},
-	Faint:     ANSIStyle{Index: 8, Faint: false, Reverse: false},
-	Accent:    ANSIStyle{Index: 3, Faint: false, Reverse: false},
-	Alarm:     ANSIStyle{Index: 1, Faint: false, Reverse: false},
-	Selection: ANSIStyle{Index: -1, Faint: false, Reverse: true},
+	Fg:        ANSIStyle{Index: -1, Faint: false, Reverse: false, Bold: false},
+	Muted:     ANSIStyle{Index: -1, Faint: true, Reverse: false, Bold: false},
+	Faint:     ANSIStyle{Index: 8, Faint: false, Reverse: false, Bold: false},
+	Accent:    ANSIStyle{Index: 3, Faint: false, Reverse: false, Bold: false},
+	Alarm:     ANSIStyle{Index: 1, Faint: false, Reverse: false, Bold: false},
+	Selection: ANSIStyle{Index: -1, Faint: false, Reverse: false, Bold: true},
 }
 
 // VerdictStyle is how a confirmation verdict is drawn: an upper-case word in a
@@ -108,11 +109,23 @@ type VerdictStyle struct {
 
 // Verdicts maps a verdict as written in run.json to its style.
 var Verdicts = map[string]VerdictStyle{
-	"confirmed":     {Word: "CONFIRMED", Dark: color.RGBA{R: 0xFF, G: 0x5D, B: 0x47, A: 0xFF}, Light: color.RGBA{R: 0xBF, G: 0x2A, B: 0x16, A: 0xFF}, ANSI: ANSIStyle{Index: 1, Faint: false, Reverse: false}, Rule: true},
-	"error":         {Word: "ERROR", Dark: color.RGBA{R: 0xE8, G: 0xA3, B: 0x3D, A: 0xFF}, Light: color.RGBA{R: 0x8C, G: 0x5A, B: 0x00, A: 0xFF}, ANSI: ANSIStyle{Index: 3, Faint: false, Reverse: false}, Rule: false},
-	"unconfirmed":   {Word: "UNCONFIRMED", Dark: color.RGBA{R: 0xA6, G: 0xA8, B: 0xAC, A: 0xFF}, Light: color.RGBA{R: 0x4D, G: 0x4F, B: 0x53, A: 0xFF}, ANSI: ANSIStyle{Index: -1, Faint: true, Reverse: false}, Rule: false},
-	"not_evaluated": {Word: "NOT EVALUATED", Dark: color.RGBA{R: 0x84, G: 0x86, B: 0x8A, A: 0xFF}, Light: color.RGBA{R: 0x66, G: 0x68, B: 0x6C, A: 0xFF}, ANSI: ANSIStyle{Index: 8, Faint: false, Reverse: false}, Rule: false},
+	"confirmed":     {Word: "CONFIRMED", Dark: color.RGBA{R: 0xFF, G: 0x5D, B: 0x47, A: 0xFF}, Light: color.RGBA{R: 0xBF, G: 0x2A, B: 0x16, A: 0xFF}, ANSI: ANSIStyle{Index: 1, Faint: false, Reverse: false, Bold: false}, Rule: true},
+	"error":         {Word: "ERROR", Dark: color.RGBA{R: 0xE8, G: 0xA3, B: 0x3D, A: 0xFF}, Light: color.RGBA{R: 0x8C, G: 0x5A, B: 0x00, A: 0xFF}, ANSI: ANSIStyle{Index: 3, Faint: false, Reverse: false, Bold: false}, Rule: false},
+	"unconfirmed":   {Word: "UNCONFIRMED", Dark: color.RGBA{R: 0xA6, G: 0xA8, B: 0xAC, A: 0xFF}, Light: color.RGBA{R: 0x4D, G: 0x4F, B: 0x53, A: 0xFF}, ANSI: ANSIStyle{Index: -1, Faint: true, Reverse: false, Bold: false}, Rule: false},
+	"not_evaluated": {Word: "NOT EVALUATED", Dark: color.RGBA{R: 0x84, G: 0x86, B: 0x8A, A: 0xFF}, Light: color.RGBA{R: 0x66, G: 0x68, B: 0x6C, A: 0xFF}, ANSI: ANSIStyle{Index: 8, Faint: false, Reverse: false, Bold: false}, Rule: false},
 }
+
+// SelectionBackground is the selected row's background in truecolor.
+func (p Palette) SelectionBackground() color.RGBA { return p.Surface2 }
+
+// SelectionForeground is the selected row's text colour in truecolor. A
+// verdict word keeps its own colour.
+func (p Palette) SelectionForeground() color.RGBA { return p.TextEmph }
+
+// SelectionMarker leads the selected row in every colour mode, so the
+// selection survives without colour. Under NO_COLOR the row is also drawn
+// in reverse video; in 16 colours it is bold (ANSI.Selection).
+const SelectionMarker = "›"
 
 // VerdictWidth is the width of the verdict column: the longest verdict word.
 const VerdictWidth = 13

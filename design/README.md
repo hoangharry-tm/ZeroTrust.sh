@@ -38,7 +38,9 @@ above red so the greys do not read as brown on most panels.
 
 Every text role is checked against all three surfaces in both modes, using the
 WCAG 2.x relative-luminance formula. Text, including every verdict word, must
-reach 4.5:1. The two line roles are decorative hairlines: no state is carried
+reach 4.5:1. That floor is enforced in the generator's code for every `text-*`
+role, the accent and the alarm: a `min` in `tokens.json` can raise it but not
+lower it, and a text role left out of the contrast list is still checked. The two line roles are decorative hairlines: no state is carried
 by them alone (focus uses the accent stroke and a heavy border shape; the
 confirmed rule uses the alarm colour), so they carry no requirement and are
 listed only for completeness.
@@ -77,11 +79,19 @@ shape always carries the state and colour only backs it up.
 | `faint` | 8 (bright black) | empty cells, timestamps, `NOT EVALUATED` |
 | `accent` | 3 (yellow) | focus, proxy, `ERROR` |
 | `alarm` | 1 (red) | `CONFIRMED` only |
-| `selection` | reverse video (SGR 7) | the selected row |
+| `selection` | bold (SGR 1) | the selected row, after the `›` marker |
 
 Known limit: some light terminal themes draw ANSI yellow with low contrast.
 That is the terminal theme's palette, outside what these tokens control; the
 `ERROR` word stays readable because it is a word, not a colour.
+
+## Selection
+
+The selected row is a tint, not a block: `surface-2` behind `text-emph` in
+truecolor, bold in 16 colours, and reverse video only under `NO_COLOR`, where
+there is no colour to lose. A verdict word keeps its own colour inside the
+selection, so `CONFIRMED` stays red text and never becomes a red badge. The
+`›` marker leads the selected row in every mode.
 
 ## Verdicts
 

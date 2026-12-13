@@ -18,6 +18,7 @@ type Tokens struct {
 	Color       ColorSet    `json:"color"`
 	Contrast    []Pair      `json:"contrast"`
 	Verdicts    []Verdict   `json:"verdicts"`
+	Selection   Selection   `json:"selection"`
 	ANSI16      []ANSIToken `json:"ansi16"`
 	Font        Font        `json:"font"`
 	Weights     []Named     `json:"weights"`
@@ -59,12 +60,22 @@ type Verdict struct {
 	Rule bool   `json:"rule"`
 }
 
+// Selection describes how the selected row is drawn in each colour mode.
+type Selection struct {
+	Background string `json:"background"`
+	Foreground string `json:"foreground"`
+	Marker     string `json:"marker"`
+	NoColor    string `json:"noColor"`
+	Use        string `json:"use"`
+}
+
 // ANSIToken is one semantic token of the 16-colour terminal palette.
 type ANSIToken struct {
 	Name    string `json:"name"`
 	Index   int    `json:"index"`
 	Faint   bool   `json:"faint"`
 	Reverse bool   `json:"reverse"`
+	Bold    bool   `json:"bold"`
 	Use     string `json:"use"`
 }
 
@@ -177,10 +188,28 @@ func (t *Tokens) validate() error {
 			return fmt.Errorf("verdict %q: unknown ansi16 token %q", v.Key, v.ANSI)
 		}
 	}
+	for _, name := range []string{t.Selection.Background, t.Selection.Foreground} {
+		if r := t.role(name); r == nil || !t.adopted(name) {
+			return fmt.Errorf("selection: unknown role %q", name)
+		}
+	}
+	if t.Selection.Marker == "" || t.Selection.NoColor != "reverse" {
+		return fmt.Errorf("selection: a marker is required and noColor must be \"reverse\"")
+	}
 	if len(t.Type) == 0 || len(t.Space) == 0 || len(t.Weights) == 0 {
 		return fmt.Errorf("type, space and weights must not be empty")
 	}
 	return nil
+}
+
+// adopted reports whether name is an adopted role, not an alternate.
+func (t *Tokens) adopted(name string) bool {
+	for _, r := range t.Color.Roles {
+		if r.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // role finds an adopted role or an alternate by name.

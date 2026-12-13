@@ -47,6 +47,8 @@ func CSS(t *Tokens) []byte {
 	for _, v := range t.Verdicts {
 		fmt.Fprintf(&b, "  --zt-verdict-%s: var(--zt-%s);\n", kebab(v.Key), v.Role)
 	}
+	fmt.Fprintf(&b, "  --zt-selection-bg: var(--zt-%s);\n", t.Selection.Background)
+	fmt.Fprintf(&b, "  --zt-selection-fg: var(--zt-%s);\n", t.Selection.Foreground)
 	b.WriteString("}\n\n")
 
 	palette := func(indent, mode string) {
@@ -93,8 +95,8 @@ func Go(t *Tokens) ([]byte, error) {
 
 	b.WriteString("// ANSIStyle is one semantic token for 16-colour terminals, the baseline the\n")
 	b.WriteString("// TUI is designed for. Index is an ANSI colour 0-15, or -1 for the terminal's\n")
-	b.WriteString("// default foreground. Faint is SGR 2; Reverse is SGR 7.\n")
-	b.WriteString("type ANSIStyle struct {\n\tIndex   int\n\tFaint   bool\n\tReverse bool\n}\n\n")
+	b.WriteString("// default foreground. Faint is SGR 2, Reverse is SGR 7 and Bold is SGR 1.\n")
+	b.WriteString("type ANSIStyle struct {\n\tIndex   int\n\tFaint   bool\n\tReverse bool\n\tBold    bool\n}\n\n")
 	b.WriteString("// ANSIPalette holds the six semantic tokens of the 16-colour palette.\n")
 	b.WriteString("type ANSIPalette struct {\n")
 	for _, a := range t.ANSI16 {
@@ -104,7 +106,7 @@ func Go(t *Tokens) ([]byte, error) {
 	b.WriteString("// ANSI is the 16-colour palette.\n")
 	b.WriteString("var ANSI = ANSIPalette{\n")
 	for _, a := range t.ANSI16 {
-		fmt.Fprintf(&b, "\t%s: ANSIStyle{Index: %d, Faint: %t, Reverse: %t},\n", goName(a.Name), a.Index, a.Faint, a.Reverse)
+		fmt.Fprintf(&b, "\t%s: ANSIStyle{Index: %d, Faint: %t, Reverse: %t, Bold: %t},\n", goName(a.Name), a.Index, a.Faint, a.Reverse, a.Bold)
 	}
 	b.WriteString("}\n\n")
 
@@ -122,10 +124,21 @@ func Go(t *Tokens) ([]byte, error) {
 				a = x
 			}
 		}
-		fmt.Fprintf(&b, "\t%q: {Word: %q, Dark: %s, Light: %s, ANSI: ANSIStyle{Index: %d, Faint: %t, Reverse: %t}, Rule: %t},\n",
-			v.Key, v.Word, goRGBA(r.Dark), goRGBA(r.Light), a.Index, a.Faint, a.Reverse, v.Rule)
+		fmt.Fprintf(&b, "\t%q: {Word: %q, Dark: %s, Light: %s, ANSI: ANSIStyle{Index: %d, Faint: %t, Reverse: %t, Bold: %t}, Rule: %t},\n",
+			v.Key, v.Word, goRGBA(r.Dark), goRGBA(r.Light), a.Index, a.Faint, a.Reverse, a.Bold, v.Rule)
 	}
 	b.WriteString("}\n\n")
+
+	sel := t.Selection
+	b.WriteString("// SelectionBackground is the selected row's background in truecolor.\n")
+	fmt.Fprintf(&b, "func (p Palette) SelectionBackground() color.RGBA { return p.%s }\n\n", goName(sel.Background))
+	b.WriteString("// SelectionForeground is the selected row's text colour in truecolor. A\n")
+	b.WriteString("// verdict word keeps its own colour.\n")
+	fmt.Fprintf(&b, "func (p Palette) SelectionForeground() color.RGBA { return p.%s }\n\n", goName(sel.Foreground))
+	b.WriteString("// SelectionMarker leads the selected row in every colour mode, so the\n")
+	b.WriteString("// selection survives without colour. Under NO_COLOR the row is also drawn\n")
+	b.WriteString("// in reverse video; in 16 colours it is bold (ANSI.Selection).\n")
+	fmt.Fprintf(&b, "const SelectionMarker = %q\n\n", sel.Marker)
 
 	width := 0
 	for _, v := range t.Verdicts {

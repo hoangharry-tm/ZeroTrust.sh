@@ -51,6 +51,8 @@
   --zt-verdict-error: var(--zt-accent);
   --zt-verdict-unconfirmed: var(--zt-text-muted);
   --zt-verdict-not-evaluated: var(--zt-text-faint);
+  --zt-selection-bg: var(--zt-surface-2);
+  --zt-selection-fg: var(--zt-text-emph);
 }
 
 :root,

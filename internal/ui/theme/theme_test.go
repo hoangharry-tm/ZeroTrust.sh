@@ -33,3 +33,17 @@ func TestVerdicts(t *testing.T) {
 		t.Error("CONFIRMED must use the alarm role")
 	}
 }
+
+// The selected row is a background tint, never reverse video in colour, so a
+// CONFIRMED word inside it stays red text rather than becoming a red block.
+func TestSelection(t *testing.T) {
+	if Dark.SelectionBackground() != Dark.Surface2 || Light.SelectionForeground() != Light.TextEmph {
+		t.Error("selection must be surface-2 behind text-emph")
+	}
+	if ANSI.Selection.Reverse || !ANSI.Selection.Bold {
+		t.Errorf("16-colour selection = %+v, want bold without reverse", ANSI.Selection)
+	}
+	if SelectionMarker == "" {
+		t.Error("SelectionMarker is empty")
+	}
+}
