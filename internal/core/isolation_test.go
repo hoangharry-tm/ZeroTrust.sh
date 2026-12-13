@@ -18,6 +18,7 @@ var enginePackages = []string{
 	engineModule + "/internal/pipeline",
 	engineModule + "/internal/agent",
 	engineModule + "/internal/sandbox",
+	engineModule + "/internal/sandbox/ztproxy",
 	engineModule + "/internal/oracle",
 	engineModule + "/internal/recon",
 	engineModule + "/internal/report",
