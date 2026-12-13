@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -312,5 +313,44 @@ func TestFmtElapsed(t *testing.T) {
 		if got := fmtElapsed(d); got != want {
 			t.Errorf("fmtElapsed(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// A renderer told its stream is incomplete never calls its closing budget
+// line final.
+func TestIncompleteBudgetIsNotFinal(t *testing.T) {
+	var buf bytes.Buffer
+	r := New(&buf, false)
+	r.Handle(events.Event{Kind: events.EventBudgetTick, Usage: &events.Usage{USD: 0.1}})
+	r.Incomplete()
+	r.Close()
+	if out := buf.String(); strings.Contains(out, "final") || !strings.Contains(out, "last") || !strings.Contains(out, "$0.1000") {
+		t.Errorf("budget line for an incomplete stream = %q, want \"last\", never \"final\"", out)
+	}
+}
+
+// Absurd usage figures print bounded and marked invalid, never as hundreds
+// of digits or as a plausible number.
+func TestAbsurdUsageIsInvalid(t *testing.T) {
+	for _, u := range []events.Usage{
+		{USD: -1e308}, {USD: 1e308}, {USD: math.NaN()}, {USD: math.Inf(1)}, {USD: math.Inf(-1)}, {USD: -0.01},
+		{USD: 0.5, BudgetUSD: math.NaN()}, {USD: 0.5, BudgetUSD: -2}, {USD: 0.5, BudgetUSD: math.Inf(1)},
+		{USD: 0.5, LLMCalls: -1}, {USD: 0.5, PromptTokens: math.MinInt64}, {USD: 0.5, OutputTokens: -7},
+	} {
+		got := usageText(u)
+		if !strings.Contains(got, "invalid") {
+			t.Errorf("usageText(%+v) = %q, want it marked invalid", u, got)
+		}
+		if len(got) > 120 {
+			t.Errorf("usageText(%+v) is %d bytes: %q", u, len(got), got)
+		}
+		for _, bad := range []string{"NaN", "Inf", "-"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("usageText(%+v) = %q contains %q", u, got, bad)
+			}
+		}
+	}
+	if got := usageText(events.Usage{USD: 0.0359, BudgetUSD: 2, LLMCalls: 22, PromptTokens: 161639, OutputTokens: 5973}); got != "$0.0359 of $2.00  calls 22  tokens 161639 in, 5973 out" {
+		t.Errorf("a sane usage changed format: %q", got)
 	}
 }

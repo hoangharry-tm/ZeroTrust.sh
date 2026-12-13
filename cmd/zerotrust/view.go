@@ -109,6 +109,9 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 			r.Handle(e)
 			return true
 		})
+		if warning != "" || err != nil {
+			r.Incomplete() // a truncated file or a stopped replay: its last budget is not final
+		}
 		r.Close()
 		if err != nil {
 			return exitCode(1, fmt.Errorf("view: replay: %w", err))

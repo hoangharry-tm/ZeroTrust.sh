@@ -66,6 +66,9 @@ func TestViewTruncatedIsAWarning(t *testing.T) {
 	if !strings.Contains(out.String(), "attack    started") {
 		t.Errorf("events before the truncation not shown:\n%s", out.String())
 	}
+	if strings.Contains(out.String(), "final") || !strings.Contains(out.String(), "budget         last") {
+		t.Errorf("a truncated replay's budget line must say last, not final:\n%s", out.String())
+	}
 }
 
 func TestViewArgumentValidation(t *testing.T) {

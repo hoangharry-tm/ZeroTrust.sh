@@ -13,6 +13,7 @@ package plain
 import (
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type Renderer struct {
 	w      io.Writer
 	color  bool
 	closed bool
+
+	incomplete bool // the caller knows the stream was cut short
 
 	start time.Time // first non-zero event time: the origin of elapsed times
 
@@ -104,8 +107,18 @@ func (r *Renderer) Handle(e events.Event) {
 	}
 }
 
-// Close writes the final budget line, when the run reported any usage, and
-// stops the Renderer. It is idempotent.
+// Incomplete tells the Renderer that the events it was given are not the
+// whole run (a truncated events.jsonl, a replay stopped early, events lost
+// in delivery), so Close labels its budget line "last", not "final".
+func (r *Renderer) Incomplete() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.incomplete = true
+}
+
+// Close writes the closing budget line, when the run reported any usage, and
+// stops the Renderer. The line says "final" only if Incomplete was not
+// called. It is idempotent.
 func (r *Renderer) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -114,7 +127,11 @@ func (r *Renderer) Close() {
 	}
 	r.closed = true
 	if r.usage != nil {
-		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), "final  "+usageText(*r.usage))
+		label := "final  "
+		if r.incomplete {
+			label = "last   "
+		}
+		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), label+usageText(*r.usage))
 	}
 }
 
@@ -205,12 +222,33 @@ func verdictWord(v string) (word string, style theme.ANSIStyle, known bool) {
 	return "UNKNOWN", theme.ANSI.Faint, false
 }
 
-func usageText(u events.Usage) string {
-	cost := fmt.Sprintf("$%.4f", u.USD)
-	if u.BudgetUSD > 0 {
-		cost += fmt.Sprintf(" of $%.2f", u.BudgetUSD)
+// maxUSD bounds a believable dollar figure in a budget line.
+const maxUSD = 1e9
+
+// money formats a dollar figure, or "invalid" for a value no run reports:
+// negative, not finite, or beyond maxUSD (which would also print hundreds of
+// digits).
+func money(v float64, prec int) string {
+	if math.IsNaN(v) || v < 0 || v > maxUSD { // +Inf > maxUSD, -Inf < 0
+		return "invalid"
 	}
-	return fmt.Sprintf("%s  calls %d  tokens %d in, %d out", cost, u.LLMCalls, u.PromptTokens, u.OutputTokens)
+	return "$" + strconv.FormatFloat(v, 'f', prec, 64)
+}
+
+// count formats a call or token count, or "invalid" if negative.
+func count(n int64) string {
+	if n < 0 {
+		return "invalid"
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+func usageText(u events.Usage) string {
+	cost := money(u.USD, 4)
+	if u.BudgetUSD != 0 { // 0 means no cap was reported
+		cost += " of " + money(u.BudgetUSD, 2)
+	}
+	return fmt.Sprintf("%s  calls %s  tokens %s in, %s out", cost, count(u.LLMCalls), count(u.PromptTokens), count(u.OutputTokens))
 }
 
 // line writes one line: elapsed time, stage, the fixed-width word column

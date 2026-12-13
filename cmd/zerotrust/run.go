@@ -355,6 +355,7 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			}
 			renderer = plain.New(out, ui.color)
 			if lost := sb.takeOver(renderer, sbSub.Dropped()); lost > 0 {
+				renderer.Incomplete()
 				_, _ = fmt.Fprintf(errOut, "zerotrust: %d event(s) the tui did not show could not be kept; events.jsonl has every event\n", lost)
 			}
 			plainSub = sbSub
@@ -371,6 +372,10 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 		select {
 		case <-plainSub.Done():
 		case <-time.After(drainTimeout):
+			renderer.Incomplete()
+		}
+		if plainSub.Dropped() > 0 {
+			renderer.Incomplete()
 		}
 		renderer.Close()
 	}
