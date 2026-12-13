@@ -165,6 +165,37 @@ pipeline; this step shows what one model does with it. `report.md` and
 `run.json` show what the model tried and why each candidate was or was not
 confirmed.
 
+## CLI
+
+```sh
+zerotrust doctor                      # check Docker, compose and the scanners
+zerotrust run DIR --model MODEL [--provider P] [--ui auto|tui|plain|none] ...
+zerotrust view runs/<id> [--ui auto|tui|plain] [--speed N] [--html]
+```
+
+`run --ui` picks how a run is shown. `auto` (the default) uses the
+full-screen `tui` when stdin and stdout are both terminals and `TERM` is not
+`dumb`, and `plain` otherwise. `plain` prints one line per stage start and end,
+submitted candidate, oracle verdict, gap and warning, with the verdict as a
+word in a fixed column, at most one budget line per stage, and a final budget
+line when the run ends. It colours only on a terminal, never when `NO_COLOR`
+is set or `TERM` is `dumb`. `none` prints only the final summary. Whatever the mode,
+the run writes the same `runs/<id>/` files. `--verbose` sends the pipeline's
+log to stderr in `plain` and `none`; the `tui` discards it, since stderr
+output would break the full-screen display, and the stage events are in
+`events.jsonl` anyway.
+
+`view` replays a finished run from its `events.jsonl`, in the `tui` or as
+`plain` lines, at the run's own pace divided by `--speed` (`--speed inf`
+prints it all at once). A `plain` replay also shortens any single wait to at
+most 5 seconds, so a long model call does not stall it. A truncated last line, left by an interrupted run,
+gets a warning and the events before it are still shown. `view --html`
+regenerates `report.html` and prints its path.
+
+Exit status: 0 when every stage completed, 2 when the worst stage was
+partial, 1 when a stage failed, the run could not start, `report.html` could
+not be written, or the `tui` failed. `view` exits 0 or 1.
+
 ## Output
 
 `runs/<id>/` (the output root may not be inside the target's source tree):
@@ -177,6 +208,7 @@ confirmed.
 | `proxy.jsonl`    | every request that crossed the logging proxy. It includes the victim's per-run password and session, which are useless once the run is torn down                                                            |
 | `events.jsonl`   | the run's event stream, one JSON event per line in order: stage starts and ends, agent and tool calls, budget ticks, candidates, oracle verdicts, gaps and warnings. Its free text is untrusted             |
 | `pocs/<id>.json` | each confirmed finding's PoC and evidence                                                                                                                                                                   |
+| `report.html`    | a single self-contained HTML page built from the files above once the run ends; `zerotrust view runs/<id> --html` rebuilds it                                                                               |
 
 An unconfirmed candidate's verdict is `unconfirmed` when every oracle that
 applies to its class ran and none confirmed it, `error` when an oracle or the

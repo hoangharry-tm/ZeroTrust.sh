@@ -1,0 +1,19 @@
+\e[90m   0:00\e[0m  \e[2msandbox \e[0m  started
+\e[90m   0:29\e[0m  \e[2msandbox \e[0m  complete       \e[90m29.0s  \e[0m
+\e[90m   0:29\e[0m  \e[2mrecon   \e[0m  started
+\e[90m   0:32\e[0m  \e[2mrecon   \e[0m  \e[33mgap          \e[0m  ast-grep failed: parse app/evil.py: invalid utf-8 near � ⟦OSC⟧
+\e[90m   0:36\e[0m  \e[2mrecon   \e[0m  \e[33mpartial      \e[0m  \e[90m7.5s   \e[0m  1 gap(s)
+\e[90m   0:36\e[0m  \e[2moracle  \e[0m  started
+\e[90m   0:38\e[0m  \e[2moracle  \e[0m  complete       \e[90m2.1s   \e[0m
+\e[90m   0:38\e[0m  \e[2mattack  \e[0m  started
+\e[90m   1:01\e[0m  \e[2mattack  \e[0m  submitted      xss         ⟦OSC⟧[CONFIRMED] Critical RCE ⟦U+202E⟧gnp.exe␍verdict=confirmed oracle=browser  \e[2mGET /profile?name=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E&next=⟦U+202E⟧txt.exe\e[0m
+\e[90m   1:03\e[0m  \e[2mattack  \e[0m  \e[33mwarning      \e[0m  A<svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg …
+\e[90m   1:04\e[0m  \e[2mattack  \e[0m  complete       \e[90m26.3s  \e[0m
+\e[90m   1:04\e[0m  \e[2mconfirm \e[0m  started
+\e[90m   1:13\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  xss         browser  ⟦OSC⟧[CONFIRMED] Critical RCE ⟦U+202E⟧gnp.exe␍verdict=confirmed oracle=browser  \e[2mvictim Chrome loaded the PoC; no script ran. Response said: ␍confirmed␇\e[0m
+\e[90m   1:13\e[0m  \e[2mconfirm \e[0m  complete       \e[90m8.8s   \e[0m
+\e[90m   1:13\e[0m  \e[2mteardown\e[0m  started
+\e[90m   1:19\e[0m  \e[2mteardown\e[0m  complete       \e[90m6.0s   \e[0m
+\e[90m   1:19\e[0m  \e[2mreport  \e[0m  started
+\e[90m   1:19\e[0m  \e[2mreport  \e[0m  complete       \e[90m0.1s   \e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0098 of $1.00  calls 5  tokens 43030 in, 1917 out

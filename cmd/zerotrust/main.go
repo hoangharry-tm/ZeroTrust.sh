@@ -3,7 +3,8 @@
 // It boots a web application from its source and compose file in an isolated
 // sandbox, lets an agent team attack it, and reports only vulnerabilities whose
 // exploit a deterministic oracle confirmed. The command surface is `run` (the
-// full pipeline) and `doctor` (the dependency preflight).
+// full pipeline), `view` (replay a finished run) and `doctor` (the dependency
+// preflight).
 //
 // Exit status mirrors the run's worst stage: 0 complete, 2 partial, 1 failed or
 // could-not-start.
@@ -84,12 +85,15 @@ func guardPanics(stderr io.Writer, f func() int) (code int) {
 }
 
 // exitStatus prints err (if any) and maps it to the process exit status: the
-// code an exitCodeError carries, otherwise 1.
+// code an exitCodeError carries, otherwise 1. An exitCodeError without an
+// inner error is silent: its command already printed why it failed.
 func exitStatus(stderr io.Writer, err error) int {
 	if err == nil {
 		return 0
 	}
-	_, _ = fmt.Fprintln(stderr, "zerotrust: "+err.Error())
+	if bare, ok := err.(exitCodeError); !ok || bare.err != nil { // only an unwrapped bare code is silent
+		_, _ = fmt.Fprintln(stderr, "zerotrust: "+err.Error())
+	}
 	var ec exitCodeError
 	if errors.As(err, &ec) && ec.code != 0 {
 		return ec.code
@@ -107,6 +111,6 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true, // don't dump usage on a runtime error
 		SilenceErrors: true, // main() prints the error itself, once
 	}
-	root.AddCommand(newRunCmd(), newDoctorCmd())
+	root.AddCommand(newRunCmd(), newViewCmd(), newDoctorCmd())
 	return root
 }
