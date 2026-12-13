@@ -21,6 +21,10 @@ func TestLeftPanePinsAgentHeader(t *testing.T) {
 		pinned []string // the rows right under the ↑ line, trimmed
 	}{
 		{"wide end", 100, 30, deep, []string{"AGENT         TIME           CALLS", "planner       ━━━━━━━━━   1:31   2"}},
+		// The window starts at the header itself: nothing pinned, but no
+		// stage is in view either.
+		{"wide middle", 100, 30, strings.Fields("j j j j j j j j j j enter j j j j j j j enter j j j j"),
+			[]string{"AGENT         TIME           CALLS", "planner       ━━━━━━━━━   1:31   2", "├ injection   ━━╸──────   0:24   6"}},
 		{"compact calls", 80, 24, strings.Fields("a j j j j j j j j j j enter j j j j j j"),
 			[]string{"AGENT      TIME    CALLS", "planner    ━━━  1:31   2", "└ ssti     ╸──  0:10   4"}},
 	} {

@@ -465,7 +465,7 @@ func (m *model) leftPane(lay layout) []line {
 	// The title names what the pane shows: the stages, or only the agent
 	// tree (folded to it on a short terminal, or scrolled past the stages).
 	title := "STAGES"
-	if (lay.Compact && m.showAgents) || (!stagesShown && len(pins) > 0) {
+	if (lay.Compact && m.showAgents) || (!stagesShown && off > 0) {
 		title = "AGENTS"
 	}
 	if hint {
