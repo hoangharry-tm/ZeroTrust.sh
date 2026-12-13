@@ -1,0 +1,317 @@
+package tui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// detailView is the right pane's content: an optional pinned caption row, a
+// scrollable main part, a filler row for empty space, and a pinned foot.
+type detailView struct {
+	title string
+	head  line
+	main  []line
+	fill  line
+	foot  []line
+}
+
+const labelW = 11 // "VERDICT    "
+
+func (m *model) detailPane(lay layout) []line {
+	w, h := lay.RightW, lay.TopH
+	iw, ih := w-2, h-2
+	focused := m.focus == paneDetail && !m.help
+	dv := m.detail(iw, ih, lay.Compact)
+	avail := ih - len(dv.foot)
+	if dv.head != nil {
+		avail--
+	}
+	maxOff := max(0, len(dv.main)-avail)
+	m.detailOff = clampInt(m.detailOff, 0, maxOff)
+	var inner []line
+	if dv.head != nil {
+		inner = append(inner, dv.head)
+	}
+	for i := m.detailOff; i < len(dv.main) && i < m.detailOff+avail; i++ {
+		inner = append(inner, dv.main[i])
+	}
+	for len(inner) < ih-len(dv.foot) {
+		inner = append(inner, dv.fill)
+	}
+	inner = append(inner, dv.foot...)
+	return box(w, h, dv.title, focused, inner)
+}
+
+func (m *model) detail(iw, ih int, compact bool) detailView {
+	if m.detailSrc == paneLeft && m.leftActive {
+		rows := m.leftRows()
+		if i := m.leftIndex(rows); i >= 0 {
+			r := rows[i]
+			switch r.kind {
+			case lkStage:
+				return m.stageDetail(r.stage, iw)
+			case lkNotes:
+				return m.notesDetail(iw)
+			case lkAgent:
+				return m.agentDetail(r.agent, iw)
+			case lkCall:
+				return m.callDetail(r.call, iw, ih, compact)
+			}
+		}
+	}
+	if c := m.selectedCand(); c != nil {
+		return m.candDetail(c, iw, ih, compact)
+	}
+	if st := m.st.running(); st != nil {
+		return m.stageDetail(st, iw)
+	}
+	msg := "waiting for the first event"
+	if m.done || !m.st.first.IsZero() {
+		msg = "no candidate selected"
+	}
+	return detailView{title: "EVIDENCE", main: []line{{{text: " "}, {text: msg, role: rFaint}}}}
+}
+
+// labelRows renders " LABEL      value" rows, wrapping the value.
+func labelRows(iw int, label string, value string, vr role, maxLines int) []line {
+	vw := iw - 1 - labelW - 1
+	parts := wrap(value, vw)
+	if len(parts) == 0 {
+		parts = []string{""}
+	}
+	if maxLines > 0 && len(parts) > maxLines {
+		parts = parts[:maxLines]
+		parts[maxLines-1] = truncate(parts[maxLines-1]+"…", vw)
+		if width(parts[maxLines-1]) < vw && !strings.HasSuffix(parts[maxLines-1], "…") {
+			parts[maxLines-1] += "…"
+		}
+	}
+	var out []line
+	for i, p := range parts {
+		l := line{{text: " "}}
+		if i == 0 {
+			l = append(l, seg{text: fit(label, labelW), role: rLabel})
+		} else {
+			l = append(l, seg{text: strings.Repeat(" ", labelW)})
+		}
+		out = append(out, append(l, seg{text: p, role: vr}))
+	}
+	return out
+}
+
+// exchangeRows lays out REQUEST beside the RESPONSE well. The well is the
+// one boxed element: surface-2 in truecolor, captioned UNTRUSTED in every
+// mode, so the response is visibly data, never instructions.
+func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
+	wellW := iw / 2
+	leftW := iw - wellW
+	rw, ww := leftW-2, wellW-2
+	head = line{{text: " "}, {text: fit("REQUEST", rw+1), role: rLabel}, {text: " ", well: true}}
+	capW := ww - len("UNTRUSTED")
+	head = append(head, seg{text: fit("RESPONSE", capW), role: rLabel, well: true},
+		seg{text: "UNTRUSTED", role: rAccent, well: true}, seg{text: " ", well: true})
+	var req, resp []string
+	if x != nil {
+		req = wrap(x.ReqHead, rw)
+		if x.ReqBody != "" {
+			req = append(append(req, ""), wrap(x.ReqBody, rw)...)
+		}
+		if x.RespHead != "" {
+			resp = clip(x.RespHead, ww)
+		}
+		if x.RespBody != "" {
+			if len(resp) > 0 {
+				resp = append(resp, "")
+			}
+			resp = append(resp, wrap(x.RespBody, ww)...)
+		}
+	}
+	if len(req) == 0 {
+		req = []string{"—"}
+	}
+	if len(resp) == 0 {
+		resp = []string{"—"}
+	}
+	n := max(len(req), len(resp))
+	for i := 0; i < n; i++ {
+		var a, b string
+		ar, br := rBody, rBody
+		if i < len(req) {
+			a = req[i]
+			if a == "—" {
+				ar = rFaint
+			}
+		}
+		if i < len(resp) {
+			b = resp[i]
+			if b == "—" {
+				br = rFaint
+			}
+		}
+		rows = append(rows, line{{text: " "}, {text: fit(a, rw), role: ar}, {text: " "},
+			{text: " ", well: true}, {text: fit(b, ww), role: br, well: true}, {text: " ", well: true}})
+	}
+	fill = line{{text: strings.Repeat(" ", leftW)}, {text: strings.Repeat(" ", wellW), well: true}}
+	return head, rows, fill
+}
+
+func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
+	x := exchangeFor(c, m.arts)
+	head, rows, fill := exchangeRows(x, iw)
+	v := c.verdictOf()
+	word, wr := verdictCell(v)
+	orc := c.oracleOf()
+	ok, ran := c.replayOf()
+	rep := "not replayed"
+	if ran > 0 {
+		rep = fmt.Sprintf("%d/%d against a reset target", ok, ran)
+	}
+	dv := detailView{title: "EVIDENCE  #" + strconv.Itoa(c.Num), head: head, main: rows, fill: fill}
+	if compact || ih < 12 {
+		o, or := dash(orc)
+		r, rr := "—", rFaint
+		if ran > 0 {
+			r, rr = fmt.Sprintf("%d/%d", ok, ran), rBody
+		}
+		dv.foot = []line{{{text: " "}, {text: o, role: or}, {text: "  "}, {text: r, role: rr}, {text: "  "}, {text: word, role: wr}}}
+		return dv
+	}
+	detail := ""
+	if d := c.deciding(); d != nil {
+		detail = d.Detail
+	}
+	o, or := dash(orc)
+	dt, dr := dash(detail)
+	var labels []line
+	labels = append(labels, labelRows(iw, "ORACLE", o, or, 1)...)
+	detailLines := 1
+	if ih >= 20 {
+		detailLines = 2
+	}
+	labels = append(labels, labelRows(iw, "DETAIL", dt, dr, detailLines)...)
+	labels = append(labels, labelRows(iw, "REPLAY", rep, rBody, 1)...)
+	labels = append(labels, labelRows(iw, "VERDICT", word, wr, 1)...)
+	if ih >= 22 {
+		t, tr := dash(c.Title)
+		labels = append(labels, labelRows(iw, "CLAIM", t, tr, 2)...)
+		for i, n := range c.Notes {
+			if i >= 2 {
+				break
+			}
+			labels = append(labels, labelRows(iw, "NOTE", n, rMuted, 1)...)
+		}
+	}
+	src := "the response is shown as inert text, never rendered"
+	dv.foot = append(append([]line{nil}, labels...), nil, line{{text: " "}, {text: src, role: rFaint}})
+	return dv
+}
+
+func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
+	x := callExchange(k, m.arts)
+	head, rows, fill := exchangeRows(x, iw)
+	dv := detailView{title: "CALL  " + k.Tool, head: head, main: rows, fill: fill}
+	st, sr := "—", rFaint
+	switch {
+	case k.Status > 0:
+		st, sr = strconv.Itoa(k.Status), rBody
+	case !k.Done:
+		st, sr = "running", rEmph
+	}
+	ag := k.Agent
+	if a := m.st.agentByName[k.Agent]; a != nil {
+		ag = a.Short
+	}
+	if compact || ih < 12 {
+		dv.foot = []line{{{text: " "}, {text: ag, role: rMuted}, {text: "  "}, {text: k.Tool}, {text: "  "}, {text: st, role: sr}}}
+		return dv
+	}
+	dur := "—"
+	if k.Done && !k.Returned.IsZero() {
+		dur = fmtCall(k.Returned.Sub(k.Called))
+	}
+	var labels []line
+	labels = append(labels, labelRows(iw, "AGENT", ag, rBody, 1)...)
+	labels = append(labels, labelRows(iw, "TOOL", k.Tool, rBody, 1)...)
+	labels = append(labels, labelRows(iw, "STATUS", st, sr, 1)...)
+	labels = append(labels, labelRows(iw, "TIME", dur, rMuted, 1)...)
+	dv.foot = append(append([]line{nil}, labels...), nil,
+		line{{text: " "}, {text: "tool output is shown as inert text, never rendered", role: rFaint}})
+	return dv
+}
+
+// fmtCall formats a tool call's duration; calls are often under a second.
+func fmtCall(d time.Duration) string {
+	if d < time.Second {
+		return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
+	}
+	return fmtStage(d)
+}
+
+func fmtTime(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.UTC().Format("15:04:05.000")
+}
+
+func (m *model) stageDetail(st *stage, iw int) detailView {
+	word, wr := stageWord(st)
+	dur := "—"
+	if d := m.stageDur(st); d >= 0 {
+		dur = fmtStage(d)
+	}
+	var main []line
+	main = append(main, labelRows(iw, "STATUS", word, wr, 1)...)
+	main = append(main, labelRows(iw, "STARTED", fmtTime(st.Start), rMuted, 1)...)
+	main = append(main, labelRows(iw, "DURATION", dur, rMuted, 1)...)
+	if st.Detail != "" {
+		main = append(main, labelRows(iw, "DETAIL", st.Detail, rBody, 0)...)
+	}
+	for _, n := range m.notes() {
+		if n.Stage == st.Name && n.Stage != "" {
+			main = append(main, labelRows(iw, strings.ToUpper(n.Kind), n.Text, rBody, 0)...)
+		}
+	}
+	return detailView{title: "STAGE  " + st.Name, main: main}
+}
+
+func (m *model) notesDetail(iw int) detailView {
+	var main []line
+	for _, n := range m.notes() {
+		label := strings.ToUpper(n.Kind)
+		text := n.Text
+		if n.Stage != "" {
+			text = n.Stage + ": " + text
+		}
+		r := rBody
+		if n.Kind == "display" {
+			label = "NOTE"
+		}
+		main = append(main, labelRows(iw, label, text, r, 0)...)
+	}
+	return detailView{title: "NOTES  " + strconv.Itoa(len(m.notes())), main: main}
+}
+
+func (m *model) agentDetail(a *agent, iw int) detailView {
+	var main []line
+	main = append(main, labelRows(iw, "AGENT", a.Name, rBody, 1)...)
+	main = append(main, labelRows(iw, "CALLS", strconv.Itoa(len(a.Calls)), rBody, 1)...)
+	main = append(main, labelRows(iw, "ACTIVE", fmtClock(a.span()), rMuted, 1)...)
+	main = append(main, labelRows(iw, "FIRST", fmtTime(a.First), rMuted, 1)...)
+	main = append(main, labelRows(iw, "LAST", fmtTime(a.Last), rMuted, 1)...)
+	cands := 0
+	for _, c := range m.st.cands {
+		if c.Agent == a.Name {
+			cands++
+		}
+	}
+	main = append(main, labelRows(iw, "SUBMITTED", plural(cands, "candidate"), rBody, 1)...)
+	hint := "⏎ shows its tool calls"
+	if a.Expanded {
+		hint = "⏎ hides its tool calls"
+	}
+	main = append(main, nil, line{{text: " "}, {text: hint, role: rFaint}})
+	return detailView{title: "AGENT  " + a.Short, main: main}
+}

@@ -1,0 +1,453 @@
+package tui
+
+import (
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
+)
+
+// frameInterval is the batching period: queued events are folded into the
+// state, and the frame redrawn, at most this often (about 10 fps).
+const frameInterval = 100 * time.Millisecond
+
+// liveQueueCap bounds the events waiting for the next frame in live mode.
+// Past it, budget ticks coalesce and other events are dropped and counted.
+const liveQueueCap = 1 << 16
+
+// inbox is the only state shared between the event producers (the Bus
+// subscriber, the replay goroutine, the done and context watchers) and the
+// Bubble Tea loop. Producers only append under a mutex and return; the loop
+// drains it once per frame. Nothing here ever blocks a producer.
+type inbox struct {
+	mu      sync.Mutex
+	evs     []events.Event
+	max     int
+	dropped int
+	done    bool
+	ctxDone bool
+}
+
+func newInbox(max int) *inbox { return &inbox{max: max} }
+
+func (q *inbox) push(e events.Event) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.evs) >= q.max {
+		if n := len(q.evs); e.Kind == events.EventBudgetTick && q.evs[n-1].Kind == events.EventBudgetTick {
+			q.evs[n-1] = e // coalesce: only the latest counters matter
+			return
+		}
+		q.dropped++
+		return
+	}
+	q.evs = append(q.evs, e)
+}
+
+func (q *inbox) markDone() {
+	q.mu.Lock()
+	q.done = true
+	q.mu.Unlock()
+}
+
+func (q *inbox) markCtxDone() {
+	q.mu.Lock()
+	q.ctxDone = true
+	q.mu.Unlock()
+}
+
+type drained struct {
+	evs     []events.Event
+	dropped int
+	done    bool
+	ctxDone bool
+}
+
+func (q *inbox) drain() drained {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	d := drained{evs: q.evs, dropped: q.dropped, done: q.done, ctxDone: q.ctxDone}
+	q.evs, q.dropped = nil, 0
+	return d
+}
+
+type pane int
+
+const (
+	paneLeft pane = iota
+	paneDetail
+	paneCands
+)
+
+type tickMsg struct{}
+
+// interruptMsg is SIGINT, mapped by the program filter so it behaves like
+// ctrl+c rather than ending the program at once.
+type interruptMsg struct{}
+
+// artifactsMsg carries a run directory read off the update loop.
+type artifactsMsg struct{ a artifacts }
+
+func tick() tea.Cmd { return tea.Tick(frameInterval, func(time.Time) tea.Msg { return tickMsg{} }) }
+
+type model struct {
+	st    *runState
+	arts  artifacts
+	opts  Options
+	title string
+	live  bool
+	in    *inbox
+
+	cancel    func()
+	ctl       *replayCtl // replay pause and speed; nil live
+	done      bool       // the run ended (live) or the replay finished
+	cancelled bool       // the user asked to cancel before the run ended
+	quitting  bool
+	dropped   int
+
+	w, h      int
+	mode      colorMode
+	dark      bool
+	modeFixed bool
+	paint     *painter
+
+	focus      pane
+	detailSrc  pane
+	leftSel    string
+	leftActive bool
+	leftOff    int
+	candSel    string
+	candOff    int
+	detailOff  int
+	showAgents bool
+	help       bool
+	filtering  bool
+	filterIn   string
+	filter     string
+
+	now func() time.Time
+}
+
+func newModel(opts Options, live bool, in *inbox) *model {
+	m := &model{
+		st: newRunState(), opts: opts, live: live, in: in,
+		title: sanitize.LineLimit(opts.Title, maxCell),
+		mode:  modeANSI, dark: true, now: time.Now,
+		focus: paneLeft, detailSrc: paneCands,
+		arts: artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, proxy: map[string]*exchange{}},
+	}
+	m.paint = newPainter(m.mode, m.dark)
+	return m
+}
+
+// setMode fixes the colour mode (tests and the visual harness); a fixed
+// mode ignores the terminal's reported profile.
+func (m *model) setMode(mode colorMode, dark bool) {
+	m.mode, m.dark, m.modeFixed = mode, dark, true
+	m.paint = newPainter(mode, dark)
+}
+
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(tick(), tea.RequestBackgroundColor)
+}
+
+// absorb folds a drained batch into the state.
+func (m *model) absorb(d drained) tea.Cmd {
+	for _, e := range d.evs {
+		m.st.apply(e)
+	}
+	if d.dropped > 0 {
+		m.dropped += d.dropped
+	}
+	var cmd tea.Cmd
+	if d.done && !m.done {
+		m.done = true
+		if !m.live {
+			m.st.merge(m.arts)
+		} else if m.opts.RunDir != "" && !m.cancelled {
+			dir := m.opts.RunDir
+			cmd = func() tea.Msg { return artifactsMsg{loadArtifacts(dir, nil)} }
+		}
+		if m.live && m.cancelled {
+			m.quitting = true
+			return tea.Quit
+		}
+	}
+	if d.ctxDone {
+		if m.done {
+			m.quitting = true
+			return tea.Quit
+		}
+		if m.live && !m.cancelled {
+			m.cancelled = true
+			m.cancel()
+		}
+		if !m.live {
+			m.quitting = true
+			return tea.Quit
+		}
+	}
+	return cmd
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tickMsg:
+		var cmd tea.Cmd
+		if m.in != nil {
+			cmd = m.absorb(m.in.drain())
+		}
+		if m.quitting {
+			return m, cmd
+		}
+		return m, tea.Batch(cmd, tick())
+	case artifactsMsg:
+		m.arts = msg.a
+		m.st.merge(msg.a)
+		return m, nil
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		return m, nil
+	case tea.ColorProfileMsg:
+		if !m.modeFixed {
+			m.mode = modeFor(msg.Profile)
+			m.paint = newPainter(m.mode, m.dark)
+		}
+		return m, nil
+	case tea.BackgroundColorMsg:
+		if !m.modeFixed {
+			m.dark = msg.IsDark()
+			m.paint = newPainter(m.mode, m.dark)
+		}
+		return m, nil
+	case interruptMsg:
+		return m, m.quitKey()
+	case tea.KeyPressMsg:
+		return m, m.key(msg)
+	}
+	return m, nil
+}
+
+// quitKey handles q and ctrl+c. Before a live run ends it asks the engine to
+// stop through cancel(), the only input-to-engine path, and keeps showing
+// the run until done; a second press leaves at once.
+func (m *model) quitKey() tea.Cmd {
+	if m.live && !m.done {
+		if !m.cancelled {
+			m.cancelled = true
+			m.cancel()
+			return nil
+		}
+	}
+	m.quitting = true
+	return tea.Quit
+}
+
+func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
+	s := k.String()
+	if s == "ctrl+c" {
+		return m.quitKey()
+	}
+	if m.filtering {
+		switch s {
+		case "enter":
+			m.filter, m.filtering = m.filterIn, false
+		case "esc":
+			m.filter, m.filterIn, m.filtering = "", "", false
+		case "backspace":
+			if r := []rune(m.filterIn); len(r) > 0 {
+				m.filterIn = string(r[:len(r)-1])
+			}
+			m.filter = m.filterIn
+		default:
+			if k.Text != "" && len(m.filterIn) < 64 {
+				m.filterIn += sanitize.Line(k.Text)
+				m.filter = m.filterIn
+			}
+		}
+		m.candOff = 0
+		return nil
+	}
+	if m.help {
+		switch s {
+		case "q":
+			return m.quitKey()
+		case "?", "esc", "enter":
+			m.help = false
+		}
+		return nil
+	}
+	switch s {
+	case "q":
+		return m.quitKey()
+	case "?":
+		m.help = true
+	case "space", " ":
+		if m.ctl != nil && !m.done {
+			m.ctl.togglePause()
+		}
+	case "<", ">":
+		if m.ctl != nil && !m.done {
+			f := 2.0
+			if s == "<" {
+				f = 0.5
+			}
+			m.ctl.scale(f)
+		}
+	case "tab":
+		m.focus = (m.focus + 1) % 3
+		m.noteFocus()
+	case "shift+tab":
+		m.focus = (m.focus + 2) % 3
+		m.noteFocus()
+	case "/":
+		m.filtering, m.filterIn = true, m.filter
+		m.focus, m.detailSrc = paneCands, paneCands
+	case "esc":
+		m.filter, m.filterIn = "", ""
+	case "a":
+		if computeLayout(m.w, m.h).Compact {
+			m.showAgents = !m.showAgents
+			m.focus, m.leftActive, m.leftSel = paneLeft, true, ""
+			m.detailSrc = paneLeft
+		}
+	case "j", "down":
+		m.move(1)
+	case "k", "up":
+		m.move(-1)
+	case "pgdown", "ctrl+d":
+		m.move(5)
+	case "pgup", "ctrl+u":
+		m.move(-5)
+	case "g", "home":
+		m.move(-1 << 20)
+	case "G", "end":
+		m.move(1 << 20)
+	case "enter":
+		m.enter()
+	}
+	return nil
+}
+
+func (m *model) noteFocus() {
+	switch m.focus {
+	case paneLeft:
+		if m.leftActive {
+			m.detailSrc = paneLeft
+		}
+	case paneCands:
+		m.detailSrc = paneCands
+	}
+}
+
+func (m *model) move(d int) {
+	switch m.focus {
+	case paneLeft:
+		rows := m.leftRows()
+		idx := m.leftIndex(rows)
+		if !m.leftActive {
+			m.leftActive = true
+			if d > 0 {
+				d-- // the first press lands on the current row
+			}
+		}
+		idx = stepSelectable(rows, idx, d)
+		if idx >= 0 {
+			m.leftSel = rows[idx].key()
+		}
+		m.detailSrc, m.detailOff = paneLeft, 0
+	case paneCands:
+		cs := m.visibleCands()
+		if len(cs) == 0 {
+			return
+		}
+		i := clampInt(m.candIndex(cs)+d, 0, len(cs)-1)
+		m.candSel = cs[i].ID
+		m.detailSrc, m.detailOff = paneCands, 0
+	case paneDetail:
+		m.detailOff = max(0, m.detailOff+d)
+	}
+}
+
+func (m *model) enter() {
+	switch m.focus {
+	case paneLeft:
+		rows := m.leftRows()
+		idx := m.leftIndex(rows)
+		m.leftActive = true
+		if idx >= 0 && rows[idx].kind == lkAgent {
+			a := rows[idx].agent
+			a.Expanded = !a.Expanded
+			m.leftSel = rows[idx].key()
+		} else {
+			m.focus = paneDetail
+		}
+		m.detailSrc = paneLeft
+	case paneCands:
+		m.detailSrc, m.focus, m.detailOff = paneCands, paneDetail, 0
+	}
+}
+
+// visibleCands is the candidates table after the filter.
+func (m *model) visibleCands() []*candidate {
+	if m.filter == "" {
+		return m.st.cands
+	}
+	f := strings.ToLower(m.filter)
+	var out []*candidate
+	for _, c := range m.st.cands {
+		w, _ := verdictCell(c.verdictOf())
+		hay := strings.ToLower(strings.Join([]string{
+			strconv.Itoa(c.Num), w, c.Class, c.Method, c.Route, displayRoute(c.Method, c.Route), c.Title, c.Agent, c.oracleOf(),
+		}, "\x00"))
+		if strings.Contains(hay, f) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (m *model) candIndex(cs []*candidate) int {
+	for i, c := range cs {
+		if c.ID == m.candSel {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *model) selectedCand() *candidate {
+	cs := m.visibleCands()
+	if len(cs) == 0 {
+		return nil
+	}
+	return cs[m.candIndex(cs)]
+}
+
+// runID is the run's ID from whatever source has it.
+func (m *model) runID() string {
+	switch {
+	case m.st.runID != "":
+		return m.st.runID
+	case m.arts.runID != "":
+		return m.arts.runID
+	case m.opts.RunDir != "":
+		return cell(filepath.Base(m.opts.RunDir))
+	}
+	return ""
+}
+
+// clock is "now" for durations: wall time while a live run is going, else
+// the last event's time, so a replay or a finished run shows run time.
+func (m *model) clock() time.Time {
+	if m.live && !m.done {
+		return m.now()
+	}
+	return m.st.last
+}

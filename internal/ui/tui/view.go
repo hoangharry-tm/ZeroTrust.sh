@@ -1,0 +1,876 @@
+package tui
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
+)
+
+// View renders the whole frame. Every string it lays out is already
+// sanitised (state ingest, artifacts, Options.Title), so widths are measured
+// on display text and no untrusted byte reaches the terminal raw.
+func (m *model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+func (m *model) render() string {
+	if m.w <= 0 || m.h <= 0 {
+		return ""
+	}
+	lines := m.frame()
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = m.paint.paint(l)
+	}
+	return strings.Join(out, "\n")
+}
+
+// frame lays out every row of the screen, each exactly m.w cells wide.
+func (m *model) frame() []line {
+	lay := computeLayout(m.w, m.h)
+	if lay.TooSmall {
+		msg := fmt.Sprintf("terminal too small: %d×%d, need %d×%d", m.w, m.h, minWidth, minHeight)
+		out := []line{fitLine(line{{text: " " + msg, role: rMuted}}, m.w)}
+		for len(out) < m.h {
+			out = append(out, fitLine(nil, m.w))
+		}
+		return out
+	}
+	out := []line{fitLine(m.header(lay), m.w)}
+	if m.help {
+		out = append(out, m.helpPane(lay.W, lay.TopH+lay.BotH)...)
+	} else {
+		left := m.leftPane(lay)
+		right := m.detailPane(lay)
+		for i := 0; i < lay.TopH; i++ {
+			out = append(out, append(append(line{}, left[i]...), right[i]...))
+		}
+		out = append(out, m.candPane(lay)...)
+	}
+	out = append(out, fitLine(m.keybar(lay), m.w))
+	return out
+}
+
+// ---- header -------------------------------------------------------------
+
+func (m *model) budget() (usd, budget float64, known bool) {
+	budget = m.opts.BudgetUSD
+	if u := m.st.usage; u != nil {
+		usd, known = u.USD, true
+		if budget <= 0 {
+			budget = u.BudgetUSD
+		}
+	}
+	if budget <= 0 {
+		budget = m.arts.budget
+	}
+	return usd, budget, known
+}
+
+// gauge is the budget bar: block characters plus, always, the text value.
+func gauge(frac float64, cells int) (filled, track string) {
+	frac = math.Max(0, math.Min(1, frac))
+	halves := int(math.Round(frac * float64(cells*2)))
+	full, half := halves/2, halves%2
+	filled = strings.Repeat("━", full)
+	if half == 1 {
+		filled += "╸"
+	}
+	return filled, strings.Repeat("─", cells-full-half)
+}
+
+func money(v float64) string { return "$" + strconv.FormatFloat(v, 'f', 2, 64) }
+
+func (m *model) header(lay layout) line {
+	wide := lay.W >= 90
+	gap := "  "
+	if wide {
+		gap = "   "
+	}
+	left := line{{text: " "}, {text: "ZeroTrust.sh", role: rEmph}}
+	var right line
+	el := fmtClock(m.elapsed())
+	if wide {
+		right = append(right, seg{text: "elapsed ", role: rFaint})
+	}
+	right = append(right, seg{text: el, role: rMuted}, seg{text: gap + " "})
+	usd, budget, _ := m.budget()
+	right = append(right, seg{text: "budget ", role: rFaint})
+	if budget > 0 {
+		cells := 6
+		if wide {
+			cells = 8
+		}
+		f, t := gauge(usd/budget, cells)
+		right = append(right, seg{text: f, role: rAccent}, seg{text: t, role: rFaint})
+		val := money(usd) + "/" + money(budget)
+		sep := " "
+		if wide {
+			val, sep = money(usd)+" / "+money(budget), "  "
+		}
+		vr := rBody
+		if usd > budget {
+			vr = rAccent
+		}
+		right = append(right, seg{text: sep}, seg{text: val, role: vr})
+	} else {
+		right = append(right, seg{text: money(usd) + " spent", role: rBody})
+	}
+	right = append(right, seg{text: " "})
+	title := m.title
+	if title == "" {
+		title = strings.TrimSpace(m.arts.target + gap + m.arts.model)
+	}
+	room := lay.W - left.width() - right.width() - len(gap) - 1
+	if title != "" && room > 4 {
+		left = append(left, seg{text: gap}, seg{text: truncate(title, room)})
+	}
+	pad := lay.W - left.width() - right.width()
+	if pad < 1 {
+		return fitLine(append(left, right...), lay.W)
+	}
+	return append(append(left, seg{text: strings.Repeat(" ", pad)}), right...)
+}
+
+func (m *model) elapsed() time.Duration {
+	if m.st.first.IsZero() {
+		return 0
+	}
+	d := m.clock().Sub(m.st.first)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// fmtClock formats a run duration as m:ss or h:mm:ss.
+func fmtClock(d time.Duration) string {
+	s := int(d / time.Second)
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// fmtStage formats a stage duration: 38.2s under a minute, else 6:48.0.
+func fmtStage(d time.Duration) string {
+	if d < time.Minute {
+		return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + "s"
+	}
+	ds := int(d / (100 * time.Millisecond))
+	return fmt.Sprintf("%d:%02d.%d", ds/600, ds/10%60, ds%10)
+}
+
+// ---- borders ------------------------------------------------------------
+
+// boxTop is a pane's top border with its title. The focused pane is drawn
+// heavy (┏━) with an emphasised title: the shape carries focus.
+func boxTop(w int, title string, focused bool) line {
+	h, l, r, br := "─", "┌─", "┐", rLine
+	tr := rMuted
+	if focused {
+		h, l, r, br, tr = "━", "┏━", "┓", rAccent, rEmph
+	}
+	t := " " + truncate(title, max(0, w-6)) + " "
+	rest := w - 2 - width(t) - 1
+	return line{{text: l, role: br}, {text: t, role: tr}, {text: strings.Repeat(h, max(0, rest)) + r, role: br}}
+}
+
+func boxBottom(w int, focused bool) line {
+	if focused {
+		return line{{text: "┗" + strings.Repeat("━", w-2) + "┛", role: rAccent}}
+	}
+	return line{{text: "└" + strings.Repeat("─", w-2) + "┘", role: rLine}}
+}
+
+func boxSide(focused bool) seg {
+	if focused {
+		return seg{text: "┃", role: rAccent}
+	}
+	return seg{text: "│", role: rLine}
+}
+
+// box wraps inner rows (each fitted to w-2) in a border of height h.
+func box(w, h int, title string, focused bool, inner []line) []line {
+	out := []line{boxTop(w, title, focused)}
+	side := boxSide(focused)
+	for i := 0; i < h-2; i++ {
+		var row line
+		if i < len(inner) {
+			row = inner[i]
+		}
+		out = append(out, append(append(line{side}, fitLine(row, w-2)...), side))
+	}
+	return append(out, boxBottom(w, focused))
+}
+
+// ---- left pane: stages, then the agent tree -----------------------------
+
+type leftKind int
+
+const (
+	lkStage leftKind = iota
+	lkNotes
+	lkAgent
+	lkCall
+	lkBlank
+	lkHeader
+)
+
+type leftRow struct {
+	kind     leftKind
+	stage    *stage
+	agent    *agent
+	call     *toolCall
+	callIdx  int
+	lastKid  bool // the agent is the last child of the planner
+	lastCall bool
+	child    bool // the agent hangs under the planner
+}
+
+func (r leftRow) selectable() bool { return r.kind <= lkCall }
+
+func (r leftRow) key() string {
+	switch r.kind {
+	case lkStage:
+		return "s:" + r.stage.Name
+	case lkNotes:
+		return "n"
+	case lkAgent:
+		return "a:" + r.agent.Name
+	case lkCall:
+		return "c:" + r.agent.Name + ":" + strconv.Itoa(r.callIdx)
+	}
+	return ""
+}
+
+func (m *model) notes() []note {
+	ns := append(append([]note{}, m.st.notes...), m.arts.notes...)
+	if m.dropped > 0 {
+		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
+	}
+	if m.st.unknown > 0 {
+		ns = append(ns, note{Kind: "display", Text: strconv.Itoa(m.st.unknown) + " event(s) of an unknown kind not shown"})
+	}
+	return ns
+}
+
+func (m *model) leftRows() []leftRow {
+	lay := computeLayout(m.w, m.h)
+	var rows []leftRow
+	stages := !lay.Compact || !m.showAgents
+	agents := !lay.Compact || m.showAgents
+	if stages {
+		for _, st := range m.st.stages {
+			rows = append(rows, leftRow{kind: lkStage, stage: st})
+		}
+		if len(m.notes()) > 0 {
+			rows = append(rows, leftRow{kind: lkNotes})
+		}
+	}
+	if agents {
+		if stages {
+			rows = append(rows, leftRow{kind: lkBlank})
+		}
+		rows = append(rows, leftRow{kind: lkHeader})
+		hasPlanner := len(m.st.agents) > 0 && m.st.agents[0].isPlanner
+		for i, a := range m.st.agents {
+			r := leftRow{kind: lkAgent, agent: a, child: hasPlanner && i > 0, lastKid: i == len(m.st.agents)-1}
+			rows = append(rows, r)
+			if a.Expanded {
+				for j, k := range a.Calls {
+					rows = append(rows, leftRow{kind: lkCall, agent: a, call: k, callIdx: j, child: r.child, lastKid: r.lastKid, lastCall: j == len(a.Calls)-1})
+				}
+			}
+		}
+	}
+	return rows
+}
+
+// leftIndex is the selected row's index, or a sensible default: the running
+// stage, else the first selectable row. -1 if nothing is selectable.
+func (m *model) leftIndex(rows []leftRow) int {
+	first, running := -1, -1
+	for i, r := range rows {
+		if !r.selectable() {
+			continue
+		}
+		if r.key() == m.leftSel && m.leftSel != "" {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+		if r.kind == lkStage && r.stage.Status == statusRunning {
+			running = i
+		}
+	}
+	if running >= 0 {
+		return running
+	}
+	return first
+}
+
+func stepSelectable(rows []leftRow, idx, d int) int {
+	if idx < 0 {
+		return -1
+	}
+	step := 1
+	if d < 0 {
+		step, d = -1, -d
+	}
+	for ; d > 0; d-- {
+		next := -1
+		for j := idx + step; j >= 0 && j < len(rows); j += step {
+			if rows[j].selectable() {
+				next = j
+				break
+			}
+		}
+		if next < 0 {
+			break
+		}
+		idx = next
+	}
+	return idx
+}
+
+func stageWord(st *stage) (string, role) {
+	switch st.Status {
+	case statusQueued:
+		return "queued", rFaint
+	case statusRunning:
+		return "running", rEmph
+	case statusComplete:
+		return "done", rMuted
+	case statusPartial:
+		return "partial", rAccent
+	case statusFailed:
+		return "failed", rAccent
+	}
+	return st.Status, rMuted
+}
+
+func (m *model) stageDur(st *stage) time.Duration {
+	switch {
+	case st.Start.IsZero():
+		return -1
+	case !st.End.IsZero():
+		return st.End.Sub(st.Start)
+	default:
+		if d := m.clock().Sub(st.Start); d > 0 {
+			return d
+		}
+		return 0
+	}
+}
+
+func (m *model) leftPane(lay layout) []line {
+	w, h := lay.LeftW, lay.TopH
+	focused := m.focus == paneLeft && !m.help
+	tw := w - 4 // text width inside the 1-cell padding
+	rows := m.leftRows()
+	sel := -1
+	if m.leftActive {
+		sel = m.leftIndex(rows)
+	}
+	ih := h - 2
+	hint := lay.Compact
+	view := ih
+	if hint {
+		view--
+	}
+	m.leftOff = scrollTo(m.leftOff, sel, view, len(rows))
+	var inner []line
+	for i := m.leftOff; i < len(rows) && len(inner) < view; i++ {
+		inner = append(inner, m.leftRow(rows[i], tw, i == sel))
+	}
+	title := "STAGES"
+	if lay.Compact && m.showAgents {
+		title = "AGENTS"
+	}
+	if hint {
+		for len(inner) < view {
+			inner = append(inner, nil)
+		}
+		word := "agents"
+		if m.showAgents {
+			word = "stages"
+		}
+		inner = append(inner, line{{text: " "}, {text: "a  " + word, role: rFaint}})
+	}
+	return box(w, h, title, focused, inner)
+}
+
+// scrollTo keeps row sel visible in a window of n rows over total rows.
+func scrollTo(off, sel, n, total int) int {
+	if n <= 0 {
+		return 0
+	}
+	if sel >= 0 {
+		if sel < off {
+			off = sel
+		}
+		if sel >= off+n {
+			off = sel - n + 1
+		}
+	}
+	return clampInt(off, 0, max(0, total-n))
+}
+
+// selRow builds a selectable row: marker column, then the tinted cells.
+func selRow(selected bool, cells line, w int) line {
+	marker := seg{text: " "}
+	if selected {
+		marker = seg{text: theme.SelectionMarker, role: rAccent}
+		for i := range cells {
+			cells[i].sel = true
+		}
+	}
+	cells = fitLine(cells, w-2)
+	if selected {
+		for i := range cells {
+			cells[i].sel = true
+		}
+	}
+	return append(line{marker}, append(cells, seg{text: " "})...)
+}
+
+func (m *model) leftRow(r leftRow, tw int, selected bool) line {
+	switch r.kind {
+	case lkBlank:
+		return nil
+	case lkHeader:
+		callsW := 5
+		return line{{text: " "}, {text: fit("AGENT", agentNameW(tw)), role: rLabel},
+			{text: fit("TIME", tw-agentNameW(tw)-callsW), role: rLabel}, {text: fitRight("CALLS", callsW), role: rLabel}}
+	case lkStage:
+		st := r.stage
+		nameW := 12
+		if tw < 30 {
+			nameW = 10
+		}
+		word, wr := stageWord(st)
+		nr := rBody
+		if st.Status == statusRunning {
+			nr = rEmph
+		}
+		durW := 7
+		dur := m.stageDur(st)
+		ds, dr := "—", rFaint
+		if dur >= 0 {
+			ds, dr = fmtStage(dur), rMuted
+		}
+		return selRow(selected, line{
+			{text: fit(st.Name, nameW), role: nr},
+			{text: fit(word, tw-nameW-durW), role: wr},
+			{text: fitRight(ds, durW), role: dr},
+		}, tw+2)
+	case lkNotes:
+		ns := m.notes()
+		gaps, warns, other := 0, 0, 0
+		for _, n := range ns {
+			switch n.Kind {
+			case "gap":
+				gaps++
+			case "warning":
+				warns++
+			default:
+				other++
+			}
+		}
+		var parts []string
+		if gaps > 0 {
+			parts = append(parts, plural(gaps, "gap"))
+		}
+		if warns > 0 {
+			parts = append(parts, plural(warns, "warning"))
+		}
+		if other > 0 {
+			parts = append(parts, plural(other, "note"))
+		}
+		nameW := 12
+		if tw < 30 {
+			nameW = 10
+		}
+		return selRow(selected, line{{text: fit("notes", nameW)}, {text: strings.Join(parts, ", "), role: rAccent}}, tw+2)
+	case lkAgent:
+		return selRow(selected, m.agentCells(r, tw), tw+2)
+	case lkCall:
+		return selRow(selected, m.callCells(r, tw), tw+2)
+	}
+	return nil
+}
+
+func plural(n int, w string) string {
+	if n == 1 {
+		return "1 " + w
+	}
+	return strconv.Itoa(n) + " " + w + "s"
+}
+
+func agentNameW(tw int) int {
+	if tw >= 30 {
+		return 14
+	}
+	return 11
+}
+
+func (m *model) attackSpan() time.Duration {
+	var longest time.Duration
+	for _, a := range m.st.agents {
+		longest = max(longest, a.span())
+	}
+	return longest
+}
+
+func (m *model) agentCells(r leftRow, tw int) line {
+	a := r.agent
+	prefix := ""
+	if r.child {
+		prefix = "├ "
+		if r.lastKid {
+			prefix = "└ "
+		}
+	}
+	nameW := agentNameW(tw)
+	timeW, callsW, gap := 5, 3, 2
+	if tw < 30 {
+		gap = 1
+	}
+	barW := max(2, tw-nameW-gap-timeW-1-callsW)
+	f, t := gauge(float64(a.span())/math.Max(1, float64(m.attackSpan())), barW)
+	return line{
+		{text: fit(prefix+a.Short, nameW-1) + " "},
+		{text: f, role: rMuted}, {text: t, role: rFaint}, {text: strings.Repeat(" ", gap)},
+		{text: fitRight(fmtClock(a.span()), timeW), role: rMuted}, {text: " "},
+		{text: fitRight(strconv.Itoa(len(a.Calls)), callsW), role: rMuted},
+	}
+}
+
+func (m *model) callCells(r leftRow, tw int) line {
+	k := r.call
+	stem := "  "
+	if r.child && !r.lastKid {
+		stem = "│ "
+	}
+	branch := "├ "
+	if r.lastCall {
+		branch = "└ "
+	}
+	what := k.Tool
+	if k.Route != "" {
+		what = displayRoute(k.Method, k.Route)
+	}
+	st, sr := "…", rFaint
+	switch {
+	case k.Status > 0:
+		st, sr = strconv.Itoa(k.Status), rMuted
+	case k.Done:
+		st, sr = "—", rFaint
+	}
+	return line{
+		{text: stem + branch, role: rFaint},
+		{text: fit(what, tw-width(stem+branch)-5)},
+		{text: fitRight(st, 5), role: sr},
+	}
+}
+
+// displayRoute is "METHOD route" with the route percent-decoded for reading,
+// then sanitised again: decoding can produce control bytes.
+func displayRoute(method, route string) string {
+	r := route
+	if d, err := url.PathUnescape(route); err == nil {
+		r = d
+	}
+	return cell(strings.TrimSpace(method + " " + r))
+}
+
+// ---- candidates table ---------------------------------------------------
+
+type candCols struct {
+	numW, clsGap, routeW, repGap, agentW, titleW int
+}
+
+func candColumns(iw, maxNum int) candCols {
+	c := candCols{numW: max(1, len(strconv.Itoa(maxNum))), clsGap: 1, repGap: 2}
+	wide := iw >= 90
+	if wide {
+		c.clsGap, c.repGap, c.agentW = 2, 3, 13
+	}
+	fixed := 3 + c.numW + 1 + theme.VerdictWidth + 2 + 9 + c.clsGap + 2 + 7 + c.repGap + 6 + 1
+	if wide {
+		fixed += 3 + c.agentW
+	}
+	flex := iw - fixed
+	if iw >= 140 {
+		c.titleW = flex / 2
+		flex -= c.titleW + 2
+	}
+	c.routeW = max(8, flex)
+	return c
+}
+
+func (m *model) candPane(lay layout) []line {
+	w, h := lay.W, lay.BotH
+	iw := w - 2
+	focused := m.focus == paneCands && !m.help
+	cs := m.visibleCands()
+	maxNum := 1
+	for _, c := range m.st.cands {
+		maxNum = max(maxNum, c.Num)
+	}
+	cols := candColumns(iw, maxNum)
+	title := "CANDIDATES  " + strconv.Itoa(len(m.st.cands))
+	if m.filter != "" || m.filtering {
+		title = fmt.Sprintf("CANDIDATES  %d of %d  /%s", len(cs), len(m.st.cands), m.filter)
+	}
+	hdr := line{{text: "   "}, {text: fitRight("#", cols.numW), role: rLabel}, {text: " "},
+		{text: fit("VERDICT", theme.VerdictWidth), role: rLabel}, {text: "  "},
+		{text: fit("CLASS", 9), role: rLabel}, {text: strings.Repeat(" ", cols.clsGap)},
+		{text: fit("ROUTE", cols.routeW), role: rLabel}, {text: "  "}}
+	if cols.titleW > 0 {
+		hdr = append(hdr, seg{text: fit("TITLE", cols.titleW), role: rLabel}, seg{text: "  "})
+	}
+	hdr = append(hdr, seg{text: fit("ORACLE", 7), role: rLabel}, seg{text: strings.Repeat(" ", cols.repGap)},
+		seg{text: fitRight("REPLAY", 6), role: rLabel})
+	if cols.agentW > 0 {
+		hdr = append(hdr, seg{text: "   "}, seg{text: fit("AGENT", cols.agentW), role: rLabel})
+	}
+	inner := []line{hdr}
+	view := h - 3
+	sel := -1
+	if len(cs) > 0 {
+		sel = m.candIndex(cs)
+	}
+	m.candOff = scrollTo(m.candOff, sel, view, len(cs))
+	for i := m.candOff; i < len(cs) && len(inner) <= view; i++ {
+		inner = append(inner, m.candRow(cs[i], cols, iw, i == sel))
+	}
+	if len(cs) == 0 {
+		msg := "no candidates yet"
+		if m.filter != "" {
+			msg = "no candidate matches the filter"
+		} else if m.done {
+			msg = "no candidates"
+		}
+		inner = append(inner, line{{text: "   "}, {text: msg, role: rFaint}})
+	}
+	return box(w, h, title, focused, inner)
+}
+
+func dash(s string) (string, role) {
+	if s == "" {
+		return "—", rFaint
+	}
+	return s, rBody
+}
+
+func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line {
+	v := c.verdictOf()
+	rule := seg{text: " "}
+	if v == verdictConfirmed {
+		rule = seg{text: "▌", role: rAlarm}
+	}
+	marker := seg{text: " "}
+	if selected {
+		marker = seg{text: theme.SelectionMarker, role: rAccent}
+	}
+	word, wr := verdictCell(v)
+	route, rr := dash(displayRoute(c.Method, c.Route))
+	orc, or := dash(c.oracleOf())
+	rep, rp := "—", rFaint
+	if ok, ran := c.replayOf(); ran > 0 {
+		rep, rp = fmt.Sprintf("%d/%d", ok, ran), rBody
+	}
+	cls, cr := dash(c.Class)
+	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
+		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
+		{text: fit(cls, 9), role: cr}, {text: strings.Repeat(" ", cols.clsGap)},
+		{text: fit(route, cols.routeW), role: rr}, {text: "  "}}
+	if cols.titleW > 0 {
+		t, tr := dash(c.Title)
+		if tr == rBody {
+			tr = rMuted
+		}
+		cells = append(cells, seg{text: fit(t, cols.titleW), role: tr}, seg{text: "  "})
+	}
+	cells = append(cells, seg{text: fit(orc, 7), role: or}, seg{text: strings.Repeat(" ", cols.repGap)},
+		seg{text: fitRight(rep, 6), role: rp})
+	if cols.agentW > 0 {
+		ag := c.Agent
+		if a := m.st.agentByName[c.Agent]; a != nil {
+			ag = a.Short
+		}
+		a, ar := dash(ag)
+		if ar == rBody {
+			ar = rMuted
+		}
+		cells = append(cells, seg{text: "   "}, seg{text: fit(a, cols.agentW), role: ar})
+	}
+	cells = fitLine(cells, iw-3)
+	if selected {
+		for i := range cells {
+			cells[i].sel = true
+		}
+	}
+	return append(line{rule, marker}, append(cells, seg{text: " "})...)
+}
+
+// ---- key-hint bar -------------------------------------------------------
+
+type hint struct{ k, d string }
+
+func (m *model) modeWord() string {
+	switch {
+	case m.help:
+		return "HELP"
+	case m.filtering:
+		return "FILTER"
+	case m.cancelled && !m.done:
+		return "CANCELLING"
+	}
+	if m.ctl != nil && !m.done {
+		if _, paused := m.ctl.get(); paused {
+			return "PAUSED"
+		}
+	}
+	if st := m.st.running(); st != nil {
+		return strings.ToUpper(st.Name)
+	}
+	switch {
+	case m.done && m.live:
+		return "DONE"
+	case !m.live:
+		return "REPLAY"
+	case m.st.first.IsZero():
+		return "STARTING"
+	}
+	return "RUN"
+}
+
+func (m *model) hints() []hint {
+	switch {
+	case m.help:
+		return []hint{{"?", "close"}, {"q", "quit"}}
+	case m.filtering:
+		return []hint{{"⏎", "apply"}, {"esc", "clear"}}
+	case m.cancelled && !m.done:
+		return []hint{{"", "waiting for the engine to stop"}, {"q", "force quit"}}
+	}
+	hs := []hint{{"tab", "pane"}}
+	lay := computeLayout(m.w, m.h)
+	switch m.focus {
+	case paneLeft:
+		hs = append(hs, hint{"↑↓", "select"}, hint{"⏎", "expand"})
+		if lay.Compact {
+			hs = append(hs, hint{"a", "agents"})
+		}
+	case paneDetail:
+		hs = append(hs, hint{"↑↓", "scroll"})
+	case paneCands:
+		hs = append(hs, hint{"↑↓", "select"}, hint{"⏎", "evidence"})
+	}
+	if m.ctl != nil && !m.done {
+		speed, paused := m.ctl.get()
+		word := "pause"
+		if paused {
+			word = "resume"
+		}
+		hs = append(hs, hint{"space", word}, hint{"< >", "speed " + fmtSpeed(speed)})
+	}
+	hs = append(hs, hint{"/", "filter"}, hint{"?", "help"})
+	q := "quit"
+	if m.live && !m.done {
+		q = "cancel run"
+	}
+	return append(hs, hint{"q", q})
+}
+
+// fmtSpeed formats a replay speed: 2×, 0.5×, 0.0625×.
+func fmtSpeed(v float64) string { return strconv.FormatFloat(v, 'g', 4, 64) + "×" }
+
+func (m *model) keybar(lay layout) line {
+	left := line{{text: " "}, {text: m.modeWord(), role: rEmph}}
+	var keys line
+	hs := m.hints()
+	if m.filtering {
+		keys = append(keys, seg{text: "   "}, seg{text: "/", role: rEmph}, seg{text: m.filterIn}, seg{text: "▏", role: rAccent})
+	}
+	build := func(hs []hint) line {
+		var l line
+		for _, h := range hs {
+			l = append(l, seg{text: "   "})
+			if h.k != "" {
+				l = append(l, seg{text: h.k, role: rEmph}, seg{text: " "})
+			}
+			l = append(l, seg{text: h.d, role: rMuted})
+		}
+		return l
+	}
+	var right line
+	if id := m.runID(); id != "" {
+		right = line{{text: "run ", role: rFaint}, {text: id, role: rMuted}, {text: " "}}
+	}
+	avail := func(r line) int { return lay.W - left.width() - keys.width() - r.width() - 1 }
+	ks := build(hs)
+	// When the hints do not fit, the run id goes first (as on the board at
+	// 80 columns), then hints from the middle; tab stays first and help and
+	// quit stay last.
+	if ks.width() > avail(right) {
+		right = nil
+	}
+	for ks.width() > avail(right) && len(hs) > 2 {
+		hs = append(hs[:len(hs)-3:len(hs)-3], hs[len(hs)-2:]...)
+		ks = build(hs)
+	}
+	out := append(append(left, keys...), ks...)
+	pad := lay.W - out.width() - right.width()
+	if pad < 0 {
+		return fitLine(out, lay.W)
+	}
+	return append(append(out, seg{text: strings.Repeat(" ", pad)}), right...)
+}
+
+// ---- help ---------------------------------------------------------------
+
+func (m *model) helpPane(w, h int) []line {
+	type row struct{ k, d string }
+	keys := []row{
+		{"j k  ↑ ↓", "move the selection (scroll in the detail pane)"},
+		{"tab  shift+tab", "cycle panes"},
+		{"enter", "expand an agent's tool calls, or open the selection"},
+		{"a", "switch stages and agents (short terminals)"},
+		{"/", "filter candidates; esc clears"},
+		{"g G", "first, last"},
+		{"?", "close this help"},
+		{"q  ctrl+c", "quit; before a live run ends, cancel it first"},
+	}
+	verdicts := []string{verdictConfirmed, verdictUnconfirmed, verdictError, verdictNotEvaluated}
+	meaning := map[string]string{
+		verdictConfirmed:    "an oracle confirmed the exploit against a reset target",
+		verdictUnconfirmed:  "every applicable oracle ran; none confirmed",
+		verdictError:        "confirmation could not be completed",
+		verdictNotEvaluated: "an applicable oracle never ran",
+	}
+	inner := []line{{{text: " "}, {text: "KEYS", role: rLabel}}}
+	for _, r := range keys {
+		inner = append(inner, line{{text: " "}, {text: fit(r.k, 16), role: rEmph}, {text: r.d, role: rBody}})
+	}
+	inner = append(inner, nil, line{{text: " "}, {text: "VERDICTS", role: rLabel}})
+	for _, v := range verdicts {
+		word, wr := verdictCell(v)
+		inner = append(inner, line{{text: " "}, {text: fit(word, 16), role: wr}, {text: meaning[v], role: rBody}})
+	}
+	inner = append(inner, nil, line{{text: " "}, {text: "Read-only: the only thing this screen can send the engine is cancel.", role: rFaint}})
+	return box(w, h, "HELP", true, inner)
+}
