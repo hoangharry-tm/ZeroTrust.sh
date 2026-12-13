@@ -65,6 +65,9 @@ func TestEngineEmitsAttackEvents(t *testing.T) {
 	var sawHTTP bool
 	for _, ev := range evs {
 		count[ev.Kind]++
+		if ev.Stage != "attack" {
+			t.Errorf("%s event stage = %q, want attack", ev.Kind, ev.Stage)
+		}
 		switch ev.Kind {
 		case core.EventAgentInvoked:
 			agents[ev.Agent] = true

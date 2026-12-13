@@ -9,6 +9,9 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
 
+// attackStage is the Stage every agent-layer event carries.
+const attackStage = string(core.StageAttack)
+
 // emit publishes ev to sink, recovering any panic so an observer can never
 // crash the attack. The pipeline passes its run Emitter, which never blocks.
 func emit(sink core.EventSink, ev core.Event) {
@@ -32,6 +35,7 @@ func eventsPlugin(sink core.EventSink, b *budget) (*plugin.Plugin, error) {
 			u := b.snapshot()
 			emit(sink, core.Event{
 				Kind:  core.EventBudgetTick,
+				Stage: attackStage,
 				Agent: agentName(ctx),
 				Usage: &core.Usage{
 					PromptTokens: u.PromptTokens,
@@ -45,12 +49,12 @@ func eventsPlugin(sink core.EventSink, b *budget) (*plugin.Plugin, error) {
 		},
 		BeforeToolCallback: func(ctx adkagent.Context, t tool.Tool, args map[string]any) (map[string]any, error) {
 			method, route := requestTarget(args)
-			emit(sink, core.Event{Kind: core.EventToolCalled, Agent: agentName(ctx), Tool: toolName(t), Method: method, Route: route})
+			emit(sink, core.Event{Kind: core.EventToolCalled, Stage: attackStage, Agent: agentName(ctx), Tool: toolName(t), Method: method, Route: route})
 			return nil, nil
 		},
 		AfterToolCallback: func(ctx adkagent.Context, t tool.Tool, args, result map[string]any, err error) (map[string]any, error) {
 			method, route := requestTarget(args)
-			ev := core.Event{Kind: core.EventToolReturned, Agent: agentName(ctx), Tool: toolName(t), Method: method, Route: route, HTTPStatus: httpStatus(result)}
+			ev := core.Event{Kind: core.EventToolReturned, Stage: attackStage, Agent: agentName(ctx), Tool: toolName(t), Method: method, Route: route, HTTPStatus: httpStatus(result)}
 			if err != nil {
 				ev.Detail = err.Error()
 			}
