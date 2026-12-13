@@ -561,9 +561,11 @@ func writeHeaders(b *strings.Builder, h map[string][]string) {
 // verdicts while it runs, and merges once run.json is written after the
 // run ends; a replay folds the events in at their recorded pace and merges
 // when the last one is in, so its final state is report.html's. Before
-// that a replay may show such a candidate with its events' verdict, but
-// never with its pocs evidence (pocsShown). merge may run more than once:
-// a second run finds nothing to drop and makes no second note.
+// that, a replay re-enacts the run: every candidate shows its events'
+// verdict, which may be CONFIRMED for one run.json does not confirm or
+// does not list, but no candidate shows a pocs file run.json does not
+// confirm (pocsShown). merge may run more than once: a second run finds
+// nothing to drop and makes no second note.
 func (s *runState) merge(a *artifacts) {
 	if a.finalOK {
 		var orphans []string
