@@ -103,8 +103,8 @@ func newRunCmd() *cobra.Command {
 	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr (not shown in the tui, which shows the stages itself)")
 	fs.StringVar(&f.ui, "ui", string(uiAuto), "how to show the run: auto (tui when stdin and stdout are terminals\n"+
 		"and TERM is not dumb, else plain), tui, plain (one line per stage, candidate,\n"+
-		"verdict and gap; coloured only on a terminal, never under NO_COLOR or TERM=dumb)\n"+
-		"or none (only the final summary)")
+		"verdict, gap and warning, plus budget lines; coloured only on a terminal, never\n"+
+		"under NO_COLOR or TERM=dumb) or none (only the final summary)")
 	return cmd
 }
 
