@@ -1,0 +1,222 @@
+---
+// The candidates pane of the confirm stage, drawn as text at 13px.
+//
+// It is rendered from src/data/landing-frame.json, a small synthetic fixture.
+// internal/ui/events/testdata/vulnapp-full.jsonl does not exist yet; when a
+// recorded run does, this component should read its frames instead and the
+// caption below should go.
+import frame from '../../data/landing-frame.json';
+
+type Candidate = (typeof frame.candidates)[number];
+type Seg = { t: string; c?: string };
+
+const words: Record<string, string> = {
+	confirmed: 'CONFIRMED',
+	error: 'ERROR',
+	unconfirmed: 'UNCONFIRMED',
+	not_evaluated: 'NOT EVALUATED',
+};
+const tone: Record<string, string> = {
+	confirmed: 't-x',
+	error: 't-a',
+	unconfirmed: 't-m',
+	not_evaluated: 't-f',
+};
+
+// Column widths in cells. The verdict column fits the longest word.
+const W = { id: 2, verdict: 14, cls: 10, route: 24, oracle: 8, replay: 6 };
+
+const fit = (s: string, n: number) => {
+	const chars = [...s];
+	return chars.length > n ? chars.slice(0, n - 1).join('') + '…' : s + ' '.repeat(n - chars.length);
+};
+const right = (s: string, n: number) => ' '.repeat(Math.max(0, n - [...s].length)) + s;
+
+// Everything between the two vertical borders: marker, selection, columns.
+const inner = 2 + W.id + 1 + W.verdict + 1 + W.cls + 1 + W.route + 1 + W.oracle + 1 + W.replay + 1;
+
+const title = ` CANDIDATES  ${frame.candidates.length} `;
+const top: Seg[] = [
+	{ t: '┌─', c: 't-ln' },
+	{ t: title, c: 't-m' },
+	{ t: '─'.repeat(inner - 1 - title.length) + '┐', c: 't-ln' },
+];
+
+const header: Seg[] = [
+	{ t: '│', c: 't-ln' },
+	{ t: '  ' },
+	{ t: right('#', W.id), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: fit('VERDICT', W.verdict), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: fit('CLASS', W.cls), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: fit('ROUTE', W.route), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: fit('ORACLE', W.oracle), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: right('REPLAY', W.replay), c: 't-f t-lab' },
+	{ t: ' ' },
+	{ t: '│', c: 't-ln' },
+];
+
+function row(k: Candidate): Seg[] {
+	const sel = k.id === frame.selected;
+	const s = sel ? ' t-sel' : '';
+	const empty = (v: string, n: number, alignRight = false): Seg =>
+		v
+			? { t: alignRight ? right(v, n) : fit(v, n), c: s.trim() || undefined }
+			: { t: alignRight ? right('—', n) : fit('—', n), c: 't-f' + s };
+	return [
+		{ t: '│', c: 't-ln' },
+		// The alarm rule: a half block, only on confirmed rows.
+		{ t: k.verdict === 'confirmed' ? '▌' : ' ', c: 't-x' },
+		{ t: sel ? '›' : ' ', c: 't-a' },
+		{ t: right(String(k.id), W.id), c: 't-m' + s },
+		{ t: ' ', c: s.trim() || undefined },
+		{ t: fit(words[k.verdict], W.verdict), c: `${tone[k.verdict]} t-lab${s}` },
+		{ t: ' ', c: s.trim() || undefined },
+		{ t: fit(k.class, W.cls), c: s.trim() || undefined },
+		{ t: ' ', c: s.trim() || undefined },
+		{ t: fit(k.route, W.route), c: s.trim() || undefined },
+		{ t: ' ', c: s.trim() || undefined },
+		empty(k.oracle, W.oracle),
+		{ t: ' ', c: s.trim() || undefined },
+		empty(k.replay, W.replay, true),
+		{ t: ' ' },
+		{ t: '│', c: 't-ln' },
+	];
+}
+
+const blank: Seg[] = [{ t: '│', c: 't-ln' }, { t: ' '.repeat(inner) }, { t: '│', c: 't-ln' }];
+const bottom: Seg[] = [{ t: '└' + '─'.repeat(inner) + '┘', c: 't-ln' }];
+const keys: Seg[] = [
+	{ t: ' ' },
+	{ t: 'CONFIRM', c: 't-e' },
+	{ t: '   ' },
+	{ t: '↑↓', c: 't-e' },
+	{ t: ' select', c: 't-m' },
+	{ t: '   ' },
+	{ t: '⏎', c: 't-e' },
+	{ t: ' evidence', c: 't-m' },
+	{ t: '   ' },
+	{ t: 'q', c: 't-e' },
+	{ t: ' quit', c: 't-m' },
+];
+
+const lines: { segs: Seg[]; row?: number }[] = [
+	{ segs: top },
+	{ segs: header },
+	...frame.candidates.map((k, i) => ({ segs: row(k), row: i })),
+	{ segs: blank },
+	{ segs: bottom },
+	{ segs: keys },
+];
+
+const summary = frame.candidates.map((k) => {
+	const oracle = k.oracle ? `${k.oracle} oracle` : 'no oracle';
+	const replay = k.replay ? `, replay ${k.replay}` : '';
+	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle}${replay})`;
+});
+---
+
+<figure class="term-fig">
+	<div class="term">
+		<div class="bar"><span>{frame.command}</span></div>
+		{/* One expression, no template whitespace: inside <pre> every space counts. */}
+		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class:list={['ln', l.row !== undefined && 'frame-row']} style={l.row !== undefined ? `--i:${l.row}` : undefined}>{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
+	</div>
+	<figcaption>
+		<p>Illustrative frame from a synthetic fixture; a recorded run replaces this before launch.</p>
+		<details>
+			<summary>Text of this frame</summary>
+			<p>The confirm stage's candidates pane, candidate {frame.selected} selected:</p>
+			<ul>{summary.map((s) => <li>{s}</li>)}</ul>
+		</details>
+	</figcaption>
+</figure>
+
+<style>
+	.term-fig {
+		margin: 0;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.term {
+		border: 1px solid var(--zt-line-strong);
+		border-radius: var(--zt-radius-sm);
+		background: var(--zt-surface-1);
+	}
+	.bar {
+		padding: var(--zt-space-8) var(--zt-space-12);
+		border-bottom: 1px solid var(--zt-line);
+		color: var(--zt-text-muted);
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-text-xs);
+	}
+	pre.tui {
+		margin: 0;
+		padding: var(--zt-space-12);
+		overflow-x: auto;
+		color: var(--zt-text-body);
+		font-family: var(--zt-font-mono);
+		font-size: 13px;
+		line-height: 1.25;
+		font-variant-ligatures: none;
+		font-variant-numeric: tabular-nums;
+	}
+	.ln {
+		display: block;
+		white-space: pre;
+	}
+	.tui :global(.t-f) { color: var(--zt-text-faint); }
+	.tui :global(.t-m) { color: var(--zt-text-muted); }
+	.tui :global(.t-e) { color: var(--zt-text-emph); }
+	.tui :global(.t-a) { color: var(--zt-accent); }
+	.tui :global(.t-x) { color: var(--zt-alarm); }
+	.tui :global(.t-ln) { color: var(--zt-line-strong); }
+	.tui :global(.t-lab) { font-weight: var(--zt-weight-medium); }
+	/* The selected row: a surface-2 tint; verdict words keep their colour. */
+	.tui :global(.t-sel) { background: var(--zt-selection-bg); color: var(--zt-selection-fg); }
+	.tui :global(.t-sel.t-x) { color: var(--zt-alarm); }
+	.tui :global(.t-sel.t-a) { color: var(--zt-accent); }
+	.tui :global(.t-sel.t-m) { color: var(--zt-text-muted); }
+	.tui :global(.t-sel.t-f) { color: var(--zt-text-faint); }
+
+	/* The page's one load sequence: candidate rows arrive in order, as the
+	   confirm stage lists them. Off under prefers-reduced-motion. */
+	@media (prefers-reduced-motion: no-preference) {
+		.frame-row {
+			animation: zt-row-in 1ms steps(1, end) backwards;
+			animation-delay: calc(200ms + var(--i) * 90ms);
+		}
+	}
+	@keyframes zt-row-in {
+		from {
+			visibility: hidden;
+		}
+	}
+
+	figcaption {
+		margin-top: var(--zt-space-12);
+		color: var(--zt-text-faint);
+		font-size: var(--zt-text-xs);
+		line-height: var(--zt-text-xs-lh);
+	}
+	details {
+		margin-top: var(--zt-space-8);
+	}
+	summary {
+		cursor: pointer;
+		color: var(--zt-text-muted);
+	}
+	details ul {
+		margin: var(--zt-space-8) 0 0;
+		padding-left: 1.25rem;
+		font-family: var(--zt-font-mono);
+		overflow-wrap: anywhere;
+	}
+	details p {
+		margin-top: var(--zt-space-8);
+	}
+</style>

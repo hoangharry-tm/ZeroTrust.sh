@@ -1,0 +1,139 @@
+---
+// A findings-table excerpt in the report's style: confirmed rows first with
+// the 2px alarm rule, the deciding oracle and the replay as their own
+// columns, an em dash for an empty cell. Synthetic data, labelled as such.
+import frame from '../../data/landing-frame.json';
+
+const words: Record<string, string> = {
+	confirmed: 'CONFIRMED',
+	error: 'ERROR',
+	unconfirmed: 'UNCONFIRMED',
+	not_evaluated: 'NOT EVALUATED',
+};
+const order = ['confirmed', 'error', 'unconfirmed', 'not_evaluated'];
+const rows = [...frame.candidates].sort(
+	(a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict) || a.id - b.id,
+);
+---
+
+<div class="scroll">
+	<table class="findings">
+		<caption>Illustrative excerpt; synthetic data, not a recorded run.</caption>
+		<thead>
+			<tr>
+				<th scope="col" class="vcol">Verdict</th>
+				<th scope="col" class="num">#</th>
+				<th scope="col">Class</th>
+				<th scope="col">Route</th>
+				<th scope="col">Oracle</th>
+				<th scope="col" class="num">Replay</th>
+				<th scope="col">Why</th>
+			</tr>
+		</thead>
+		<tbody>
+			{
+				rows.map((k) => (
+					<tr class={k.verdict}>
+						<td class:list={['vcol', 'v', `v-${k.verdict}`]}>{words[k.verdict]}</td>
+						<td class="num">{k.id}</td>
+						<td class="mono">{k.class}</td>
+						<td class="mono route">GET {k.route}</td>
+						<td class="mono">{k.oracle || <span class="empty">—</span>}</td>
+						<td class="num">{k.replay || <span class="empty">—</span>}</td>
+						<td class="why">{k.why}</td>
+					</tr>
+				))
+			}
+		</tbody>
+	</table>
+</div>
+
+<style>
+	.scroll {
+		overflow-x: auto;
+		min-width: 0;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: var(--zt-text-sm);
+		line-height: var(--zt-text-sm-lh);
+		font-variant-numeric: tabular-nums;
+	}
+	caption {
+		caption-side: bottom;
+		text-align: left;
+		padding-top: var(--zt-space-12);
+		color: var(--zt-text-faint);
+		font-size: var(--zt-text-xs);
+	}
+	th,
+	td {
+		text-align: left;
+		padding: var(--zt-space-8) var(--zt-space-12);
+		border-bottom: 1px solid var(--zt-line);
+		vertical-align: baseline;
+	}
+	thead th {
+		height: 36px;
+		padding-block: 0;
+		vertical-align: middle;
+		background: var(--zt-surface-1);
+		color: var(--zt-text-faint);
+		border-top: 1px solid var(--zt-line);
+		border-bottom: 1px solid var(--zt-line-strong);
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-label-size);
+		font-weight: var(--zt-label-weight);
+		letter-spacing: var(--zt-label-tracking);
+		line-height: var(--zt-label-lh);
+		text-transform: uppercase;
+		white-space: nowrap;
+	}
+	.num {
+		text-align: right;
+		font-family: var(--zt-font-mono);
+		white-space: nowrap;
+	}
+	.mono {
+		font-family: var(--zt-font-mono);
+		white-space: nowrap;
+	}
+	.mono.route {
+		color: var(--zt-text-emph);
+		white-space: normal;
+		overflow-wrap: anywhere;
+		min-width: 12rem;
+	}
+	.why {
+		color: var(--zt-text-muted);
+		min-width: 12rem;
+	}
+	.empty {
+		color: var(--zt-text-faint);
+	}
+
+	/* Verdicts: words in a fixed column; only CONFIRMED carries the rule. */
+	.vcol {
+		width: 15ch;
+	}
+	td:first-child,
+	th:first-child {
+		border-left: 2px solid transparent;
+	}
+	tr.confirmed td:first-child {
+		border-left-color: var(--zt-alarm);
+	}
+	.v {
+		font-family: var(--zt-font-mono);
+		font-size: var(--zt-label-size);
+		font-weight: var(--zt-label-weight);
+		letter-spacing: var(--zt-label-tracking);
+		text-transform: uppercase;
+		white-space: nowrap;
+	}
+	.v-confirmed { color: var(--zt-alarm); }
+	.v-error { color: var(--zt-accent); }
+	.v-unconfirmed { color: var(--zt-text-muted); }
+	.v-not_evaluated { color: var(--zt-text-faint); }
+</style>
