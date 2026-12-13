@@ -220,6 +220,109 @@ func TestRunAttackTimeoutPartial(t *testing.T) {
 	}
 }
 
+// TestRunZeroAttackTrafficIsPartial is the fail-loud guard for a run whose
+// attack phase crossed nothing to the target. The signal is the proxied-request
+// count at end-of-attack (ground truth), not the candidate count: a clean
+// finish with zero proxy traffic means the attacker never acted, so the attack
+// stage is downgraded to partial and a gap records why. A finish that sent
+// probes stays complete, even with zero findings.
+func TestRunZeroAttackTrafficIsPartial(t *testing.T) {
+	gapSent := func(gaps []string) bool {
+		return slices.ContainsFunc(gaps, func(g string) bool {
+			return strings.Contains(g, "zero proxied target requests")
+		})
+	}
+
+	t.Run("zero traffic downgrades a clean attack and records the gap", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyEntries = nil // the attack sent the target nothing
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // clean finish, no candidates
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+			t.Errorf("attack stage = %s, want partial on zero traffic", got)
+		}
+		if res.Overall != core.StatusPartial || res.ExitCode() != 2 {
+			t.Errorf("overall=%s exit=%d, want partial/2", res.Overall, res.ExitCode())
+		}
+		if !strings.Contains(stageDetail(t, res, core.StageAttack), "zero proxied target requests") {
+			t.Errorf("attack detail = %q, want the zero-traffic reason", stageDetail(t, res, core.StageAttack))
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if !gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want the zero-traffic gap recorded", rec.AttackGaps)
+		}
+		// Confirmation still runs on a (here empty) candidate set.
+		if stageStatus(t, res, core.StageConfirm) != core.StatusComplete {
+			t.Error("confirm should still run after a zero-traffic attack")
+		}
+	})
+
+	t.Run("probes sent keep a clean attack complete with no spurious gap", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness() // defaults to one proxy entry: the attack sent a probe
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // zero findings, but traffic was sent
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusComplete {
+			t.Errorf("attack stage = %s, want complete when probes were sent", got)
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want no zero-traffic gap when probes were sent", rec.AttackGaps)
+		}
+	})
+
+	t.Run("an attack that already stopped for a cap is not re-flagged", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyEntries = nil // zero traffic, but the attack stopped for budget
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{Stopped: "budget"},
+			attackErr: agent.ErrBudgetExceeded,
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if d := stageDetail(t, res, core.StageAttack); d != "budget exceeded" {
+			t.Errorf("attack detail = %q, want the budget reason, not the zero-traffic gap", d)
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+			StopReason string   `json:"stop_reason"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) || rec.StopReason != "budget" {
+			t.Errorf("gaps=%q stop_reason=%q, want a budget stop with no zero-traffic gap", rec.AttackGaps, rec.StopReason)
+		}
+	})
+}
+
 func TestConfirmPicksRightOracle(t *testing.T) {
 	cfg := baseCfg(t)
 	// injection's oracle kinds are [canary, oob, replay]; canary is unconfirmed,

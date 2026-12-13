@@ -182,10 +182,49 @@ func (s *runState) stages(ctx context.Context) {
 	s.in.AttackGaps = res.Gaps
 	status, detail, reason := classifyAttack(aerr, res)
 	s.in.StopReason = reason
+	// Fail loud when a clean attack sent the target nothing at all. The signal
+	// is the proxied-request count — ground truth for what crossed to the
+	// target — taken here, at end-of-attack, before StopAttacker and the
+	// confirmation replays add their own traffic (so the teardown snapshot
+	// would mask this). A clean target honestly yields zero candidates, but a
+	// real attack still sends probes: zero traffic means the attacker never
+	// acted, which is a gap, not a success. Only a clean finish is downgraded;
+	// a cap/timeout stop already carries its own partial status and reason.
+	if status == core.StatusComplete && reason == "" {
+		if n, ok := s.attackProxyCount(ctx); ok && n == 0 {
+			status = core.StatusPartial
+			detail = joinNotes(nonEmpty(detail, gapZeroAttackTraffic))
+			s.in.AttackGaps = append(s.in.AttackGaps, gapZeroAttackTraffic)
+		}
+	}
 	s.end(core.StageAttack, status, detail)
 
 	// Stage: confirm (always runs on what was collected).
 	s.confirm(ctx)
+}
+
+// gapZeroAttackTraffic is the attack-stage gap recorded when the attack phase
+// crossed zero requests to the target: the attacker produced no traffic at all,
+// which is a failure to act, not an honest clean result.
+const gapZeroAttackTraffic = "zero proxied target requests during the attack phase"
+
+// attackProxyCount reads the number of requests the logging proxy recorded, as
+// ground truth for how much traffic the attack phase sent the target. It must
+// be called at end-of-attack, before StopAttacker and the confirmation replays
+// add their own traffic. The bool is false when the count cannot be read (no
+// harness, or the snapshot failed): the caller then leaves the stage status
+// alone rather than fabricate a gap it cannot justify.
+func (s *runState) attackProxyCount(ctx context.Context) (int, bool) {
+	h := s.rt.Harness()
+	if h == nil {
+		return 0, false
+	}
+	entries, err := h.ProxyLog(ctx)
+	if err != nil {
+		s.log.DebugContext(ctx, "pipeline: attack-phase proxy-log snapshot failed", "err", err)
+		return 0, false
+	}
+	return len(entries), true
 }
 
 // confirm ends the agent's influence, then confirms every candidate through
