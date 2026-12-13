@@ -2,7 +2,6 @@ package runfs
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -41,10 +40,12 @@ const (
 	MaxProxyLineBytes = 16 << 20
 )
 
-// ReadLine returns the next line of br without its line ending. A line
-// longer than limit is read through and reported as tooLong, never
-// buffered. A last line without a newline is returned with a nil error;
-// the call after it returns io.EOF.
+// ReadLine returns the next line of br without its line ending ("\n" or
+// "\r\n"). A line of more than limit bytes, not counting its line ending,
+// is read through and reported as tooLong, never buffered; the cap is the
+// same for a line that ends in "\n", in "\r\n" or at the end of the input.
+// A last line without a newline is returned with a nil error; the call
+// after it returns io.EOF.
 //
 // Any other error is returned with a nil line, even if part of a line was
 // read: a line cut off by a LimitReader cap (ErrTooLarge) is never used,
@@ -54,7 +55,7 @@ func ReadLine(br *bufio.Reader, limit int) (line []byte, tooLong bool, err error
 	for {
 		chunk, err := br.ReadSlice('\n')
 		if !tooLong {
-			if len(line)+len(chunk) > limit+2 { // +2 for a "\r\n" ending
+			if len(line)+len(chunk) > limit+2 { // the most a line within the cap holds, with "\r\n"
 				tooLong, line = true, nil
 			} else {
 				line = append(line, chunk...)
@@ -69,8 +70,26 @@ func ReadLine(br *bufio.Reader, limit int) (line []byte, tooLong bool, err error
 		if err != nil {
 			return nil, false, err
 		}
-		return bytes.TrimRight(line, "\r\n"), tooLong, nil
+		if tooLong {
+			return nil, true, nil
+		}
+		line = trimEnding(line)
+		if len(line) > limit {
+			return nil, true, nil
+		}
+		return line, false, nil
 	}
+}
+
+// trimEnding drops a line's ending: "\n" or "\r\n", nothing else.
+func trimEnding(b []byte) []byte {
+	if n := len(b); n > 0 && b[n-1] == '\n' {
+		b = b[:n-1]
+		if n := len(b); n > 0 && b[n-1] == '\r' {
+			b = b[:n-1]
+		}
+	}
+	return b
 }
 
 // ReadPoCs reads the *.json files in dir, a pocs/ directory, in name order:

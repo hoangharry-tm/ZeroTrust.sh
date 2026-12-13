@@ -91,3 +91,60 @@ func TestReadPoCs(t *testing.T) {
 		t.Errorf("missing dir: %v", err)
 	}
 }
+
+// TestReadLineCapIsExact: a line of exactly limit bytes, not counting its
+// ending, is returned and one of limit+1 is too long, whether it ends in
+// "\n", in "\r\n" or at the end of the input. The line after an overlong
+// one is still read, and an overlong last line is reported, not dropped.
+func TestReadLineCapIsExact(t *testing.T) {
+	const limit = 32
+	for _, end := range []struct{ name, s string }{{"LF", "\n"}, {"CRLF", "\r\n"}, {"EOF", ""}} {
+		for _, n := range []int{limit - 1, limit, limit + 1, limit + 2, limit + 3, 5 * limit} {
+			t.Run(fmt.Sprintf("%s/%d", end.name, n), func(t *testing.T) {
+				body := strings.Repeat("x", n)
+				s := body + end.s
+				if end.s != "" {
+					s += "next\n"
+				}
+				// Reader buffers both shorter and longer than the line.
+				for _, size := range []int{16, 4096} {
+					br := bufio.NewReaderSize(strings.NewReader(s), size)
+					line, long, err := ReadLine(br, limit)
+					if err != nil {
+						t.Fatalf("buffer %d: err %v", size, err)
+					}
+					if wantLong := n > limit; long != wantLong {
+						t.Fatalf("buffer %d: %d bytes + %q: tooLong = %v, want %v", size, n, end.s, long, wantLong)
+					}
+					if !long && string(line) != body {
+						t.Fatalf("buffer %d: line %q, want %q", size, line, body)
+					}
+					if long && line != nil {
+						t.Fatalf("buffer %d: an overlong line returned %d bytes", size, len(line))
+					}
+					if end.s != "" {
+						if next, long, err := ReadLine(br, limit); err != nil || long || string(next) != "next" {
+							t.Fatalf("buffer %d: the next line = %q, %v, %v", size, next, long, err)
+						}
+					}
+					if _, _, err := ReadLine(br, limit); !errors.Is(err, io.EOF) {
+						t.Fatalf("buffer %d: after the last line: %v, want io.EOF", size, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestReadLineKeepsInnerCR: only one "\r\n" or "\n" ending is dropped; a
+// carriage return before it is part of the line and counts against the cap.
+func TestReadLineKeepsInnerCR(t *testing.T) {
+	br := bufio.NewReader(strings.NewReader("ab\r\r\n"))
+	if line, long, err := ReadLine(br, 3); err != nil || long || string(line) != "ab\r" {
+		t.Fatalf("line %q, %v, %v; want \"ab\\r\"", line, long, err)
+	}
+	br = bufio.NewReader(strings.NewReader("ab\r\r\n"))
+	if _, long, err := ReadLine(br, 2); err != nil || !long {
+		t.Fatalf("limit 2: tooLong %v, %v; want true", long, err)
+	}
+}
