@@ -91,7 +91,8 @@ keeps showing the run until the engine has stopped, sandbox teardown
 included, and exits. When a run ends on its own, the tui shows the final
 state until `q`. `?` lists the other keys.
 
-A second `q` or `ctrl+c` while the tui waits for the engine leaves the view
+Once the run is cancelled, the key bar shows `q leave view (teardown
+continues)`: a further `q` or `ctrl+c`, or a second signal, leaves the view
 without stopping teardown. The rest of the run is shown as plain lines, and
 stderr gets:
 
@@ -193,7 +194,9 @@ dependency is missing, unusable, or older than the pinned minimum.
 
 A `report.html` or tui failure turns a `0` or `2` into `1`.
 
-The first SIGTERM, or outside the tui the first Ctrl-C, cancels the run;
-teardown still removes the sandbox. A second signal kills the process,
-abandoning teardown, which can leave the sandbox's containers behind. For `ctrl+c` in the tui, see
-[Display](#display).
+The first SIGINT (Ctrl-C) or SIGTERM cancels the run; teardown still
+removes the sandbox. Without the tui, a second signal kills the process,
+abandoning teardown, which can leave the sandbox's containers behind. With
+the tui up, the second signal leaves the tui (teardown goes on, shown as
+plain lines) and a third kills the process. In the tui, `ctrl+c` is a key
+rather than a signal; see [Display](#display).

@@ -246,22 +246,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case interruptMsg:
-		return m, m.quitKey()
+		return m, m.quitKey(false)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	}
 	return m, nil
 }
 
-// quitKey handles q and ctrl+c. Before a live run ends it asks the engine to
-// stop through cancel(), the only input-to-engine path, and keeps showing
-// the run until done; a second press leaves at once.
+// quitKey handles q and ctrl+c (key true) and SIGINT or SIGTERM (key
+// false). Before a live run ends it asks the engine to stop through
+// cancel(), the only input-to-engine path, and keeps showing the run until
+// done; a second press leaves at once.
 //
 // A signal both cancels ctx (through the caller's handler) and reaches the
 // TUI as a quit press, in either order; only presses count toward the
-// second one, so one signal never reads as two.
-func (m *model) quitKey() tea.Cmd {
-	if m.live && !m.done && !m.pressed {
+// second one, so one signal never reads as two. A key is never the echo of
+// a signal, so once the run is cancelled, however that happened, a key
+// leaves at once, as the key bar says. (Bubble Tea's signal channel holds
+// one signal, so a signal's press can be lost after its cancel got through.)
+func (m *model) quitKey(key bool) tea.Cmd {
+	if m.live && !m.done && !m.pressed && !(key && m.cancelled) {
 		m.pressed = true
 		if !m.cancelled {
 			m.cancelled = true
@@ -276,7 +280,7 @@ func (m *model) quitKey() tea.Cmd {
 func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	s := k.String()
 	if s == "ctrl+c" {
-		return m.quitKey()
+		return m.quitKey(true)
 	}
 	if m.filtering {
 		switch s {
@@ -301,7 +305,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.help {
 		switch s {
 		case "q":
-			return m.quitKey()
+			return m.quitKey(true)
 		case "?", "esc", "enter":
 			m.help = false
 		}
@@ -309,7 +313,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	}
 	switch s {
 	case "q":
-		return m.quitKey()
+		return m.quitKey(true)
 	case "?":
 		m.help = true
 	case "space", " ":

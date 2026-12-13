@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 )
 
@@ -253,7 +254,7 @@ func TestLiveHints(t *testing.T) {
 	if !strings.Contains(bar(), "q cancel run") {
 		t.Errorf("live bar %q lacks q cancel run", bar())
 	}
-	m.quitKey()
+	m.quitKey(true)
 	if b := bar(); !strings.Contains(b, "CANCELLING") || !strings.Contains(b, "q leave view (teardown continues)") {
 		t.Errorf("cancelling bar %q", b)
 	}
@@ -297,6 +298,25 @@ func TestSignalIsOnePress(t *testing.T) {
 	}
 	if _, cmd := m.Update(interruptMsg{}); cmd == nil || !m.quitting {
 		t.Fatal("a second press did not leave")
+	}
+}
+
+// TestKeyAfterCancelLeaves: once the run is cancelled without a press of
+// its own (ctx done, the signal's press lost), the bar says q leaves, and a
+// key does leave; a signal's press still counts as the first.
+func TestKeyAfterCancelLeaves(t *testing.T) {
+	for _, k := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: 'c', Mod: tea.ModCtrl}} {
+		m := newModel(Options{}, true, nil)
+		m.cancel = func() {}
+		m.w, m.h = 100, 30
+		m.setMode(modeNone, true)
+		m.absorb(drained{ctxDone: true})
+		if b := plain(m.paint.paint(m.keybar(computeLayout(100, 30)))); !strings.Contains(b, "q leave view (teardown continues)") {
+			t.Fatalf("bar after a cancel = %q", b)
+		}
+		if _, cmd := m.Update(k); cmd == nil || !m.quitting {
+			t.Errorf("%s after the run was cancelled did not leave, though the bar says it does", k.String())
+		}
 	}
 }
 

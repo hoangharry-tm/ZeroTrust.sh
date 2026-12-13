@@ -57,11 +57,19 @@ func realMain() int {
 	})
 }
 
-// signalContext returns a context cancelled by the first Ctrl-C or SIGTERM, so
-// the run's teardown stage removes the sandbox instead of orphaning it (SIGTERM
-// is what `docker stop`, CI runners and process supervisors send). Once the
-// context is done the handlers are released, so a second signal gets the
-// default action and kills the process outright.
+// signalContext returns a context cancelled by the first SIGINT (Ctrl-C) or
+// SIGTERM, so the run's teardown stage removes the sandbox instead of
+// orphaning it (SIGTERM is what `docker stop`, CI runners and process
+// supervisors send). Once the context is done its handlers are released.
+//
+// Without the tui, a second signal therefore gets the default action and
+// kills the process outright. While the tui runs, Bubble Tea catches SIGINT
+// and SIGTERM as well and the tui reads each as a quit press: the first
+// signal cancels the run (here and in the tui, counted once), the second
+// leaves the tui while teardown goes on as plain output, and the third,
+// with no handler left, kills the process. Bubble Tea's signal channel
+// holds one signal, so a burst can count as fewer. In the tui, ctrl+c is a
+// key, not a signal; see executeRun for the handler it leaves armed.
 func signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	go func() {
