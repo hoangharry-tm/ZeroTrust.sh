@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,28 @@ func WriteRunJSON(dir string, in Input) error {
 		return fmt.Errorf("report: create run dir: %w", err)
 	}
 	return writeJSONFile(filepath.Join(dir, "run.json"), buildRunJSON(in))
+}
+
+// WriteEvents writes events.jsonl: one core.Event per line, in the order
+// given (the run emitter's Seq order), creating dir if absent. The pipeline
+// writes it after the report stage ends and before run.json. It is
+// observational output, separate from run.json, which it never changes.
+func WriteEvents(dir string, events []core.Event) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("report: create run dir: %w", err)
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b) // Encode ends each value with a newline
+	for _, ev := range events {
+		if err := enc.Encode(ev); err != nil {
+			return fmt.Errorf("report: marshal event %d: %w", ev.Seq, err)
+		}
+	}
+	// 0o600: like proxy.jsonl, events carry agent-written and target-derived text.
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), b.Bytes(), 0o600); err != nil {
+		return fmt.Errorf("report: write events.jsonl: %w", err)
+	}
+	return nil
 }
 
 // pocPath returns the run-dir-relative path of a finding's PoC file, used in
