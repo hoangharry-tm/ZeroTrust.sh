@@ -376,3 +376,19 @@ func TestNotice(t *testing.T) {
 		t.Errorf("notice after Close wrote %q", buf.String())
 	}
 }
+
+// A stage status other than the engine's three words is shown quoted in the
+// column, so one that imitates a known word cannot pass for it.
+func TestUnknownStageStatusIsQuoted(t *testing.T) {
+	for status, want := range map[string]string{
+		"complete": "complete\n", "partial": "partial\n", "failed": "failed\n",
+		"complete\x1b[0m": `"complete\x1~`, "complete ": `"complete "`, "Complete": `"Complete"`, "": `""`,
+	} {
+		var buf bytes.Buffer
+		r := New(&buf, false)
+		r.Handle(events.Event{Kind: events.EventStageEnded, Stage: "recon", Status: status})
+		if got := buf.String(); !strings.Contains(got, "  "+want) {
+			t.Errorf("status %q: line %q lacks %q", status, got, want)
+		}
+	}
+}

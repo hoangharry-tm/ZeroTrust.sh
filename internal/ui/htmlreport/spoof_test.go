@@ -73,3 +73,48 @@ func TestSpoofedVerdictIsUnknown(t *testing.T) {
 		t.Error("the spoofed verdicts are not shown as UNKNOWN with their raw value")
 	}
 }
+
+func TestStatusText(t *testing.T) {
+	for in, want := range map[string]string{
+		"pending": "pending", "complete": "complete", "partial": "partial", "failed": "failed",
+		"complete\x1b[0m": `"complete\x1b[0m"`, "complete ": `"complete "`, "Complete": `"Complete"`, "": `""`,
+	} {
+		if got := statusText(in); got != want {
+			t.Errorf("statusText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// An unknown status in run.json is quoted wherever it is shown, never drawn
+// as the known word it imitates, and an empty verdict is UNKNOWN with its
+// raw value, as in the tui.
+func TestUnknownStatusAndEmptyVerdict(t *testing.T) {
+	dir := copyDir(t, fixtureDir)
+	path := filepath.Join(dir, "run.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["overall"] = "complete\x1b[0m"
+	stages := r["manifest"].(map[string]any)["stages"].([]any)
+	stages[0].(map[string]any)["status"] = "Complete"
+	unconf := r["unconfirmed_candidates"].([]any)
+	unconf[0].(map[string]any)["verdict"] = ""
+	writeJSON(t, path, r)
+	page := writeReport(t, dir)
+	for _, want := range []string{`&#34;complete\x1b[0m&#34;`, `&#34;Complete&#34;`, `Raw verdict`, `&#34;&#34;`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("report lacks %s", want)
+		}
+	}
+	if strings.Contains(page, "NO VERDICT") {
+		t.Error("an empty verdict shows as NO VERDICT, not UNKNOWN")
+	}
+	if lead, _, txt := describe(events.Event{Kind: events.EventOracleVerdict, Verdict: ""}); lead != "UNKNOWN" || !strings.Contains(txt, `verdict=""`) {
+		t.Errorf("trace for an empty verdict = %q %q; want UNKNOWN with verdict=\"\"", lead, txt)
+	}
+}

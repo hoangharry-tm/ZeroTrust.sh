@@ -145,14 +145,22 @@ func verdictView(v string) (key, word string) {
 	case report.VerdictNotEvaluated:
 		return "not_evaluated", "NOT EVALUATED"
 	}
-	if v == "" {
-		return "unknown", "NO VERDICT"
-	}
-	return "unknown", "UNKNOWN"
+	return "unknown", "UNKNOWN" // an empty verdict too; its raw value shows as ""
 }
 
 // rawVerdict is an unknown verdict as shown: quoted, escapes visible.
 func rawVerdict(v string) string { return line(strconv.QuoteToASCII(v)) }
+
+// statusText is a run.json status as shown: one of the engine's words as
+// is, anything else quoted with its escapes visible (as the trace does), so
+// "complete\x1b[0m" can never read as complete.
+func statusText(s string) string {
+	switch s {
+	case string(core.StatusPending), string(core.StatusComplete), string(core.StatusPartial), string(core.StatusFailed):
+		return s
+	}
+	return line(strconv.QuoteToASCII(s))
+}
 
 func statusClass(s string) string {
 	switch s {
@@ -360,7 +368,7 @@ func build(in *inputs) page {
 	}
 	p.Summary = []kv{
 		{Label: "Run", Value: line(r.RunID)},
-		{Label: "Overall status", Value: line(r.Overall), Class: statusClass(r.Overall)},
+		{Label: "Overall status", Value: statusText(r.Overall), Class: statusClass(r.Overall)},
 		{Label: "Stop reason", Value: line(r.StopReason)},
 		{Label: "Context mode", Value: line(r.ContextMode)},
 		{Label: "Provider", Value: line(r.Provider)},
@@ -535,7 +543,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		}
 		fv.Why = line(why)
 		fv.Meta = []kv{{Label: "Candidate", Value: line(c.ID)}, {Label: "Verdict", Value: fv.Word, Class: "v-" + fv.Verdict}}
-		if fv.Verdict == "unknown" && c.Verdict != "" {
+		if fv.Verdict == "unknown" {
 			fv.Meta = append(fv.Meta, kv{Label: "Raw verdict", Value: rawVerdict(c.Verdict)})
 		}
 		if full != "" {
@@ -717,7 +725,7 @@ func buildStages(r runFile) []stageView {
 	for _, s := range r.Manifest.Stages {
 		out = append(out, stageView{
 			Stage:    line(string(s.Stage)),
-			Status:   line(string(s.Status)),
+			Status:   statusText(string(s.Status)),
 			StatusCl: statusClass(string(s.Status)),
 			Started:  clock(s.Started),
 			Ended:    clock(s.Ended),
@@ -806,7 +814,7 @@ func describe(e events.Event) (lead, class, txt string) {
 		return "candidate", "lead-faint", join(e.CandidateID, e.Class, eventRoute(e), e.Title)
 	case events.EventOracleVerdict:
 		key, word := verdictView(e.Verdict)
-		if key == "unknown" && e.Verdict != "" {
+		if key == "unknown" {
 			return word, "v-" + key, join(e.CandidateID, e.Oracle, "verdict="+strconv.QuoteToASCII(e.Verdict), e.Detail)
 		}
 		return word, "v-" + key, join(e.CandidateID, e.Oracle, e.Detail)

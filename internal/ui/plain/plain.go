@@ -147,7 +147,7 @@ func (r *Renderer) Close() {
 }
 
 func (r *Renderer) stageEnded(e events.Event) {
-	status := fit(e.Status, theme.VerdictWidth)
+	status := fit(statusText(e.Status), theme.VerdictWidth)
 	style := theme.ANSI.Fg
 	if e.Status != "complete" {
 		// partial, failed, or a status this renderer does not know: never
@@ -220,6 +220,17 @@ func (r *Renderer) budgetTick(e events.Event) {
 	}
 	r.budgetDone = true
 	r.line(e.Time, e.Stage, r.paint(theme.ANSI.Muted, pad("budget", theme.VerdictWidth)), usageText(u))
+}
+
+// statusText is a stage_ended status as shown: one of the engine's three
+// words as is, anything else quoted with its escapes visible, so
+// "complete\x1b[0m" or "complete " can never read as complete.
+func statusText(s string) string {
+	switch s {
+	case "complete", "partial", "failed":
+		return s
+	}
+	return strconv.QuoteToASCII(s)
 }
 
 // verdictWord maps a run.json verdict to its word and style. Only the four
