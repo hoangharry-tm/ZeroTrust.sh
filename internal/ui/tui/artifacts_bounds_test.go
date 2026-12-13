@@ -323,7 +323,7 @@ func TestEvidenceSourceIsShown(t *testing.T) {
 // file name and finding ID, made of bidi overrides, escapes and line breaks,
 // stays one line of at most maxNoteText bytes with none of them raw.
 func TestRunDirNoteIsCappedOneLine(t *testing.T) {
-	const hostile = "‮\x1b[2J\n"
+	const hostile = "\u202e\x1b[2J\n"
 	dir := t.TempDir()
 	longID := strings.Repeat(hostile, 1000) // over maxNoteText once sanitised
 	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{
@@ -341,7 +341,7 @@ func TestRunDirNoteIsCappedOneLine(t *testing.T) {
 		if len(n.Text) > maxNoteText {
 			t.Errorf("note is %d bytes, over the %d cap: %.80q", len(n.Text), maxNoteText, n.Text)
 		}
-		if strings.ContainsAny(n.Text, "\n\r\x1b‮") {
+		if strings.ContainsAny(n.Text, "\n\r\x1b\u202e") {
 			t.Errorf("note keeps a raw control: %.80q", n.Text)
 		}
 		missing = missing || strings.HasPrefix(n.Text, "no oracle evidence for a confirmed candidate: pocs/")
