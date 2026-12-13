@@ -210,7 +210,7 @@ func (in *inputs) loadProxy(runDir string) {
 	f, err := runfs.Open(filepath.Join(runDir, "proxy.jsonl"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			in.notef("proxy.jsonl was skipped: %v", err)
+			in.notes = append(in.notes, runfs.ProxyOpenNote(err))
 		} else if len(want) > 0 {
 			in.notef("proxy.jsonl not present; evidence that cites a proxy log entry is shown without it")
 		}

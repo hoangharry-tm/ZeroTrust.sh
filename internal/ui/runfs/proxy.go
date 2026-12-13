@@ -82,3 +82,10 @@ func ScanProxy(r io.Reader, limit int64, cited func(id string) bool, cite func(*
 		note(fmt.Sprintf("proxy.jsonl: %d line(s) longer than %s were skipped", long, sizeWords(MaxProxyLineBytes)))
 	}
 }
+
+// ProxyOpenNote is the note both views make when proxy.jsonl is there but
+// cannot be opened (it is a directory, a FIFO, a symlink, or unreadable).
+// err is raw: the caller sanitises the note.
+func ProxyOpenNote(err error) string {
+	return fmt.Sprintf("proxy.jsonl was skipped: %v", err)
+}

@@ -439,7 +439,7 @@ func (a *artifacts) loadProxy(path string, want map[string]bool) {
 	f, err := runfs.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			a.note("proxy.jsonl unreadable: " + err.Error())
+			a.note(runfs.ProxyOpenNote(err))
 		}
 		return
 	}

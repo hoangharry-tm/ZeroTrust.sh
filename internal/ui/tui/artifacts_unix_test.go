@@ -3,12 +3,15 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // notesText joins an artifacts' notes for matching.
@@ -40,7 +43,7 @@ func TestLoadArtifactsRefusesFIFOsAndSymlinks(t *testing.T) {
 		select {
 		case a := <-done:
 			got := notesText(a)
-			for _, want := range []string{"run.json unreadable: not a regular file: it is a FIFO", "proxy.jsonl unreadable: not a regular file: it is a FIFO"} {
+			for _, want := range []string{"run.json unreadable: not a regular file: it is a FIFO", "proxy.jsonl was skipped: not a regular file: it is a FIFO"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("missing note %q in:\n%s", want, got)
 				}
@@ -66,7 +69,7 @@ func TestLoadArtifactsRefusesFIFOsAndSymlinks(t *testing.T) {
 			t.Errorf("a symlinked file was followed: run id %q, %d proxy exchanges", a.runID, len(a.proxy))
 		}
 		got := notesText(a)
-		for _, want := range []string{"run.json unreadable: not a regular file: it is a symlink", "proxy.jsonl unreadable: not a regular file: it is a symlink"} {
+		for _, want := range []string{"run.json unreadable: not a regular file: it is a symlink", "proxy.jsonl was skipped: not a regular file: it is a symlink"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing note %q in:\n%s", want, got)
 			}
@@ -142,5 +145,37 @@ func TestNonRegularPoCsParity(t *testing.T) {
 	}
 	if a.evidence["s"] != nil || strings.Contains(page, "/outside") {
 		t.Error("a symlinked pocs file was followed")
+	}
+}
+
+// TestProxyOpenNoteParity: when proxy.jsonl is there but cannot be opened
+// (a directory, a FIFO, a symlink), both views say so in the same words
+// (runfs.ProxyOpenNote).
+func TestProxyOpenNoteParity(t *testing.T) {
+	for _, tc := range []struct {
+		name, what string
+		make       func(path string) error
+	}{
+		{"directory", "a directory", func(p string) error { return os.Mkdir(p, 0o700) }},
+		{"fifo", "a FIFO", func(p string) error { return syscall.Mkfifo(p, 0o600) }},
+		{"symlink", "a symlink (not followed)", func(p string) error { return os.Symlink(filepath.Join(filepath.Dir(p), "run.json"), p) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			confirmedRun(t, dir, "a")
+			writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc"))
+			if err := tc.make(filepath.Join(dir, "proxy.jsonl")); err != nil {
+				t.Skipf("%s: %v", tc.name, err)
+			}
+			want := runfs.ProxyOpenNote(fmt.Errorf("%w: it is %s", runfs.ErrNotRegular, tc.what))
+			done := make(chan artifacts, 1)
+			go func() { done <- loadArtifacts(dir, nil) }()
+			select {
+			case a := <-done:
+				bothHave(t, a, reportPage(t, dir), want)
+			case <-time.After(5 * time.Second):
+				t.Fatal("loadArtifacts hung on proxy.jsonl")
+			}
+		})
 	}
 }
