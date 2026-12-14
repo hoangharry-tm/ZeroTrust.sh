@@ -599,7 +599,7 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/items"},
 		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/moved"})
 	src := sources(t, evs, dir)
-	if want := "proxy.jsonl px-1 · logged while it ran, with the method and route its victim browser requests; nothing in the run directory shows it is the visit's · from 192.0.2.1"; src[0] != want {
+	if want := "proxy.jsonl px-1 · logged while it ran, with the method and route its victim browser would request; nothing in the run directory shows it is the visit's · from 192.0.2.1"; src[0] != want {
 		t.Errorf("xss_check source %q, want %q", src[0], want)
 	}
 	if want := "proxy.jsonl px-2 · logged while the call ran · from 192.0.2.1"; src[1] != want {

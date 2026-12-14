@@ -575,7 +575,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 
 // xssSource is the SOURCE of an xss_check matched to an entry, between the
 // entry's ID and its host.
-const xssSource = "logged while it ran, with the method and route its victim browser requests; nothing in the run directory shows it is the visit's"
+const xssSource = "logged while it ran, with the method and route its victim browser would request; nothing in the run directory shows it is the visit's"
 
 // hiddenNote is said, when proxy.jsonl has no entry with a call's method
 // and route, of a call whose method or route holds characters the view
