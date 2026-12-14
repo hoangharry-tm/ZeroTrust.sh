@@ -55,6 +55,10 @@ type exchange struct {
 	// not a response (runfs.NoResponseText): the response side shows it,
 	// faint, above RespBody, which is then the oracle's description.
 	RespNote string
+	// RecordLabel heads RespBody under a RespNote: what the oracle's
+	// record is of, by the evidence kind (recordLabelFor). It is set with
+	// RespNote.
+	RecordLabel string
 	// EntryStatus is the status of the proxy.jsonl entry's response, when
 	// the exchange is one with a response; the call pane's STATUS says
 	// where each status comes from when the tool's differs.
@@ -431,6 +435,7 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 			if t := runfs.NoResponseText(ev.Kind); t != "" {
 				// One field, as DETAIL is: a line break shows as ␤.
 				x.RespNote, x.RespBody = t, sanitize.Line(body(ev.Description))
+				x.RecordLabel = recordLabelFor(ev.Kind)
 			}
 		}
 		// What came from proxy.jsonl leads: a narrow pane cuts the end.

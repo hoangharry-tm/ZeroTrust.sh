@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
@@ -137,23 +138,40 @@ func wordWrap(s string, w int) string {
 	return strings.Join(append(out, cur), "\n")
 }
 
-// recordLabel heads the oracle's description where the RESPONSE well shows
-// it (exchange.RespNote). The description is the engine's text, shown as
-// written, and it was written for report.html, where the request is shown
-// below it ("the request below"); here it is at left, and the label says
-// so in words that read for a record that mentions the request (browser)
-// and one that does not (oob).
-const recordLabel = "the oracle's record (the request it describes is the one at left):"
+// The labels over the oracle's description where the RESPONSE well shows
+// it (exchange.RespNote), by evidence kind (recordLabelFor). The
+// description is the engine's text, shown as written, and it was written
+// for report.html, where the request is shown below it ("the request
+// below"); here the request is at left. An oob record is of the callback
+// that followed the request, not of the request; a browser record is of
+// the visit, whose request is the one at left. Another kind gets the
+// plain label.
+const (
+	recordLabelOOB     = "the oracle's record of the callback that followed the request at left:"
+	recordLabelBrowser = "the oracle's record of the visit (the request it sent is the one at left):"
+	recordLabelOther   = "the oracle's record:"
+)
+
+// recordLabelFor is the label over an evidence item's description of kind.
+func recordLabelFor(kind core.OracleKind) string {
+	switch kind {
+	case core.OracleOOB:
+		return recordLabelOOB
+	case core.OracleBrowser:
+		return recordLabelBrowser
+	}
+	return recordLabelOther
+}
 
 // recordShown is the evidence pane's DETAIL when the RESPONSE well already
 // shows the same description, so the text is not shown twice.
 const recordShown = "see the oracle's record in the response well above"
 
-// recordLead replaces the RespNote and recordLabel in a compact pane, so
-// the well, a few rows tall there, still shows that it holds no response,
-// what it holds instead and the record's first words. The foot names the
-// oracle.
-const recordLead = "Not a response: " + recordLabel
+// recordLead is what replaces the RespNote and the label in a compact
+// pane, so the well, a few rows tall there, still shows that it holds no
+// response, what it holds instead and the record's first words. The foot
+// names the oracle.
+func recordLead(label string) string { return "Not a response: " + label }
 
 // noResponse fills the RESPONSE well when there is no exchange at all.
 const noResponse = "none recorded"
@@ -195,7 +213,7 @@ func exchangeRows(x *exchange, iw int, compact bool) (head line, rows []line, fi
 		case x.RespNote != "" && x.RespBody != "" && compact:
 			// One lead for the note and the label: the record's first
 			// rows stay in view.
-			resp = wrap(wordWrap(recordLead, ww), ww)
+			resp = wrap(wordWrap(recordLead(x.RecordLabel), ww), ww)
 			for _, l := range resp {
 				faint[l] = true
 			}
@@ -222,7 +240,7 @@ func exchangeRows(x *exchange, iw int, compact bool) (head line, rows []line, fi
 			if x.RespNote != "" && compact {
 				b = wordWrap(b, ww)
 			} else if x.RespNote != "" {
-				label := wrap(wordWrap(recordLabel, ww), ww)
+				label := wrap(wordWrap(x.RecordLabel, ww), ww)
 				for _, l := range label {
 					faint[l] = true
 				}

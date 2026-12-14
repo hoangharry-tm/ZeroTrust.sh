@@ -265,12 +265,13 @@ func TestEvidenceWithoutResponse(t *testing.T) {
 	pageRespRe := regexp.MustCompile(`<span class="lab">Response</span>.*?<p class="none">([^<]*)</p>`)
 	req := &core.HTTPRequest{Method: "GET", URL: "http://zt-target:8080/fetch?url=http://zt-oob:8081/TOKEN"}
 	for _, tc := range []struct {
-		kind core.OracleKind
-		want string // the words, "" for none
+		kind  core.OracleKind
+		want  string // the words, "" for none
+		label string // over the record: what it is a record of
 	}{
-		{core.OracleOOB, "Not a response: after this request the target called the out-of-band sink"},
-		{core.OracleBrowser, "Not a response: the victim browser sent this request and ran the payload"},
-		{core.OracleCanary, ""},
+		{core.OracleOOB, "Not a response: after this request the target called the out-of-band sink", "the oracle's record of the callback that followed the request at left:"},
+		{core.OracleBrowser, "Not a response: the victim browser sent this request and ran the payload", "the oracle's record of the visit (the request it sent is the one at left):"},
+		{core.OracleCanary, "", ""},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			dir := t.TempDir()
@@ -301,6 +302,9 @@ func TestEvidenceWithoutResponse(t *testing.T) {
 					t.Errorf("canary: TUI %q/%q, report.html %q", x.RespNote, x.RespBody, pm[1])
 				}
 				return
+			}
+			if x.RecordLabel != tc.label {
+				t.Errorf("TUI record label %q, want %q", x.RecordLabel, tc.label)
 			}
 			if x.RespNote != runfs.NoResponseText(tc.kind) || x.RespBody != `sink record 3: GET "/TOKEN"` {
 				t.Errorf("TUI: note %q, body %q", x.RespNote, x.RespBody)
@@ -634,7 +638,7 @@ func TestRecordShownOnce(t *testing.T) {
 			if tc.want == recordShown {
 				v.m.w, v.m.h = 80, 24
 				frame = plain(v.m.render())
-				for _, w := range []string{"Not a response: the", "oracle's record (the", "the one at left):", "sink record 3␤from"} {
+				for _, w := range []string{"Not a response: the", "callback that followed", "the request at left:", "sink record 3␤from"} {
 					if !strings.Contains(frame, w) {
 						t.Errorf("80x24 well lacks %q:\n%s", w, frame)
 					}

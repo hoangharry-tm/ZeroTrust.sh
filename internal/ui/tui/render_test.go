@@ -218,7 +218,7 @@ func TestResponseCaptionKeepsAGap(t *testing.T) {
 // the view's own words; the description under them is body text, broken
 // between words too.
 func TestResponseNoteRows(t *testing.T) {
-	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 " + strings.Repeat("abcdefghij ", 6)}
+	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RecordLabel: recordLabelFor(core.OracleOOB), RespBody: "sink record 3 " + strings.Repeat("abcdefghij ", 6)}
 	_, rows, _ := exchangeRows(x, 60, false)
 	var note, body []string
 	for _, r := range rows {
@@ -235,7 +235,7 @@ func TestResponseNoteRows(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(note, " "); got != x.RespNote+" "+recordLabel || len(note) < 2 {
+	if got := strings.Join(note, " "); got != x.RespNote+" "+recordLabelOOB || len(note) < 2 {
 		t.Errorf("note rows %q, want %q over several rows", note, x.RespNote)
 	}
 	// The label follows the note with no blank row: it is all the view's
@@ -257,30 +257,43 @@ func TestResponseNoteRows(t *testing.T) {
 // for the note and the label, so the well's few rows still say it holds
 // no response and show the record's first words under it.
 func TestResponseNoteRowsCompact(t *testing.T) {
-	// The words, as the demo shows them: they read with the engine's
-	// text after them, which may speak of "the request below".
-	if recordLead != "Not a response: the oracle's record (the request it describes is the one at left):" ||
-		recordShown != "see the oracle's record in the response well above" {
-		t.Errorf("lead %q, DETAIL %q", recordLead, recordShown)
-	}
-	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 from 172.24.0.3"}
-	_, rows, _ := exchangeRows(x, 50, true)
-	var note, body []string
-	for _, r := range rows {
-		c := r[4]
-		switch txt := strings.TrimSpace(c.text); {
-		case txt == "":
-		case c.role == rFaint:
-			note = append(note, txt)
-		default:
-			body = append(body, txt)
+	// The words, as the demo shows them. They read with the engine's text
+	// after them: an oob record is of the callback that followed the
+	// request at left, a browser record is of the visit, whose request is
+	// at left ("the request below" in report.html).
+	for kind, want := range map[core.OracleKind]string{
+		core.OracleOOB:     "the oracle's record of the callback that followed the request at left:",
+		core.OracleBrowser: "the oracle's record of the visit (the request it sent is the one at left):",
+		core.OracleCanary:  "the oracle's record:",
+		"":                 "the oracle's record:",
+	} {
+		if got := recordLabelFor(kind); got != want {
+			t.Errorf("label for %q: %q, want %q", kind, got, want)
 		}
 	}
-	if got := strings.Join(note, " "); got != recordLead {
-		t.Errorf("lead rows %q, want %q", note, recordLead)
+	if recordShown != "see the oracle's record in the response well above" {
+		t.Errorf("DETAIL %q", recordShown)
 	}
-	if got := strings.Join(body, " "); got != x.RespBody || len(note)+len(body) > 7 {
-		t.Errorf("record rows %q, want %q; %d rows in all, more than an 80x24 well holds", body, x.RespBody, len(note)+len(body))
+	for _, kind := range []core.OracleKind{core.OracleOOB, core.OracleBrowser} {
+		x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(kind), RecordLabel: recordLabelFor(kind), RespBody: "sink record 3 from 172.24.0.3"}
+		_, rows, _ := exchangeRows(x, 50, true)
+		var note, body []string
+		for _, r := range rows {
+			c := r[4]
+			switch txt := strings.TrimSpace(c.text); {
+			case txt == "":
+			case c.role == rFaint:
+				note = append(note, txt)
+			default:
+				body = append(body, txt)
+			}
+		}
+		if got, want := strings.Join(note, " "), "Not a response: "+recordLabelFor(kind); got != want {
+			t.Errorf("%s: lead rows %q, want %q", kind, note, want)
+		}
+		if got := strings.Join(body, " "); got != x.RespBody || len(note)+len(body) > 7 {
+			t.Errorf("%s: record rows %q, want %q; %d rows in all, more than an 80x24 well holds", kind, body, x.RespBody, len(note)+len(body))
+		}
 	}
 }
 
