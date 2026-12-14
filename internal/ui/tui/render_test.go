@@ -191,7 +191,7 @@ func TestAdversarialRunDirIsInert(t *testing.T) {
 // RESPONSE (cut to fit) and UNTRUSTED, and UNTRUSTED is never cut.
 func TestResponseCaptionKeepsAGap(t *testing.T) {
 	for iw := computeLayout(minWidth, minHeight).RightW - 2; iw <= 140; iw++ {
-		head, _, _ := exchangeRows(nil, iw)
+		head, _, _ := exchangeRows(nil, iw, false)
 		txt := lineText(head)
 		i := strings.Index(txt, "UNTRUSTED")
 		if i <= 0 || txt[i-1] != ' ' {
@@ -219,7 +219,7 @@ func TestResponseCaptionKeepsAGap(t *testing.T) {
 // between words too.
 func TestResponseNoteRows(t *testing.T) {
 	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 " + strings.Repeat("abcdefghij ", 6)}
-	_, rows, _ := exchangeRows(x, 60)
+	_, rows, _ := exchangeRows(x, 60, false)
 	var note, body []string
 	for _, r := range rows {
 		c := r[4] // the response cell
@@ -250,6 +250,37 @@ func TestResponseNoteRows(t *testing.T) {
 	// The description, too, is broken between words, every word kept.
 	if got := strings.Join(body, " "); got != strings.TrimSpace(x.RespBody) || len(body) < 2 {
 		t.Errorf("description rows %q", body)
+	}
+}
+
+// TestResponseNoteRowsCompact: in a compact pane one faint lead stands
+// for the note and the label, so the well's few rows still say it holds
+// no response and show the record's first words under it.
+func TestResponseNoteRowsCompact(t *testing.T) {
+	// The words, as the demo shows them: they read with the engine's
+	// text after them, which may speak of "the request below".
+	if recordLead != "Not a response: the oracle's record (the request it describes is the one at left):" ||
+		recordShown != "see the oracle's record in the response well above" {
+		t.Errorf("lead %q, DETAIL %q", recordLead, recordShown)
+	}
+	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 from 172.24.0.3"}
+	_, rows, _ := exchangeRows(x, 50, true)
+	var note, body []string
+	for _, r := range rows {
+		c := r[4]
+		switch txt := strings.TrimSpace(c.text); {
+		case txt == "":
+		case c.role == rFaint:
+			note = append(note, txt)
+		default:
+			body = append(body, txt)
+		}
+	}
+	if got := strings.Join(note, " "); got != recordLead {
+		t.Errorf("lead rows %q, want %q", note, recordLead)
+	}
+	if got := strings.Join(body, " "); got != x.RespBody || len(note)+len(body) > 7 {
+		t.Errorf("record rows %q, want %q; %d rows in all, more than an 80x24 well holds", body, x.RespBody, len(note)+len(body))
 	}
 }
 

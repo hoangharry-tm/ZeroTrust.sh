@@ -572,6 +572,17 @@ func TestRecordShownOnce(t *testing.T) {
 			if tc.want == recordShown && strings.Count(frame, "sink record 3␤from") != 1 {
 				t.Errorf("the record is not shown once, as one field:\n%s", frame)
 			}
+			// At 80x24 the pane is compact: one lead stands for the note
+			// and the label, and the record's first words stay in view.
+			if tc.want == recordShown {
+				v.m.w, v.m.h = 80, 24
+				frame = plain(v.m.render())
+				for _, w := range []string{"Not a response: the", "oracle's record (the", "the one at left):", "sink record 3␤from"} {
+					if !strings.Contains(frame, w) {
+						t.Errorf("80x24 well lacks %q:\n%s", w, frame)
+					}
+				}
+			}
 		})
 	}
 }

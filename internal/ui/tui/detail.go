@@ -141,20 +141,29 @@ func wordWrap(s string, w int) string {
 // it (exchange.RespNote). The description is the engine's text, shown as
 // written, and it was written for report.html, where the request is shown
 // below it ("the request below"); here it is at left, and the label says
-// so.
-const recordLabel = "the oracle's record (its request is at left):"
+// so in words that read for a record that mentions the request (browser)
+// and one that does not (oob).
+const recordLabel = "the oracle's record (the request it describes is the one at left):"
 
 // recordShown is the evidence pane's DETAIL when the RESPONSE well already
 // shows the same description, so the text is not shown twice.
-const recordShown = "the oracle's record, shown once, in the response well above"
+const recordShown = "see the oracle's record in the response well above"
+
+// recordLead replaces the RespNote and recordLabel in a compact pane, so
+// the well, a few rows tall there, still shows that it holds no response,
+// what it holds instead and the record's first words. The foot names the
+// oracle.
+const recordLead = "Not a response: " + recordLabel
 
 // noResponse fills the RESPONSE well when there is no exchange at all.
 const noResponse = "none recorded"
 
 // exchangeRows lays out REQUEST beside the RESPONSE well. The well is the
 // one boxed element: surface-2 in truecolor, captioned UNTRUSTED in every
-// mode, so the response is visibly data, never instructions.
-func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
+// mode, so the response is visibly data, never instructions. compact is
+// the pane's short form (a foot instead of label rows), where the well has
+// room for a few rows only.
+func exchangeRows(x *exchange, iw int, compact bool) (head line, rows []line, fill line) {
 	wellW := iw / 2
 	leftW := iw - wellW
 	rw, ww := leftW-2, wellW-2
@@ -183,6 +192,13 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 			req = append(append(req, ""), wrap(x.ReqBody, rw)...)
 		}
 		switch {
+		case x.RespNote != "" && x.RespBody != "" && compact:
+			// One lead for the note and the label: the record's first
+			// rows stay in view.
+			resp = wrap(wordWrap(recordLead, ww), ww)
+			for _, l := range resp {
+				faint[l] = true
+			}
 		case x.RespNote != "":
 			resp = wrap(wordWrap(x.RespNote, ww), ww)
 			for _, l := range resp {
@@ -203,7 +219,9 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 			// below") are report.html's. A response body is cut at the
 			// edge, byte for byte.
 			b := x.RespBody
-			if x.RespNote != "" {
+			if x.RespNote != "" && compact {
+				b = wordWrap(b, ww)
+			} else if x.RespNote != "" {
 				label := wrap(wordWrap(recordLabel, ww), ww)
 				for _, l := range label {
 					faint[l] = true
@@ -245,7 +263,7 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 
 func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	x := exchangeFor(c, m.arts)
-	head, rows, fill := exchangeRows(x, iw)
+	head, rows, fill := exchangeRows(x, iw, compact || ih < 12)
 	v := c.verdictOf()
 	word, wr := verdictCell(v)
 	orc, why := c.oracleOf(&m.arts)
@@ -334,7 +352,7 @@ func notProven(v string, why runfs.NoOracle) string {
 
 func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 	x := callExchange(k, m.arts)
-	head, rows, fill := exchangeRows(x, iw)
+	head, rows, fill := exchangeRows(x, iw, compact || ih < 12)
 	dv := detailView{title: "CALL  " + k.Tool, head: head, main: rows, fill: fill}
 	st, sr := "—", rFaint
 	switch {
