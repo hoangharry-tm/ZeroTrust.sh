@@ -216,6 +216,7 @@ func TestConfirmingDetailParity(t *testing.T) {
 			{Kind: core.OracleReplay, Description: "replayed twice"},
 			{Kind: core.OracleOOB, Description: "sink record 3: GET \"/TOKEN\"\x1b[31m from\u202e 172.24.0.3"},
 		}, `sink record 3: GET "/TOKEN" from⟦U+202E⟧ 172.24.0.3`},
+		{"a line break", []core.Evidence{{Kind: core.OracleOOB, Description: "sink record 3\r\nfrom 172.24.0.3\nend"}}, "sink record 3␤from 172.24.0.3␤end"},
 		{"no description", []core.Evidence{{Kind: core.OracleOOB}}, "event detail"},
 		{"no pocs file", nil, "event detail"},
 	} {
@@ -313,5 +314,27 @@ func TestEvidenceWithoutResponse(t *testing.T) {
 				t.Errorf("TUI frame lacks the words or the record:\n%s", frame)
 			}
 		})
+	}
+}
+
+// TestEventDetailLineBreakParity: an unconfirmed candidate's DETAIL, its
+// verdict event's detail, shows a line break as ␤, as report.html's "Why"
+// does.
+func TestEventDetailLineBreakParity(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"unconfirmed_candidates": []map[string]any{{"id": id, "class": "ssrf", "verdict": "unconfirmed"}}})
+	v := replayAll(t, dir, []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "ssrf", Method: "GET", Route: "/fetch"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Verdict: "unconfirmed", Detail: "no callback\nwithin 10s"},
+	}, nil)
+	const want = "no callback␤within 10s"
+	if got := v.m.st.candByID[id].detailOf(&v.m.arts); got != want {
+		t.Errorf("TUI: DETAIL %q, want %q", got, want)
+	}
+	if !strings.Contains(v.page, `<span class="vh">Why: </span>`+want+`</span>`) {
+		t.Error("report.html's Why differs")
 	}
 }

@@ -551,14 +551,16 @@ func (c *candidate) oracleOf(a *artifacts) (string, runfs.NoOracle) {
 // event that explains its verdict (deciding). pocsShown needs no test of
 // the verdict beside it: it holds only for a shown verdict of confirmed
 // (run.json's, once decoded: useFinal).
+// It is one field, as "Why" is: a line break in the text shows as ␤ in
+// both (sanitize.Line), never as a break or a space.
 func (c *candidate) detailOf(a *artifacts) string {
 	if a.pocsShown(c) {
 		if d := a.pocDetail[c.ID]; d != "" {
-			return d
+			return sanitize.Line(d)
 		}
 	}
 	if d := c.deciding(); d != nil {
-		return d.Detail
+		return sanitize.Line(d.Detail)
 	}
 	return ""
 }
