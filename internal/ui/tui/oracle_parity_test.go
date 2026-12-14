@@ -354,7 +354,7 @@ func TestEventDetailLineBreakParity(t *testing.T) {
 func TestPoCRouteParity(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	const id = "20261212-120000-cafe-001"
-	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">Route[^<]*</span>([^<]*)</span>`)
+	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">(Route[^<]*)</span>([^<]*)</span>`)
 	for _, tc := range []struct {
 		name      string
 		confirmed bool
@@ -412,9 +412,15 @@ func TestPoCRouteParity(t *testing.T) {
 			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
 				t.Errorf("TUI ROUTE row shown: %v, want %v", got, tc.poc)
 			}
+			// A screen reader hears where the route came from, as the
+			// faint mark shows it.
+			label := "Route: "
+			if tc.poc {
+				label = "Route, from the PoC request: "
+			}
 			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
-			if len(pm) != 1 || pm[0][2] != tc.want || (pm[0][1] == " poc") != tc.poc {
-				t.Errorf("report.html route cell %q, want %q (from the PoC: %v)", pm, tc.want, tc.poc)
+			if len(pm) != 1 || pm[0][3] != tc.want || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
+				t.Errorf("report.html route cell %q, want %q labelled %q (from the PoC: %v)", pm, tc.want, label, tc.poc)
 			}
 			if got := strings.Contains(v.page, "GET /reflect · from the PoC request (the candidate named none)"); got != tc.poc {
 				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
@@ -431,7 +437,7 @@ func TestPoCRouteParity(t *testing.T) {
 func TestCandidateRouteParity(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	const id = "20261212-120000-cafe-001"
-	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">Route[^<]*</span>([^<]*)</span>`)
+	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">(Route[^<]*)</span>([^<]*)</span>`)
 	for _, tc := range []struct {
 		name               string
 		evMethod, evRoute  string // the candidate_submitted event's
@@ -485,9 +491,13 @@ func TestCandidateRouteParity(t *testing.T) {
 			if got := strings.Contains(frame, "from the PoC request"); got != tc.poc {
 				t.Errorf("TUI names the PoC as the route's source: %v, want %v", got, tc.poc)
 			}
+			label := "Route: "
+			if tc.poc {
+				label = "Route, from the PoC request: "
+			}
 			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
-			if len(pm) != 1 || pm[0][2] != tc.pageWant || (pm[0][1] == " poc") != tc.poc {
-				t.Errorf("report.html route cell %q, want %q (from the PoC: %v)", pm, tc.pageWant, tc.poc)
+			if len(pm) != 1 || pm[0][3] != tc.pageWant || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
+				t.Errorf("report.html route cell %q, want %q labelled %q (from the PoC: %v)", pm, tc.pageWant, label, tc.poc)
 			}
 			if got := strings.Contains(v.page, `<dt class="lab">Route</dt><dd>GET /reflect · from the PoC request (the candidate named none)</dd>`); got != tc.poc {
 				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
