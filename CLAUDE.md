@@ -86,6 +86,18 @@ Known gaps:
 - Unconfirmed candidates carry a verdict: `unconfirmed` (at least one applicable
   oracle ran and none saw the exploit), `error` or `not_evaluated` (no applicable
   oracle could run); only the first is a refutation.
+- Ollama's OpenAI-compatible `/v1` endpoint cannot set the served context
+  window per request; it is whatever `ollama serve` was started with (default
+  4096 — set `OLLAMA_CONTEXT_LENGTH`, e.g. 16384). `doctor` does not yet check
+  the served window against the prompt size. A specialist's conversation
+  history can also outgrow the served window over a long attack. When a model
+  returns a contentless response — because its history overflowed the window,
+  or because the backend could not parse the model's tool-call format (seen
+  with some small models on ollama) — the engine soft-fails: that specialist
+  stops, its already-submitted candidates are kept and still go through
+  confirmation, the attack ends `partial` (not `failed`), and the gap is
+  recorded in `run.json`. A hard provider error (e.g. an HTTP 500) is not
+  soft-failed and still fails the attack.
 - The CI integration job has not yet been proven on a GitHub runner (first
   run of the sandbox on rootful Linux Docker).
 

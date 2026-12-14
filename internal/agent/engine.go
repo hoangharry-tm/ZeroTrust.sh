@@ -369,6 +369,10 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 	if err != nil {
 		return err
 	}
+	// Set only MaxLLMCalls on this RunConfig/runner: the --trace model wrapper
+	// (trace.go) does not forward ADK's RunHTTPOptionsFilter/RunLabelsFilter, so
+	// any run-wide HTTP options or labels set here would be silently dropped
+	// under --trace and could make a hosted provider reject the request.
 	cfg := adkagent.RunConfig{}
 	if maxCalls != 0 {
 		cfg.MaxLLMCalls = maxCalls
