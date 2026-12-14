@@ -16,4 +16,4 @@
 \e[90m   1:19\e[0m  \e[2mteardown\e[0m  complete       \e[90m6.0s   \e[0m
 \e[90m   1:19\e[0m  \e[2mreport  \e[0m  started
 \e[90m   1:19\e[0m  \e[2mreport  \e[0m  complete       \e[90m0.1s   \e[0m
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0098 of $1.00  calls 5  tokens 43030 in, 1917 out
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0098 of $1.00  LLM calls 5  tokens 43030 in, 1917 out

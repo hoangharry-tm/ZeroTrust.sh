@@ -552,7 +552,9 @@ func (a *agent) addCall(k *toolCall) {
 	}
 }
 
-// callCount is every call the agent made, including trimmed ones.
+// callCount is every tool call the agent made, including trimmed ones. It
+// counts execute_tool events, not model calls: the TOOLS column and the
+// TOOL CALLS row say so.
 func (a *agent) callCount() int { return a.Trimmed + len(a.Calls) }
 
 // heldUntil is when the agent invoked last stopped working, or the zero

@@ -676,7 +676,7 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 	case lkHeader:
 		callsW := 5
 		return line{{text: " "}, {text: fit("AGENT", agentNameW(tw)), role: rLabel},
-			{text: fit("TIME", tw-agentNameW(tw)-callsW), role: rLabel}, {text: fitRight("CALLS", callsW), role: rLabel}}
+			{text: fit("TIME", tw-agentNameW(tw)-callsW), role: rLabel}, {text: fitRight("TOOLS", callsW), role: rLabel}}
 	case lkStage:
 		st := r.stage
 		nameW := 12

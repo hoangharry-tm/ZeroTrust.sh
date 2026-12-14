@@ -25,23 +25,23 @@ func TestLeftPanePinsAgentHeader(t *testing.T) {
 		pinned   []string // the rows right under the ↑ line, trimmed
 		selAfter bool     // the selected row comes right after the pinned rows
 	}{
-		{"wide end", 100, 30, deep, []string{"AGENT         TIME           CALLS", "planner       ━━━━━━━━━   1:33   2"}, false},
+		{"wide end", 100, 30, deep, []string{"AGENT         TIME           TOOLS", "planner       ━━━━━━━━━   1:33   2"}, false},
 		// The window starts at the header itself: nothing pinned, but no
 		// stage is in view either.
 		{"wide middle", 100, 30, strings.Fields("j j j j j j j j j j enter j j j j j j j enter j j j j"),
-			[]string{"AGENT         TIME           CALLS", "planner       ━━━━━━━━━   1:33   2", "├ injection   ━━╸──────   0:24   6"}, false},
+			[]string{"AGENT         TIME           TOOLS", "planner       ━━━━━━━━━   1:33   2", "├ injection   ━━╸──────   0:24   6"}, false},
 		{"compact calls", 80, 24, strings.Fields("a j j j j j j j j j j enter j j j j j j"),
-			[]string{"AGENT      TIME    CALLS", "planner    ━━━  1:33   2", "└ ssti     ╸──  0:13   4"}, false},
+			[]string{"AGENT      TIME    TOOLS", "planner    ━━━  1:33   2", "└ ssti     ╸──  0:13   4"}, false},
 		// The window starts at one of injection's calls, so injection, its
 		// owner, is pinned under the planner although it is scrolled out.
 		{"compact owner", 80, 24, strings.Fields("a j enter j j j j j j"),
-			[]string{"AGENT      TIME    CALLS", "planner    ━━━  1:33   2", "├ injecti… ━──  0:24   6", "│ ├ submit_finding     —"}, false},
+			[]string{"AGENT      TIME    TOOLS", "planner    ━━━  1:33   2", "├ injecti… ━──  0:24   6", "│ ├ submit_finding     —"}, false},
 		// The smallest pane: injection's second call is selected and
 		// injection's row is scrolled out; it is pinned over the planner.
 		{"smallest owner", minWidth, minHeight, strings.Fields("a j enter j j"),
-			[]string{"AGENT      TIME    CALLS", "├ injecti… ━──  0:24   6"}, true},
+			[]string{"AGENT      TIME    TOOLS", "├ injecti… ━──  0:24   6"}, true},
 		{"smallest owner, last call", minWidth, minHeight, strings.Fields("a j enter j j j j j j"),
-			[]string{"AGENT      TIME    CALLS", "├ injecti… ━──  0:24   6"}, true},
+			[]string{"AGENT      TIME    TOOLS", "├ injecti… ━──  0:24   6"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := replayModel(t, fixture(t, "vulnapp-full"), tc.w, tc.h, modeANSI, true)

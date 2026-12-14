@@ -8,7 +8,7 @@
    0:57  oracle    warning        victim login: check GET /inbox answered 302, want 2xx; stored-XSS confirmation unavailable
    0:57  oracle    partial        2.7s     victim login: check GET /inbox answered 302, want 2xx; stored-XSS confirmation unavailable
    0:57  attack    started
-   2:34  attack    budget         $0.0071 of $0.05  calls 4  tokens 31095 in, 1437 out
+   2:34  attack    budget         $0.0071 of $0.05  LLM calls 4  tokens 31095 in, 1437 out
    2:39  attack    submitted      injection   UNION-based SQL injection in GET /items id parameter  GET /items?id=0%20UNION%20SELECT%20value%20FROM%20secrets--
    2:44  attack    warning        budget exceeded: USD 0.050318 of 0.05; stopping the agent team
    2:45  attack    partial        1m48s    budget exceeded
@@ -19,4 +19,4 @@
    3:27  teardown  complete       12.5s
    3:27  report    started
    3:28  report    complete       0.2s
-                   budget         final  $0.0102 of $0.05  calls 6  tokens 45263 in, 1945 out
+                   budget         final  $0.0102 of $0.05  LLM calls 6  tokens 45263 in, 1945 out

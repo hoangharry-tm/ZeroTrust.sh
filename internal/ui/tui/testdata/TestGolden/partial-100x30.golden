@@ -9,7 +9,7 @@
 ┃ report      done              0.2s ┃│                                                            │
 ┃ notes       2 gaps, 2 warnings     ┃│                                                            │
 ┃                                    ┃│                                                            │
-┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   1:48   1 ┃│ ORACLE     —                                               │
 ┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
 ┃ └ ssrf        ╸────────   0:06   0 ┃│ VERDICT    ERROR                                           │

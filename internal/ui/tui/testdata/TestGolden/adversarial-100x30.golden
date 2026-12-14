@@ -9,7 +9,7 @@
 ┃ report      done              0.1s ┃│                               ⟦OSC⟧Click to fix: ⟦OSC⟧http │
 ┃ notes       1 gap, 1 warning       ┃│                               s://docs.example/fix⟦OSC⟧    │
 ┃                                    ┃│                               ⟦OSC⟧⟦DCS⟧⟦APC⟧⟦PM⟧⟦SOS⟧bell │
-┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   0:26   2 ┃│ ORACLE     browser                                         │
 ┃ └ xss         ━━━━━────   0:14   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
 ┃                                    ┃│ VERDICT    UNCONFIRMED                                     │

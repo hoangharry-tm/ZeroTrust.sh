@@ -370,7 +370,7 @@ func TestAbsurdUsageIsInvalid(t *testing.T) {
 			}
 		}
 	}
-	if got := usageText(events.Usage{USD: 0.0359, BudgetUSD: 2, LLMCalls: 22, PromptTokens: 161639, OutputTokens: 5973}); got != "$0.0359 of $2.00  calls 22  tokens 161639 in, 5973 out" {
+	if got := usageText(events.Usage{USD: 0.0359, BudgetUSD: 2, LLMCalls: 22, PromptTokens: 161639, OutputTokens: 5973}); got != "$0.0359 of $2.00  LLM calls 22  tokens 161639 in, 5973 out" {
 		t.Errorf("a sane usage changed format: %q", got)
 	}
 }

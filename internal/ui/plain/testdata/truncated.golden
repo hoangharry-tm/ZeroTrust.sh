@@ -5,4 +5,4 @@
    0:55  oracle    started
    0:58  oracle    complete       3.1s
    0:58  attack    started
-                   budget         final  $0.0055 of $2.00  calls 2  tokens 24442 in, 1100 out
+                   budget         final  $0.0055 of $2.00  LLM calls 2  tokens 24442 in, 1100 out

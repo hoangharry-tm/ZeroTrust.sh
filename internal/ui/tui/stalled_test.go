@@ -182,3 +182,24 @@ func TestGoldenStalledRun(t *testing.T) {
 		})
 	}
 }
+
+// TestToolsColumnCountsToolCalls: the agent column counts tool calls and is
+// headed TOOLS, and the agent detail says TOOL CALLS. The injection agent
+// made two tool calls on four model calls, so neither LLM calls nor model
+// replies can pass for the count.
+func TestToolsColumnCountsToolCalls(t *testing.T) {
+	m := stalledModel(t, 120, 44)
+	frame := plain(m.render())
+	for _, want := range []string{"AGENT         TIME               TOOLS", "├ injection   ━────────────   5:39   2"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("frame lacks %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "CALLS") {
+		t.Errorf("frame still says CALLS:\n%s", frame)
+	}
+	selectAgent(t, m, "injection")
+	if frame = plain(m.render()); !strings.Contains(frame, "TOOL CALLS 2") {
+		t.Errorf("injection detail lacks TOOL CALLS 2:\n%s", frame)
+	}
+}

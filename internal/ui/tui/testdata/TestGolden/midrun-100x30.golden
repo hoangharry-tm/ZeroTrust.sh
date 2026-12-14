@@ -8,7 +8,7 @@
 ┃ teardown    queued               — ┃│                                                            │
 ┃ report      queued               — ┃│                                                            │
 ┃                                    ┃│                                                            │
-┃ AGENT         TIME           CALLS ┃│                                                            │
+┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   1:05   2 ┃│                                                            │
 ┃ ├ injection   ━━━╸─────   0:24   6 ┃│ ORACLE     —                                               │
 ┃ ├ xss         ━━━──────   0:21   5 ┃│ DETAIL     —                                               │

@@ -81,7 +81,7 @@ makes the attack stage partial.
 | --- | --- |
 | `auto` | `tui` when stdin and stdout are both terminals and `TERM` is not `dumb`; otherwise `plain`. |
 | `tui` | Full-screen terminal UI. Fails before the run starts unless stdin and stdout are terminals and `TERM` is not `dumb`. |
-| `plain` | One line per stage start and end, candidate, verdict, gap and warning on stdout. A stage that reports usage a minute or more after it started gets one budget line (spend, calls and tokens so far), and, if any usage was reported, a final budget line closes the output. Coloured only when stdout is a terminal, `TERM` is not `dumb` and `NO_COLOR` is unset or empty. |
+| `plain` | One line per stage start and end, candidate, verdict, gap and warning on stdout. A stage that reports usage a minute or more after it started gets one budget line (spend, LLM calls and tokens so far), and, if any usage was reported, a final budget line closes the output. Coloured only when stdout is a terminal, `TERM` is not `dumb` and `NO_COLOR` is unset or empty. |
 | `none` | Nothing but the final summary. |
 
 Every mode writes the same `runs/<id>/`, including `events.jsonl` and

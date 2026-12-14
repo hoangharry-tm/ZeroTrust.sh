@@ -9,7 +9,7 @@
 │ report      done              0.2s │┃                                                            ┃
 │ notes       1 warning              │┃                                                            ┃
 │                                    │┃                                                            ┃
-│ AGENT         TIME           CALLS │┃                                                            ┃
+│ AGENT         TIME           TOOLS │┃                                                            ┃
 │ planner       ━━━━━━━━━   1:33   2 │┃                                                            ┃
 │ ├ injection   ━━╸──────   0:24   6 │┃                                                            ┃
 │ ├ xss         ━━───────   0:21   5 │┃                                                            ┃

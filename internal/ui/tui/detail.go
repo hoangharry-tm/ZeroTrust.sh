@@ -352,7 +352,7 @@ const (
 func (m *model) agentDetail(a *agent, iw int) detailView {
 	var main []line
 	main = append(main, labelRows(iw, "AGENT", a.Name, rBody, 1)...)
-	main = append(main, labelRows(iw, "CALLS", strconv.Itoa(a.callCount()), rMuted, 1)...)
+	main = append(main, labelRows(iw, "TOOL CALLS", strconv.Itoa(a.callCount()), rMuted, 1)...)
 	now := m.clock()
 	main = append(main, labelRows(iw, "ACTIVE", fmtClock(m.st.span(a, now)), rMuted, 1)...)
 	main = append(main, labelRows(iw, "FIRST", fmtTime(a.First), rMuted, 1)...)

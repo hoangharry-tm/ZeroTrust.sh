@@ -393,7 +393,7 @@ func usageText(u events.Usage) string {
 	if u.BudgetUSD != 0 { // 0 means no cap was reported
 		cost += " of " + money(u.BudgetUSD, 2)
 	}
-	return fmt.Sprintf("%s  calls %s  tokens %s in, %s out", cost, count(u.LLMCalls), count(u.PromptTokens), count(u.OutputTokens))
+	return fmt.Sprintf("%s  LLM calls %s  tokens %s in, %s out", cost, count(u.LLMCalls), count(u.PromptTokens), count(u.OutputTokens))
 }
 
 // line writes one line: elapsed time, stage, the fixed-width word column

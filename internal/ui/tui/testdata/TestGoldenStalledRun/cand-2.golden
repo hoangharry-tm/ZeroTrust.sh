@@ -8,7 +8,7 @@
 ┃ teardown    done                  8.0s ┃│                                                                            │
 ┃ report      done                  0.0s ┃│                                                                            │
 ┃                                        ┃│                                                                            │
-┃ AGENT         TIME               CALLS ┃│                                                                            │
+┃ AGENT         TIME               TOOLS ┃│                                                                            │
 ┃ planner       ━━━━━━━━━━━━━  59:59   1 ┃│                                                                            │
 ┃ ├ injection   ━────────────   5:39   2 ┃│                                                                            │
 ┃ ├ ssrf-1      ━╸───────────   6:09   3 ┃│                                                                            │
