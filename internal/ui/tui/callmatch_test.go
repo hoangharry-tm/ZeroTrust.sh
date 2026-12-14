@@ -356,7 +356,13 @@ func TestCanonicalTarget(t *testing.T) {
 		{"/a?flag", "/a?flag"},
 		{"/a?x=%26&y=1", "/a?x=%26&y=1"},
 		{"/a?x=&y=1", "/a?x=&y=1"},
-		{"/a#frag", "/a"},
+		{"/a#frag", "/a%23frag"},
+		{"/items?id=1' OR 1=1#", "/items?id=1%27%20OR%201%3D1%23"},
+		{"/items?id=1'%20OR%201=1%23", "/items?id=1%27%20OR%201%3D1%23"},
+		{"http://host#x", "%23x"},
+		{"HTTPS://host/a", "/a"},
+		{"//host/a?b=1", "/a?b=1"},
+		{"ftp://host/a", "ftp%3A//host/a"},
 		{"/a?", "/a"},
 		{"http://host", "/"},
 		{"http://host?q=1", "/?q=1"},
@@ -389,6 +395,20 @@ func TestCallMatchEncoding(t *testing.T) {
 		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · the one entry"; !strings.HasPrefix(src, want) {
 			t.Errorf("call %d: source %q, want %q", i+1, src, want)
 		}
+	}
+}
+
+// TestCallMatchHashIsLiteral: a "#" in the agent's route is a byte of the
+// route, which the engine sends as %23, not a fragment: the call gets its
+// entry, not "no entry with its method and route at all".
+func TestCallMatchHashIsLiteral(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	evs := callEvents(t0, time.Minute,
+		callSpan{"", "GET", "/items?id=1' OR 1=1#", 0, time.Second})
+	src := sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-1", 500 * time.Millisecond, "GET", "/items?id=1'%20OR%201=1%23"}))
+	if !strings.HasPrefix(src[0], "proxy.jsonl px-1 ") {
+		t.Errorf("source %q, want px-1", src[0])
 	}
 }
 

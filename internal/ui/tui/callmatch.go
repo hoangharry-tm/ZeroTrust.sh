@@ -269,26 +269,28 @@ func routeKey(method, route string) string {
 }
 
 // canonicalTarget is the path and query of route in one form, so the route
-// as the agent typed it (events.jsonl) and as it went on the wire,
-// percent-encoded (proxy.jsonl), compare equal: scheme, host and fragment
-// dropped; the path, and each query key and value, percent-decoded and
-// encoded again with every byte but the unreserved ones (and "/" in the
-// path) escaped; the query's parameters sorted. Forms that differ on the
-// wire may come out the same ("+" and "%2B"; a reordered query): that only
-// puts more entries and calls on one route, where the window and the order
-// must still agree, so it makes a match rarer, not looser.
+// as the agent typed it (events.jsonl) and as the engine sent it,
+// percent-encoded (proxy.jsonl), compare equal. It reads a route as the
+// engine's http_request encoder does (encodeRequestTarget): an
+// "http://", "https://" or "//" prefix runs to the first "/", "?" or "#"
+// and is dropped; the rest splits at its first "?" into path and query;
+// and "#" is a literal byte, never a fragment, which the engine sends as
+// %23 ("/items?id=1' OR 1=1#"). Then the path, and each query key and
+// value, is percent-decoded and encoded again with every byte but the
+// unreserved ones (and "/" in the path) escaped, and the query's
+// parameters are sorted. Forms that differ on the wire may come out the
+// same ("+" and "%2B"; a reordered query): that only puts more entries and
+// calls on one route, where the window and the order must still agree, so
+// it makes a match rarer, not looser.
 func canonicalTarget(route string) string {
 	s := strings.TrimSpace(route)
-	if i := strings.Index(s, "://"); i > 0 && !strings.ContainsAny(s[:i], "/?#") {
-		rest := s[i+3:]
+	if n := authorityPrefix(s); n >= 0 {
+		rest := s[n:]
 		if j := strings.IndexAny(rest, "/?#"); j >= 0 {
 			s = rest[j:]
 		} else {
 			s = ""
 		}
-	}
-	if i := strings.IndexByte(s, '#'); i >= 0 {
-		s = s[:i]
 	}
 	path, query, _ := strings.Cut(s, "?")
 	out := canonPart(path, true)
@@ -335,6 +337,21 @@ func canonPart(s string, path bool) string {
 		}
 	}
 	return b.String()
+}
+
+// authorityPrefix is the length of an "http://", "https://" (either in any
+// case) or "//" prefix of s, as the engine's encoder recognises one, or -1.
+func authorityPrefix(s string) int {
+	l := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(l, "http://"):
+		return len("http://")
+	case strings.HasPrefix(l, "https://"):
+		return len("https://")
+	case strings.HasPrefix(s, "//"):
+		return len("//")
+	}
+	return -1
 }
 
 func isHex(c byte) bool {
