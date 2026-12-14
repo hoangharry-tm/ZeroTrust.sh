@@ -181,6 +181,15 @@ func (k *toolCall) keyFrom(tool, method, route string) {
 	}
 }
 
+// begun numbers the event that began k (calledN), and, if keyFrom found
+// it may send requests this view cannot work out, unknownN.
+func (k *toolCall) begun(n int) {
+	k.calledN = n
+	if k.unknown {
+		k.unknownN = n
+	}
+}
+
 // callRef names a tool call across two states folded from the same
 // events: its agent's key and its per-agent ID.
 type callRef struct {
@@ -241,6 +250,12 @@ type toolCall struct {
 	bound   time.Time
 	bounded bool
 	boundBy boundKind
+	// calledN, returnedN, boundN and unknownN number the events (runState.n)
+	// that began the call (its return, for an orphan), returned it,
+	// bounded it and showed it may send requests this view cannot work
+	// out: 0 for none yet. The plan (callPlan.at) reads them to judge a
+	// replayed frame from the events replayed so far only.
+	calledN, returnedN, boundN, unknownN int
 }
 
 // boundKind is the kind of event that bounded an open call
@@ -343,6 +358,9 @@ type runState struct {
 	// open holds the calls with neither a tool_returned event nor a bound
 	// yet (bound), oldest first; Done ones are dropped as it is walked.
 	open []*toolCall
+	// n counts the events applied: in a replay, the frame's place in
+	// events.jsonl.
+	n int
 }
 
 // maxOpenCalls bounds runState.open in a view's state: past it the oldest
@@ -397,7 +415,7 @@ func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 			by = boundTick
 		}
 		if by != 0 && !t.Before(k.Called) {
-			k.bound, k.bounded, k.boundBy = t, true, by
+			k.bound, k.bounded, k.boundBy, k.boundN = t, true, by, s.n
 			continue
 		}
 		kept = append(kept, k)
@@ -521,6 +539,7 @@ func (s *runState) candidateForKey(id string) *candidate {
 // apply folds one event into the state. Every free-text field is sanitised
 // here, before it is stored.
 func (s *runState) apply(e events.Event) {
+	s.n++
 	t := e.Time
 	if !t.IsZero() {
 		if s.first.IsZero() || t.Before(s.first) {
@@ -564,6 +583,7 @@ func (s *runState) apply(e events.Event) {
 			Args: callText(e.Detail), Called: t, cut: cutRaw(e.Method, e.Route),
 		}
 		k.keyFrom(e.Tool, e.Method, e.Route)
+		k.begun(s.n)
 		a.addCall(k)
 		s.open = append(s.open, k)
 		if over := len(s.open) - maxOpenCalls; over > 0 && !s.keepAllCalls {
@@ -601,6 +621,7 @@ func (s *runState) apply(e events.Event) {
 		if call == nil {
 			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t, orphan: true, cut: cutRaw(e.Method, e.Route)}
 			call.keyFrom(e.Tool, e.Method, e.Route)
+			call.begun(s.n)
 			a.addCall(call)
 		}
 		if call.raw != raw {
@@ -613,9 +634,12 @@ func (s *runState) apply(e events.Event) {
 			if r.why == whyNone || r.prefix {
 				call.alt = &r
 			}
-			call.unknown = call.unknown || sendsUnknown(e.Tool, r)
+			if !call.unknown && sendsUnknown(e.Tool, r) {
+				call.unknown, call.unknownN = true, s.n
+			}
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
+		call.returnedN = s.n
 		call.errored = e.Detail != ""
 		if call.Route == "" {
 			call.Route = route

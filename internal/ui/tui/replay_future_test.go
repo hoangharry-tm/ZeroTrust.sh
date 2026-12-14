@@ -196,7 +196,7 @@ func TestReplayOpenCallShowsNoEntry(t *testing.T) {
 		m.st.apply(e)
 	}
 	k := m.st.agents[0].Calls[0]
-	x := callExchange(k, m.arts)
+	x := callExchange(k, m.arts, m.st.n)
 	if strings.Contains(x.Source, "px-0") || x.EntryStatus != 0 || x.RespHead != "(waiting for the tool)" {
 		t.Errorf("an open call shows its entry: source %q, status %d, response %q", x.Source, x.EntryStatus, x.RespHead)
 	}
@@ -206,7 +206,7 @@ func TestReplayOpenCallShowsNoEntry(t *testing.T) {
 		t.Errorf("the frame shows the open call's entry:\n%s", f)
 	}
 	m.st.apply(evs[2]) // tool_returned
-	if x := callExchange(k, m.arts); !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") || x.EntryStatus != 200 {
+	if x := callExchange(k, m.arts, m.st.n); !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") || x.EntryStatus != 200 {
 		t.Errorf("a returned call lacks its entry: %q", x.Source)
 	}
 }

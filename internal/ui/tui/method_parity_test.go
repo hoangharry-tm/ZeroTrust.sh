@@ -143,7 +143,7 @@ func TestMethodParity(t *testing.T) {
 			k := v.m.st.agents[0].Calls[0]
 			row := strings.TrimSpace(lineText(v.m.callCells(leftRow{call: k}, 100)))
 			check("TUI call row", strings.TrimSpace(strings.TrimSuffix(row, "200")), "├ "+with("/tool-route"))
-			check("TUI call REQUEST head", callExchange(k, v.m.arts).ReqHead, with("/tool-route"))
+			check("TUI call REQUEST head", callExchange(k, v.m.arts, v.m.st.n).ReqHead, with("/tool-route"))
 			check("TUI candidate route", displayRoute(v.m.st.cands[0].routeShown(&v.m.arts)), with("/cand-route"))
 
 			var sub string
@@ -202,7 +202,7 @@ func TestCallParity(t *testing.T) {
 					k    *toolCall
 					head string
 				}{{v.m.st.agents[0].Calls[0], head}, {v.m.st.agents[1].Calls[0], head}} {
-					if got := callExchange(c.k, v.m.arts).ReqHead; got != c.head {
+					if got := callExchange(c.k, v.m.arts, v.m.st.n).ReqHead; got != c.head {
 						t.Errorf("TUI REQUEST head = %q, want %q", got, c.head)
 					}
 					row := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(lineText(v.m.callCells(leftRow{call: c.k}, 100))), "200"))

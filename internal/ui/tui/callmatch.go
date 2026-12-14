@@ -54,6 +54,17 @@ import (
 // the events' cannot drop the first call's entry from it; with early, no
 // matched call's key has an entry before the stage anyway.
 //
+// A replay plans from all its events at load, but a frame judges a call's
+// others from the events it has replayed (callPlan.at): a call none of
+// them began or returned is not counted, and one whose return or bound
+// none of them holds is open there and may have been running. So no frame
+// shows a call its entry because of an event placed after it, even when
+// an event's time steps back, and a reason says a call ran at the same
+// time only once both returns are replayed. Only surplus counts calls over
+// all of events.jsonl, as its entries are counted up to the end of the
+// attack stage; no reason a frame shows names a count, or says how many
+// calls the rest of events.jsonl holds.
+//
 // For http_request the entry must also answer with the status the tool got,
 // or have no response when the tool got the proxy's own 502 (v2 366ac38
 // internal/sandbox/ztproxy/serve.go:145-151, the ErrorHandler, which runs
@@ -121,25 +132,29 @@ type callMatch struct {
 
 // callPlan is what matching needs of the events, worked out before
 // proxy.jsonl is read, so the log is matched as it is read and never held.
+// A replay plans from all its events at load; what a frame shows of the
+// plan is judged from the events replayed by then only (at).
 type callPlan struct {
 	// byRoute holds the calls an entry may match, by key (sentKey): each
-	// matchable (callMatchable), running at the same time as no other call
-	// on its key and as no call events.jsonl may have cut that could
-	// share it.
+	// matchable (callMatchable). Whether one is shown its entry also
+	// depends on the calls that ran at the same time (at).
 	byRoute map[string][]*toolCall
-	// overlap counts, for a call that ran at the same time as others on
-	// its key, those others; cutOverlap, those events.jsonl may have cut
-	// that could share it; unknownOverlap, for a call that overlaps none
-	// of those, the calls that may send requests this view cannot work out
-	// (toolCall.unknown) that ran at the same time.
-	overlap, cutOverlap, unknownOverlap map[callRef]int
-	// maybe marks a call one of whose counted others may not have run at
-	// the same time as it, only may have (certain): its reason says so.
-	maybe map[callRef]bool
-	// ord is each call's place among the calls on its key (from 1), by
-	// start time (callStart), every call with a key counted; calls counts
-	// them on each key.
-	ord   map[callRef]int
+	// onKey holds every call with a key, under it, and every call whose
+	// return names another request, under that one's, each list in the
+	// order of the calls' start times (callStart).
+	onKey map[string][]planCall
+	// cutShort holds the calls events.jsonl may have cut, with what their
+	// request must start with; unknown, the calls that may send requests
+	// this view cannot work out (toolCall.unknown).
+	cutShort []cutCall
+	unknown  []*toolCall
+	// refs holds every call by its callRef; events counts the events
+	// planned from, and endN numbers the one that ended the attack stage
+	// (0: none).
+	refs   map[callRef]*toolCall
+	events int
+	endN   int
+	// calls counts the calls on each key over all of events.jsonl.
 	calls map[string]int
 	// from and to are the start and the end of the attack stage; to is
 	// zero while it runs.
@@ -154,15 +169,49 @@ type callPlan struct {
 	early map[string]bool
 }
 
+// planCall is a call on a key: under its own (alt false), or under the
+// request its return names (alt true), which is known only once it has
+// returned.
+type planCall struct {
+	k   *toolCall
+	alt bool
+}
+
+// cutCall is a call events.jsonl may have cut, with what its request must
+// start with: its own (alt false), or, known once it has returned, the one
+// its return names.
+type cutCall struct {
+	k   *toolCall
+	pfx *sentReq
+	alt bool
+}
+
+// in reports whether the first n events show the call under this key.
+func (c planCall) in(n int) bool {
+	if c.alt {
+		return returnedBy(c.k, n)
+	}
+	return c.k.calledN <= n
+}
+
+// in reports whether the first n events show the call's prefix.
+func (c cutCall) in(n int) bool {
+	if c.alt {
+		return returnedBy(c.k, n)
+	}
+	return c.k.calledN <= n
+}
+
 // newCallPlan folds evs into a state of its own, as the view folds them
 // but keeping every call, and plans the match.
 //
 // An agent may run several tool calls of one turn at once, and the events
 // carry no call ID: when two calls with the same method and route were
 // running at the same moment, an entry logged then may be either's, and
-// which tool_returned ends which call is not known either. Such calls are
-// left out of the match and counted in overlap instead. With them gone,
-// the windows left on a key are disjoint, so no entry falls within two.
+// which tool_returned ends which call is not known either. Such a call is
+// shown no entry, and its reason counts the others (at). With them left
+// out, the windows left on a key are disjoint, so no entry falls within
+// two shown calls.
 //
 // Every call with a key takes part in that and in the order, matchable or
 // not: one whose route no view shows, one past the matching limit, one no
@@ -175,93 +224,147 @@ type callPlan struct {
 func newCallPlan(evs []events.Event) callPlan {
 	s := newRunState()
 	s.keepAllCalls = true
+	p := callPlan{byRoute: map[string][]*toolCall{}, onKey: map[string][]planCall{}, refs: map[callRef]*toolCall{},
+		calls: map[string]int{}, count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}, early: map[string]bool{}}
 	for _, e := range evs {
 		s.apply(e)
+		if key(e.Stage) == key("attack") {
+			switch e.Kind {
+			case events.EventStageStarted:
+				p.endN = 0
+			case events.EventStageEnded:
+				p.endN = s.n
+			}
+		}
 	}
-	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, unknownOverlap: map[callRef]int{}, maybe: map[callRef]bool{},
-		ord: map[callRef]int{}, calls: map[string]int{}, count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}, early: map[string]bool{}}
+	p.events = s.n
 	if st := s.findStage("attack"); st != nil {
 		p.from, p.to = st.Start, st.End
 	}
-	all := map[string][]*toolCall{}
-	// cutShort pairs a call events.jsonl may have cut with what its
-	// request must start with.
-	type cutCall struct {
-		k   *toolCall
-		pfx *sentReq
-	}
-	var cutShort []cutCall
-	var unknown []*toolCall
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
+			p.refs[k.ref] = k
 			if k.unknown {
-				unknown = append(unknown, k)
+				p.unknown = append(p.unknown, k)
 			}
 			switch {
 			case k.key != "":
-				all[k.key] = append(all[k.key], k)
+				p.onKey[k.key] = append(p.onKey[k.key], planCall{k, false})
 			case k.pfx != nil:
-				cutShort = append(cutShort, cutCall{k, k.pfx})
+				p.cutShort = append(p.cutShort, cutCall{k, k.pfx, false})
 			}
 			switch r := k.alt; {
 			case r == nil:
 			case r.prefix:
-				cutShort = append(cutShort, cutCall{k, r})
+				p.cutShort = append(p.cutShort, cutCall{k, r, true})
 			case sentKey(r.method, r.target) != k.key:
 				alt := sentKey(r.method, r.target)
-				all[alt] = append(all[alt], k)
+				p.onKey[alt] = append(p.onKey[alt], planCall{k, true})
+			}
+			if callMatchable(k) {
+				p.byRoute[k.key] = append(p.byRoute[k.key], k)
 			}
 		}
 	}
-	for key, ks := range all {
+	for key, ks := range p.onKey {
 		p.calls[key] = len(ks)
-		sort.SliceStable(ks, func(i, j int) bool { return callStart(ks[i]).Before(callStart(ks[j])) })
-		for i, k := range ks {
-			p.ord[k.ref] = i + 1
-			// An open call with no bound runs on: it overlaps every
-			// later call.
-			for _, o := range ks[i+1:] {
-				if endsBefore(k, o) {
-					break
-				}
-				p.overlap[k.ref]++
-				p.overlap[o.ref]++
-				p.maybe[k.ref] = p.maybe[k.ref] || !certain(o)
-				p.maybe[o.ref] = p.maybe[o.ref] || !certain(k)
-			}
-		}
-		for _, k := range ks {
-			if p.overlap[k.ref] > 0 || !callMatchable(k) {
-				continue
-			}
-			if len(cutShort) > 0 {
-				// A matchable call's fields are whole, and it is never in
-				// cutShort (its key is known and it agrees with its return).
-				r := sentRequest(k.Tool, k.Method, k.Route)
-				for _, c := range cutShort {
-					if r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlaps(k, c.k) {
-						p.cutOverlap[k.ref]++
-						p.maybe[k.ref] = p.maybe[k.ref] || !certain(c.k)
-					}
-				}
-			}
-			if p.cutOverlap[k.ref] > 0 {
-				continue
-			}
-			for _, u := range unknown {
-				if u != k && overlaps(k, u) {
-					p.unknownOverlap[k.ref]++
-					p.maybe[k.ref] = p.maybe[k.ref] || !certain(u)
-				}
-			}
-			// An open call's window, or one whose return is stamped
-			// before its start, holds no time, so it matches nothing.
-			if p.unknownOverlap[k.ref] == 0 {
-				p.byRoute[key] = append(p.byRoute[key], k)
-			}
-		}
+		sort.SliceStable(ks, func(i, j int) bool { return callStart(ks[i].k).Before(callStart(ks[j].k)) })
 	}
 	return p
+}
+
+// callFrame is what a frame shows of the plan for one call, judged from
+// the events replayed by then (callPlan.at).
+type callFrame struct {
+	// overlap counts the other calls on the call's key that ran, or may
+	// have been running, at the same time; cutOverlap, for a matchable
+	// call that overlaps none of them, the calls events.jsonl may have cut
+	// that could share its key and did so; unknownOverlap, for one that
+	// overlaps none of those either, the calls that may send requests this
+	// view cannot work out and did so.
+	overlap, cutOverlap, unknownOverlap int
+	// maybe marks a call one of whose counted others may not have run at
+	// the same time as it, only may have, as far as the events go: its
+	// reason says so.
+	maybe bool
+	// ord is the call's place among the calls on its key (from 1), by
+	// start time (callStart), every call with a key counted.
+	ord int
+}
+
+// at is the plan for the call ref as the first n events show it: a call no
+// event of them began or returned (an orphan's only event is its return)
+// is not counted, an open one's window runs on unless one of them bounds
+// it, only one they show to have returned is certain, and a call counts as
+// one that may send requests this view cannot work out once one of them
+// shows it. So what a frame shows of a call's others depends on no later
+// event, even when an event's time steps back: a call whose return or
+// bound is placed after the frame is open there, and may have been
+// running.
+func (p *callPlan) at(ref callRef, n int) callFrame {
+	var f callFrame
+	k := p.refs[ref]
+	if k == nil || k.key == "" {
+		return f
+	}
+	ks := p.onKey[k.key]
+	self := -1
+	for i, c := range ks {
+		if c.k == k && !c.alt {
+			self = i
+			break
+		}
+	}
+	if self < 0 {
+		return f
+	}
+	f.ord = 1
+	for i, c := range ks {
+		if i == self || !c.in(n) {
+			continue
+		}
+		if i < self {
+			f.ord++
+		}
+		// Of two calls, the one that started first must not have finished
+		// before the other began.
+		first, last := c.k, k
+		if i > self {
+			first, last = k, c.k
+		}
+		if !endsBeforeAt(first, last, n) {
+			f.overlap++
+			f.maybe = f.maybe || !certainAt(c.k, n)
+		}
+	}
+	if f.overlap > 0 || !callMatchable(k) {
+		return f
+	}
+	// A matchable call's fields are whole, and it is never in cutShort
+	// (its key is known and it agrees with its return).
+	r := sentRequest(k.Tool, k.Method, k.Route)
+	for _, c := range p.cutShort {
+		if c.in(n) && r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlapsAt(k, c.k, n) {
+			f.cutOverlap++
+			f.maybe = f.maybe || !certainAt(c.k, n)
+		}
+	}
+	if f.cutOverlap > 0 {
+		return f
+	}
+	for _, u := range p.unknown {
+		if u != k && u.unknownN <= n && overlapsAt(k, u, n) {
+			f.unknownOverlap++
+			f.maybe = f.maybe || !certainAt(u, n)
+		}
+	}
+	return f
+}
+
+// alone reports whether the frame shows no other call that ran, or may
+// have been running, alongside the call and may share its requests.
+func (f callFrame) alone() bool {
+	return f.overlap == 0 && f.cutOverlap == 0 && f.unknownOverlap == 0
 }
 
 // callMatchable reports whether a call may be matched to an entry: its
@@ -309,36 +412,45 @@ func callStart(k *toolCall) time.Time {
 	return k.Called
 }
 
-// callEnd is when a call had finished by: its tool_returned event's time,
-// or its bound (runState.bound); ok is false for an open call with none,
-// which may run on to the end of the run.
-func callEnd(k *toolCall) (end time.Time, ok bool) {
+// returnedBy reports whether the first n events hold the call's
+// tool_returned event.
+func returnedBy(k *toolCall, n int) bool {
+	return k.returnedN > 0 && k.returnedN <= n
+}
+
+// endAt is when a call had finished by, as the first n events show it: its
+// tool_returned event's time, or its bound (runState.bound); ok is false
+// for a call open there with no bound, which may run on to the end of the
+// run.
+func endAt(k *toolCall, n int) (end time.Time, ok bool) {
 	switch {
-	case k.Done:
+	case returnedBy(k, n):
 		return k.Returned, true
-	case k.bounded:
+	case k.bounded && k.boundN <= n:
 		return k.bound, true
 	}
 	return time.Time{}, false
 }
 
-// certain reports whether a call's window is known from both ends: it was
-// begun by an execute_tool at a known time and has returned. Of two calls
-// whose windows overlap, it is certain both ran at the same time only when
-// both are certain; else one may only have been running then.
-func certain(k *toolCall) bool {
-	return k.Done && !k.orphan && !k.Called.IsZero()
+// certainAt reports whether the first n events show a call's window from
+// both ends: an execute_tool at a known time began it and it has
+// returned. Of two calls whose windows overlap, it is certain both ran at
+// the same time only when both are certain; else one may only have been
+// running then.
+func certainAt(k *toolCall, n int) bool {
+	return returnedBy(k, n) && !k.orphan && !k.Called.IsZero()
 }
 
-// overlaps reports whether two calls may have run at the same moment:
-// neither finished before the other began.
-func overlaps(a, b *toolCall) bool {
-	return !endsBefore(a, b) && !endsBefore(b, a)
+// overlapsAt reports whether two calls may have run at the same moment, as
+// the first n events show them: neither finished before the other began.
+func overlapsAt(a, b *toolCall, n int) bool {
+	return !endsBeforeAt(a, b, n) && !endsBeforeAt(b, a, n)
 }
 
-// endsBefore reports whether a had finished before b began.
-func endsBefore(a, b *toolCall) bool {
-	end, ok := callEnd(a)
+// endsBeforeAt reports whether the first n events show a had finished
+// before b began.
+func endsBeforeAt(a, b *toolCall, n int) bool {
+	end, ok := endAt(a, n)
 	return ok && callStart(b).After(end)
 }
 
@@ -409,15 +521,24 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 	}
 }
 
-// callExchange is a tool call's request and response: the proxy.jsonl
-// entry both readings agree on (see the top of this file), else what the
-// call's own events carry, with a source that says why no entry is shown.
-// Only a call that has returned, as far as the events applied so far go,
-// is shown its entry: a replay plans the matches from all its events at
-// load, and an open call's entry is the future there.
-func callExchange(k *toolCall, a artifacts) *exchange {
+// callExchange is a tool call's request and response, in a frame that has
+// applied the first n events: the proxy.jsonl entry both readings agree on
+// (see the top of this file), else what the call's own events carry, with
+// a source that says why no entry is shown. A replay plans the matches
+// from all its events at load, so the frame judges the call's others from
+// the events it has applied (callPlan.at), and its reason tells nothing
+// that only a later event shows: no count of calls or entries that a
+// later event could change, and no end of the attack stage it has not
+// reached. Only a call that has returned there is shown its entry: an
+// open call's entry is the future.
+func callExchange(k *toolCall, a artifacts, n int) *exchange {
 	m := a.calls[k.ref]
-	if k.Done && callMatchable(k) && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
+	f := a.plan.at(k.ref, n)
+	// complete: the frame has applied every event; ended: the end of the
+	// attack stage is among them.
+	complete := n >= a.plan.events
+	ended := complete || a.plan.endN > 0 && a.plan.endN <= n
+	if k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -441,7 +562,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
 	routed := k.routed()
 	if routed && a.matched && a.refsOK {
-		switch n := a.plan.overlap[k.ref]; {
+		switch o := f.overlap; {
 		case k.cut:
 			x.Source += "; its method or route is longer than the matching limit, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · route longer than the matching limit, not matched"
@@ -467,40 +588,45 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case k.Tool == toolXSSCheck && k.errored:
 			x.Source += "; the check returned an error, so the visit may never have been made and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · the check returned an error, no proxy entry matched"
-		case n > 0:
+		case o > 0:
 			other := "another call"
-			if n > 1 {
-				other = strconv.Itoa(n) + " other calls"
+			if o > 1 {
+				other = strconv.Itoa(o) + " other calls"
 			}
-			if a.plan.maybe[k.ref] {
+			if f.maybe {
 				x.Source += "; " + other + " with its method and route may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 				x.Brief = "events.jsonl · a same-route call may have run alongside, no proxy entry shown"
 				break
 			}
 			x.Source += "; it ran at the same time as " + other + " with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a same-route call, no proxy entry shown"
-		case a.plan.cutOverlap[k.ref] > 0:
-			if a.plan.maybe[k.ref] {
+		case f.cutOverlap > 0:
+			if f.maybe {
 				x.Source += "; a call whose route events.jsonl may have cut short, and which may have been sent with its method and route, may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 				x.Brief = "events.jsonl · a cut-short call may have run alongside, no proxy entry shown"
 				break
 			}
 			x.Source += "; it ran at the same time as a call whose route events.jsonl may have cut short and which may have been sent with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a cut-short call, no proxy entry shown"
-		case a.plan.unknownOverlap[k.ref] > 0:
+		case f.unknownOverlap > 0:
 			other := "another tool call"
-			if u := a.plan.unknownOverlap[k.ref]; u > 1 {
+			if u := f.unknownOverlap; u > 1 {
 				other = strconv.Itoa(u) + " other tool calls"
 			}
 			ran := "ran"
-			if a.plan.maybe[k.ref] {
+			if f.maybe {
 				ran = "may have been running"
 			}
 			x.Source += "; " + other + " that may send requests this view cannot work out (such as run_tool or xss_check) " + ran + " at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a call with unknown requests, no proxy entry shown"
-			if a.plan.maybe[k.ref] {
+			if f.maybe {
 				x.Brief = "events.jsonl · a call with unknown requests may have run alongside, no proxy entry shown"
 			}
+		case m == nil && !complete:
+			// How many entries proxy.jsonl has on its route tells of
+			// traffic the frame may not have reached.
+			x.Source += "; no proxy.jsonl entry with its method and route was logged while it ran" + hiddenNote(k)
+			x.Brief = "events.jsonl · no proxy entry logged while it ran"
 		case m == nil && a.plan.total[k.key] == 0:
 			x.Source += "; proxy.jsonl has no entry with its method and route at all" + hiddenNote(k)
 			x.Brief = "events.jsonl · no proxy entry on its route"
@@ -533,22 +659,41 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case a.plan.early[k.key]:
 			x.Source += "; a proxy.jsonl entry with its method and route is stamped before the attack began: other traffic, or the proxy's clock is behind the events', so the entries on it cannot be counted and none is shown"
 			x.Brief = "events.jsonl · a same-route proxy entry predates the attack, none shown"
+		case !keyClear(k, &a.plan) && !complete:
+			// No count is named, and events.jsonl is not said to hold no
+			// more calls: the frame has not reached them all.
+			x.Source += "; proxy.jsonl has more entries with its method and route than the events replayed so far have calls that may have sent them, so the entries cannot be counted and none is shown"
+			x.Brief = "events.jsonl · more proxy entries on its route than calls, none shown"
 		case !keyClear(k, &a.plan):
 			upTo := "so far"
 			if !a.plan.to.IsZero() {
 				upTo = "up to the end of the attack stage"
 			}
-			// No count is named: the calls are counted over all of
-			// events.jsonl, and a replay must not tell of calls it has not
-			// reached.
 			x.Source += "; proxy.jsonl has more entries with its method and route " + upTo + " than events.jsonl has calls that may have sent them, so other traffic used them and none is shown"
 			x.Brief = "events.jsonl · more proxy entries on its route than calls, none shown"
+		case m.ord == 0 && !ended:
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is not among the entries on this method and route that this view counts, so it has no place in their order and is not shown as this call's"
+			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		case m.ord == 0:
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		default:
-			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is the " + ordinal(m.ord) + " on this method and route in proxy.jsonl up to the end of the attack stage, and this is the " +
-				ordinal(a.plan.ord[k.ref]) + " call on it: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
+			// Before the frame reaches the end of the attack stage, the
+			// entries are counted without naming it; before it reaches
+			// the last event, the call's place is among the calls so far.
+			scope, so := " up to the end of the attack stage", ""
+			if !complete {
+				so = " so far"
+				switch {
+				case ended:
+				case a.plan.to.IsZero():
+					scope = "" // every entry is counted
+				default:
+					scope = " among those this view counts"
+				}
+			}
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is the " + ordinal(m.ord) + " on this method and route in proxy.jsonl" + scope + ", and this is the " +
+				ordinal(f.ord) + " call on it" + so + ": the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		}
 	}

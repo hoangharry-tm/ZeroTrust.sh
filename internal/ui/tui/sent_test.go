@@ -293,7 +293,7 @@ func TestHostileCallsPairOrSayWhy(t *testing.T) {
 						s.apply(e)
 					}
 					k := s.agents[0].Calls[0]
-					src := callExchange(k, a).Source
+					src := exchangeOf(k, a).Source
 					name := strconv.Quote(tool) + " " + strconv.Quote(m) + " " + strconv.Quote(route)
 					switch {
 					case !k.routed():
@@ -587,7 +587,7 @@ func TestDisagreeingReturnCountsUnderBoth(t *testing.T) {
 	for _, e := range evs {
 		s.apply(e)
 	}
-	if x := callExchange(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "it ran at the same time as another call with its method and route") {
+	if x := exchangeOf(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "it ran at the same time as another call with its method and route") {
 		t.Errorf("the call on the return's request: %q", x.Source)
 	}
 	// An event-cut return's request blocks as a cut call's does.
@@ -599,7 +599,7 @@ func TestDisagreeingReturnCountsUnderBoth(t *testing.T) {
 	for _, e := range evs {
 		s.apply(e)
 	}
-	if x := callExchange(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "a call whose route events.jsonl may have cut short") {
+	if x := exchangeOf(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "a call whose route events.jsonl may have cut short") {
 		t.Errorf("the call under an event-cut return's request: %q", x.Source)
 	}
 }

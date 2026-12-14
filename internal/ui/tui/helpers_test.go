@@ -49,3 +49,9 @@ func replayModel(t testing.TB, evs []events.Event, w, h int, mode colorMode, don
 func plain(s string) string { return ansi.Strip(s) }
 
 func lines(s string) []string { return strings.Split(s, "\n") }
+
+// exchangeOf is k's exchange in a frame that has applied every event the
+// plan was made from: a finished view's.
+func exchangeOf(k *toolCall, a artifacts) *exchange {
+	return callExchange(k, a, a.plan.events)
+}

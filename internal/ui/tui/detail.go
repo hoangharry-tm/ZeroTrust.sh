@@ -369,7 +369,7 @@ func notProven(v string, why runfs.NoOracle) string {
 }
 
 func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
-	x := callExchange(k, m.arts)
+	x := callExchange(k, m.arts, m.st.n)
 	head, rows, fill := exchangeRows(x, iw, compact || ih < 12)
 	dv := detailView{title: "CALL  " + k.Tool, head: head, main: rows, fill: fill}
 	st, sr := "—", rFaint

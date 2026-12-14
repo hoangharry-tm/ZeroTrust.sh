@@ -41,7 +41,7 @@ func oneCall(t *testing.T, dir string, t0 time.Time, calledM, calledR, retM, ret
 		s.apply(e)
 	}
 	k := s.agents[0].Calls[0]
-	return k, callExchange(k, a)
+	return k, exchangeOf(k, a)
 }
 
 // TestCallWithNoShownRouteIsNotMatched: a call whose route shows nothing
@@ -284,12 +284,12 @@ func TestUnmatchableCallsTakePart(t *testing.T) {
 		for _, e := range evs {
 			s.apply(e)
 		}
-		x := callExchange(s.agents[0].Calls[0], a)
+		x := exchangeOf(s.agents[0].Calls[0], a)
 		if got := strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·"); got != tc.matched ||
 			!tc.matched && !strings.Contains(x.Source, "it ran at the same time as another call with its method and route") {
 			t.Errorf("%s: the matchable call's source %q", tc.name, x.Source)
 		}
-		if x := callExchange(s.agents[1].Calls[0], a); !strings.HasPrefix(x.Source, "events.jsonl") {
+		if x := exchangeOf(s.agents[1].Calls[0], a); !strings.HasPrefix(x.Source, "events.jsonl") {
 			t.Errorf("%s: the other call's source %q", tc.name, x.Source)
 		}
 	}
@@ -306,7 +306,7 @@ func TestOrphanCutCallSaysWhy(t *testing.T) {
 	a := loadArtifacts(dir, evs)
 	s := newRunState()
 	s.apply(evs[0])
-	if x := callExchange(s.agents[0].Calls[0], a); !strings.Contains(x.Source, "longer than the matching limit") {
+	if x := exchangeOf(s.agents[0].Calls[0], a); !strings.Contains(x.Source, "longer than the matching limit") {
 		t.Errorf("source %q", x.Source)
 	}
 }

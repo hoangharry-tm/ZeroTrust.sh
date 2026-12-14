@@ -65,7 +65,7 @@ func TestLongMethodKeepsTheRoute(t *testing.T) {
 	if frame := plain(v.m.render()); !strings.Contains(frame, "├ MMMMMMM… /tool-route") && !strings.Contains(frame, "└ MMMMMMM… /tool-route") {
 		t.Errorf("at 120x44 the call row lost its route:\n%s", frame)
 	}
-	if x := callExchange(k, v.m.arts); x.ReqHead != runfs.MethodField(long)+" /tool-route" {
+	if x := callExchange(k, v.m.arts, v.m.st.n); x.ReqHead != runfs.MethodField(long)+" /tool-route" {
 		t.Errorf("the call's REQUEST head = %q", x.ReqHead)
 	}
 

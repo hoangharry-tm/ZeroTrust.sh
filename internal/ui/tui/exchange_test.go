@@ -68,7 +68,7 @@ func TestUnconfirmedCandidateMatchesNoExchange(t *testing.T) {
 	if call == nil {
 		t.Fatal("the injection agent has no GET /items call")
 	}
-	x := callExchange(call, m.arts)
+	x := callExchange(call, m.arts, m.st.n)
 	if x == nil || !strings.HasPrefix(x.Source, "proxy.jsonl px-c3d4-000001 · logged while the call ran") || !strings.Contains(x.ReqBody, "SELECT 1--") {
 		t.Errorf("the tool call's exchange is not the entry logged while it ran: %+v", x)
 	}
@@ -117,7 +117,7 @@ func TestNoRouteMatchedExchange(t *testing.T) {
 			for _, e := range evs {
 				s.apply(e)
 			}
-			if x := callExchange(s.agents[0].Calls[0], arts); tc.dir != "" && (x == nil || !strings.Contains(x.Source, "px-r")) {
+			if x := exchangeOf(s.agents[0].Calls[0], arts); tc.dir != "" && (x == nil || !strings.Contains(x.Source, "px-r")) {
 				t.Fatalf("setup: the tool call should show px-r: %+v", x)
 			}
 			x := exchangeFor(s.candidateFor(tc.id), arts)
