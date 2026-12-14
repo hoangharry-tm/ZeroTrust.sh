@@ -42,7 +42,8 @@ func ScannerName(s string) string { return name(EngineScanners, s) }
 func IsEngineStage(s string) bool { return slices.Contains(EngineStages, s) }
 
 func name(known []string, s string) string {
-	if slices.Contains(known, s) {
+	// An absent name stays empty, so a view shows its own placeholder.
+	if s == "" || slices.Contains(known, s) {
 		return s
 	}
 	return sanitize.QuotedName(s)

@@ -94,7 +94,7 @@ func TestSpoofedVerdictIsUnknown(t *testing.T) {
 func TestStatusText(t *testing.T) {
 	for in, want := range map[string]string{
 		"pending": "pending", "complete": "complete", "partial": "partial", "failed": "failed",
-		"complete\x1b[0m": `"complete\x1b[0m"`, "complete ": `"complete "`, "Complete": `"complete"`, "": `""`,
+		"complete\x1b[0m": `"complete\x1b[0m"`, "complete ": `"complete "`, "Complete": `"complete"`, "": "",
 		"CONFIRMED": `"confirmed"`,
 	} {
 		if got := statusText(in); got != want {

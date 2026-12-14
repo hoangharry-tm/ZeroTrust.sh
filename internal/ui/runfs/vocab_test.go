@@ -94,3 +94,11 @@ func TestCapGrants(t *testing.T) {
 		}
 	}
 }
+
+// TestEmptyNameStaysEmpty: an absent stage, status or scanner name is not
+// quoted, so each view shows its own placeholder for it.
+func TestEmptyNameStaysEmpty(t *testing.T) {
+	if StageName("") != "" || StatusName("") != "" || ScannerName("") != "" {
+		t.Error(`an empty name is shown as ""`)
+	}
+}

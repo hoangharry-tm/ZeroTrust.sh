@@ -5,6 +5,7 @@ import (
 	"html"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -285,3 +286,43 @@ func TestCapabilityGrantsParity(t *testing.T) {
 
 // tmplEscape is s as html/template writes it in text.
 func tmplEscape(s string) string { return strings.ReplaceAll(html.EscapeString(s), "+", "&#43;") }
+
+// TestStagelessWarning: the engine emits some warnings with no stage (the
+// event sink's own: a missed event, a recovered panic). No view shows an
+// empty name as a quoted "": report.html's Trace has its "—", the TUI's
+// note and plain's line have no stage. A note with a stage shows it as
+// "stage: text", an engine stage as it is, any other quoted.
+func TestStagelessWarning(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	evs := []events.Event{
+		{Kind: events.EventWarning, Time: t0, Detail: "event sink missed 3 event(s)"},
+		{Kind: events.EventWarning, Time: t0, Stage: "recon", Detail: "recon note"},
+		{Kind: events.EventWarning, Time: t0, Stage: "Recon", Detail: "spoof note"},
+	}
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	v := replayAll(t, dir, evs, nil)
+
+	var rows []string
+	for _, l := range v.m.notesDetail(200).main {
+		rows = append(rows, strings.TrimSpace(lineText(l)))
+	}
+	for _, want := range []string{
+		"WARNING    event sink missed 3 event(s)",
+		"WARNING    recon: recon note",
+		`WARNING    "recon": spoof note`,
+	} {
+		if !slices.Contains(rows, want) {
+			t.Errorf("TUI notes lack %q:\n%s", want, strings.Join(rows, "\n"))
+		}
+	}
+	if strings.Contains(v.page, `<td class="mono name stage">&#34;&#34;</td>`) || !strings.Contains(v.page, `<td class="mono name stage">—</td>`) {
+		t.Error(`report.html shows the empty stage as "" or not as —`)
+	}
+	if !regexp.MustCompile(`(?m)^ +0:00 {12}warning +event sink missed 3 event\(s\)$`).MatchString(v.plain) {
+		t.Errorf("plain does not show the stageless warning with a blank stage:\n%s", v.plain)
+	}
+	if strings.Contains(v.plain, `""`) {
+		t.Errorf("plain shows an empty stage as \"\":\n%s", v.plain)
+	}
+}
