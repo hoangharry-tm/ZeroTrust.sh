@@ -251,3 +251,67 @@ func TestConfirmingDetailParity(t *testing.T) {
 		})
 	}
 }
+
+// TestEvidenceWithoutResponse: for an oob or browser evidence item with a
+// request and no response, the TUI's RESPONSE side and report.html's
+// response pane say in the same fixed words what the evidence is
+// (runfs.NoResponseText), and the TUI shows the oracle's description,
+// sanitised, under them; a canary item with no response says none is
+// recorded.
+func TestEvidenceWithoutResponse(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	pageRespRe := regexp.MustCompile(`<span class="lab">Response</span>.*?<p class="none">([^<]*)</p>`)
+	req := &core.HTTPRequest{Method: "GET", URL: "http://zt-target:8080/fetch?url=http://zt-oob:8081/TOKEN"}
+	for _, tc := range []struct {
+		kind core.OracleKind
+		want string // the words, "" for none
+	}{
+		{core.OracleOOB, "Not a response: after this request the target called the out-of-band sink"},
+		{core.OracleBrowser, "Not a response: the victim browser sent this request and ran the payload"},
+		{core.OracleCanary, ""},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			dir := t.TempDir()
+			writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+				"confirmed": []map[string]any{{"id": id, "class": "ssrf", "route": "GET /fetch"}}})
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/fetch",
+				core.Evidence{Kind: tc.kind, Request: req, Description: "sink record 3: GET \"/TOKEN\"\x1b[2J"}))
+			v := replayAll(t, dir, []events.Event{
+				{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "ssrf", Method: "GET", Route: "/fetch"},
+				{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Verdict: "confirmed"},
+			}, nil)
+			x := v.m.arts.evidence[id]
+			if x == nil {
+				t.Fatal("no exchange")
+			}
+			if got := runfs.NoResponseText(tc.kind); !strings.HasPrefix(got, tc.want) || (tc.want == "") != (got == "") {
+				t.Fatalf("NoResponseText(%s) = %q", tc.kind, got)
+			}
+			pm := pageRespRe.FindStringSubmatch(v.page)
+			if pm == nil {
+				t.Fatal("report.html has no empty response pane")
+			}
+			if tc.want == "" {
+				if x.RespNote != "" || x.RespBody != "" || pm[1] != "no response recorded" {
+					t.Errorf("canary: TUI %q/%q, report.html %q", x.RespNote, x.RespBody, pm[1])
+				}
+				return
+			}
+			if x.RespNote != runfs.NoResponseText(tc.kind) || x.RespBody != `sink record 3: GET "/TOKEN"` {
+				t.Errorf("TUI: note %q, body %q", x.RespNote, x.RespBody)
+			}
+			if html.UnescapeString(pm[1]) != x.RespNote {
+				t.Errorf("report.html: response %q, want %q", pm[1], x.RespNote)
+			}
+			v.m.w, v.m.h, v.m.candSel = 120, 44, id
+			frame := plain(v.m.render())
+			if !strings.Contains(frame, "Not a response:") || !strings.Contains(frame, `sink record 3: GET "/TOKEN"`) {
+				t.Errorf("TUI frame lacks the words or the record:\n%s", frame)
+			}
+		})
+	}
+}

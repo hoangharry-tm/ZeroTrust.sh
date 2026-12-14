@@ -716,6 +716,14 @@ func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
 		if req != nil || resp != nil {
 			g.Req = requestPane("Request", reqAside, req)
 			g.Resp = responsePane(resp, "")
+			if resp == nil {
+				// What the evidence is instead, when its kind says
+				// (runfs.NoResponseText); the description is in the
+				// evidence list.
+				if t := runfs.NoResponseText(e.Kind); t != "" {
+					g.Resp.Empty = t
+				}
+			}
 			if req != nil {
 				if _, seen := evidenceReqs[g.Req.Text]; !seen {
 					evidenceReqs[g.Req.Text] = i + 1

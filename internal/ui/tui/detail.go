@@ -171,7 +171,13 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 		if x.ReqBody != "" {
 			req = append(append(req, ""), wrap(x.ReqBody, rw)...)
 		}
-		if x.RespHead != "" {
+		switch {
+		case x.RespNote != "":
+			resp = wrap(wordWrap(x.RespNote, ww), ww)
+			for _, l := range resp {
+				faint[l] = true
+			}
+		case x.RespHead != "":
 			resp = clip(x.RespHead, ww)
 		}
 		if x.RespBody != "" {

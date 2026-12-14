@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -207,5 +208,37 @@ func TestResponseCaptionKeepsAGap(t *testing.T) {
 	out := drive(t, m, minWidth, minHeight, strings.Fields("a j enter j j"))
 	if row := lines(out)[2]; !strings.Contains(row, "RESP… UNTRUSTED") {
 		t.Errorf("64x18 response caption: %q", row)
+	}
+}
+
+// TestResponseNoteRows: a RespNote is broken between words, every word
+// kept, and faint, as the view's own words; the oracle's description
+// under it is body text.
+func TestResponseNoteRows(t *testing.T) {
+	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3"}
+	_, rows, _ := exchangeRows(x, 60)
+	var note []string
+	sawBody := false
+	for _, r := range rows {
+		c := r[4] // the response cell
+		txt := strings.TrimSpace(c.text)
+		switch {
+		case txt == "sink record 3":
+			sawBody = true
+			if c.role != rBody {
+				t.Errorf("the description is role %v, want body", c.role)
+			}
+		case txt != "":
+			note = append(note, txt)
+			if c.role != rFaint {
+				t.Errorf("note row %q is role %v, want faint", txt, c.role)
+			}
+		}
+	}
+	if got := strings.Join(note, " "); got != x.RespNote || len(note) < 2 {
+		t.Errorf("note rows %q, want %q over several rows", note, x.RespNote)
+	}
+	if !sawBody {
+		t.Error("no description row")
 	}
 }

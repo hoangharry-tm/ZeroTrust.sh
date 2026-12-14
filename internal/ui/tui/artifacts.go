@@ -51,6 +51,10 @@ type exchange struct {
 	// Empty, when set, is why there is no exchange: the request side
 	// shows it, faint, and the response side says none is recorded.
 	Empty string
+	// RespNote, when set, is in fixed words what the evidence is when it is
+	// not a response (runfs.NoResponseText): the response side shows it,
+	// faint, above RespBody, which is then the oracle's description.
+	RespNote string
 	// Brief is Source for a one-line foot, with what matters most first (a
 	// proxy log entry's ID), so a narrow pane cuts the least useful words.
 	// Empty means Source.
@@ -409,6 +413,10 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 			x.RespHead, x.RespBody = formatResponse(*resp)
 		case noResp:
 			x.RespHead = "(no response recorded)"
+		default:
+			if t := runfs.NoResponseText(ev.Kind); t != "" {
+				x.RespNote, x.RespBody = t, body(ev.Description)
+			}
 		}
 		// What came from proxy.jsonl leads: a narrow pane cuts the end.
 		switch {

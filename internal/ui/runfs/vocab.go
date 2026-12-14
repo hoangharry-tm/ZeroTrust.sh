@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -124,3 +125,20 @@ func UnknownKindsNote(n int) string {
 // proxy.jsonl entry names no candidate, so no view matches one to a
 // candidate by route: a misattributed exchange would be worse than none.
 const NoExchangeText = "No request or response is recorded for a candidate that is not confirmed. The run writes a PoC and its oracle exchange (pocs/) for confirmed findings only, and proxy.jsonl does not say which candidate an exchange belongs to."
+
+// NoResponseText is what every view shows on the response side of an
+// evidence item that has a request and no response, when its oracle's
+// evidence is something other than a response: for oob, the callback the
+// out-of-band sink recorded; for browser, the payload the victim browser
+// ran. For any other kind it is "", and each view says no response is
+// recorded. The words are fixed; the oracle's description, which says what
+// it recorded, is shown beside them as untrusted text.
+func NoResponseText(kind core.OracleKind) string {
+	switch kind {
+	case core.OracleOOB:
+		return "Not a response: after this request the target called the out-of-band sink, which recorded the callback. That record is the evidence."
+	case core.OracleBrowser:
+		return "Not a response: the victim browser sent this request and ran the payload in the page it got back. That run is the evidence."
+	}
+	return ""
+}
