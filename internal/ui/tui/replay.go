@@ -71,7 +71,8 @@ func (c *replayCtl) rebaseLocked() {
 }
 
 // gap marks the replay as waiting from recorded time from for the event at
-// to (gapOn), or as not waiting when to is zero.
+// to (gapOn), or as not waiting when to is zero. gap(t, t) holds the
+// position at t.
 func (c *replayCtl) gap(from, to time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -120,7 +121,11 @@ func (c *replayCtl) replay(ctx context.Context, evs []events.Event, maxGap time.
 		if !latest.IsZero() && !e.Time.IsZero() && e.Time.After(latest) {
 			c.gap(latest, e.Time)
 			err := c.wait(ctx, e.Time.Sub(latest), maxGap)
-			c.gap(time.Time{}, time.Time{})
+			// The position stays at the event's time until the next gap
+			// begins, never cleared: the view may draw a frame before it
+			// applies the event, and that frame must not show an earlier
+			// time than the last.
+			c.gap(e.Time, e.Time)
 			if err != nil {
 				return err
 			}

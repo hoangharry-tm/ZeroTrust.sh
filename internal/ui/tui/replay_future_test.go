@@ -148,21 +148,34 @@ func TestReplayClockRunsBetweenEvents(t *testing.T) {
 	step(time.Second, 0) // a finished replay shows run time only
 }
 
-// TestReplayGapEndsAtEvent: the replay is marked as waiting only between
-// events; when it yields an event, the clock is that event's time again.
+// TestReplayGapEndsAtEvent: when the replay yields an event after a wait,
+// its position is that event's time, and it stays there until the next
+// wait begins: a frame drawn before the view applies the event never shows
+// an earlier time than the frame before it.
 func TestReplayGapEndsAtEvent(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	c := newReplayCtl(maxSpeed)
 	evs := []events.Event{{Seq: 1, Time: t0}, {Seq: 2, Time: t0.Add(time.Millisecond)}, {Seq: 3, Time: t0.Add(2 * time.Millisecond)}}
 	n := 0
-	err := c.replay(context.Background(), evs, time.Second, func(events.Event) {
+	var last time.Time
+	err := c.replay(context.Background(), evs, time.Second, func(e events.Event) {
 		n++
-		if _, ok := c.position(); ok {
-			t.Errorf("event %d: the replay is still marked as waiting", n)
+		p, ok := c.position()
+		if n > 1 && (!ok || !p.Equal(e.Time)) {
+			t.Errorf("event %d: position %v (%v), want the event's time %v", n, p, ok, e.Time)
+		}
+		if ok && p.Before(last) {
+			t.Errorf("event %d: position went back from %v to %v", n, last, p)
+		}
+		if ok {
+			last = p
 		}
 	})
 	if err != nil || n != len(evs) {
 		t.Fatalf("replay: %v, %d events", err, n)
+	}
+	if p, ok := c.position(); !ok || !p.Equal(evs[2].Time) {
+		t.Errorf("after the last event the position is %v (%v), want %v", p, ok, evs[2].Time)
 	}
 }
 
