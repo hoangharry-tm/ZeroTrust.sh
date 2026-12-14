@@ -298,6 +298,23 @@ func TestNoteSanitisedParity(t *testing.T) {
 	}
 }
 
+// TestOrphanLongIDParity: two orphan IDs that share their first
+// runfs.MaxNoteBytes bytes are counted as two by all three views.
+func TestOrphanLongIDParity(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	long := strings.Repeat("p", runfs.MaxNoteBytes)
+	evs := append(submitted(long+"-1", "/1", "confirmed"), submitted(long+"-2", "/2", "confirmed")...)
+	v := replayAll(t, dir, evs, nil)
+	tn, pn, ln := v.notesOf(t)
+	for name, notes := range map[string][]string{"TUI": tn, "report.html": pn, "plain": ln} {
+		got := sharedNotes(notes)
+		if len(got) != 1 || !strings.HasPrefix(got[0], "2 candidate(s) in events.jsonl") {
+			t.Errorf("%s orphan note does not count 2: %.80q", name, got)
+		}
+	}
+}
+
 // TestRawVerdictQuoteParity: an unknown run.json verdict is quoted alike
 // (sanitize.Quoted) in the TUI, report.html's finding and Trace row, and a
 // plain replay.

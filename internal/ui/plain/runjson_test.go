@@ -176,3 +176,45 @@ func TestLoadRunJSONErrors(t *testing.T) {
 		t.Errorf("corrupt run.json: %v", err)
 	}
 }
+
+// TestReplayNamesRunJSONOnlyFindings: run.json confirms "x" and lists "y"
+// as error, and no event names either. Close prints one line for each,
+// with run.json's verdict, so every finding the count includes is named.
+func TestReplayNamesRunJSONOnlyFindings(t *testing.T) {
+	dir := writeRunJSON(t, map[string]any{"run_id": "r1",
+		"confirmed":              []map[string]any{{"id": "a"}, {"id": "x", "class": "ssrf", "title": "title-x"}},
+		"unconfirmed_candidates": []map[string]any{{"id": "y", "class": "xss", "title": "title-y", "verdict": "error"}, {"id": "z", "verdict": "confirmed"}}})
+	out := replayWith(t, dir, candidateEvents("a", "title-a", "confirmed"), false)
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^ +CONFIRMED +ssrf +- +title-x$`),
+		regexp.MustCompile(`(?m)^ +ERROR +xss +- +title-y$`),
+		regexp.MustCompile(`(?m)^ +UNKNOWN +verdict="confirmed" +- +- +z$`),
+		regexp.MustCompile(`CONFIRMED +injection +canary +title-a`),
+	} {
+		if !want.MatchString(out) {
+			t.Errorf("missing %s:\n%s", want, out)
+		}
+	}
+	if n := len(confirmedWord.FindAllString(out, -1)); n != 2 {
+		t.Errorf("%d CONFIRMED lines, want run.json's 2:\n%s", n, out)
+	}
+	if strings.Count(out, "title-a") != 2 { // its submitted and verdict lines, no third
+		t.Errorf("a, which the events name, was printed again:\n%s", out)
+	}
+	if !strings.Contains(out, "2 confirmed of 4 candidates") {
+		t.Errorf("count:\n%s", out)
+	}
+}
+
+// TestOrphanNoteKeysOnTheFullID: two orphan IDs that share their first
+// runfs.MaxNoteBytes bytes are two candidates, as the TUI and report.html
+// count them, not one.
+func TestOrphanNoteKeysOnTheFullID(t *testing.T) {
+	dir := writeRunJSON(t, map[string]any{"run_id": "r1"})
+	long := strings.Repeat("p", runfs.MaxNoteBytes)
+	evs := append(candidateEvents(long+"-1", "", "confirmed"), candidateEvents(long+"-2", "", "confirmed")...)
+	out := replayWith(t, dir, evs, false)
+	if !strings.Contains(out, "note           2 candidate(s) in events.jsonl are not in run.json") {
+		t.Errorf("the orphan note does not count 2:\n%.300s", out)
+	}
+}
