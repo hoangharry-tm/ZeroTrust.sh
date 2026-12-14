@@ -241,15 +241,21 @@ func TestUnknownKindsAndVerdicts(t *testing.T) {
 
 // TestFixedColumnsCannotShift: crafted stage, status, class and oracle
 // values (long, wide, escape-laden) keep every column where it belongs.
+// The stage column is printable ASCII, with one documented exception: the
+// "—" (U+2014) of a stage line that names no stage, which matches the TUI
+// and report.html. It is one rune wide here; a terminal that draws East
+// Asian ambiguous-width runes wide shifts that line by one column.
 func TestFixedColumnsCannotShift(t *testing.T) {
 	long := strings.Repeat("W", 50)
 	evs := []events.Event{
+		{Kind: events.EventStageStarted},
 		{Kind: events.EventStageStarted, Stage: long},
 		{Kind: events.EventStageEnded, Stage: "\x1b[2J日本語の段階", Status: long},
 		{Kind: events.EventOracleVerdict, Stage: "confirm", Verdict: "confirmed", Class: long, Oracle: "全角オラクル名前"},
 		{Kind: events.EventCandidateSubmitted, Stage: "attack", Class: "\u202exss"},
 	}
 	out := render(evs, false)
+	dashes := 0
 	for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 		// elapsed(7) + 2 + stage(8) + 2 + word(13) + 2 + class(10) + 2 + oracle(7)
 		r := []rune(l)
@@ -258,6 +264,10 @@ func TestFixedColumnsCannotShift(t *testing.T) {
 		}
 		if string(r[7:9]) != "  " || string(r[17:19]) != "  " {
 			t.Errorf("stage column shifted: %q", l)
+		}
+		if string(r[9:17]) == "—       " {
+			dashes++
+			continue // the documented exception
 		}
 		for _, c := range r[9:17] {
 			if c > 0x7e {
@@ -269,6 +279,9 @@ func TestFixedColumnsCannotShift(t *testing.T) {
 				t.Errorf("class/oracle columns shifted: %q", l)
 			}
 		}
+	}
+	if dashes != 1 {
+		t.Errorf("%d stage lines show the unnamed stage's —, want 1:\n%s", dashes, out)
 	}
 }
 

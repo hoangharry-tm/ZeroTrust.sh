@@ -477,7 +477,11 @@ func sgr(style theme.ANSIStyle) string {
 // fit makes an engine enum (stage, status, class, oracle) exactly width
 // columns wide: sanitised, any rune outside printable ASCII shown as '?'
 // (the engine only writes ASCII here, and a wide rune would shift the
-// columns), cut with "~" when too long, "-" when empty, then padded.
+// columns), cut with "~" when too long, "-" when empty, then padded. The
+// one documented exception does not go through fit: stageLine's "—"
+// (U+2014) for a stage line that names no stage, kept for parity with the
+// TUI and report.html. It is East Asian ambiguous width, so a terminal
+// that draws such runes wide shifts that one line by a column.
 func fit(s string, width int) string {
 	clean := []rune(strings.Map(func(r rune) rune {
 		if r < 0x20 || r > 0x7e {
