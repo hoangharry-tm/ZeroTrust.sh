@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "prebuild": "node scripts/sync-design.mjs --check && node scripts/landing-frame.mjs --check",
+    "prebuild": "node scripts/sync-design.mjs --check && node --test scripts/landing-frame.test.mjs && node scripts/landing-frame.mjs --check",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
