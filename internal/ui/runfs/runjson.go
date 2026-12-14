@@ -343,7 +343,8 @@ var unmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 // slice element by element, so a value of the wrong type leaves only its
 // own field zero, or is dropped from its list, and is recorded in bad by
 // its path. A map, a type with its own UnmarshalJSON and a scalar are
-// decoded whole. null leaves v zero. Keys match the json tag exactly. ok is
+// decoded whole. null leaves v zero, except as a list item, where it is
+// dropped and recorded like an item of the wrong type. Keys match the json tag exactly. ok is
 // false when raw itself is of the wrong type for v (a field inside it of
 // the wrong type does not count).
 func decodeLenient(raw []byte, v reflect.Value, path string, bad *badFields) (ok bool) {
@@ -389,12 +390,17 @@ func decodeLenient(raw []byte, v reflect.Value, path string, bad *badFields) (ok
 			bad.add(fieldPath(path))
 			return false
 		}
-		// An item of the wrong type is dropped, not kept as a blank one;
-		// its path keeps its index in the file.
+		// An item of the wrong type, null included, is dropped, not kept
+		// as a blank one; its path keeps its index in the file.
 		s := reflect.MakeSlice(t, 0, len(list))
 		for i, r := range list {
+			at := fmt.Sprintf("%s[%d]", path, i)
+			if isNull(r) {
+				bad.add(at)
+				continue
+			}
 			e := reflect.New(t.Elem()).Elem()
-			if decodeLenient(r, e, fmt.Sprintf("%s[%d]", path, i), bad) {
+			if decodeLenient(r, e, at, bad) {
 				s = reflect.Append(s, e)
 			}
 		}
