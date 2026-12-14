@@ -136,7 +136,7 @@ func sanitize(s string, line bool, limit int) string {
 // scan is the pass itself. A probe writer (Visible) stops at the first
 // character shown as itself that is not whitespace.
 func scan(w *writer, s string, line bool) {
-	for i := 0; i < len(s) && !w.full && !(w.probe && w.seen); {
+	for i := 0; i < len(s) && !w.full && (!w.probe || !w.seen); {
 		r, n := utf8.DecodeRuneInString(s[i:]) // invalid byte → (U+FFFD, 1)
 		switch {
 		case r == esc:
