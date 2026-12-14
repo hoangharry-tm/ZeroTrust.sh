@@ -35,22 +35,32 @@ many vulnerabilities it finds or how often it is wrong.
 ## Quickstart
 
 You need Docker Engine with the compose v2 plugin, Go 1.26, and
-[Ollama](https://ollama.com) with a model that supports tool calling. In a
-second terminal, start Ollama with a larger context window,
-`OLLAMA_CONTEXT_LENGTH=16384 ollama serve`, then run `ollama pull qwen3:8b`.
-Ollama's default window (4096 tokens on Ollama 0.30.10; other releases may
-differ) is smaller than the agents' prompts can grow, and Ollama drops the
-overflow without an error. On macOS the Ollama app runs its own server on
-port 11434, so `ollama serve` fails with "address already in use" and the
-app's server keeps its default: quit the app first, or set the context
-length in the app's settings. From a clone:
+[Ollama](https://ollama.com) with a model that supports tool calling.
 
-```sh
-make tools                # scanners: macOS arm64, Linux amd64
-make build                # build/zerotrust
-./build/zerotrust doctor  # checks Docker, compose, scanners
-./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
-```
+1. In a second terminal, start Ollama with a larger context window and leave
+   it running:
+
+   ```sh
+   OLLAMA_CONTEXT_LENGTH=16384 ollama serve
+   ```
+
+2. In the first terminal, from a clone:
+
+   ```sh
+   ollama pull qwen3:8b
+   make tools                # scanners: macOS arm64, Linux amd64
+   make build                # build/zerotrust
+   ./build/zerotrust doctor  # checks Docker, compose, scanners
+   ./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
+   ```
+
+On macOS, if the Ollama app is running, `ollama serve` fails with "address
+already in use" and the app's server keeps its default window: quit the app
+first, or set the context length in the app's settings. That default (4096
+tokens on the Ollama 0.30.10 install this was checked on; it can differ by
+release and machine) is smaller than the agents' prompts can grow, and Ollama
+drops the overflow without an error. The CONTEXT column of `ollama ps` shows
+the window a loaded model is using.
 
 `make tools` downloads the pinned, checksum-verified scanners into
 `.tools/bin`; [`tools/tools.lock`](tools/tools.lock) pins them for those two
@@ -254,7 +264,8 @@ Known gaps:
   compromised Chrome can disturb the in-container supervisor loop.
 - zerotrust cannot set Ollama's context window, because it uses Ollama's
   OpenAI-compatible endpoint, and `doctor` does not check it. A server left
-  at its default (4096 tokens on Ollama 0.30.10) silently truncates any
+  at its default (4096 tokens on the Ollama 0.30.10 install this was
+  checked on; it can differ by release and machine) silently truncates any
   agent prompt that grows past it. The CONTEXT column of `ollama ps` shows
   the window a loaded model is using.
 - On a long run an agent's history can outgrow even a 16384-token window;
