@@ -48,7 +48,7 @@ func PoCRoute(f core.Finding) (method, path string) {
 // PoCRouteText is the finding detail's words for a route taken from the
 // PoC request (PoCRoute): its method and path, and where they came from.
 func PoCRouteText(method, path string) string {
-	return strings.TrimSpace(method+" "+path) + " · from the PoC request (the candidate named none)"
+	return strings.TrimSpace(method+" "+path) + " · from the PoC request (the candidate gave no route)"
 }
 
 // RouteFrom is the source a candidate's shown route came from.
