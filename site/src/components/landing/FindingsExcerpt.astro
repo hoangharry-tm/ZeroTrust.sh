@@ -154,11 +154,11 @@ const rows = [...frame.candidates].sort(
 	.v-unconfirmed { color: var(--zt-text-muted); }
 	.v-not_evaluated { color: var(--zt-text-faint); }
 
-	/* Narrower than the table's columns need (725px with these fonts), the
+	/* Narrower than the table's columns need (735px with these fonts), the
 	   rows stack instead of scrolling out of sight: verdict, number, class
 	   and oracle on one line, the route and the reason below at full width.
 	   The header row stays for screen readers only. */
-	@container excerpt (max-width: 724px) {
+	@container excerpt (max-width: 734px) {
 		tbody,
 		td {
 			display: block;
