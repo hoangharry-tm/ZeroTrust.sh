@@ -420,7 +420,7 @@ func TestPoCRouteParity(t *testing.T) {
 			// faint mark shows it.
 			label := "Route: "
 			if tc.poc {
-				label = "Route, from the PoC request: "
+				label = "Route, taken from the PoC request; the candidate gave none: "
 			}
 			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
 			if len(pm) != 1 || pm[0][3] != tc.want || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
@@ -509,7 +509,7 @@ func TestCandidateRouteParity(t *testing.T) {
 			}
 			label := "Route: "
 			if tc.poc {
-				label = "Route, from the PoC request: "
+				label = "Route, taken from the PoC request; the candidate gave none: "
 			}
 			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
 			if len(pm) != 1 || pm[0][3] != tc.pageWant || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
