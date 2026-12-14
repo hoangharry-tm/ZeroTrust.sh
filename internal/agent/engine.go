@@ -142,8 +142,9 @@ type Engine struct {
 // Result is the outcome of an Engine run. Findings are candidate findings the
 // agents submitted (unconfirmed — the pipeline's oracles confirm them before
 // anything is reported). Stopped names the cap that ended the run early, if any:
-// "budget", "max_llm_calls", "usage_unreported" (a priced model reported no
-// token usage, so the USD cap could not be enforced), or "" for a clean finish.
+// "budget", "run_call_budget" (the run-global LLM-call cap), "max_llm_calls",
+// "usage_unreported" (a priced model reported no token usage, so the USD cap
+// could not be enforced), or "" for a clean finish.
 type Result struct {
 	Findings []core.Finding
 	Plan     []core.AttackPlanItem
@@ -214,7 +215,7 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 			}
 		}()
 	}
-	b := newBudget(e.budgetCfg.priceFor(e.model.Name()), e.budgetCfg.MaxUSD)
+	b := newBudget(e.budgetCfg.priceFor(e.model.Name()), e.budgetCfg.MaxUSD, e.budgetCfg.MaxRunCalls)
 	findings := &findingSink{}
 	gaps := newGapSet()
 
@@ -407,6 +408,11 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 // stopUsageUnreported is Result.Stopped when a priced model reported no usage.
 const stopUsageUnreported = "usage_unreported"
 
+// stopRunCallBudget is Result.Stopped (and the pipeline's StopReason) when the
+// run-global LLM-call cap ended the run. It is deliberately distinct from
+// "max_llm_calls" (the per-invocation ADK limit), so the two caps never collide.
+const stopRunCallBudget = "run_call_budget"
+
 // ErrContentlessResponse is returned (wrapped) by Attack when at least one agent
 // ended on a model response that carried neither text nor a tool call. That is a
 // soft failure, not a hard one: the affected agent is stopped, every candidate
@@ -426,6 +432,8 @@ func stopReason(err error) string {
 	switch {
 	case errors.Is(err, ErrBudgetExceeded):
 		return "budget"
+	case errors.Is(err, ErrRunCallBudgetExceeded):
+		return stopRunCallBudget
 	case errors.Is(err, ErrUsageUnreported):
 		return stopUsageUnreported
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):

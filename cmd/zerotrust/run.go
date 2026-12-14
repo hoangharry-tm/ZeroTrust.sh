@@ -27,6 +27,7 @@ type runFlags struct {
 	priceIn       float64
 	priceOut      float64
 	maxLLMCalls   int
+	maxRunCalls   int
 	harness       string
 	entryService  string
 	entryPort     int
@@ -75,6 +76,7 @@ func newRunCmd() *cobra.Command {
 	fs.Float64Var(&f.priceIn, "price-input-per-mtok", 0, "model price in USD per million input tokens (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceOut, "price-output-per-mtok", 0, "model price in USD per million output tokens (required > 0 for every provider except ollama)")
 	fs.IntVar(&f.maxLLMCalls, "max-llm-calls", 0, "cap on LLM calls per agent invocation (0 = project default)")
+	fs.IntVar(&f.maxRunCalls, "max-run-calls", 0, "cap on the total LLM calls across the whole run, the model-neutral exploration budget (0 = unlimited)")
 	fs.StringVar(&f.harness, "harness", "", "path to the harness spec (default: zerotrust.yaml under the target dir, if present)")
 	fs.StringVar(&f.entryService, "entry-service", "", "override the target's HTTP entry compose service")
 	fs.IntVar(&f.entryPort, "entry-port", 0, "override the target's HTTP entry container port")
@@ -98,6 +100,7 @@ type runConfig struct {
 	budgetUSD     float64
 	price         agent.ModelPrice
 	maxLLMCalls   int
+	maxRunCalls   int
 	harness       string
 	entryService  string
 	entryPort     int
@@ -156,6 +159,9 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 	if f.maxLLMCalls < 0 {
 		return cfg, fmt.Errorf("run: --max-llm-calls must not be negative")
 	}
+	if f.maxRunCalls < 0 {
+		return cfg, fmt.Errorf("run: --max-run-calls must not be negative")
+	}
 	if f.entryPort < 0 || f.entryPort > 65535 {
 		return cfg, fmt.Errorf("run: --entry-port %d out of range", f.entryPort)
 	}
@@ -171,6 +177,7 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 		budgetUSD:     f.budgetUSD,
 		price:         agent.ModelPrice{InputPerMTok: f.priceIn, OutputPerMTok: f.priceOut},
 		maxLLMCalls:   f.maxLLMCalls,
+		maxRunCalls:   f.maxRunCalls,
 		harness:       f.harness,
 		entryService:  f.entryService,
 		entryPort:     f.entryPort,
@@ -234,7 +241,7 @@ func buildPipelineConfig(cfg runConfig, tc toolchain, getenv func(string) string
 		Model:           cfg.model,
 		APIKey:          getenv("ZT_LLM_API_KEY"),
 		BaseURL:         getenv("ZT_LLM_BASE_URL"),
-		Budget:          agent.BudgetConfig{MaxUSD: cfg.budgetUSD, MaxLLMCalls: cfg.maxLLMCalls},
+		Budget:          agent.BudgetConfig{MaxUSD: cfg.budgetUSD, MaxLLMCalls: cfg.maxLLMCalls, MaxRunCalls: cfg.maxRunCalls},
 		Price:           cfg.price,
 		MaxLLMCalls:     cfg.maxLLMCalls,
 		AttackTimeout:   cfg.attackTimeout,

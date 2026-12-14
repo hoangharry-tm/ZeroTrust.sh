@@ -156,7 +156,7 @@ func TestOverCapFailsClosedOnNonFinite(t *testing.T) {
 	}
 	for _, c := range finite {
 		t.Run(c.name, func(t *testing.T) {
-			b := newBudget(ModelPrice{}, c.maxUSD)
+			b := newBudget(ModelPrice{}, c.maxUSD, 0)
 			b.usage.USD = c.spend
 			if got := b.overCap(); got != c.want {
 				t.Errorf("overCap() = %v, want %v", got, c.want)
@@ -179,7 +179,7 @@ func TestOverCapFailsClosedOnNonFinite(t *testing.T) {
 	}
 	for _, c := range nonFinite {
 		t.Run(c.name, func(t *testing.T) {
-			b := newBudget(ModelPrice{}, c.maxUSD)
+			b := newBudget(ModelPrice{}, c.maxUSD, 0)
 			b.usage.USD = c.spend
 			if !b.overCap() {
 				t.Error("overCap() = false, want true (fail closed on non-finite)")

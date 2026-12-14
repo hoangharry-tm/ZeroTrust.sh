@@ -226,6 +226,7 @@ func engineConfig(cfg Config, mdl model.LLM, sb core.Sandbox, o Oracles) agent.E
 	budget := agent.BudgetConfig{
 		MaxUSD:       cfg.Budget.MaxUSD,
 		MaxLLMCalls:  cfg.Budget.MaxLLMCalls,
+		MaxRunCalls:  cfg.Budget.MaxRunCalls,
 		DefaultPrice: cfg.Price,
 	}
 	if cfg.MaxLLMCalls != 0 {

@@ -1399,6 +1399,69 @@ func TestRunBudgetCapStopsRealEngine(t *testing.T) {
 	}
 }
 
+// TestRunRunCallBudgetStopsRealEngine drives the real agent engine and budget
+// plugin through the pipeline with an unpriced (ollama) model that reports no
+// token usage: the run-global LLM-call cap (--max-run-calls) must stop the run
+// at exactly the configured number of completed calls, as a partial attack with
+// the run_call_budget stop reason, and record the cap in run.json settings. The
+// USD cap could never fire here (no prices), which is exactly why the call cap
+// is the model-neutral exploration budget.
+func TestRunRunCallBudgetStopsRealEngine(t *testing.T) {
+	cfg := baseCfg(t) // provider ollama: unpriced, no USD cap
+	cfg.ContextMode = core.ContextBlackbox
+	cfg.Budget = agent.BudgetConfig{MaxRunCalls: 3}
+	// An unregistered class keeps every plan rejected, so submit_plan never ends
+	// the planner invocation; the model keeps being called until the run-global
+	// call cap stops it. No PromptTokens/OutputTokens: the usage is all zero.
+	loop := agent.NewFakeModel("looping",
+		agent.FakeStep{Calls: []agent.FakeCall{{Name: "submit_plan", Args: map[string]any{
+			"items": []any{map[string]any{"class": "none", "path": "/x"}},
+		}}}},
+	).RepeatLast(true)
+	cfg.LLM = loop
+
+	sb := newFakeHarness()
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: core.ContextBlackbox},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error) {
+		return attackWith(ctx, cfg, cfg.LLM, sb, o, pack)
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+		t.Errorf("attack stage = %s, want partial (run-call budget stop)", got)
+	}
+	if d := stageDetail(t, res, core.StageAttack); d != "run LLM-call budget exceeded" {
+		t.Errorf("attack detail = %q, want run LLM-call budget exceeded", d)
+	}
+	if calls := loop.Calls(); calls != 3 {
+		t.Errorf("model calls = %d, want exactly 3 before the cap refused the next", calls)
+	}
+	var rec struct {
+		StopReason string `json:"stop_reason"`
+		Usage      struct {
+			LLMCalls int `json:"llm_calls"`
+		} `json:"usage"`
+		Settings struct {
+			MaxRunCalls int `json:"max_run_calls"`
+		} `json:"settings"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.StopReason != "run_call_budget" {
+		t.Errorf("stop_reason = %q, want run_call_budget", rec.StopReason)
+	}
+	if rec.Usage.LLMCalls != 3 {
+		t.Errorf("usage llm_calls = %d, want 3", rec.Usage.LLMCalls)
+	}
+	if rec.Settings.MaxRunCalls != 3 {
+		t.Errorf("settings.max_run_calls = %d, want 3", rec.Settings.MaxRunCalls)
+	}
+}
+
 // TestRunStopsWhenPricedUsageIsUnreported drives the real engine with a
 // priced model whose responses carry no token counts: the USD cap cannot be
 // enforced, so the attack stops as partial with a gap saying why.

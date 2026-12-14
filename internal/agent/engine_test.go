@@ -308,6 +308,69 @@ func TestEngineMaxLLMCallsStopsRun(t *testing.T) {
 	}
 }
 
+// TestEngineRunCallBudgetStopsRun proves the run-global LLM-call cap
+// (BudgetConfig.MaxRunCalls, the --max-run-calls flag) stops a run at exactly
+// the configured number of completed model calls, with a distinct stop reason
+// the pipeline classifies as partial, and that it fires on a model reporting no
+// token usage (so, unlike the USD cap, it bounds an unpriced/local model). A
+// zero cap leaves the run unbounded — no behavior change when unset.
+func TestEngineRunCallBudgetStopsRun(t *testing.T) {
+	ctx := context.Background()
+	// An unregistered class keeps every plan rejected, so submit_plan never ends
+	// the invocation and the model keeps being called. No token usage is
+	// reported, so only the call cap can stop the loop.
+	newLoop := func() *FakeModel {
+		return NewFakeModel("looping",
+			FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
+				"items": []any{map[string]any{"class": "none", "path": "/x"}},
+			}}}},
+		).RepeatLast(true)
+	}
+
+	t.Run("stops at exactly the run-call cap", func(t *testing.T) {
+		loop := newLoop()
+		// USD and per-invocation caps disabled; only MaxRunCalls bounds the loop.
+		e, _ := newTestEngine(t, loop, BudgetConfig{MaxRunCalls: 3}, &fakeOOB{token: fakeOOBToken}, core.ContextBlackbox, "")
+
+		res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextBlackbox})
+		if !errors.Is(err, ErrRunCallBudgetExceeded) {
+			t.Fatalf("Attack err = %v, want ErrRunCallBudgetExceeded", err)
+		}
+		// The two call caps must never collide: a run-call stop is not the ADK
+		// per-invocation limit.
+		if errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
+			t.Error("run-call budget error must not also be the per-invocation ErrLLMCallsLimitExceeded")
+		}
+		if res.Stopped != "run_call_budget" {
+			t.Errorf("Stopped = %q, want run_call_budget", res.Stopped)
+		}
+		if got := loop.Calls(); got != 3 {
+			t.Errorf("model calls = %d, want exactly 3 (the budget is spent, then the next call is refused)", got)
+		}
+		if res.Usage.LLMCalls != 3 {
+			t.Errorf("usage llm calls = %d, want 3", res.Usage.LLMCalls)
+		}
+	})
+
+	t.Run("zero cap is unlimited (no behavior change)", func(t *testing.T) {
+		loop := newLoop()
+		// The run-call cap is disabled (0); the per-invocation cap is what ends
+		// the loop, exactly as before this feature existed.
+		e, _ := newTestEngine(t, loop, BudgetConfig{MaxRunCalls: 0, MaxLLMCalls: 3}, &fakeOOB{token: fakeOOBToken}, core.ContextBlackbox, "")
+
+		res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextBlackbox})
+		if !errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
+			t.Fatalf("Attack err = %v, want ErrLLMCallsLimitExceeded (the run-call cap is disabled)", err)
+		}
+		if res.Stopped != "max_llm_calls" {
+			t.Errorf("Stopped = %q, want max_llm_calls (not run_call_budget)", res.Stopped)
+		}
+		if got := loop.Calls(); got != 3 {
+			t.Errorf("model calls = %d, want 3 (bounded only by the per-invocation cap)", got)
+		}
+	})
+}
+
 // TestEngineContentlessResponseSoftFails drives a specialist whose model
 // returns a contentless response (no text, no tool call) on a turn that follows
 // an already-submitted candidate — the shape of the real context-window

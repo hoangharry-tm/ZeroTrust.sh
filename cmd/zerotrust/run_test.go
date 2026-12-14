@@ -70,6 +70,7 @@ func TestBuildPipelineConfig(t *testing.T) {
 	f.provider = "openai"
 	f.budgetUSD, f.priceIn, f.priceOut = 5, 3, 15
 	f.maxLLMCalls = 40
+	f.maxRunCalls = 7
 	f.harness = "/specs/zerotrust.yaml"
 	f.out = "/runs"
 	cfg, err := parseRunConfig("/app", f)
@@ -83,7 +84,7 @@ func TestBuildPipelineConfig(t *testing.T) {
 	}
 	env := map[string]string{"ZT_LLM_API_KEY": "k", "ZT_LLM_BASE_URL": "http://llm"}
 	pc := buildPipelineConfig(cfg, tc, func(k string) string { return env[k] }, nil)
-	if pc.Price != cfg.price || pc.Budget.MaxUSD != 5 || pc.MaxLLMCalls != 40 {
+	if pc.Price != cfg.price || pc.Budget.MaxUSD != 5 || pc.MaxLLMCalls != 40 || pc.Budget.MaxRunCalls != 7 {
 		t.Errorf("cost settings not mapped: price=%+v budget=%+v calls=%d", pc.Price, pc.Budget, pc.MaxLLMCalls)
 	}
 	if pc.APIKey != "k" || pc.BaseURL != "http://llm" {
@@ -146,6 +147,7 @@ func TestParseRunConfigRejects(t *testing.T) {
 		{"negative budget", "/app", func(f *runFlags) { f.budgetUSD = -1 }},
 		{"negative price", "/app", func(f *runFlags) { f.priceOut = -1 }},
 		{"negative max calls", "/app", func(f *runFlags) { f.maxLLMCalls = -5 }},
+		{"negative max run calls", "/app", func(f *runFlags) { f.maxRunCalls = -5 }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

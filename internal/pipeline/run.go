@@ -102,6 +102,7 @@ func newRunState(cfg Config, rt Runtime) *runState {
 				PriceInputPerMTok:  cfg.Price.InputPerMTok,
 				PriceOutputPerMTok: cfg.Price.OutputPerMTok,
 				MaxLLMCalls:        effectiveMaxLLMCalls(cfg),
+				MaxRunCalls:        cfg.Budget.MaxRunCalls,
 				AttackTimeout:      cfg.AttackTimeout.String(),
 			},
 		},
@@ -414,10 +415,11 @@ func (s *runState) result(overall core.StageStatus) Result {
 }
 
 // classifyAttack turns the engine's run-ending error into an attack-stage
-// status. A clean finish is complete; a budget stop, a call-cap stop, a priced
-// model that reported no usage (the USD cap cannot be enforced), a contentless
-// model response that stopped one agent, or the attack timeout is partial
-// (confirmation still runs on what was collected); any other error is failed.
+// status. A clean finish is complete; a USD-budget stop, a run-global LLM-call
+// budget stop, a per-invocation call-cap stop, a priced model that reported no
+// usage (the USD cap cannot be enforced), a contentless model response that
+// stopped one agent, or the attack timeout is partial (confirmation still runs
+// on what was collected); any other error is failed.
 func classifyAttack(err error, res agent.Result) (core.StageStatus, string, string) {
 	if err == nil {
 		return core.StatusComplete, "", res.Stopped
@@ -425,6 +427,8 @@ func classifyAttack(err error, res agent.Result) (core.StageStatus, string, stri
 	switch {
 	case errors.Is(err, agent.ErrBudgetExceeded):
 		return core.StatusPartial, "budget exceeded", "budget"
+	case errors.Is(err, agent.ErrRunCallBudgetExceeded):
+		return core.StatusPartial, "run LLM-call budget exceeded", "run_call_budget"
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return core.StatusPartial, "LLM call cap reached", "max_llm_calls"
 	case errors.Is(err, agent.ErrUsageUnreported):
