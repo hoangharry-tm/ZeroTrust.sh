@@ -456,10 +456,11 @@ func returnedBy(k *toolCall, n int) bool {
 // endAt is when a call had finished by, as the first n events show it: its
 // tool_returned event's time, or its bound (runState.bound); ok is false
 // for a call open there with no bound, which may run on to the end of the
-// run.
+// run, and for one whose tool_returned event has no time, which tells
+// nothing of when it ended (as an event with no time bounds nothing).
 func endAt(k *toolCall, n int) (end time.Time, ok bool) {
 	switch {
-	case returnedBy(k, n):
+	case returnedBy(k, n) && !k.Returned.IsZero():
 		return k.Returned, true
 	case k.bounded && k.boundN <= n:
 		return k.bound, true
@@ -468,12 +469,12 @@ func endAt(k *toolCall, n int) (end time.Time, ok bool) {
 }
 
 // certainAt reports whether the first n events show a call's window from
-// both ends: an execute_tool at a known time began it and it has
-// returned. Of two calls whose windows overlap, it is certain both ran at
+// both ends: an execute_tool at a known time began it and a tool_returned
+// at a known time ended it. Of two calls whose windows overlap, it is certain both ran at
 // the same time only when both are certain; else one may only have been
 // running then.
 func certainAt(k *toolCall, n int) bool {
-	return returnedBy(k, n) && !k.orphan && !k.Called.IsZero()
+	return returnedBy(k, n) && !k.orphan && !k.Called.IsZero() && !k.Returned.IsZero()
 }
 
 // overlapsAt reports whether two calls may have run at the same moment, as
@@ -632,6 +633,9 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 		case k.Called.IsZero():
 			x.Source += "; its execute_tool event has no time, so it has no time window and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no start time, no proxy entry matched"
+		case k.Done && k.Returned.IsZero():
+			x.Source += "; its tool_returned event has no time, so it has no time window and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · no return time, no proxy entry matched"
 		case k.Tool == toolHTTPRequest && k.Status == 0:
 			x.Source += "; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no HTTP status, no proxy entry matched"

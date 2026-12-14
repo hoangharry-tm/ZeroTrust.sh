@@ -1662,3 +1662,27 @@ func TestTouchingWindows(t *testing.T) {
 		t.Errorf("a cut call begun as it returned: %q", src[0])
 	}
 }
+
+// TestUntimedReturn: a tool_returned event with no time tells nothing of
+// when its call ended: the call may still have been running, so it blocks
+// a call alongside it; and the call itself has no window to match in.
+func TestUntimedReturn(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	untimed := events.Event{Kind: events.EventToolReturned, Stage: "attack", Agent: "x", Tool: "run_tool"}
+	evs := seqd(t0,
+		ev(t0, time.Second, events.EventToolCalled, "x", "run_tool", "", "", 0),
+		ev(t0, 1500*ms, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		untimed,
+		ev(t0, 3*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	src := callSource(t, evs, proxyDir(t, t0, pxEntry{"px-curl", 2 * time.Second, "GET", "/a"}), "x", "/a")
+	if want := "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) may have been running at the same time"; !strings.HasPrefix(src, want) {
+		t.Errorf("alongside a call whose return has no time: %q", src)
+	}
+	untimed.Tool, untimed.Method, untimed.Route, untimed.HTTPStatus = "http_request", "GET", "/a", 200
+	evs = seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0), untimed)
+	src = callSource(t, evs, proxyDir(t, t0, pxEntry{"px-1", 2 * time.Second, "GET", "/a"}), "x", "/a")
+	if want := "events.jsonl · the agent's tool call; its tool_returned event has no time, so it has no time window and no proxy.jsonl entry is matched to it"; src != want {
+		t.Errorf("a call whose return has no time: %q", src)
+	}
+}
