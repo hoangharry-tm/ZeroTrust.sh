@@ -598,7 +598,7 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/items"},
 		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/moved"})
 	src := sources(t, evs, dir)
-	if want := "proxy.jsonl px-1 · the request this check's victim browser would send, logged while the call ran; the run directory does not record whether the visit was made · from 192.0.2.1"; src[0] != want {
+	if want := "proxy.jsonl px-1 · logged while it ran, with the method and route its victim browser requests; nothing in the run directory shows it is the visit's · from 192.0.2.1"; src[0] != want {
 		t.Errorf("xss_check source %q, want %q", src[0], want)
 	}
 	if want := "proxy.jsonl px-2 · logged while the call ran · from 192.0.2.1"; src[1] != want {
@@ -630,7 +630,7 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 	// The one-line foot, compact or in a short pane.
 	for _, compact := range []bool{true, false} {
 		foot := m.callDetail(calls[0], 100, 8, compact).foot
-		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  what the victim browser would send · px-1") {
+		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  an entry on the victim browser's route · px-1") {
 			t.Errorf("one-line foot (compact %v): %q", compact, lineText(foot[0]))
 		}
 	}
