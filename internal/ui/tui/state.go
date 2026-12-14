@@ -172,7 +172,7 @@ func cutRaw(method, route string) bool {
 func (k *toolCall) keyFrom(tool, method, route string) {
 	k.raw = rawKey(method, route)
 	r := sentRequest(tool, method, route)
-	k.key, k.why, k.pfx = "", r.why, nil
+	k.key, k.why, k.pfx, k.unknown = "", r.why, nil, sendsUnknown(tool, r)
 	switch {
 	case r.prefix:
 		k.pfx = &r
@@ -227,6 +227,14 @@ type toolCall struct {
 	// (sentRequest's, whole or a prefix), which the call may have sent
 	// instead.
 	alt *sentReq
+	// unknown marks a call that may send requests through the proxy that
+	// this view cannot work out (sendsUnknown), under either event's
+	// method and route.
+	unknown bool
+	// errored marks a call whose tool_returned event carried a detail: the
+	// engine's events seam sets one only when the tool returned an error
+	// (internal/agent/events.go:58-60).
+	errored bool
 }
 
 type agent struct {
@@ -514,11 +522,14 @@ func (s *runState) apply(e events.Event) {
 			}
 			// Either event may name the request that was sent: the plan
 			// counts the call under the return's too.
-			if r := sentRequest(e.Tool, e.Method, e.Route); r.why == whyNone || r.prefix {
+			r := sentRequest(e.Tool, e.Method, e.Route)
+			if r.why == whyNone || r.prefix {
 				call.alt = &r
 			}
+			call.unknown = call.unknown || sendsUnknown(e.Tool, r)
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
+		call.errored = e.Detail != ""
 		if call.Route == "" {
 			call.Route = route
 			call.cut = call.cut || cutRaw("", e.Route)

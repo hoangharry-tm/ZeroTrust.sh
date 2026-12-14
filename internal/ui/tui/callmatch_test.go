@@ -122,12 +122,15 @@ func TestCallMatchWindow(t *testing.T) {
 		want  string // prefix of the source
 		wants string // also in the source
 	}{
-		{"one inside", false, []time.Duration{500 * time.Millisecond, time.Hour}, "proxy.jsonl px-0 · logged while the call ran · from 192.0.2.1", ""},
+		{"one inside", false, []time.Duration{500 * time.Millisecond}, "proxy.jsonl px-0 · logged while the call ran · from 192.0.2.1", ""},
+		// The stage has not ended: a later entry on the route is one no
+		// call sent, so other traffic used it and none is shown.
+		{"one inside, one later", false, []time.Duration{500 * time.Millisecond, time.Hour}, "events.jsonl",
+			"proxy.jsonl has 2 entries with its method and route so far but only one call may have sent them, so other traffic used them and none is shown"},
 		// An entry on the route before the attack (another stage's, or
-		// the call's own under a slow proxy clock) is counted in the
-		// order, which then disagrees: none is shown.
+		// the call's own under a slow proxy clock): none is shown.
 		{"one before the attack", false, []time.Duration{-time.Hour, 500 * time.Millisecond}, "events.jsonl",
-			"proxy.jsonl entry px-1 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 1st call on it"},
+			"a proxy.jsonl entry with its method and route is stamped before the attack began: other traffic, or the proxy's clock is behind the events', so the entries on it cannot be counted and none is shown"},
 		{"at the start", false, []time.Duration{0}, "proxy.jsonl px-0 ·", ""},
 		{"at the end", false, []time.Duration{time.Second}, "proxy.jsonl px-0 ·", ""},
 		{"just before", false, []time.Duration{-time.Millisecond}, "events.jsonl", "the one proxy.jsonl entry with its method and route was not logged while it ran"},
@@ -266,15 +269,31 @@ type pxEntry struct {
 	url    string // path and query, as the proxy logs them (encoded)
 }
 
-// proxyDir is a run directory whose proxy.jsonl holds es, in order.
+// proxyDir is a run directory whose proxy.jsonl holds es, in order, each
+// answered 200.
 func proxyDir(t *testing.T, t0 time.Time, es ...pxEntry) string {
+	t.Helper()
+	return proxyDirAnswering(t, t0, nil, es...)
+}
+
+// proxyDirAnswering is proxyDir with the response status of the entries
+// status names: an entry it maps to 0 has no response, as ztproxy logs a
+// request the target never answered.
+func proxyDirAnswering(t *testing.T, t0 time.Time, status map[string]int, es ...pxEntry) string {
 	t.Helper()
 	dir := t.TempDir()
 	var b strings.Builder
 	for _, e := range es {
-		j, err := json.Marshal(map[string]any{"id": e.id, "time": t0.Add(e.at).Format(time.RFC3339Nano), "src": "192.0.2.1:1", "dst": "web:5000",
+		entry := map[string]any{"id": e.id, "time": t0.Add(e.at).Format(time.RFC3339Nano), "src": "192.0.2.1:1", "dst": "web:5000",
 			"request":  map[string]any{"method": e.method, "url": "http://zt-target:8080" + e.url, "headers": map[string]any{}, "body": ""},
-			"response": map[string]any{"status": 200, "headers": map[string]any{}, "body": ""}})
+			"response": map[string]any{"status": 200, "headers": map[string]any{}, "body": ""}}
+		if st, ok := status[e.id]; ok {
+			entry["response"] = map[string]any{"status": st, "headers": map[string]any{}, "body": ""}
+			if st == 0 {
+				delete(entry, "response")
+			}
+		}
+		j, err := json.Marshal(entry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -400,7 +419,7 @@ func TestCallMatchClockSkew(t *testing.T) {
 	if !strings.Contains(skewed[0], "none of the 2 proxy.jsonl entries with its method and route was logged while it ran") {
 		t.Errorf("first call: %q", skewed[0])
 	}
-	if !strings.Contains(skewed[1], "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it") ||
+	if !strings.Contains(skewed[1], "proxy.jsonl entry px-1, logged while it ran, is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it") ||
 		strings.HasPrefix(skewed[1], "proxy.jsonl") {
 		t.Errorf("second call, shown the first call's entry or not saying why: %q", skewed[1])
 	}
@@ -415,10 +434,11 @@ func TestCallMatchClockSkew(t *testing.T) {
 }
 
 // TestCallMatchOtherTraffic: traffic on the route that is no call's (a tool
-// the agent ran, the victim browser) between two calls puts the order out:
-// the later call is shown no entry, never another request's. Traffic on
-// other routes in a call's window (the victim's login before an
-// xss_check's page), and the confirm stage's replays, change nothing.
+// the agent ran, the victim browser) between two calls: there are more
+// entries on the route than calls, so neither call is shown one, never
+// another request's. Traffic on other routes in a call's window (the
+// victim's login before an xss_check's page), and the confirm stage's
+// replays, change nothing.
 func TestCallMatchOtherTraffic(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	evs := callEvents(t0, 10*time.Second,
@@ -434,11 +454,10 @@ func TestCallMatchOtherTraffic(t *testing.T) {
 		pxEntry{"px-3", 5300 * time.Millisecond, "GET", "/reflect?q=%3Cb%3E"},
 		pxEntry{"px-replay", 20 * time.Second, "GET", "/items"},
 		pxEntry{"px-replay2", 21 * time.Second, "GET", "/reflect?q=%3Cb%3E"}))
-	if !strings.HasPrefix(src[0], "proxy.jsonl px-1 ·") {
-		t.Errorf("first call: %q", src[0])
-	}
-	if strings.HasPrefix(src[1], "proxy.jsonl") || !strings.Contains(src[1], "px-2 was logged while it ran but is the 3rd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it") {
-		t.Errorf("second call, after other traffic on its route: %q", src[1])
+	for i, s := range src[:2] {
+		if !strings.HasSuffix(s, "; proxy.jsonl has 3 entries with its method and route up to the end of the attack stage but only 2 calls may have sent them, so other traffic used them and none is shown") {
+			t.Errorf("call %d, with other traffic on its route: %q", i+1, s)
+		}
 	}
 	if !strings.HasPrefix(src[2], "proxy.jsonl px-3 ·") {
 		t.Errorf("xss_check call: %q", src[2])
@@ -524,7 +543,7 @@ func TestCallMatchAfterTheAttack(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	evs := callEvents(t0, time.Second, callSpan{"", "GET", "/items", 500 * time.Millisecond, 2 * time.Second})
 	src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * time.Millisecond, "GET", "/items"}))
-	if !strings.Contains(src[0], "proxy.jsonl entry px-1 was logged while it ran but is logged after the attack stage ended, and this is the 1st call on it") {
+	if !strings.HasSuffix(src[0], "; proxy.jsonl entry px-1, logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's") {
 		t.Errorf("source %q", src[0])
 	}
 }
@@ -555,10 +574,11 @@ func TestCallMatchOrdersCallsByTime(t *testing.T) {
 	}
 }
 
-// TestXSSCheckCallIsTheVictimBrowsers: an xss_check call's entry is the
-// oracle's victim browser's request, and SOURCE says so, not the agent's;
-// the tool reports no status, so STATUS names where each comes from. An
-// http_request call keeps the plain line and its one status.
+// TestXSSCheckCallIsTheVictimBrowsers: an xss_check call's entry is on the
+// route the oracle's victim browser requests, and SOURCE says so, never
+// that it is the visit's; the tool reports no status, so STATUS names
+// where each comes from. An http_request call keeps the plain line and its
+// one status, and one whose entry answered another status is shown none.
 func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	evs := callEvents(t0, time.Minute,
@@ -601,8 +621,11 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 	if got := status(calls[1]); got != "200" {
 		t.Errorf("http_request STATUS %q", got)
 	}
-	if got := status(calls[2]); got != "302 from the tool · 200 in the proxy entry" {
-		t.Errorf("http_request STATUS, the two differing: %q", got)
+	if got := status(calls[2]); got != "302" {
+		t.Errorf("http_request STATUS, its entry's differing: %q", got)
+	}
+	if want := "events.jsonl · the agent's tool call; proxy.jsonl entry px-3, logged while it ran, answered 200, but the tool got 302, so the entry may be another client's (the proxy never logs a request Go's server answers itself) and it is not shown as this call's"; src[2] != want {
+		t.Errorf("http_request source, its entry's status differing: %q", src[2])
 	}
 	// The one-line foot, compact or in a short pane.
 	for _, compact := range []bool{true, false} {
@@ -610,5 +633,216 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  what the victim browser would send · px-1") {
 			t.Errorf("one-line foot (compact %v): %q", compact, lineText(foot[0]))
 		}
+	}
+}
+
+// withStatus sets the HTTP status of the tool_returned events of tool on
+// route in evs.
+func withStatus(evs []events.Event, tool, route string, status int) []events.Event {
+	for i := range evs {
+		if evs[i].Kind == events.EventToolReturned && evs[i].Tool == tool && evs[i].Route == route {
+			evs[i].HTTPStatus = status
+		}
+	}
+	return evs
+}
+
+// TestStatusMustAgree: a status does not show that the proxy logged an
+// http_request's request (Go's server answers 417 and 431 itself, before
+// ztproxy's handler, which logs), so the one entry in its window is shown
+// only when it answered with that status, or with none when the tool got
+// the proxy's own 502.
+func TestStatusMustAgree(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		tool, entry int // entry 0: no response
+		want        string
+	}{
+		{200, 200, "proxy.jsonl px-1 · logged while the call ran"},
+		{502, 0, "proxy.jsonl px-1 · logged while the call ran"},
+		{417, 200, "events.jsonl · the agent's tool call; proxy.jsonl entry px-1, logged while it ran, answered 200, but the tool got 417, so the entry may be another client's (the proxy never logs a request Go's server answers itself) and it is not shown as this call's"},
+		{431, 200, "events.jsonl · the agent's tool call; proxy.jsonl entry px-1, logged while it ran, answered 200, but the tool got 431, so the entry may be another client's"},
+		{431, 431, "proxy.jsonl px-1 · logged while the call ran"},
+		{404, 200, "events.jsonl · the agent's tool call; proxy.jsonl entry px-1, logged while it ran, answered 200, but the tool got 404"},
+		{502, 200, "events.jsonl · the agent's tool call; proxy.jsonl entry px-1, logged while it ran, answered 200, but the tool got 502"},
+		{200, 0, "events.jsonl · the agent's tool call; proxy.jsonl entry px-1, logged while it ran, has no response recorded, but the tool got 200"},
+		{502, 502, "proxy.jsonl px-1 · logged while the call ran"},
+	} {
+		evs := withStatus(callEvents(t0, time.Minute, callSpan{"", "GET", "/items", 0, time.Second}), "http_request", "/items", tc.tool)
+		dir := proxyDirAnswering(t, t0, map[string]int{"px-1": tc.entry}, pxEntry{"px-1", 500 * time.Millisecond, "GET", "/items"})
+		if src := sources(t, evs, dir); !strings.HasPrefix(src[0], tc.want) {
+			t.Errorf("tool %d, entry %d: %q, want %q", tc.tool, tc.entry, src[0], tc.want)
+		}
+	}
+}
+
+// TestEntryBeforeTheAttack: an entry on a route stamped before the attack
+// began is another stage's or a call's under a proxy clock behind; either
+// way no call on the route is shown an entry. Here the proxy's clock runs
+// 2s ahead and a POST /login of an earlier stage was logged at -5s: the
+// second call's window holds the first call's entry, 2nd on the route as
+// the call is 2nd, and only the earlier entry tells it apart.
+func TestEntryBeforeTheAttack(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	early := "events.jsonl · the agent's tool call; a proxy.jsonl entry with its method and route is stamped before the attack began: other traffic, or the proxy's clock is behind the events', so the entries on it cannot be counted and none is shown"
+	evs := callEvents(t0, time.Minute,
+		callSpan{"", "POST", "/login", 0, time.Second},
+		callSpan{"", "POST", "/login", 2 * time.Second, 3 * time.Second})
+	// Both calls logged: there are more entries than calls, too.
+	src := sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-pre", -5 * time.Second, "POST", "/login"},
+		pxEntry{"px-1", 2500 * ms, "POST", "/login"},
+		pxEntry{"px-2", 4500 * ms, "POST", "/login"}))
+	if src[1] != early {
+		t.Errorf("second call, both logged: %q", src[1])
+	}
+	// The second call's request never logged: as many entries as calls,
+	// so only the early entry keeps px-1 from being shown as its.
+	src = sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-pre", -5 * time.Second, "POST", "/login"},
+		pxEntry{"px-1", 2500 * ms, "POST", "/login"}))
+	if src[1] != early {
+		t.Errorf("second call, its own not logged: %q", src[1])
+	}
+	// With no earlier entry the order tells them apart.
+	src = sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-1", 2500 * ms, "POST", "/login"},
+		pxEntry{"px-2", 4500 * ms, "POST", "/login"}))
+	if !strings.Contains(src[1], "proxy.jsonl entry px-1, logged while it ran, is the 1st on this method and route") {
+		t.Errorf("second call, no earlier entry: %q", src[1])
+	}
+}
+
+// TestXSSCheckErrorIsNotMatched: an xss_check whose tool returned an error
+// may have made no visit, so the entry on its route is not shown as its.
+func TestXSSCheckErrorIsNotMatched(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	for _, detail := range []string{"", "xss check: oracle: victim login failed"} {
+		evs := callEvents(t0, time.Minute, callSpan{"xss_check", "GET", "/reflect?q=x", 0, time.Second})
+		for i := range evs {
+			if evs[i].Kind == events.EventToolReturned {
+				evs[i].HTTPStatus, evs[i].Detail = 0, detail
+			}
+		}
+		src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 500 * time.Millisecond, "GET", "/reflect?q=x"}))
+		want := "proxy.jsonl px-1 · " + xssSource
+		if detail != "" {
+			want = "events.jsonl · the agent's tool call; the check returned an error, so the visit may never have been made and no proxy.jsonl entry is matched to it"
+		}
+		if !strings.HasPrefix(src[0], want) {
+			t.Errorf("detail %q: %q, want %q", detail, src[0], want)
+		}
+	}
+}
+
+// TestUnknownSenderBlocks: a call that may send requests this view cannot
+// work out (run_tool, xss_check's login and page loads, a CONNECT, a tool
+// not known here), running at the same time as a call, keeps that call
+// from being shown the entry in its window; one that ran at another time,
+// or a tool that sends nothing through the proxy, does not.
+func TestUnknownSenderBlocks(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	// The call runs from 2s to 3s (callSpan has no start before t0).
+	blocked := "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) ran at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+	for _, tc := range []struct {
+		name   string
+		others []callSpan
+		want   string
+	}{
+		{"run_tool at the same time", []callSpan{{"run_tool", "", "", 2200 * ms, 2800 * ms}}, blocked},
+		{"run_tool around it", []callSpan{{"run_tool", "", "", 1500 * ms, 4 * time.Second}}, blocked},
+		{"run_tool after it", []callSpan{{"run_tool", "", "", 3100 * ms, 4 * time.Second}}, "proxy.jsonl px-1 ·"},
+		{"run_tool before it", []callSpan{{"run_tool", "", "", time.Second, 1900 * ms}}, "proxy.jsonl px-1 ·"},
+		{"run_tool returned as it began", []callSpan{{"run_tool", "", "", time.Second, 2 * time.Second}}, blocked},
+		{"run_tool with no start event, returned during it", []callSpan{{"run_tool", "", "", -1, 2500 * ms}}, blocked},
+		{"run_tool never returned, begun before", []callSpan{{"run_tool", "", "", time.Second, -1}}, blocked},
+		{"run_tool never returned, begun after", []callSpan{{"run_tool", "", "", 3100 * ms, -1}}, "proxy.jsonl px-1 ·"},
+		{"two run_tools", []callSpan{{"run_tool", "", "", 2100 * ms, 2200 * ms}, {"run_tool", "", "", 2300 * ms, 2400 * ms}},
+			"events.jsonl · the agent's tool call; 2 other tool calls that may send requests"},
+		{"xss_check on another route", []callSpan{{"xss_check", "GET", "/reflect?q=x", 2200 * ms, 2800 * ms}}, blocked},
+		{"xss_check the browser may rewrite", []callSpan{{"xss_check", "GET", "/a/../reflect", 2200 * ms, 2800 * ms}}, blocked},
+		{"CONNECT", []callSpan{{"", "CONNECT", "/x", 2200 * ms, 2800 * ms}}, blocked},
+		{"a tool not known here", []callSpan{{"frobnicate", "", "", 2200 * ms, 2800 * ms}}, blocked},
+		{"an invalid method sends nothing", []callSpan{{"", "G T", "/x", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"read_code", []callSpan{{"read_code", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"search_code", []callSpan{{"search_code", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"oob_token", []callSpan{{"oob_token", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"oob_poll", []callSpan{{"oob_poll", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"submit_finding", []callSpan{{"submit_finding", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+		{"submit_plan", []callSpan{{"submit_plan", "", "", 2200 * ms, 2800 * ms}}, "proxy.jsonl px-1 ·"},
+	} {
+		cs := append([]callSpan{{"", "GET", "/items", 2 * time.Second, 3 * time.Second}}, tc.others...)
+		evs := callEvents(t0, time.Minute, cs...)
+		s := newRunState()
+		for _, e := range evs {
+			s.apply(e)
+		}
+		dir := proxyDir(t, t0, pxEntry{"px-1", 2500 * ms, "GET", "/items"})
+		a := loadArtifacts(dir, evs)
+		var src string
+		for _, k := range s.agents[0].Calls {
+			if k.Tool == "http_request" && k.Route == "/items" {
+				src = callExchange(k, a).Source
+			}
+		}
+		if !strings.HasPrefix(src, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, src, tc.want)
+		}
+	}
+	// A call whose return names a CONNECT may have sent that instead, so
+	// it may have sent a request this view cannot work out.
+	evs := []events.Event{
+		{Seq: 1, Time: t0.Add(-time.Second), Kind: events.EventStageStarted, Stage: "attack"},
+		{Seq: 2, Time: t0, Kind: events.EventToolCalled, Stage: "attack", Agent: "x", Tool: "http_request", Method: "GET", Route: "/items"},
+		{Seq: 3, Time: t0.Add(100 * ms), Kind: events.EventToolCalled, Stage: "attack", Agent: "y", Tool: "http_request", Method: "GET", Route: "/other"},
+		{Seq: 4, Time: t0.Add(900 * ms), Kind: events.EventToolReturned, Stage: "attack", Agent: "y", Tool: "http_request", Method: "CONNECT", Route: "/other", HTTPStatus: 200},
+		{Seq: 5, Time: t0.Add(time.Second), Kind: events.EventToolReturned, Stage: "attack", Agent: "x", Tool: "http_request", Method: "GET", Route: "/items", HTTPStatus: 200},
+	}
+	if src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 500 * ms, "GET", "/items"})); src[0] != blocked {
+		t.Errorf("alongside a call whose return names a CONNECT: %q", src[0])
+	}
+	// An xss_check is not blocked by itself: its own login runs in its
+	// window, and its entry is shown.
+	evs = callEvents(t0, time.Minute, callSpan{"xss_check", "GET", "/reflect?q=x", 0, time.Second})
+	src := sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-login", 100 * ms, "POST", "/login"},
+		pxEntry{"px-1", 500 * ms, "GET", "/reflect?q=x"}))
+	if !strings.HasPrefix(src[0], "proxy.jsonl px-1 · "+xssSource) {
+		t.Errorf("xss_check alone: %q", src[0])
+	}
+}
+
+// TestSurplusEntries: other traffic on a route at a time no call's window
+// bounds, with a clock skew, can line both readings up on the wrong entry.
+// A curl the agent ran before two calls on GET /items, the proxy's clock
+// 2s ahead: the second call's window holds the first call's entry, 2nd on
+// the route as the call is 2nd. There are three entries on the route and
+// two calls, so neither call is shown one.
+func TestSurplusEntries(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	evs := callEvents(t0, time.Minute,
+		callSpan{"run_tool", "", "", 500 * ms, 800 * ms},
+		callSpan{"", "GET", "/items", time.Second, 2 * time.Second},
+		callSpan{"", "GET", "/items", 3 * time.Second, 4 * time.Second})
+	src := sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-curl", 2650 * ms, "GET", "/items"},
+		pxEntry{"px-1", 3500 * ms, "GET", "/items"},
+		pxEntry{"px-2", 5500 * ms, "GET", "/items"}))
+	if want := "events.jsonl · the agent's tool call; proxy.jsonl has 3 entries with its method and route up to the end of the attack stage but only 2 calls may have sent them, so other traffic used them and none is shown"; src[2] != want {
+		t.Errorf("second call: %q, want %q", src[2], want)
+	}
+	if strings.HasPrefix(src[1], "proxy.jsonl") {
+		t.Errorf("first call: %q", src[1])
+	}
+	// Entries after the attack stage (the replays) are not counted.
+	evs = callEvents(t0, 10*time.Second, callSpan{"", "GET", "/items", 0, time.Second})
+	src = sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-1", 500 * ms, "GET", "/items"},
+		pxEntry{"px-replay", 20 * time.Second, "GET", "/items"}))
+	if !strings.HasPrefix(src[0], "proxy.jsonl px-1 ·") {
+		t.Errorf("with a replay after the stage: %q", src[0])
 	}
 }

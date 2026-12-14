@@ -380,10 +380,12 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 		st, sr = "running", rEmph
 	}
 	// The pane shows a proxy entry's response; when its status is not
-	// the one the tool reported (xss_check reports none), STATUS names
-	// the source of each, so the two never read as one disagreeing value.
-	// (Only a returned call is matched an entry.) The compact foot has
-	// room for the entry's status only, the one its pane shows.
+	// the one the tool reported, STATUS names the source of each, so the
+	// two never read as one disagreeing value. Only xss_check, which
+	// reports none, is shown such an entry: an http_request's must answer
+	// with the tool's status (statusAgrees). (Only a returned call is
+	// matched an entry.) The compact foot has room for the entry's status
+	// only, the one its pane shows.
 	if x.EntryStatus > 0 && x.EntryStatus != k.Status {
 		tool := "none"
 		if k.Status > 0 {

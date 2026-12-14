@@ -311,7 +311,7 @@ func TestHostileCallsPairOrSayWhy(t *testing.T) {
 						outcomes["paired"]++
 						want := "proxy.jsonl px-exact · logged while the call ran"
 						if tool == "xss_check" {
-							want = "proxy.jsonl px-exact · the request this check's victim browser would send, logged while the call ran"
+							want = "proxy.jsonl px-exact · " + xssSource
 						}
 						if !strings.HasPrefix(src, want) {
 							t.Errorf("%s: source %q, want it paired with px-exact", name, src)
@@ -381,7 +381,7 @@ func TestCutCallsKeepTheGuards(t *testing.T) {
 			"it ran at the same time as another call with its method and route"},
 		{"one request, cut then uncut, the proxy's clock ahead", "/" + strings.Repeat("%3C", 3000), "/" + strings.Repeat("<", 3000),
 			[]pxEntry{{"px-1", 1050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}, {"px-2", 2050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}},
-			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it"},
+			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl entry px-1, logged while it ran, is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it"},
 		{"one request, cut then uncut, in step", "/" + strings.Repeat("%3C", 3000), "/" + strings.Repeat("<", 3000),
 			[]pxEntry{{"px-1", 50 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}, {"px-2", 1050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}},
 			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl px-2 ·"},
@@ -406,7 +406,7 @@ func TestCutCallsKeepTheGuards(t *testing.T) {
 		want string
 	}{
 		{0, "proxy.jsonl px-3 ·"},
-		{500 * ms, "proxy.jsonl entry px-2 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 3rd call on it"},
+		{500 * ms, "proxy.jsonl entry px-2, logged while it ran, is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 3rd call on it"},
 	} {
 		src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 50*ms + tc.skew, "GET", one}, pxEntry{"px-2", 550*ms + tc.skew, "GET", one}, pxEntry{"px-3", 1050*ms + tc.skew, "GET", one}))
 		if !strings.Contains(src[0], limit) || !strings.Contains(src[1], limit) || !strings.Contains(src[2], tc.want) {
@@ -520,7 +520,7 @@ func TestDisagreeingReturnIsNotMatched(t *testing.T) {
 // status may have sent nothing (net/http refused a header, say), so a
 // request another client sent on the same route while it ran (curl from
 // run_tool) is not taken for its own; the pane says why. With a status
-// the same entry is matched.
+// the entry is not matched either, as the run_tool ran at the same time.
 func TestNoStatusCallIsNotMatched(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	for _, status := range []int{0, 200} {
@@ -533,9 +533,9 @@ func TestNoStatusCallIsNotMatched(t *testing.T) {
 		src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-curl", 500 * time.Millisecond, "GET", "/items"}))
 		want := "events.jsonl · the agent's tool call; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
 		if status > 0 {
-			want = "proxy.jsonl px-curl ·"
+			want = "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) ran at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 		}
-		if !strings.HasPrefix(src[0], want) {
+		if src[0] != want {
 			t.Errorf("status %d: source %q, want %q", status, src[0], want)
 		}
 	}
@@ -543,9 +543,8 @@ func TestNoStatusCallIsNotMatched(t *testing.T) {
 
 // TestClockBehindTheStageStart: three GET /items calls at 0-1s, 2-3s and
 // 4-5s, the attack stage from t0-1s, the proxy's clock 1.6s behind. The
-// first call's entry is stamped before the stage began; counted from the
-// start of proxy.jsonl, the order still sees it, so no call is shown the
-// one before it.
+// first call's entry is stamped before the stage began, so the entries on
+// the route cannot be counted: no call is shown the one before it.
 func TestClockBehindTheStageStart(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	ms := time.Millisecond
@@ -559,8 +558,8 @@ func TestClockBehindTheStageStart(t *testing.T) {
 		pxEntry{"px-2", 2500*ms + skew, "GET", "/items"},
 		pxEntry{"px-3", 4500*ms + skew, "GET", "/items"}))
 	for i, want := range []string{
-		"proxy.jsonl entry px-2 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 1st call on it",
-		"proxy.jsonl entry px-3 was logged while it ran but is the 3rd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it",
+		"a proxy.jsonl entry with its method and route is stamped before the attack began",
+		"a proxy.jsonl entry with its method and route is stamped before the attack began",
 		"none of the 3 proxy.jsonl entries with its method and route was logged while it ran",
 	} {
 		if !strings.Contains(src[i], want) {

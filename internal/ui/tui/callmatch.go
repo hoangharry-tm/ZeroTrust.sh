@@ -16,8 +16,9 @@ import (
 // A tool call's pane shows a proxy.jsonl entry as the call's own exchange
 // only when the request the engine sends for the call is known for certain
 // (sentRequest: its method and request-target, byte for byte, as the proxy
-// logs them; "its method and route" below means these), and two
-// independent readings agree on the entry:
+// logs them; "its method and route" below means these), every request that
+// could share them is accounted for, and two independent readings agree on
+// the entry:
 //
 //   - time: it is the one entry with the call's method and route logged
 //     between the call's execute_tool and tool_returned events;
@@ -25,47 +26,71 @@ import (
 //     proxy.jsonl up to the end of the attack stage, and the call is the
 //     k-th call on that method and route.
 //
-// The order counts from the start of proxy.jsonl, not from the start of
-// the attack stage: a proxy clock behind the events' could stamp the
-// first call's entry before the stage began, and leaving it out would
-// shift every later count onto the wrong entry. An entry on the route
-// really logged before the attack (by another stage) is counted too; it
-// can only put the order out, so the call is shown no entry and says the
-// order disagrees.
-//
 // The time reading alone would take the wrong entry if the proxy's clock
 // (the container's) ran ahead of or behind the events' (the host's) by
 // more than the gap between two calls on a route; the order reading alone
-// would take the wrong entry if other traffic on the route (a tool the
-// agent ran, the victim browser) came between. When they disagree, or
-// either finds none or several, the pane shows the call's own events and
-// says why.
+// would take the wrong entry if other traffic on the route came between.
+// Together they are wrong only when other traffic on the route and a clock
+// skew line up, so no call is matched while other traffic on its method
+// and route is possible:
 //
-// Both can still agree on an entry that is not the call's, with or without
-// any clock skew. When the call's own request never reached the proxy (a
-// connection error, a request the tool did not send) and other traffic on
-// the route was logged while the call ran, in the place among the route's
-// entries that the call's own would have had, both readings point at that
-// traffic. A skew and other traffic can also cancel out. Nothing in the
-// run directory tells such an entry from the call's own. The pane's
-// SOURCE says only that the entry was logged while the call ran, and the
-// host it came from; it does not mention the order reading, which is a
-// check here, and nothing here claims the entry must be the call's
-// request. A call whose request this view cannot work out (one the
-// victim browser may rewrite, one of a tool other than http_request and
-// xss_check) is other traffic here, as a tool the agent ran is.
+//   - another call on them ran at the same time (overlap), or one whose
+//     route events.jsonl may have cut and that may have sent them
+//     (cutOverlap);
+//   - a call that may send requests this view cannot work out
+//     (sendsUnknown: run_tool, xss_check's login and the page's own loads, a
+//     tool not known here) ran at the same time (unknownOverlap). The windows
+//     compared are both the events' (the host's clock), so no skew margin is
+//     needed;
+//   - an entry on them is stamped before the attack stage began (early):
+//     another stage's traffic, or a call's under a proxy clock behind the
+//     events'; the order cannot tell which;
+//   - proxy.jsonl holds more entries on them up to the end of the attack
+//     stage than there are calls that may have sent them (surplus): some
+//     other traffic used them, at a time no event bounds.
+//
+// The order counts from the start of proxy.jsonl, so a proxy clock behind
+// the events' cannot drop the first call's entry from it; with early, no
+// matched call's key has an entry before the stage anyway.
+//
+// For http_request the entry must also answer with the status the tool got,
+// or have no response when the tool got the proxy's 502
+// (internal/sandbox/ztproxy/serve.go:144-150, ErrorHandler inside
+// rp.ServeHTTP, :168): the proxy logs every request its handler sees
+// (ServeHTTP, :156-187), but Go's server answers some itself (417 for an
+// Expect header other than 100-continue, 431 for a header block over its
+// limit, 400, 501) before the handler runs, and those are never logged.
+//
+// What remains is one assumption: during the attack stage only the agent's
+// tool calls send requests through the proxy. In v2 (366ac38) the egress
+// self-test and the readiness wait are TCP probes (internal/sandbox/
+// egress.go:177, sandbox.go:566-590), and the victim account is seeded by a
+// command run in the target service (internal/oracle/browser.go:620-633),
+// none through the proxy. Within it, an entry that is not the call's can
+// still be shown only when a request on its method and route that this
+// view cannot work out, sent by a call that did not run at the same time,
+// took the place in both readings of a call on them that logged nothing
+// (its request never reached the proxy, or Go's server answered it, or its
+// return disagrees with it and it sent the other request), and a clock
+// skew put it in the call's window. Nothing in the run directory tells
+// such an entry from the call's own. The pane's SOURCE says only that the
+// entry was logged while the call ran, and the host it came from; nothing
+// here claims the entry must be the call's request.
 
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
-// first two, and, while there is only one, its exchange and its place
-// among the route's entries up to the end of the attack stage (0 if
-// logged after it).
+// first two, and, while there is only one, its exchange, its response's
+// status and its place among the route's entries up to the end of the
+// attack stage (0 if logged after it).
 type callMatch struct {
 	n   int
 	ids []string
 	src string // the one entry's src, its host only (srcHost), sanitised
 	ord int
-	x   *exchange
+	// resp is whether the one entry has a response, status its status.
+	resp   bool
+	status int
+	x      *exchange
 }
 
 // callPlan is what matching needs of the events, worked out before
@@ -78,19 +103,26 @@ type callPlan struct {
 	byRoute map[string][]*toolCall
 	// overlap counts, for a call that ran at the same time as others on
 	// its key, those others; cutOverlap, those events.jsonl may have cut
-	// that could share it.
-	overlap, cutOverlap map[callRef]int
+	// that could share it; unknownOverlap, for a call that overlaps none
+	// of those, the calls that may send requests this view cannot work out
+	// (toolCall.unknown) that ran at the same time.
+	overlap, cutOverlap, unknownOverlap map[callRef]int
 	// ord is each call's place among the calls on its key (from 1), by
-	// start time (callStart), every call with a key counted.
-	ord map[callRef]int
-	// to is the end of the attack stage; zero while it runs.
-	to time.Time
+	// start time (callStart), every call with a key counted; calls counts
+	// them on each key.
+	ord   map[callRef]int
+	calls map[string]int
+	// from and to are the start and the end of the attack stage; to is
+	// zero while it runs.
+	from, to time.Time
 	// count numbers the entries on each route up to the end of the attack
 	// stage as they are read; seen holds the IDs read so far.
 	count map[string]int
 	seen  map[string]bool
-	// total counts every entry on each route, in the attack stage or not.
+	// total counts every entry on each route, in the attack stage or not;
+	// early marks a route with an entry stamped before the stage began.
 	total map[string]int
+	early map[string]bool
 }
 
 // newCallPlan folds evs into a state of its own, as the view folds them
@@ -109,17 +141,18 @@ type callPlan struct {
 // one whose return disagrees with it (under the request each names). A
 // call events.jsonl may have cut has no key, but one that ran at the same
 // time as a matchable call whose request starts with its own is counted
-// against that call (cutOverlap).
+// against that call (cutOverlap), and so is any call that may send
+// requests this view cannot work out (unknownOverlap).
 func newCallPlan(evs []events.Event) callPlan {
 	s := newRunState()
 	s.keepAllCalls = true
 	for _, e := range evs {
 		s.apply(e)
 	}
-	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, ord: map[callRef]int{},
-		count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}}
+	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, unknownOverlap: map[callRef]int{},
+		ord: map[callRef]int{}, calls: map[string]int{}, count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}, early: map[string]bool{}}
 	if st := s.findStage("attack"); st != nil {
-		p.to = st.End
+		p.from, p.to = st.Start, st.End
 	}
 	all := map[string][]*toolCall{}
 	// cutShort pairs a call events.jsonl may have cut with what its
@@ -129,8 +162,12 @@ func newCallPlan(evs []events.Event) callPlan {
 		pfx *sentReq
 	}
 	var cutShort []cutCall
+	var unknown []*toolCall
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
+			if k.unknown {
+				unknown = append(unknown, k)
+			}
 			switch {
 			case k.key != "":
 				all[k.key] = append(all[k.key], k)
@@ -148,6 +185,7 @@ func newCallPlan(evs []events.Event) callPlan {
 		}
 	}
 	for key, ks := range all {
+		p.calls[key] = len(ks)
 		sort.SliceStable(ks, func(i, j int) bool { return callStart(ks[i]).Before(callStart(ks[j])) })
 		for i, k := range ks {
 			p.ord[k.ref] = i + 1
@@ -174,9 +212,17 @@ func newCallPlan(evs []events.Event) callPlan {
 					}
 				}
 			}
+			if p.cutOverlap[k.ref] > 0 {
+				continue
+			}
+			for _, u := range unknown {
+				if u != k && overlaps(k, u) {
+					p.unknownOverlap[k.ref]++
+				}
+			}
 			// An open call's window, or one whose return is stamped
 			// before its start, holds no time, so it matches nothing.
-			if p.cutOverlap[k.ref] == 0 {
+			if p.unknownOverlap[k.ref] == 0 {
 				p.byRoute[key] = append(p.byRoute[key], k)
 			}
 		}
@@ -187,12 +233,36 @@ func newCallPlan(evs []events.Event) callPlan {
 // callMatchable reports whether a call may be matched to an entry: its
 // request is known (key), the view shows its route, it was begun by an
 // execute_tool at a known time, it is whole and agrees with its return,
-// and, for http_request, the tool got an HTTP status: the proxy answered,
-// so it logged the request. A call with none may have sent nothing, and an
-// entry in its window would be another client's.
+// for http_request the tool got an HTTP status, and for xss_check the
+// tool returned no error. An http_request with no status may have sent
+// nothing, and an xss_check that failed may have made no visit: an entry
+// in its window would be another client's. A status does not show that
+// the proxy logged the request (Go's server answers some itself, the top
+// of this file): the entry must also answer with it (statusAgrees).
 func callMatchable(k *toolCall) bool {
 	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && !k.orphan && !k.Called.IsZero() &&
-		(k.Tool != toolHTTPRequest || k.Status > 0)
+		(k.Tool != toolHTTPRequest || k.Status > 0) && (k.Tool != toolXSSCheck || !k.errored)
+}
+
+// statusAgrees reports whether the one entry in an http_request's window
+// answered as the tool says it did: with the status the tool got, or with
+// no response when the tool got the proxy's own 502 (the target never
+// answered). xss_check returns no status, so there is nothing to compare.
+func statusAgrees(k *toolCall, m *callMatch) bool {
+	switch {
+	case k.Tool != toolHTTPRequest:
+		return true
+	case m.resp:
+		return m.status == k.Status
+	}
+	return k.Status == http.StatusBadGateway
+}
+
+// keyClear reports whether nothing on a call's key rules out counting its
+// entries: none is stamped before the attack stage began, and no more were
+// logged up to its end than there are calls that may have sent them.
+func keyClear(k *toolCall, p *callPlan) bool {
+	return !p.early[k.key] && p.count[k.key] <= p.calls[k.key]
 }
 
 // callStart is when a call may have sent its request from: its
@@ -234,6 +304,9 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 	}
 	rk := sentKey(e.Request.Method, target)
 	p.total[rk]++
+	if !p.from.IsZero() && e.Time.Before(p.from) {
+		p.early[rk] = true
+	}
 	ord := 0
 	// A zero end means the stage runs.
 	if p.to.IsZero() || !e.Time.After(p.to) {
@@ -258,6 +331,11 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 			continue
 		}
 		m.ord = ord
+		m.resp = e.Response != nil
+		m.status = 0
+		if m.resp {
+			m.status = e.Response.Status
+		}
 		// One plain line: the agreement of both readings is the rule
 		// (the top of this file), and only a call without an entry needs
 		// the long reason.
@@ -283,7 +361,7 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // load, and an open call's entry is the future there.
 func callExchange(k *toolCall, a artifacts) *exchange {
 	m := a.calls[k.ref]
-	if k.Done && callMatchable(k) && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
+	if k.Done && callMatchable(k) && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -294,11 +372,13 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		// run directory does not name), so the tool's name says it. And
 		// nothing in the run directory says the visit was made: the
 		// tool's return carries no status, and a visit refused for a
-		// malformed header (oracle.go:99-107) returns no error. So the
-		// pane says what the entry is, not that it is the visit.
+		// malformed header (oracle.go:99-107) returns no error; the
+		// victim's login and the page's own loads go through the proxy
+		// too. So the pane says what the entry is, never that it is the
+		// visit's.
 		x := *m.x
 		id := idText(m.ids[0])
-		x.Source = "proxy.jsonl " + id + " · the request this check's victim browser would send, logged while the call ran; the run directory does not record whether the visit was made · from " + m.src
+		x.Source = "proxy.jsonl " + id + " · " + xssSource + " · from " + m.src
 		x.Brief = "what the victim browser would send · " + id
 		return &x
 	}
@@ -325,6 +405,9 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case k.Tool == toolHTTPRequest && k.Status == 0:
 			x.Source += "; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no HTTP status, no proxy entry matched"
+		case k.Tool == toolXSSCheck && k.errored:
+			x.Source += "; the check returned an error, so the visit may never have been made and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · the check returned an error, no proxy entry matched"
 		case n > 0:
 			other := "another call"
 			if n > 1 {
@@ -335,6 +418,13 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case a.plan.cutOverlap[k.ref] > 0:
 			x.Source += "; it ran at the same time as a call whose route events.jsonl may have cut short and which may have been sent with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a cut-short call, no proxy entry shown"
+		case a.plan.unknownOverlap[k.ref] > 0:
+			other := "another tool call"
+			if u := a.plan.unknownOverlap[k.ref]; u > 1 {
+				other = strconv.Itoa(u) + " other tool calls"
+			}
+			x.Source += "; " + other + " that may send requests this view cannot work out (such as run_tool or xss_check) ran at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+			x.Brief = "events.jsonl · ran alongside a call with unknown requests, no proxy entry shown"
 		case m == nil && a.plan.total[k.key] == 0:
 			x.Source += "; proxy.jsonl has no entry with its method and route at all" + hiddenNote(k)
 			x.Brief = "events.jsonl · no proxy entry on its route"
@@ -352,13 +442,35 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 				x.Source = strings.Replace(x.Source, ", …)", ")", 1)
 			}
 			x.Brief = "events.jsonl · " + strconv.Itoa(m.n) + " proxy entries in its window, none shown"
-		default:
-			at := "logged after the attack stage ended"
-			if m.ord > 0 {
-				at = "the " + ordinal(m.ord) + " on this method and route in proxy.jsonl up to the end of the attack stage"
+		case !statusAgrees(k, m):
+			ans := "has no response recorded"
+			if m.resp {
+				ans = "answered " + strconv.Itoa(m.status)
 			}
-			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + " was logged while it ran but is " + at +
-				", and this is the " + ordinal(a.plan.ord[k.ref]) + " call on it: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, " + ans + ", but the tool got " + strconv.Itoa(k.Status) +
+				", so the entry may be another client's (the proxy never logs a request Go's server answers itself) and it is not shown as this call's"
+			x.Brief = "events.jsonl · the proxy entry in its window answered otherwise, none shown"
+		case a.plan.early[k.key]:
+			x.Source += "; a proxy.jsonl entry with its method and route is stamped before the attack began: other traffic, or the proxy's clock is behind the events', so the entries on it cannot be counted and none is shown"
+			x.Brief = "events.jsonl · a same-route proxy entry predates the attack, none shown"
+		case !keyClear(k, &a.plan):
+			upTo := "so far"
+			if !a.plan.to.IsZero() {
+				upTo = "up to the end of the attack stage"
+			}
+			calls := "only " + strconv.Itoa(a.plan.calls[k.key]) + " calls"
+			if a.plan.calls[k.key] == 1 {
+				calls = "only one call"
+			}
+			x.Source += "; proxy.jsonl has " + strconv.Itoa(a.plan.count[k.key]) + " entries with its method and route " + upTo + " but " + calls +
+				" may have sent them, so other traffic used them and none is shown"
+			x.Brief = "events.jsonl · more proxy entries on its route than calls, none shown"
+		case m.ord == 0:
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's"
+			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
+		default:
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is the " + ordinal(m.ord) + " on this method and route in proxy.jsonl up to the end of the attack stage, and this is the " +
+				ordinal(a.plan.ord[k.ref]) + " call on it: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		}
 	}
@@ -380,6 +492,10 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 	}
 	return x
 }
+
+// xssSource is the SOURCE of an xss_check matched to an entry, between the
+// entry's ID and its host.
+const xssSource = "the request this check's victim browser would send, logged while the call ran; the run directory does not record whether the visit was made"
 
 // hiddenNote is said, when proxy.jsonl has no entry with a call's method
 // and route, of a call whose method or route holds characters the view

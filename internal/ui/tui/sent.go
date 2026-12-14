@@ -287,6 +287,38 @@ func rawKey(method, route string) string {
 	return string(sum[:])
 }
 
+// sendsUnknown reports whether a call of tool, whose request sentRequest
+// worked out as r, may send requests through the proxy that this view
+// cannot work out. It reads the tools of v2 (366ac38; internal/agent/
+// tools.go:33-43 names them):
+//
+//   - read_code and search_code (:466, :542) read the local source tree,
+//     oob_token (:619) mints a token in the host process
+//     (internal/oracle/oob.go:140), oob_poll (:646) reads the sink's log
+//     file from its container (oob.go:161, internal/sandbox/oob.go:42-55),
+//     and submit_finding and submit_plan (:752, :831) record what the agent
+//     says: none sends a request through the proxy.
+//   - http_request (:326) sends the one request sentRequest works out, or
+//     none (an invalid method, a route off the target); only a CONNECT is
+//     not worked out. One whose route events.jsonl may have cut keeps a
+//     prefix (cutShort in newCallPlan).
+//   - xss_check (:692) has the victim browser log in first
+//     (internal/oracle/browser.go:182, before the request is checked at
+//     :196), through the proxy, and the page it loads may load others:
+//     every one sends requests this view cannot work out, besides the visit.
+//   - run_tool (:417) runs a program in the attacker container (curl,
+//     sqlmap), and a tool of any other name is not known here: either may
+//     send anything.
+func sendsUnknown(tool string, r sentReq) bool {
+	switch tool {
+	case "read_code", "search_code", "oob_token", "oob_poll", "submit_finding", "submit_plan":
+		return false
+	case toolHTTPRequest:
+		return r.why == whyConnect
+	}
+	return true
+}
+
 // isToken reports whether s is a non-empty RFC 9110 token: net/http's
 // validMethod (request.go:844) and the oracle's isToken (oracle.go:132).
 func isToken(s string) bool {
