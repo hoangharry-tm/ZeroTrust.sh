@@ -35,9 +35,11 @@ import (
 // the route was logged while the call ran, in the place among the route's
 // entries that the call's own would have had, both readings point at that
 // traffic. A skew and other traffic can also cancel out. Nothing in the
-// run directory tells such an entry from the call's own, so the pane says
-// why it chose the entry (logged while the call ran, in the call's place
-// on the route) and nothing here claims it must be the call's request.
+// run directory tells such an entry from the call's own. The pane's
+// SOURCE says only that the entry was logged while the call ran, and the
+// host it came from; it does not mention the order reading, which is a
+// check here, and nothing here claims the entry must be the call's
+// request.
 
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
