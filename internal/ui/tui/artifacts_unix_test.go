@@ -96,6 +96,21 @@ func TestLoadArtifactsRefusesNonDirectoryPoCs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "pocs/ is a file, not a directory: no oracle evidence was read"},
+		// pocs/ that cannot be read: one note for the folder, none for
+		// each confirmed candidate's file, which may well be there.
+		{"unreadable", func(t *testing.T, dir string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads a mode-000 directory")
+			}
+			p := filepath.Join(dir, "pocs")
+			if err := os.Mkdir(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+		}, "pocs/ could not be read: permission denied"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := runDir(t)

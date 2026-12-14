@@ -272,7 +272,11 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 			continue
 		}
 		checked[id] = true
-		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil {
+		// A permission error here is pocs/'s own (it cannot be searched),
+		// which loadPoCs notes once, rather than once per candidate as
+		// "missing". Anything else (not there, a name too long to exist)
+		// is this file's.
+		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil && !errors.Is(err, fs.ErrPermission) {
 			// The untrusted ID goes last, so the note's cap cuts it, not
 			// the words that say what is wrong.
 			a.note("no oracle evidence for a confirmed candidate: pocs/" + id + ".json is missing")
