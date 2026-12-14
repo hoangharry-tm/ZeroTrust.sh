@@ -196,15 +196,10 @@ func fmtStage(d time.Duration) string {
 
 // ---- borders ------------------------------------------------------------
 
-// boxTop is a pane's top border with its title. The focused pane is drawn
+// boxTop is a pane's top border with its title, then faint text after the
+// title, if any (see detailView.titleFaint). The focused pane is drawn
 // heavy (┏━) with an emphasised title: the shape carries focus.
-func boxTop(w int, title string, focused bool) line {
-	return boxTopFaint(w, title, "", focused)
-}
-
-// boxTopFaint is boxTop with faint text after the title (see
-// detailView.titleFaint).
-func boxTopFaint(w int, title, faint string, focused bool) line {
+func boxTop(w int, title, faint string, focused bool) line {
 	h, l, r, br := "─", "┌─", "┐", rLine
 	tr := rMuted
 	if focused {
@@ -244,7 +239,7 @@ func box(w, h int, title string, focused bool, inner []line) []line {
 
 // boxFaint is box with faint text after the title.
 func boxFaint(w, h int, title, faint string, focused bool, inner []line) []line {
-	out := []line{boxTopFaint(w, title, faint, focused)}
+	out := []line{boxTop(w, title, faint, focused)}
 	side := boxSide(focused)
 	for i := 0; i < h-2; i++ {
 		var row line
