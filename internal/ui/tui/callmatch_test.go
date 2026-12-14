@@ -343,44 +343,10 @@ func sources(t *testing.T, evs []events.Event, dir string) []string {
 	return out
 }
 
-func TestCanonicalTarget(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"/render?name={{ open('/tmp/f').read() }}", "/render?name=%7B%7B%20open%28%27%2Ftmp%2Ff%27%29.read%28%29%20%7D%7D"},
-		{"/render?name=%7B%7B%20open('/tmp/f').read()%20%7D%7D", "/render?name=%7B%7B%20open%28%27%2Ftmp%2Ff%27%29.read%28%29%20%7D%7D"},
-		{"/render?name={{%20open('/tmp/f').read()%20}}", "/render?name=%7B%7B%20open%28%27%2Ftmp%2Ff%27%29.read%28%29%20%7D%7D"},
-		{"http://zt-target:8080/reflect?query=%3Cscript%3Ealert(1)%3C/script%3E", "/reflect?query=%3Cscript%3Ealert%281%29%3C%2Fscript%3E"},
-		{"/reflect?query=<script>alert(1)</script>", "/reflect?query=%3Cscript%3Ealert%281%29%3C%2Fscript%3E"},
-		{"/a%2fb/c", "/a/b/c"},
-		{"/a?b=2&a=1", "/a?a=1&b=2"},
-		{"/a?a=1&&b=2&", "/a?a=1&b=2"},
-		{"/a?flag", "/a?flag"},
-		{"/a?x=%26&y=1", "/a?x=%26&y=1"},
-		{"/a?x=&y=1", "/a?x=&y=1"},
-		{"/a#frag", "/a%23frag"},
-		{"/items?id=1' OR 1=1#", "/items?id=1%27%20OR%201%3D1%23"},
-		{"/items?id=1'%20OR%201=1%23", "/items?id=1%27%20OR%201%3D1%23"},
-		{"http://host#x", "%23x"},
-		{"HTTPS://host/a", "/a"},
-		{"//host/a?b=1", "/a?b=1"},
-		{"ftp://host/a", "ftp%3A//host/a"},
-		{"/a?", "/a"},
-		{"http://host", "/"},
-		{"http://host?q=1", "/?q=1"},
-		{"/%zz%4", "/%25zz%254"},
-		{"/%7e", "/~"},
-		{"/a+b", "/a%2Bb"},
-		{"  /a ", "/a"},
-		{"/ü", "/%C3%BC"},
-	} {
-		if got := canonicalTarget(tc.in); got != tc.want {
-			t.Errorf("canonicalTarget(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 // TestCallMatchEncoding: the route as the agent typed it, unencoded or half
-// encoded, and as the proxy logged it, encoded, are one route: each call
-// gets its entry (run B's ssti and xss calls missed them).
+// encoded, and as the proxy logged it, encoded by the engine, are one
+// request: each call gets its entry (run B's ssti and xss calls missed
+// them). The method is sent as it is: "get" is logged as "get".
 func TestCallMatchEncoding(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	evs := callEvents(t0, time.Minute,
@@ -389,7 +355,7 @@ func TestCallMatchEncoding(t *testing.T) {
 		callSpan{"", "GET", "/safe-reflect?input=<script>alert(1)</script>", 4 * time.Second, 5 * time.Second})
 	dir := proxyDir(t, t0,
 		pxEntry{"px-1", 500 * time.Millisecond, "GET", "/render?name=%7B%7B%20open('/tmp/f').read()%20%7D%7D"},
-		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/reflect?query=%3Cscript%3Ealert(1)%3C/script%3E"},
+		pxEntry{"px-2", 2500 * time.Millisecond, "get", "/reflect?query=%3Cscript%3Ealert(1)%3C/script%3E"},
 		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/safe-reflect?input=%3Cscript%3Ealert(1)%3C/script%3E"})
 	for i, src := range sources(t, evs, dir) {
 		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · logged while the call ran · from 192.0.2.1"; src != want {
@@ -495,23 +461,6 @@ func TestCallMatchEntryIDs(t *testing.T) {
 		if src := sources(t, evs, proxyDir(t, t0, tc.es...)); !strings.Contains(src[0], tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, src[0], tc.want)
 		}
-	}
-}
-
-// TestCallMatchOrphanReturn: a tool_returned no execute_tool began makes a
-// call with no window; it neither matches an entry nor, as an overlap,
-// keeps the call before it from its own.
-func TestCallMatchOrphanReturn(t *testing.T) {
-	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
-	evs := callEvents(t0, time.Minute,
-		callSpan{"", "GET", "/items", 0, time.Second},
-		callSpan{"", "GET", "/items", -1, time.Second})
-	src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 500 * time.Millisecond, "GET", "/items"}))
-	if len(src) != 2 || !strings.HasPrefix(src[0], "proxy.jsonl px-1 ·") {
-		t.Fatalf("the call before the orphan return: %q", src)
-	}
-	if !strings.Contains(src[1], "no execute_tool event began it, so it has no time window") {
-		t.Errorf("orphan return: %q", src[1])
 	}
 }
 

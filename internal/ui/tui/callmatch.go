@@ -14,7 +14,10 @@ import (
 )
 
 // A tool call's pane shows a proxy.jsonl entry as the call's own exchange
-// only when two independent readings agree on it:
+// only when the request the engine sends for the call is known for certain
+// (sentRequest: its method and request-target, byte for byte, as the proxy
+// logs them; "its method and route" below means these), and two
+// independent readings agree on the entry:
 //
 //   - time: it is the one entry with the call's method and route logged
 //     between the call's execute_tool and tool_returned events;
@@ -40,7 +43,9 @@ import (
 // SOURCE says only that the entry was logged while the call ran, and the
 // host it came from; it does not mention the order reading, which is a
 // check here, and nothing here claims the entry must be the call's
-// request.
+// request. A call whose request this view cannot work out (one the
+// victim browser may rewrite, one of a tool other than http_request and
+// xss_check) is other traffic here, as a tool the agent ran is.
 
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
@@ -57,15 +62,17 @@ type callMatch struct {
 // callPlan is what matching needs of the events, worked out before
 // proxy.jsonl is read, so the log is matched as it is read and never held.
 type callPlan struct {
-	// byRoute holds the calls an entry may match, by canonical method and
-	// route: begun by an execute_tool and not overlapping another call on
-	// the route.
+	// byRoute holds the calls an entry may match, by key (sentKey): each
+	// matchable (callMatchable), running at the same time as no other call
+	// on its key and as no call events.jsonl may have cut that could
+	// share it.
 	byRoute map[string][]*toolCall
 	// overlap counts, for a call that ran at the same time as others on
-	// its route, those others.
-	overlap map[callRef]int
-	// ord is each call's place among the calls on its route (from 1), by
-	// start time, every call begun by an execute_tool counted.
+	// its key, those others; cutOverlap, those events.jsonl may have cut
+	// that could share it.
+	overlap, cutOverlap map[callRef]int
+	// ord is each call's place among the calls on its key (from 1), by
+	// start time (callStart), every call with a key counted.
 	ord map[callRef]int
 	// from and to bound the attack stage; a zero bound is open.
 	from, to time.Time
@@ -85,34 +92,44 @@ type callPlan struct {
 // running at the same moment, an entry logged then may be either's, and
 // which tool_returned ends which call is not known either. Such calls are
 // left out of the match and counted in overlap instead. With them gone,
-// the windows left on a route are disjoint, so no entry falls within two.
+// the windows left on a key are disjoint, so no entry falls within two.
+//
+// Every call with a key takes part in that and in the order, matchable or
+// not: one whose route no view shows, one past the matching limit, one no
+// execute_tool began (it may have started at any time before its return),
+// one whose return disagrees with it. A call events.jsonl may have cut has
+// no key, but one that ran at the same time as a matchable call whose
+// request starts with its own is counted against that call (cutOverlap).
 func newCallPlan(evs []events.Event) callPlan {
 	s := newRunState()
 	s.keepAllCalls = true
 	for _, e := range evs {
 		s.apply(e)
 	}
-	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, ord: map[callRef]int{},
+	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, ord: map[callRef]int{},
 		count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}}
 	if st := s.findStage("attack"); st != nil {
 		p.from, p.to = st.Start, st.End
 	}
 	all := map[string][]*toolCall{}
+	var cutShort []*toolCall
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
-			if k.routed() && !k.cut && !k.orphan && !k.Called.IsZero() {
-				rk := routeKey(k.Method, k.Route)
-				all[rk] = append(all[rk], k)
+			switch {
+			case k.key != "":
+				all[k.key] = append(all[k.key], k)
+			case k.pfx != nil:
+				cutShort = append(cutShort, k)
 			}
 		}
 	}
-	for rk, ks := range all {
-		sort.SliceStable(ks, func(i, j int) bool { return ks[i].Called.Before(ks[j].Called) })
+	for key, ks := range all {
+		sort.SliceStable(ks, func(i, j int) bool { return callStart(ks[i]).Before(callStart(ks[j])) })
 		for i, k := range ks {
 			p.ord[k.ref] = i + 1
 			// An open call runs on: it overlaps every later call.
 			for _, o := range ks[i+1:] {
-				if k.Done && o.Called.After(k.Returned) {
+				if k.Done && callStart(o).After(k.Returned) {
 					break
 				}
 				p.overlap[k.ref]++
@@ -120,14 +137,54 @@ func newCallPlan(evs []events.Event) callPlan {
 			}
 		}
 		for _, k := range ks {
+			if p.overlap[k.ref] > 0 || !callMatchable(k) {
+				continue
+			}
+			if len(cutShort) > 0 {
+				r := sentRequest(k.Tool, k.Method, k.Route) // a matchable call's fields are whole
+				for _, c := range cutShort {
+					if r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlaps(k, c) {
+						p.cutOverlap[k.ref]++
+					}
+				}
+			}
 			// An open call's window, or one whose return is stamped
 			// before its start, holds no time, so it matches nothing.
-			if p.overlap[k.ref] == 0 {
-				p.byRoute[rk] = append(p.byRoute[rk], k)
+			if p.cutOverlap[k.ref] == 0 {
+				p.byRoute[key] = append(p.byRoute[key], k)
 			}
 		}
 	}
 	return p
+}
+
+// callMatchable reports whether a call may be matched to an entry: its
+// request is known (key), the view shows its route, it was begun by an
+// execute_tool at a known time, and it is whole and agrees with its
+// return.
+func callMatchable(k *toolCall) bool {
+	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && !k.orphan && !k.Called.IsZero()
+}
+
+// callStart is when a call may have sent its request from: its
+// execute_tool's time, or, for a call no execute_tool began (or one at no
+// known time), any time before its return.
+func callStart(k *toolCall) time.Time {
+	if k.orphan {
+		return time.Time{}
+	}
+	return k.Called
+}
+
+// overlaps reports whether two calls may have run at the same moment:
+// neither returned before the other began.
+func overlaps(a, b *toolCall) bool {
+	return !endsBefore(a, b) && !endsBefore(b, a)
+}
+
+// endsBefore reports whether a returned before b began.
+func endsBefore(a, b *toolCall) bool {
+	return a.Done && callStart(b).After(a.Returned)
 }
 
 // matchEntry numbers e among the entries on its route within the attack
@@ -142,7 +199,11 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 		}
 		p.seen[e.ID] = true
 	}
-	rk := routeKey(e.Request.Method, e.Request.URL)
+	target, ok := loggedTarget(e.Request.URL)
+	if !ok {
+		return // no request the engine sends is logged so
+	}
+	rk := sentKey(e.Request.Method, target)
 	p.total[rk]++
 	ord := 0
 	// A zero start is before every time; a zero end means the stage runs.
@@ -193,7 +254,7 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // load, and an open call's entry is the future there.
 func callExchange(k *toolCall, a artifacts) *exchange {
 	m := a.calls[k.ref]
-	if k.Done && k.routed() && !k.cut && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
+	if k.Done && callMatchable(k) && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -215,12 +276,19 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case k.cut:
 			x.Source += "; its method or route is longer than the matching limit, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · route longer than the matching limit, not matched"
+		case k.why != whyNone:
+			src, brief := k.why.text()
+			x.Source += "; " + src
+			x.Brief = brief
 		case !k.Done:
 			x.Source += "; it has not returned, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · not returned, no proxy entry matched"
 		case k.orphan:
 			x.Source += "; no execute_tool event began it, so it has no time window and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no start event, no proxy entry matched"
+		case k.Called.IsZero():
+			x.Source += "; its execute_tool event has no time, so it has no time window and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · no start time, no proxy entry matched"
 		case n > 0:
 			other := "another call"
 			if n > 1 {
@@ -228,11 +296,14 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			}
 			x.Source += "; it ran at the same time as " + other + " with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a same-route call, no proxy entry shown"
-		case m == nil && a.plan.total[routeKey(k.Method, k.Route)] == 0:
+		case a.plan.cutOverlap[k.ref] > 0:
+			x.Source += "; it ran at the same time as a call whose route events.jsonl may have cut short and which may have been sent with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+			x.Brief = "events.jsonl · ran alongside a cut-short call, no proxy entry shown"
+		case m == nil && a.plan.total[k.key] == 0:
 			x.Source += "; proxy.jsonl has no entry with its method and route at all" + hiddenNote(k)
 			x.Brief = "events.jsonl · no proxy entry on its route"
 		case m == nil:
-			t := a.plan.total[routeKey(k.Method, k.Route)]
+			t := a.plan.total[k.key]
 			x.Source += "; none of the " + strconv.Itoa(t) + " proxy.jsonl entries with its method and route was logged while it ran"
 			if t == 1 {
 				x.Source = strings.Replace(x.Source, "none of the 1 proxy.jsonl entries with its method and route was", "the one proxy.jsonl entry with its method and route was not", 1)
@@ -275,15 +346,23 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 }
 
 // hiddenNote is said, when proxy.jsonl has no entry with a call's method
-// and route, of a call whose method or route holds characters a view
-// shows as marks (controls, escapes, format characters): an entry may
-// read the same as its request line, but none matches it exactly.
+// and route, of a call whose method or route holds characters the view
+// hides or replaces (viewHides): its REQUEST line may read like an entry
+// that is not its request.
 func hiddenNote(k *toolCall) string {
-	m, r := strings.TrimSpace(k.Method), strings.TrimSpace(k.Route)
-	if sanitize.Line(m) == m && sanitize.Line(r) == r {
+	if !viewHides(k.Method) && !viewHides(k.Route) {
 		return ""
 	}
-	return " (its method or route holds characters shown as marks, so no logged entry matches it exactly)"
+	return " (its method or route holds characters the view hides or replaces, such as controls, escape sequences, format characters or whitespace at its ends)"
+}
+
+// viewHides reports whether a raw field holds characters that the view
+// (runfs.RouteField) hides or replaces: whitespace at either end, which it
+// trims, or anything sanitize.Line drops or replaces (escape sequences,
+// controls, a line break, a tab, format characters, the Hangul fillers,
+// U+FE0F).
+func viewHides(s string) bool {
+	return s != strings.TrimSpace(s) || sanitize.Line(s) != s
 }
 
 // idText is an entry ID as shown: sanitised, or a placeholder for none.
@@ -310,87 +389,6 @@ func ordinal(n int) string {
 	return strconv.Itoa(n) + suf
 }
 
-// routeKey is the method and route as matching compares them: the method
-// upper-cased, the route canonical (canonicalTarget).
-func routeKey(method, route string) string {
-	return strings.ToUpper(strings.TrimSpace(method)) + " " + canonicalTarget(route)
-}
-
-// canonicalTarget is the path and query of route in one form, so the route
-// as the agent typed it (events.jsonl) and as the engine sent it,
-// percent-encoded (proxy.jsonl), compare equal. It reads a route as the
-// engine's http_request encoder does (encodeRequestTarget): an
-// "http://", "https://" or "//" prefix runs to the first "/", "?" or "#"
-// and is dropped; the rest splits at its first "?" into path and query;
-// and "#" is a literal byte, never a fragment, which the engine sends as
-// %23 ("/items?id=1' OR 1=1#"). Then the path, and each query key and
-// value, is percent-decoded and encoded again with every byte but the
-// unreserved ones (and "/" in the path) escaped, and the query's
-// parameters are sorted. Forms that differ on the wire may come out the
-// same ("+" and "%2B"; a reordered query): that only puts more entries and
-// calls on one route, where the window and the order must still agree, so
-// it makes a match rarer, not looser.
-func canonicalTarget(route string) string {
-	s := strings.TrimSpace(route)
-	if n := authorityPrefix(s); n >= 0 {
-		rest := s[n:]
-		if j := strings.IndexAny(rest, "/?#"); j >= 0 {
-			s = rest[j:]
-		} else {
-			s = ""
-		}
-	}
-	path, query, _ := strings.Cut(s, "?")
-	out := canonPart(path, true)
-	if out == "" {
-		out = "/"
-	}
-	var params []string
-	for _, kv := range strings.Split(query, "&") {
-		if kv == "" {
-			continue
-		}
-		k, v, eq := strings.Cut(kv, "=")
-		c := canonPart(k, false)
-		if eq {
-			c += "=" + canonPart(v, false)
-		}
-		params = append(params, c)
-	}
-	if len(params) > 0 {
-		sort.Strings(params)
-		out += "?" + strings.Join(params, "&")
-	}
-	return out
-}
-
-// canonPart decodes every valid %XX in s (a "%" not followed by two hex
-// digits stays) and escapes again every byte that is not unreserved (RFC
-// 3986), keeping "/" in a path.
-func canonPart(s string, path bool) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]) {
-			c = unhex(s[i+1])<<4 | unhex(s[i+2])
-			i += 2
-		}
-		if isUnreserved(c) || (path && c == '/') {
-			b.WriteByte(c)
-		} else {
-			const hex = "0123456789ABCDEF"
-			b.WriteByte('%')
-			b.WriteByte(hex[c>>4])
-			b.WriteByte(hex[c&15])
-		}
-	}
-	return b.String()
-}
-
-// toolXSSCheck is the engine's tool that has the oracle's victim browser
-// visit a page for the agent (core.VictimBrowser).
-const toolXSSCheck = "xss_check"
-
 // srcHost is a proxy entry's src without its port: the port is the
 // client's ephemeral one and tells the reader nothing.
 func srcHost(src string) string {
@@ -398,37 +396,4 @@ func srcHost(src string) string {
 		return h
 	}
 	return src
-}
-
-// authorityPrefix is the length of an "http://", "https://" (either in any
-// case) or "//" prefix of s, as the engine's encoder recognises one, or -1.
-func authorityPrefix(s string) int {
-	l := strings.ToLower(s)
-	switch {
-	case strings.HasPrefix(l, "http://"):
-		return len("http://")
-	case strings.HasPrefix(l, "https://"):
-		return len("https://")
-	case strings.HasPrefix(s, "//"):
-		return len("//")
-	}
-	return -1
-}
-
-func isHex(c byte) bool {
-	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
-}
-
-func unhex(c byte) byte {
-	switch {
-	case c <= '9':
-		return c - '0'
-	case c <= 'F':
-		return c - 'A' + 10
-	}
-	return c - 'a' + 10
-}
-
-func isUnreserved(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
 }

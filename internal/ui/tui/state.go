@@ -159,10 +159,26 @@ func (k *toolCall) routed() bool {
 }
 
 // cutRaw reports whether a raw method or route is longer than
-// runfs.RawRoute keeps: such a call is keyed on a prefix, so it is never
-// matched.
+// runfs.RawRoute keeps: such a call keeps only a prefix of it, so it is
+// never matched.
 func cutRaw(method, route string) bool {
 	return len(method) > runfs.MaxRouteRawBytes || len(route) > runfs.MaxRouteRawBytes
+}
+
+// keyFrom sets the call's keys from the full raw tool, method and route an
+// event carried, before runfs.RawRoute cuts them: raw, which a return is
+// paired on, and the request sentRequest works out, which matching counts
+// it under.
+func (k *toolCall) keyFrom(tool, method, route string) {
+	k.raw = rawKey(method, route)
+	r := sentRequest(tool, method, route)
+	k.key, k.why, k.pfx = "", r.why, nil
+	switch {
+	case r.prefix:
+		k.pfx = &r
+	case r.why == whyNone:
+		k.key = sentKey(r.method, r.target)
+	}
 }
 
 // callRef names a tool call across two states folded from the same
@@ -189,9 +205,24 @@ type toolCall struct {
 	// call began, so it has no window to match proxy.jsonl in.
 	orphan bool
 	// cut marks a call whose raw method or route was longer than
-	// runfs.RawRoute keeps (cutRaw): its key would be a prefix, which
-	// another request could share, so it is never matched.
+	// runfs.RawRoute keeps (cutRaw): the view holds only a prefix of it,
+	// so it is never matched. Its keys are taken from the full fields
+	// (keyFrom), so it still counts in the plan's overlap and order.
 	cut bool
+	// raw is rawKey of the full method and route its tool_called event
+	// carried (its tool_returned's, for an orphan); a return is paired
+	// with the call whose raw is its own.
+	raw string
+	// key is sentKey of the request the engine sends for the call
+	// (sentRequest), "" when that cannot be worked out with certainty.
+	key string
+	// why, when set, is why the call is never matched: sentRequest's
+	// reason, or its return naming another method or route.
+	why unmatched
+	// pfx is set for a call whose route events.jsonl may have cut
+	// (sentReq.prefix): the method and the start of the target it was
+	// sent with.
+	pfx *sentReq
 }
 
 type agent struct {
@@ -435,10 +466,12 @@ func (s *runState) apply(e events.Event) {
 		if a == nil {
 			a = s.agentFor("(unnamed)", t)
 		}
-		a.addCall(&toolCall{
+		k := &toolCall{
 			Agent: a.Name, Tool: cell(e.Tool), Method: runfs.RawRoute(e.Method), Route: runfs.RawRoute(e.Route),
 			Args: callText(e.Detail), Called: t, cut: cutRaw(e.Method, e.Route),
-		})
+		}
+		k.keyFrom(e.Tool, e.Method, e.Route)
+		a.addCall(k)
 	case events.EventToolReturned:
 		if a == nil {
 			a = s.agentFor("(unnamed)", t)
@@ -446,9 +479,10 @@ func (s *runState) apply(e events.Event) {
 		tool := cell(e.Tool)
 		// An agent may run several calls of one turn at once and the
 		// events carry no call ID: the return ends the latest open call
-		// of its tool with its method and route, if it names a route,
-		// else the latest open call of its tool.
+		// of its tool with its full method and route, else the latest
+		// open call of its tool, which then is never matched.
 		method, route := runfs.RawRoute(e.Method), runfs.RawRoute(e.Route)
+		raw := rawKey(e.Method, e.Route)
 		var call, byTool *toolCall
 		for i := len(a.Calls) - 1; i >= 0 && call == nil; i-- {
 			c := a.Calls[i]
@@ -458,7 +492,7 @@ func (s *runState) apply(e events.Event) {
 			if byTool == nil {
 				byTool = c
 			}
-			if route == "" || (c.Route == route && c.Method == method) {
+			if c.raw == raw {
 				call = c
 			}
 		}
@@ -467,7 +501,11 @@ func (s *runState) apply(e events.Event) {
 		}
 		if call == nil {
 			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t, orphan: true, cut: cutRaw(e.Method, e.Route)}
+			call.keyFrom(e.Tool, e.Method, e.Route)
 			a.addCall(call)
+		}
+		if call.raw != raw && call.why == whyNone {
+			call.why = whyMismatch
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
 		if call.Route == "" {

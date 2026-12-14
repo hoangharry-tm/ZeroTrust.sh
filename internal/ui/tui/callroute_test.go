@@ -45,14 +45,14 @@ func oneCall(t *testing.T, dir string, t0 time.Time, calledM, calledR, retM, ret
 
 // TestCallWithNoShownRouteIsNotMatched: a call whose route shows nothing
 // (whitespace, controls or marks alone) names no route: it is never
-// matched to a proxy.jsonl entry, even one that canonicalTarget would key
-// alike ("/"), and its pane says nothing of routes or HTTP statuses.
+// matched to a proxy.jsonl entry, even the one with the request the engine
+// sent for it, and its pane says nothing of routes or HTTP statuses.
 func TestCallWithNoShownRouteIsNotMatched(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	for _, route := range []string{"\r\n", "   ", "\t", "\n", "\x1b[1m", "\u200b", "\u202e"} {
 		for _, status := range []int{200, 0} {
-			dir := t.TempDir()
-			proxyLines(t, dir, t0.Add(500*time.Millisecond), [2]string{"GET", "http://zt-target:8080/"})
+			r := sentRequest("http_request", "GET", route)
+			dir := proxyDir(t, t0, pxEntry{"px-0", 500 * time.Millisecond, r.method, r.target})
 			k, x := oneCall(t, dir, t0, "GET", route, "GET", route, status)
 			if k.routed() {
 				t.Errorf("%q: routed", route)
@@ -72,9 +72,9 @@ func TestCallWithNoShownRouteIsNotMatched(t *testing.T) {
 }
 
 // TestCutCallIsNotMatched: a method or route longer than runfs.RawRoute
-// keeps is keyed on a prefix that another request may share, so the call
-// is never matched, and its pane says why. The same holds for a route or
-// method only the return names.
+// keeps is held only as a prefix, so the call is never matched, and its
+// pane says why. The same holds for a route or method only the return
+// names.
 func TestCutCallIsNotMatched(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	long := "/" + strings.Repeat("a", 9000)
@@ -103,15 +103,18 @@ func TestCutCallIsNotMatched(t *testing.T) {
 }
 
 // TestReturnFillsTheCall: a return names the route or method its call
-// did not, and the call is matched on them; a return that names a route
-// ends the open call with its method and route, not a later one of the
-// same tool and route with another method.
+// did not, and the call shows them; but the engine's call and return
+// carry one request's fields, so what was sent is not certain, and the
+// call is not matched, and says why. A return ends the open call with its
+// own method and route, not a later one of the same tool and route with
+// another method.
 func TestReturnFillsTheCall(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	proxyLines(t, dir, t0.Add(500*time.Millisecond), [2]string{"GET", "http://zt-target:8080/items"})
 	_, x := oneCall(t, dir, t0, "", "", "GET", "/items", 200)
-	if !strings.HasPrefix(x.ReqHead, "GET /items\n") || !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") {
+	why, _ := whyMismatch.text()
+	if x.ReqHead != "GET /items" || x.Source != "events.jsonl · the agent's tool call; "+why {
 		t.Errorf("filled call: head %q, source %q", x.ReqHead, x.Source)
 	}
 
@@ -130,35 +133,44 @@ func TestReturnFillsTheCall(t *testing.T) {
 }
 
 // TestHiddenCharactersNoted: a call whose method or route holds
-// characters shown as marks is not matched to an entry that reads the
-// same, and its pane says so; a plain call with no entry says nothing of
-// marks.
+// characters the view hides or replaces is matched on the request the
+// engine sends (the route percent-encoded), never on what the view shows;
+// when proxy.jsonl has no entry with that request at all, the pane says
+// the call's fields hold such characters, since its REQUEST line may read
+// like an entry. A call whose fields hide nothing says nothing of it, and
+// neither does one with an entry outside its window.
 func TestHiddenCharactersNoted(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
-	const note = " (its method or route holds characters shown as marks, so no logged entry matches it exactly)"
+	const none = "events.jsonl · the agent's tool call; proxy.jsonl has no entry with its method and route at all"
+	const note = " (its method or route holds characters the view hides or replaces, such as controls, escape sequences, format characters or whitespace at its ends)"
 	for _, tc := range []struct {
 		method, route string
 		entry         [2]string
-		noted         bool
+		want          string
 	}{
-		{"\x1b[1mGET", "/a", [2]string{"GET", "http://zt-target:8080/a"}, true},
-		{"GET", "/a\u200b", [2]string{"GET", "http://zt-target:8080/a"}, true},
-		{"GET", "/a", [2]string{"GET", "http://zt-target:8080/b"}, false},
+		{"GET", "/a\u200b", [2]string{"GET", "/a"}, none + note},
+		{"GET", "/a\u200b", [2]string{"GET", "/a%E2%80%8B"}, "proxy.jsonl px-0 · logged while the call ran"},
+		{"GET", "/a ", [2]string{"GET", "/a"}, none + note},
+		{"GET", "/a ", [2]string{"GET", "/a%20"}, "proxy.jsonl px-0 · logged while the call ran"},
+		{"GET", "/a\ufe0f", [2]string{"GET", "/a"}, none + note},
+		{"GET", "/a\tb", [2]string{"GET", "/a b"}, none + note},
+		{"GET", "/\x1b[31ma", [2]string{"GET", "/a"}, none + note},
+		{"GET", "/a", [2]string{"GET", "/b"}, none},
+		{"get", "/a", [2]string{"GET", "/a"}, none},
+		{"\x1b[1mGET", "/a", [2]string{"GET", "/a"}, "events.jsonl · the agent's tool call; its method is not a valid HTTP method, so the engine sent no request for it and no proxy.jsonl entry is matched to it"},
 	} {
-		dir := t.TempDir()
-		proxyLines(t, dir, t0.Add(500*time.Millisecond), tc.entry)
+		dir := proxyDir(t, t0, pxEntry{"px-0", 500 * time.Millisecond, tc.entry[0], tc.entry[1]})
 		_, x := oneCall(t, dir, t0, tc.method, tc.route, tc.method, tc.route, 200)
-		if !strings.HasPrefix(x.Source, "events.jsonl") || strings.HasSuffix(x.Source, note) != tc.noted {
-			t.Errorf("%q %q: source %q, noted want %v", tc.method, tc.route, x.Source, tc.noted)
+		if !strings.HasPrefix(x.Source, tc.want) || strings.HasPrefix(tc.want, "events") && x.Source != tc.want {
+			t.Errorf("%q %q: source %q, want %q", tc.method, tc.route, x.Source, tc.want)
 		}
 	}
-	// An entry with the call's exact method, logged outside its window:
-	// one does match it, so nothing is said of marks.
-	dir := t.TempDir()
-	proxyLines(t, dir, t0.Add(time.Hour), [2]string{"\\u001b[1mGET", "http://zt-target:8080/a"})
-	_, x := oneCall(t, dir, t0, "\x1b[1mGET", "/a", "\x1b[1mGET", "/a", 200)
+	// The call's own request, logged outside its window: nothing is said
+	// of hidden characters.
+	dir := proxyDir(t, t0, pxEntry{"px-0", time.Hour, "GET", "/a%E2%80%8B"})
+	_, x := oneCall(t, dir, t0, "GET", "/a\u200b", "GET", "/a\u200b", 200)
 	if !strings.Contains(x.Source, "the one proxy.jsonl entry with its method and route was not logged while it ran") || strings.Contains(x.Source, note) {
-		t.Errorf("exact entry outside the window: source %q", x.Source)
+		t.Errorf("own entry outside the window: source %q", x.Source)
 	}
 }
 
@@ -182,19 +194,23 @@ func TestDisplayRouteDecodes(t *testing.T) {
 	}
 }
 
-// TestUnmatchableCallsTakeNoPart: a call that is never matched (no route
-// shown, or a route past the matching limit) is left out of the plan, so
-// it does not overlap a matchable call whose key it would share: that
-// call is still matched to the entry logged while it ran.
-func TestUnmatchableCallsTakeNoPart(t *testing.T) {
+// TestUnmatchableCallsTakePart: a call that is never matched (no route
+// shown, or a route past the matching limit) still sent its request, so it
+// overlaps a matchable call on the same request: that call is not shown
+// the entry logged while both ran. A call on another request does not.
+func TestUnmatchableCallsTakePart(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
-	prefix := "/" + strings.Repeat("a", 8191) // exactly the limit: matchable
-	for _, tc := range []struct{ name, route, other string }{
-		{"no route shown", "/", "\r\n"},
-		{"past the limit", prefix, prefix + "b"},
+	for _, tc := range []struct {
+		name, route, other string
+		matched            bool
+	}{
+		{"no route shown, same request", "/%0D%0A", "\r\n", false},
+		{"no route shown, another request", "/", "\r\n", true},
+		{"past the limit, same request", "/" + strings.Repeat("<", 3000), "/" + strings.Repeat("%3C", 3000), false},
+		{"past the limit, another request", "/" + strings.Repeat("a", 3000), "/" + strings.Repeat("%61", 3000), true},
 	} {
-		dir := t.TempDir()
-		proxyLines(t, dir, t0.Add(500*time.Millisecond), [2]string{"GET", "http://zt-target:8080" + tc.route})
+		r := sentRequest("http_request", "GET", tc.route)
+		dir := proxyDir(t, t0, pxEntry{"px-0", 500 * time.Millisecond, r.method, r.target})
 		evs := []events.Event{
 			{Seq: 1, Time: t0.Add(-time.Second), Kind: events.EventStageStarted, Stage: "attack"},
 			{Seq: 2, Time: t0, Kind: events.EventToolCalled, Stage: "attack", Agent: "x", Tool: "http_request", Method: "GET", Route: tc.route},
@@ -207,7 +223,9 @@ func TestUnmatchableCallsTakeNoPart(t *testing.T) {
 		for _, e := range evs {
 			s.apply(e)
 		}
-		if x := callExchange(s.agents[0].Calls[0], a); !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") {
+		x := callExchange(s.agents[0].Calls[0], a)
+		if got := strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·"); got != tc.matched ||
+			!tc.matched && !strings.Contains(x.Source, "it ran at the same time as another call with its method and route") {
 			t.Errorf("%s: the matchable call's source %q", tc.name, x.Source)
 		}
 		if x := callExchange(s.agents[1].Calls[0], a); !strings.HasPrefix(x.Source, "events.jsonl") {
