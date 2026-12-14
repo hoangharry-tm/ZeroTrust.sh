@@ -19,8 +19,9 @@ key or paid account is needed.
   `make tools` installs them (below). They are needed only in the static
   context modes, which include the default.
 - **An LLM.** Local [Ollama](https://ollama.com) with a model that supports
-  tool calling needs no key and costs nothing. Hosted providers are covered
-  in the [CLI reference](/docs/cli/#providers-and-spend).
+  tool calling needs no key and costs nothing. Start it with a larger
+  context window ([below](#run-it-with-a-local-model)). Hosted providers
+  are covered in the [CLI reference](/docs/cli/#providers-and-spend).
 
 `make tools` uses `bash`, `curl`, `unzip`, `tar` and `sha256sum` or `shasum`.
 
@@ -69,7 +70,21 @@ ZT_REQUIRE_INTEGRATION=1 go test -tags integration -timeout 45m -run TestE2E -v 
 
 ## Run it with a local model
 
-In a second terminal, start Ollama with `ollama serve`. Then:
+In a second terminal, start Ollama with a larger context window:
+
+```sh
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve
+```
+
+Ollama serves models with a 4096-token context window by default. The
+agents' prompts (system prompt, tool definitions and history) are larger
+than that. Ollama drops the part of a prompt that does not fit, without an
+error, and the agents lose their instructions and tool definitions.
+zerotrust talks to Ollama's OpenAI-compatible endpoint, which cannot set the
+window per request, so it has to be set on the server. A larger window uses
+more memory.
+
+Then:
 
 ```sh
 ollama pull qwen3:8b
