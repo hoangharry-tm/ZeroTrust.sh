@@ -10,7 +10,7 @@
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   1:05   2 ┃│                                                            │
-┃ ├ injection   ━━━╸─────   0:24   6 ┃│ ORACLE     —                                               │
+┃ ├ injection   ━━━╸─────   0:24   6 ┃│ PROVEN BY  — no verdict yet                                │
 ┃ ├ xss         ━━━──────   0:21   5 ┃│ DETAIL     —                                               │
 ┃ └ ssrf        ━────────   0:07   2 ┃│ VERDICT    pending                                         │
 ┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
@@ -18,11 +18,11 @@
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
-│ › 1 pending        injection  GET /items?id=0 UNION SELECT value FROM …  —         injection     │
-│   2 pending        injection  GET /search?id=0 UNION SELECT value FROM…  —         injection     │
-│   3 pending        xss        GET /reflect?q=<script>alert(1)</script>   —         xss           │
-│   4 pending        xss        POST /submit                               —         xss           │
+│   # VERDICT        CLASS      ROUTE                                    PROVEN BY   AGENT         │
+│ › 1 pending        injection  GET /items?id=0 UNION SELECT value FRO…  —           injection     │
+│   2 pending        injection  GET /search?id=0 UNION SELECT value FR…  —           injection     │
+│   3 pending        xss        GET /reflect?q=<script>alert(1)</scrip…  —           xss           │
+│   4 pending        xss        POST /submit                             —           xss           │
 │                                                                                                  │
 │                                                                                                  │
 │   confirmed = reproduced against a freshly reset target                                          │

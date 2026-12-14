@@ -11,7 +11,7 @@
 ┃ a  agents                ┃│                                                  │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  0 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
 │   no candidates yet                                                          │
 │                                                                              │
 │                                                                              │

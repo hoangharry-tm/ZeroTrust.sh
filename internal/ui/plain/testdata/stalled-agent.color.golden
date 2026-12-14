@@ -1,0 +1,20 @@
+\e[90m   0:00\e[0m  \e[2msandbox \e[0m  started
+\e[90m   0:08\e[0m  \e[2msandbox \e[0m  complete       \e[90m8.5s   \e[0m
+\e[90m   0:08\e[0m  \e[2mrecon   \e[0m  started
+\e[90m   0:12\e[0m  \e[2mrecon   \e[0m  complete       \e[90m3.5s   \e[0m
+\e[90m   0:12\e[0m  \e[2moracle  \e[0m  started
+\e[90m   0:12\e[0m  \e[2moracle  \e[0m  complete       \e[90m0.2s   \e[0m
+\e[90m   0:12\e[0m  \e[2mattack  \e[0m  started
+\e[90m   1:40\e[0m  \e[2mattack  \e[0m  \e[2mbudget       \e[0m  $0.0000  LLM calls 1  tokens 2400 in, 1100 out
+\e[90m   6:10\e[0m  \e[2mattack  \e[0m  submitted      injection   SQLi in /items returns the secrets table  \e[2m/items\e[0m
+\e[90m  12:40\e[0m  \e[2mattack  \e[0m  submitted      ssrf        SSRF via the fetch endpoint
+\e[90m1:00:12\e[0m  \e[2mattack  \e[0m  \e[33mpartial      \e[0m  \e[90m1h0m0s \e[0m  attack wall-clock timeout
+\e[90m1:00:12\e[0m  \e[2mconfirm \e[0m  started
+\e[90m1:00:38\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   -        SQLi in /items returns the secrets table  \e[2mcanary oracle: unconfirmed; oob oracle: unconfirmed\e[0m
+\e[90m1:00:38\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  ssrf        -        SSRF via the fetch endpoint  \e[2moob oracle: unconfirmed\e[0m
+\e[90m1:00:38\e[0m  \e[2mconfirm \e[0m  complete       \e[90m25.8s  \e[0m
+\e[90m1:00:38\e[0m  \e[2mteardown\e[0m  started
+\e[90m1:00:46\e[0m  \e[2mteardown\e[0m  complete       \e[90m8.0s   \e[0m
+\e[90m1:00:46\e[0m  \e[2mreport  \e[0m  started
+\e[90m1:00:46\e[0m  \e[2mreport  \e[0m  complete       \e[90m0.0s   \e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0000  LLM calls 8  tokens 28000 in, 10600 out

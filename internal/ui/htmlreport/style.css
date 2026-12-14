@@ -157,7 +157,7 @@ table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width
    without script */
 .ft { border-top: 1px solid var(--zt-line); font-size: 14px; }
 .ft .row { display: grid; align-items: center;
-  grid-template-columns: 17ch 5rem 7rem minmax(0, 5fr) 6rem minmax(0, 4fr); }
+  grid-template-columns: 17ch 5rem 7rem minmax(0, 5fr) calc(10ch + 24px) minmax(0, 4fr); }
 .ft .row > span { padding: 0 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft .head { height: 36px; background: var(--zt-surface-1); color: var(--zt-text-faint); border-bottom: 1px solid var(--zt-line-strong);
   border-left: 2px solid transparent; }
@@ -176,7 +176,7 @@ table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width
 .ft .c-why { color: var(--zt-text-muted); }
 .ft .head > span { font-family: var(--zt-font-mono); font-size: 12px; line-height: 1; letter-spacing: 0.04em; font-weight: 500; text-transform: uppercase; }
 @media (max-width: 1000px) {
-  .ft .row { grid-template-columns: 17ch 4rem 6rem minmax(0, 1fr) 5.5rem; }
+  .ft .row { grid-template-columns: 17ch 4rem 6rem minmax(0, 1fr) calc(10ch + 24px); }
   .ft .c-why { display: none; }
 }
 /* phones: the route gets a line of its own under verdict, number and

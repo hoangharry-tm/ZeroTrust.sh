@@ -10,7 +10,7 @@
 ┃ notes       1 gap, 1 warning       ┃│                               s://docs.example/fix⟦OSC⟧    │
 ┃                                    ┃│                               ⟦OSC⟧⟦DCS⟧⟦APC⟧⟦PM⟧⟦SOS⟧bell │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:26   2 ┃│ ORACLE     browser                                         │
+┃ planner       ━━━━━━━━━   0:26   2 ┃│ PROVEN BY  — no oracle confirmed it                        │
 ┃ └ xss         ━━━━━────   0:14   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
 ┃                                    ┃│ VERDICT    UNCONFIRMED                                     │
 ┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
@@ -18,8 +18,8 @@
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
-│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=ale…  browser   xss           │
+│   # VERDICT        CLASS      ROUTE                                    PROVEN BY   AGENT         │
+│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=a…  —           xss           │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

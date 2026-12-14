@@ -10,7 +10,7 @@
 ┃ notes       2 gaps, 2 warnings     ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:48   1 ┃│ ORACLE     —                                               │
+┃ planner       ━━━━━━━━━   1:48   1 ┃│ PROVEN BY  — no oracle confirmed it                        │
 ┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
 ┃ └ ssrf        ╸────────   0:06   0 ┃│ VERDICT    ERROR                                           │
 ┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
@@ -18,8 +18,8 @@
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
-│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT value FROM …  —         injection     │
+│   # VERDICT        CLASS      ROUTE                                    PROVEN BY   AGENT         │
+│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT value FRO…  —           injection     │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

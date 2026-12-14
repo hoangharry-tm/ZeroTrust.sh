@@ -17,10 +17,10 @@
    2:31  confirm   started
    2:36  confirm   warning        OOB oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped
    2:42  confirm   CONFIRMED      injection   canary   UNION-based SQL injection in GET /items id parameter  canary of the secrets row appeared in the replayed response
-   2:48  confirm   UNCONFIRMED    injection   canary   Possible SQL injection in GET /search id parameter  replayed PoC: no canary in the response (HTTP 200, 7 bytes)
+   2:48  confirm   UNCONFIRMED    injection   -        Possible SQL injection in GET /search id parameter  replayed PoC: no canary in the response (HTTP 200, 7 bytes)
    2:57  confirm   CONFIRMED      xss         browser  Reflected XSS in GET /reflect q parameter  victim Chrome ran injected script; per-visit zt_canary cookie read
-   3:12  confirm   ERROR          xss         browser  Stored XSS: /submit message rendered unescaped on /inbox  victim session check GET /inbox answered 500 after reset; stored XSS could not be checked
-   3:12  confirm   NOT EVALUATED  ssrf        oob      Server-side request forgery in GET /fetch url parameter  the OOB sink went down when the attacker was stopped
+   3:12  confirm   ERROR          xss         -        Stored XSS: /submit message rendered unescaped on /inbox  victim session check GET /inbox answered 500 after reset; stored XSS could not be checked
+   3:12  confirm   NOT EVALUATED  ssrf        -        Server-side request forgery in GET /fetch url parameter  the OOB sink went down when the attacker was stopped
    3:17  confirm   CONFIRMED      authz       canary   IDOR: GET /api/notes/<id> returns any user's note without an ownership check  canary of the admin note appeared in the replayed response
    3:23  confirm   CONFIRMED      ssti        canary   Jinja2 SSTI in GET /render name parameter reads files  canary of the flag file appeared in the replayed response
    3:23  confirm   partial        52.0s    OOB oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped; 1 candidate(s) could not be confirmed (error)

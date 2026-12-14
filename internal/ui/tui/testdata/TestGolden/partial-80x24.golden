@@ -11,8 +11,8 @@
 ┃ a  agents                ┃│ —  ERROR  events.jsonl · the agent's tool call   │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
-│ › 1 ERROR          injection GET /items?id=0 UNION SELECT value FR…  —       │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│ › 1 ERROR          injection GET /items?id=0 UNION SELECT value …  —         │
 │                                                                              │
 │                                                                              │
 │                                                                              │

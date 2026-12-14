@@ -1,0 +1,20 @@
+   0:00  sandbox   started
+   0:08  sandbox   complete       8.5s
+   0:08  recon     started
+   0:12  recon     complete       3.5s
+   0:12  oracle    started
+   0:12  oracle    complete       0.2s
+   0:12  attack    started
+   1:40  attack    budget         $0.0000  LLM calls 1  tokens 2400 in, 1100 out
+   6:10  attack    submitted      injection   SQLi in /items returns the secrets table  /items
+  12:40  attack    submitted      ssrf        SSRF via the fetch endpoint
+1:00:12  attack    partial        1h0m0s   attack wall-clock timeout
+1:00:12  confirm   started
+1:00:38  confirm   UNCONFIRMED    injection   -        SQLi in /items returns the secrets table  canary oracle: unconfirmed; oob oracle: unconfirmed
+1:00:38  confirm   UNCONFIRMED    ssrf        -        SSRF via the fetch endpoint  oob oracle: unconfirmed
+1:00:38  confirm   complete       25.8s
+1:00:38  teardown  started
+1:00:46  teardown  complete       8.0s
+1:00:46  report    started
+1:00:46  report    complete       0.0s
+                   budget         final  $0.0000  LLM calls 8  tokens 28000 in, 10600 out

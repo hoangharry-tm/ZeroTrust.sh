@@ -11,8 +11,8 @@
 │ a  agents                │┃            ad=alert(1)><svg onload=alert(1)><svg ┃
 └──────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
-│ › 1 UNCONFIRMED    xss       GET /profile?name=<img src=x onerror=…  browser │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│ › 1 UNCONFIRMED    xss       GET /profile?name=<img src=x onerro…  —         │
 │                                                                              │
 │                                                                              │
 │                                                                              │

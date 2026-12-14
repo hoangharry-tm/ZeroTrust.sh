@@ -830,6 +830,19 @@ func displayRoute(method, route string) string {
 // read 1/1; the table has no replay column and says this once instead.
 const confirmedLegend = "confirmed = reproduced against a freshly reset target"
 
+// provenMeaning is the help pane's gloss on provenLabel.
+const provenMeaning = "the oracle that confirmed the exploit; — when none did"
+
+// provenW is the width of the PROVEN BY column: its header; the longest
+// oracle name, browser, is shorter.
+const provenW = len(provenLabel)
+
+// provenLabel heads the column and the evidence pane's field that name the
+// confirming oracle (runfs.ProvenBy). It is "—" for every other verdict:
+// under this label that reads as nothing proven, where under ORACLE it
+// read as no oracle having run.
+const provenLabel = "PROVEN BY"
+
 type candCols struct {
 	numW, clsGap, routeW, agentW, titleW int
 }
@@ -840,7 +853,7 @@ func candColumns(iw, maxNum int) candCols {
 	if wide {
 		c.clsGap, c.agentW = 2, 13
 	}
-	fixed := 3 + c.numW + 1 + theme.VerdictWidth + 2 + 9 + c.clsGap + 2 + 7 + 1
+	fixed := 3 + c.numW + 1 + theme.VerdictWidth + 2 + 9 + c.clsGap + 2 + provenW + 1
 	if wide {
 		fixed += 3 + c.agentW
 	}
@@ -874,7 +887,7 @@ func (m *model) candPane(lay layout) []line {
 	if cols.titleW > 0 {
 		hdr = append(hdr, seg{text: fit("TITLE", cols.titleW), role: rLabel}, seg{text: "  "})
 	}
-	hdr = append(hdr, seg{text: fit("ORACLE", 7), role: rLabel})
+	hdr = append(hdr, seg{text: fit(provenLabel, provenW), role: rLabel})
 	if cols.agentW > 0 {
 		hdr = append(hdr, seg{text: "   "}, seg{text: fit("AGENT", cols.agentW), role: rLabel})
 	}
@@ -939,7 +952,7 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 		}
 		cells = append(cells, seg{text: fit(t, cols.titleW), role: tr}, seg{text: "  "})
 	}
-	cells = append(cells, seg{text: fit(orc, 7), role: or})
+	cells = append(cells, seg{text: fit(orc, provenW), role: or})
 	if cols.agentW > 0 {
 		ag := c.Agent
 		if a := m.st.agentByName[c.Agent]; a != nil {
@@ -1144,7 +1157,13 @@ func (m *model) helpPane(w, h int) []line {
 		word, wr := verdictCell(v)
 		inner = append(inner, line{{text: " "}, {text: fit(word, 16), role: wr}, {text: meaning[v], role: rBody}})
 	}
-	inner = append(inner, line{{text: " "}, {text: confirmedLegend, role: rFaint}},
-		nil, line{{text: " "}, {text: "Read-only: the only thing this screen can send the engine is cancel.", role: rFaint}})
+	inner = append(inner, line{{text: " "}, {text: fit(provenLabel, 16), role: rLabel}, {text: provenMeaning, role: rBody}},
+		line{{text: " "}, {text: confirmedLegend, role: rFaint}})
+	// The blank before the last line goes first when the pane is short
+	// (a replay's two extra keys at 24 rows), so the last line stays.
+	if len(inner)+2 <= h-2 {
+		inner = append(inner, nil)
+	}
+	inner = append(inner, line{{text: " "}, {text: "Read-only: the only thing this screen can send the engine is cancel.", role: rFaint}})
 	return box(w, h, "HELP", true, inner)
 }

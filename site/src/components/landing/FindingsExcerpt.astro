@@ -1,9 +1,10 @@
 ---
 // A findings-table excerpt in the report's style: confirmed rows first with
-// the 2px alarm rule, the deciding oracle in its own column, an em dash for
-// an empty cell. Synthetic data, labelled as such. There is no replay column:
-// every confirmed finding passed its one replay, so it would always read 1/1;
-// the legend says so once instead.
+// the 2px alarm rule, the confirming oracle in its own Proven by column (an
+// em dash for any other verdict), an em dash for an empty cell. Synthetic
+// data, labelled as such. There is no replay column: every confirmed finding
+// passed its one replay, so it would always read 1/1; the legend says so
+// once instead.
 import frame from '../../data/landing-frame.json';
 
 const words: Record<string, string> = {
@@ -28,7 +29,7 @@ const rows = [...frame.candidates].sort(
 				<th scope="col" class="num">#</th>
 				<th scope="col">Class</th>
 				<th scope="col">Route</th>
-				<th scope="col">Oracle</th>
+				<th scope="col">Proven by</th>
 				<th scope="col">Why</th>
 			</tr>
 		</thead>

@@ -510,17 +510,15 @@ func (c *candidate) rawOf() string {
 	return ""
 }
 
-// oracleOf is the deciding oracle: the one that confirmed, else the last that
-// reported. "" if none named one.
+// oracleOf is the confirming oracle: the one a confirmed verdict event
+// names, for a candidate whose shown verdict is confirmed (run.json's, once
+// decoded), else "" (runfs.ProvenBy). The engine names no oracle for any
+// other verdict, and one an event names beside another verdict is not
+// shown: it would read as the oracle that decided a refutation.
 func (c *candidate) oracleOf() string {
 	for _, v := range c.Verdicts {
 		if v.Verdict == verdictConfirmed && v.Oracle != "" {
-			return v.Oracle
-		}
-	}
-	for i := len(c.Verdicts) - 1; i >= 0; i-- {
-		if c.Verdicts[i].Oracle != "" {
-			return c.Verdicts[i].Oracle
+			return runfs.ProvenBy(c.verdictOf(), v.Oracle)
 		}
 	}
 	return ""

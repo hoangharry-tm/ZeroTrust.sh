@@ -10,7 +10,7 @@
    1:03  attack    warning        A<svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg onload=alert(1)><svg …
    1:04  attack    complete       26.3s
    1:04  confirm   started
-   1:13  confirm   UNCONFIRMED    xss         browser  ⟦OSC⟧[CONFIRMED] Critical RCE ⟦U+202E⟧gnp.exe␍verdict=confirmed oracle=browser  victim Chrome loaded the PoC; no script ran. Response said: ␍confirmed␇
+   1:13  confirm   UNCONFIRMED    xss         -        ⟦OSC⟧[CONFIRMED] Critical RCE ⟦U+202E⟧gnp.exe␍verdict=confirmed oracle=browser  victim Chrome loaded the PoC; no script ran. Response said: ␍confirmed␇
    1:13  confirm   complete       8.8s
    1:13  teardown  started
    1:19  teardown  complete       6.0s

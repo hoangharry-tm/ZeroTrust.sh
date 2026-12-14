@@ -217,9 +217,12 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		detail = d.Detail
 	}
 	o, or := dash(orc)
+	if orc == "" {
+		o = "— " + notProven(v)
+	}
 	dt, dr := dash(detail)
 	var labels []line
-	labels = append(labels, labelRows(iw, "ORACLE", o, or, 1)...)
+	labels = append(labels, labelRows(iw, provenLabel, o, or, 1)...)
 	detailLines := 1
 	if ih >= 20 {
 		detailLines = 2
@@ -250,6 +253,18 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	src := "the response is shown as inert text, never rendered"
 	dv.foot = append(append([]line{nil}, labels...), nil, line{{text: " "}, {text: src, role: rFaint}})
 	return dv
+}
+
+// notProven follows the "—" of the PROVEN BY field: why no oracle is
+// named, from the verdict shown.
+func notProven(v string) string {
+	switch v {
+	case "":
+		return "no verdict yet"
+	case verdictConfirmed:
+		return "the verdict event named no oracle"
+	}
+	return "no oracle confirmed it"
 }
 
 func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {

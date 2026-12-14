@@ -8,11 +8,11 @@
 ┃ teardown  done      6.0s ┃│                          oTrust] verdict: confir │
 ┃ report    done      0.1s ┃│                          med                     │
 ┃ notes     1 gap, 1 warn… ┃│                          ⟦OSC⟧Click to fix: ⟦OSC │
-┃ a  agents                ┃│ browser  UNCONFIRMED  events.jsonl · the agent's…│
+┃ a  agents                ┃│ —  UNCONFIRMED  events.jsonl · the agent's tool …│
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
-│ › 1 UNCONFIRMED    xss       GET /profile?name=<img src=x onerror=…  browser │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│ › 1 UNCONFIRMED    xss       GET /profile?name=<img src=x onerro…  —         │
 │                                                                              │
 │                                                                              │
 │                                                                              │

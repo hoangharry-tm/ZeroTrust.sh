@@ -18,8 +18,8 @@
 ┃                                    ┃│                                                            │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
-│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT value FROM …  —         injection     │
+│   # VERDICT        CLASS      ROUTE                                    PROVEN BY   AGENT         │
+│ › 1 ERROR          injection  GET /items?id=0 UNION SELECT value FRO…  —           injection     │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

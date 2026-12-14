@@ -27,9 +27,9 @@
 ┃                                        ┃│                                                                            │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  2 ──────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                                          ORACLE    AGENT         │
-│ › 1 UNCONFIRMED    injection  /items                                                         —         injection     │
-│   2 UNCONFIRMED    ssrf       —                                                              —         ssrf-1        │
+│   # VERDICT        CLASS      ROUTE                                                        PROVEN BY   AGENT         │
+│ › 1 UNCONFIRMED    injection  /items                                                       —           injection     │
+│   2 UNCONFIRMED    ssrf       —                                                            —           ssrf-1        │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

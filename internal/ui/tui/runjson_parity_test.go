@@ -218,8 +218,16 @@ func TestRunJSONValidityParity(t *testing.T) {
 	if !strings.Contains(v.page, `<span class="v v-unconfirmed">UNCONFIRMED</span>`) {
 		t.Error("report.html does not show x as UNCONFIRMED")
 	}
-	if confirmedWord.MatchString(v.plain) || !regexp.MustCompile(`UNCONFIRMED +- +canary +x`).MatchString(v.plain) {
-		t.Errorf("plain does not show x as UNCONFIRMED:\n%s", v.plain)
+	// The events' confirming oracle is not shown beside run.json's
+	// verdict in any view (runfs.ProvenBy).
+	if confirmedWord.MatchString(v.plain) || !regexp.MustCompile(`UNCONFIRMED +- +- +x`).MatchString(v.plain) {
+		t.Errorf("plain does not show x as UNCONFIRMED with no oracle:\n%s", v.plain)
+	}
+	if c := v.m.st.candByID["x"]; c != nil && c.oracleOf() != "" {
+		t.Errorf("TUI names %q as proving x", c.oracleOf())
+	}
+	if !strings.Contains(v.page, `<span class="c-o empty"><span class="vh">Proven by: </span>—</span>`) {
+		t.Error("report.html names an oracle as proving x")
 	}
 	want := "run.json has 1 field(s) of the wrong type; each is left out: settings.budget_usd"
 	tn, pn, ln := v.notesOf(t)

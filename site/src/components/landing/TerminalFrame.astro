@@ -26,7 +26,7 @@ const tone: Record<string, string> = {
 };
 
 // Column widths in cells. The verdict column fits the longest word.
-const W = { id: 2, verdict: 14, cls: 10, route: 30, oracle: 8 };
+const W = { id: 2, verdict: 14, cls: 10, route: 30, oracle: 9 };
 
 const fit = (s: string, n: number) => {
 	const chars = [...s];
@@ -55,7 +55,7 @@ const header: Seg[] = [
 	{ t: ' ' },
 	{ t: fit('ROUTE', W.route), c: 't-f t-lab' },
 	{ t: ' ' },
-	{ t: fit('ORACLE', W.oracle), c: 't-f t-lab' },
+	{ t: fit('PROVEN BY', W.oracle), c: 't-f t-lab' },
 	{ t: ' ' },
 	{ t: '│', c: 't-ln' },
 ];
@@ -110,7 +110,7 @@ const lines: { segs: Seg[] }[] = [
 ];
 
 const summary = frame.candidates.map((k) => {
-	const oracle = k.oracle ? `${k.oracle} oracle` : 'no oracle';
+	const oracle = k.oracle ? `proven by the ${k.oracle} oracle` : 'no oracle confirmed it';
 	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle})`;
 });
 ---

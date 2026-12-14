@@ -11,14 +11,14 @@
 ┃ a  agents                ┃│ canary  CONFIRMED  events.jsonl · the agent's to…│
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
-│▌› 1 CONFIRMED      injection GET /items?id=0 UNION SELECT value FR…  canary  │
-│   2 UNCONFIRMED    injection GET /search?id=0 UNION SELECT value F…  canary  │
-│▌  3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</scri…  browser │
-│   4 ERROR          xss       POST /submit                            browser │
-│   5 NOT EVALUATED  ssrf      GET /fetch?url=http://zt-oob:8080/t-8…  oob     │
-│▌  6 CONFIRMED      authz     GET /api/notes/1                        canary  │
-│▌  7 CONFIRMED      ssti      GET /render?name={{cycler.__init__.__…  canary  │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│▌› 1 CONFIRMED      injection GET /items?id=0 UNION SELECT value …  canary    │
+│   2 UNCONFIRMED    injection GET /search?id=0 UNION SELECT value…  —         │
+│▌  3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</sc…  browser   │
+│   4 ERROR          xss       POST /submit                          —         │
+│   5 NOT EVALUATED  ssrf      GET /fetch?url=http://zt-oob:8080/t…  —         │
+│▌  6 CONFIRMED      authz     GET /api/notes/1                      canary    │
+│▌  7 CONFIRMED      ssti      GET /render?name={{cycler.__init__.…  canary    │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

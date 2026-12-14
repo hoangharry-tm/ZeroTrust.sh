@@ -65,7 +65,7 @@ type findingView struct {
 	Short   string // the candidate number within the run
 	Class   string
 	Route   string // method and path only, from one source for every row
-	Oracle  string
+	Oracle  string // the confirming oracle, shown under "Proven by"; "" for any other verdict
 	Why     string
 
 	Title    string
@@ -591,7 +591,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		if !havePoC {
 			fv.Callout = "pocs/" + line(c.ID) + ".json was not readable, so this finding's PoC and oracle evidence cannot be shown. See the report notes."
 			if v, ok := ix.verdict[c.ID]; ok {
-				fv.Oracle = line(v.Oracle)
+				fv.Oracle = line(runfs.ProvenBy(v.Verdict, v.Oracle))
 				fv.Why = line(v.Detail)
 			}
 		} else {
@@ -610,8 +610,9 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		}
 		fv.Notes = texts(c.Notes)
 		why := strings.Join(c.Notes, "; ")
+		// No oracle is shown under "Proven by" for an unconfirmed entry
+		// (runfs.ProvenBy), whatever its verdict event names.
 		if v, ok := ix.verdict[c.ID]; ok {
-			fv.Oracle = line(v.Oracle)
 			if why == "" {
 				why = v.Detail
 				if v.Detail != "" {

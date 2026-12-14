@@ -97,7 +97,9 @@ func TestReplayFollowsRunJSON(t *testing.T) {
 			if !strings.Contains(out, "run.json       1 confirmed of "+total+" candidates") {
 				t.Errorf("closing count is not run.json's:\n%s", out)
 			}
-			unconfirmedO := regexp.MustCompile(`UNCONFIRMED +injection +canary +title-o`)
+			// The events' oracle is not kept beside run.json's verdict:
+			// the column names a confirming oracle only (runfs.ProvenBy).
+			unconfirmedO := regexp.MustCompile(`UNCONFIRMED +injection +- +title-o`)
 			if got := unconfirmedO.MatchString(out); got != listedO {
 				t.Errorf("o's UNCONFIRMED line present = %v, want %v:\n%s", got, listedO, out)
 			}
@@ -129,10 +131,10 @@ func TestReplayRunJSONRules(t *testing.T) {
 	}
 	out := replayWith(t, dir, evs, false)
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`UNKNOWN +verdict="confirmed" +injection +canary +title-k`),
-		regexp.MustCompile(`ERROR +injection +canary +title-d`),
+		regexp.MustCompile(`UNKNOWN +verdict="confirmed" +injection +- +title-k`),
+		regexp.MustCompile(`ERROR +injection +- +title-d`),
 		regexp.MustCompile(`CONFIRMED +injection +canary +title-c`),
-		regexp.MustCompile(`NOT EVALUATED +injection +canary +title-u`),
+		regexp.MustCompile(`NOT EVALUATED +injection +- +title-u`),
 	} {
 		if !want.MatchString(out) {
 			t.Errorf("missing %s:\n%s", want, out)

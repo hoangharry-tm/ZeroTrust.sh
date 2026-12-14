@@ -117,3 +117,18 @@ func MoreGrantsNote(more int) string {
 func UnknownKindsNote(n int) string {
 	return strconv.Itoa(n) + " event(s) of an unknown kind not shown"
 }
+
+// ProvenBy is the oracle a view shows in its "proven by" column or field
+// for a candidate whose shown verdict is verdict: oracle when verdict is
+// exactly "confirmed", else "". The engine names an oracle only for a
+// confirmed candidate (the confirming kind); an unconfirmed one carries the
+// per-oracle results only as free text, which no view parses for names. So
+// the field is the confirming oracle and nothing else: never one an event
+// names beside another verdict, which would read as the oracle that decided
+// a refutation. Every view shows "—" for "", and says what that means.
+func ProvenBy(verdict, oracle string) string {
+	if verdict != "confirmed" {
+		return ""
+	}
+	return oracle
+}

@@ -11,9 +11,9 @@
 │ a  agents                ││ browser  CONFIRMED  events.jsonl · the agent's t…│
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  2 of 7  /xss ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃   # VERDICT        CLASS     ROUTE                                   ORACLE  ┃
-┃▌› 3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</scri…  browser ┃
-┃   4 ERROR          xss       POST /submit                            browser ┃
+┃   # VERDICT        CLASS     ROUTE                                 PROVEN BY ┃
+┃▌› 3 CONFIRMED      xss       GET /reflect?q=<script>alert(1)</sc…  browser   ┃
+┃   4 ERROR          xss       POST /submit                          —         ┃
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┃                                                                              ┃

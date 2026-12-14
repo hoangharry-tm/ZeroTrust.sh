@@ -11,11 +11,11 @@
 ┃ a  agents                ┃│ —  pending  events.jsonl · the agent's tool call │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS     ROUTE                                   ORACLE  │
-│ › 1 pending        injection GET /items?id=0 UNION SELECT value FR…  —       │
-│   2 pending        injection GET /search?id=0 UNION SELECT value F…  —       │
-│   3 pending        xss       GET /reflect?q=<script>alert(1)</scri…  —       │
-│   4 pending        xss       POST /submit                            —       │
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│ › 1 pending        injection GET /items?id=0 UNION SELECT value …  —         │
+│   2 pending        injection GET /search?id=0 UNION SELECT value…  —         │
+│   3 pending        xss       GET /reflect?q=<script>alert(1)</sc…  —         │
+│   4 pending        xss       POST /submit                          —         │
 │                                                                              │
 │                                                                              │
 │                                                                              │

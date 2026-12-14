@@ -53,7 +53,7 @@ func render(evs []events.Event, color bool) string {
 func visibleESC(s string) string { return strings.ReplaceAll(s, "\x1b", `\e`) }
 
 func TestGolden(t *testing.T) {
-	for _, name := range []string{"vulnapp-full", "partial-failed", "adversarial", "truncated"} {
+	for _, name := range []string{"vulnapp-full", "partial-failed", "adversarial", "truncated", "stalled-agent"} {
 		for _, color := range []bool{false, true} {
 			golden := name + ".golden"
 			if color {

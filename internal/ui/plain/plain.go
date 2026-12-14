@@ -286,8 +286,9 @@ func (r *Renderer) candidate(e events.Event) {
 }
 
 func (r *Renderer) verdict(e events.Event) {
-	// With run.json, its entry decides the word; the event's oracle and
-	// detail stay, as the TUI keeps them beside run.json's verdict.
+	// With run.json, its entry decides the word; the event's detail stays,
+	// as the TUI keeps it beside run.json's verdict, and its oracle shows
+	// only on a CONFIRMED line (verdictLine).
 	v, unconfirmed := e.Verdict, false
 	if r.final != nil {
 		l, ok := r.final.lookup(e.CandidateID)
@@ -318,7 +319,13 @@ func (r *Renderer) verdictLine(t time.Time, stage, id, v string, unconfirmed boo
 		// column: never in it.
 		parts = append(parts, r.paint(theme.ANSI.Faint, "verdict="+sanitize.Quoted(v)))
 	}
-	parts = append(parts, fit(class, classWidth), fit(oracle, oracleWidth))
+	// The oracle column names the confirming oracle only, as every view's
+	// "proven by" does (runfs.ProvenBy): blank on any line not CONFIRMED.
+	shown := v
+	if unconfirmed {
+		shown = ""
+	}
+	parts = append(parts, fit(class, classWidth), fit(runfs.ProvenBy(shown, oracle), oracleWidth))
 	if title != "" {
 		parts = append(parts, title)
 	} else if s := sanitize.LineLimit(id, maxShort); s != "" {

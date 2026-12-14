@@ -18,7 +18,7 @@
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │
-┃                                        ┃│ ORACLE     —                                                               │
+┃                                        ┃│ PROVEN BY  — no oracle confirmed it                                        │
 ┃                                        ┃│ DETAIL     oob oracle: unconfirmed                                         │
 ┃                                        ┃│ VERDICT    UNCONFIRMED                                                     │
 ┃                                        ┃│ CLAIM      SSRF via the fetch endpoint                                     │
@@ -27,9 +27,9 @@
 ┃                                        ┃│ the response is shown as inert text, never rendered                        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  2 ──────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                                          ORACLE    AGENT         │
-│   1 UNCONFIRMED    injection  /items                                                         —         injection     │
-│ › 2 UNCONFIRMED    ssrf       —                                                              —         ssrf-1        │
+│   # VERDICT        CLASS      ROUTE                                                        PROVEN BY   AGENT         │
+│   1 UNCONFIRMED    injection  /items                                                       —           injection     │
+│ › 2 UNCONFIRMED    ssrf       —                                                            —           ssrf-1        │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

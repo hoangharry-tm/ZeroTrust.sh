@@ -18,8 +18,8 @@
 ┃                                    ┃│ tool output is shown as inert text, never rendered         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────────────────────────┐
-│   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         │
-│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=ale…  browser   xss           │
+│   # VERDICT        CLASS      ROUTE                                    PROVEN BY   AGENT         │
+│ › 1 UNCONFIRMED    xss        GET /profile?name=<img src=x onerror=a…  —           xss           │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

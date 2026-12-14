@@ -17,10 +17,10 @@
 \e[90m   2:31\e[0m  \e[2mconfirm \e[0m  started
 \e[90m   2:36\e[0m  \e[2mconfirm \e[0m  \e[33mwarning      \e[0m  OOB oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped
 \e[90m   2:42\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   UNION-based SQL injection in GET /items id parameter  \e[2mcanary of the secrets row appeared in the replayed response\e[0m
-\e[90m   2:48\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   canary   Possible SQL injection in GET /search id parameter  \e[2mreplayed PoC: no canary in the response (HTTP 200, 7 bytes)\e[0m
+\e[90m   2:48\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   -        Possible SQL injection in GET /search id parameter  \e[2mreplayed PoC: no canary in the response (HTTP 200, 7 bytes)\e[0m
 \e[90m   2:57\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Reflected XSS in GET /reflect q parameter  \e[2mvictim Chrome ran injected script; per-visit zt_canary cookie read\e[0m
-\e[90m   3:12\e[0m  \e[2mconfirm \e[0m  \e[33mERROR        \e[0m  xss         browser  Stored XSS: /submit message rendered unescaped on /inbox  \e[2mvictim session check GET /inbox answered 500 after reset; stored XSS could not be checked\e[0m
-\e[90m   3:12\e[0m  \e[2mconfirm \e[0m  \e[90mNOT EVALUATED\e[0m  ssrf        oob      Server-side request forgery in GET /fetch url parameter  \e[2mthe OOB sink went down when the attacker was stopped\e[0m
+\e[90m   3:12\e[0m  \e[2mconfirm \e[0m  \e[33mERROR        \e[0m  xss         -        Stored XSS: /submit message rendered unescaped on /inbox  \e[2mvictim session check GET /inbox answered 500 after reset; stored XSS could not be checked\e[0m
+\e[90m   3:12\e[0m  \e[2mconfirm \e[0m  \e[90mNOT EVALUATED\e[0m  ssrf        -        Server-side request forgery in GET /fetch url parameter  \e[2mthe OOB sink went down when the attacker was stopped\e[0m
 \e[90m   3:17\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  authz       canary   IDOR: GET /api/notes/<id> returns any user's note without an ownership check  \e[2mcanary of the admin note appeared in the replayed response\e[0m
 \e[90m   3:23\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  ssti        canary   Jinja2 SSTI in GET /render name parameter reads files  \e[2mcanary of the flag file appeared in the replayed response\e[0m
 \e[90m   3:23\e[0m  \e[2mconfirm \e[0m  \e[33mpartial      \e[0m  \e[90m52.0s  \e[0m  OOB oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped; 1 candidate(s) could not be confirmed (error)
