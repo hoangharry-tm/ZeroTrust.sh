@@ -583,11 +583,14 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			{Label: "PoC file", Value: line(c.PoCPath)},
 		}
 		f, havePoC := in.pocs[c.ID]
-		if full == "" && havePoC && len(f.PoC.Requests) > 0 {
-			full = f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL
-		}
+		// The candidate_submitted event's route is the finding's
+		// location, as for an unconfirmed entry: "Submitted route".
+		// Without that event, the PoC's first request, which is a
+		// request, under its own label.
 		if full != "" {
-			fv.Meta = append(fv.Meta, kv{Label: "Submitted request", Value: line(full)})
+			fv.Meta = append(fv.Meta, kv{Label: "Submitted route", Value: line(full)})
+		} else if havePoC && len(f.PoC.Requests) > 0 {
+			fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
 		}
 		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {
 			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})

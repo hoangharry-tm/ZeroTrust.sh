@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
@@ -153,5 +154,31 @@ func TestNoExchangeParity(t *testing.T) {
 	}
 	if strings.Contains(page, `class="pg"`) || strings.Contains(page, "px-c3d4") {
 		t.Error("report.html shows an exchange for a run with no confirmed finding")
+	}
+}
+
+// TestConfirmedRouteLabel: report.html labels a confirmed finding's route
+// as an unconfirmed one's, "Submitted route", when it is the
+// candidate_submitted event's route; without that event it shows the
+// PoC's first request, labelled as a request.
+func TestConfirmedRouteLabel(t *testing.T) {
+	const id = "20261212-120000-cafe-001"
+	for _, withEvent := range []bool{true, false} {
+		dir := t.TempDir()
+		confirmedRun(t, dir, id)
+		writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/items?id=1", core.Evidence{Kind: core.OracleCanary}))
+		var evs []events.Event
+		if withEvent {
+			evs = []events.Event{{Seq: 1, Kind: events.EventCandidateSubmitted, Time: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), Stage: "attack", CandidateID: id, Class: "injection", Method: "GET", Route: "/items"}}
+		}
+		writeEvents(t, dir, evs)
+		page := reportPage(t, dir)
+		want := `<dt class="lab">Submitted route</dt><dd>GET /items</dd>`
+		if !withEvent {
+			want = `<dt class="lab">PoC request</dt><dd>GET http://zt-target/items?id=1</dd>`
+		}
+		if !strings.Contains(page, want) || strings.Contains(page, "Submitted request") {
+			t.Errorf("event %v: report.html lacks %q, or still says Submitted request", withEvent, want)
+		}
 	}
 }
