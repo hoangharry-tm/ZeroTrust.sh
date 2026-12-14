@@ -599,7 +599,8 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(runfs.PoCRouteText(rm, rt))})
 		default:
 			if havePoC && len(f.PoC.Requests) > 0 {
-				fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
+				r := f.PoC.Requests[0]
+				fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(strings.TrimSpace(runfs.MethodField(r.Method) + " " + r.URL))})
 			}
 		}
 		// run.json's route, when it names one (runfs.SplitRoute) and the

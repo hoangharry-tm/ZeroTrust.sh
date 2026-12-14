@@ -631,6 +631,36 @@ func TestLongPoCMethodKeepsTheSource(t *testing.T) {
 	}
 }
 
+// TestLongPoCMethodInRequestRow: when run.json names the route,
+// report.html shows the PoC's first request on its own "PoC request" row;
+// its method is capped at runfs.MaxMethodBytes there too, so the URL
+// after it stays on the row.
+func TestLongPoCMethodInRequestRow(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"confirmed": []map[string]any{{"id": id, "class": "injection", "route": "GET /items"}}})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := pocFinding(id, "/reflect")
+	f.PoC.Requests[0].Method = strings.Repeat("M", 512)
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
+	v := replayAll(t, dir, []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "injection"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Verdict: "confirmed"},
+	}, nil)
+	i := strings.Index(v.page, ">PoC request<")
+	if i < 0 {
+		t.Fatal("report.html has no PoC request row")
+	}
+	row := v.page[i:min(len(v.page), i+400)]
+	if strings.Contains(row, strings.Repeat("M", runfs.MaxMethodBytes+1)) || !strings.Contains(row, "http://zt-target/reflect") {
+		t.Errorf("the PoC request row does not cap the method:\n%s", row)
+	}
+}
+
 // TestRecordShownOnce: DETAIL points at the response well only when the
 // well shows the oracle's record (an oob or browser item with no
 // response) and it is DETAIL's own text, a line break included; never for

@@ -120,8 +120,8 @@ func lastIntroducer(s string) int {
 // are all marks names nothing, whatever follows past the cap.
 func RouteField(raw string) string { return routeField(raw, MaxRouteBytes) }
 
-// methodField is RouteField for a method, within MaxMethodBytes.
-func methodField(raw string) string { return routeField(raw, MaxMethodBytes) }
+// MethodField is RouteField for a method, within MaxMethodBytes.
+func MethodField(raw string) string { return routeField(raw, MaxMethodBytes) }
 
 func routeField(raw string, maxBytes int) string {
 	out, visible := sanitize.LineVisible(strings.TrimSpace(RawRoute(raw)), maxBytes)
@@ -148,13 +148,13 @@ func routeField(raw string, maxBytes int) string {
 // and the next source is asked. A method that is blank by that rule is "".
 func CandidateRoute(evMethod, evRoute, runRoute string, confirmed bool, pocMethod, pocPath string) (method, target string, from RouteFrom) {
 	if t := RouteField(evRoute); t != "" {
-		return methodField(evMethod), t, RouteFromEvent
+		return MethodField(evMethod), t, RouteFromEvent
 	}
 	if m, t := SplitRoute(runRoute); t != "" {
 		return m, t, RouteFromRunJSON
 	}
 	if p := RouteField(pocPath); confirmed && p != "" {
-		return methodField(pocMethod), p, RouteFromPoC
+		return MethodField(pocMethod), p, RouteFromPoC
 	}
 	return "", "", RouteNamedNone
 }
@@ -170,7 +170,7 @@ func SplitRoute(raw string) (method, target string) {
 	if i := strings.IndexFunc(r, unicode.IsSpace); i >= 0 {
 		word, rest = r[:i], r[i:]
 	}
-	if m := methodField(word); isMethod(m) {
+	if m := MethodField(word); isMethod(m) {
 		return m, RouteField(rest)
 	}
 	return "", RouteField(r)
