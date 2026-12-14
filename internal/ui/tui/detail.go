@@ -148,7 +148,7 @@ func wordWrap(s string, w int) string {
 // plain label.
 const (
 	recordLabelOOB     = "the oracle's record of the callback that followed the request at left:"
-	recordLabelBrowser = "the oracle's record of the visit (the request it sent is the one at left):"
+	recordLabelBrowser = "the oracle's record of the visit (its request is the one at left):"
 	recordLabelOther   = "the oracle's record:"
 )
 

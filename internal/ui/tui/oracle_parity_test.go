@@ -270,7 +270,7 @@ func TestEvidenceWithoutResponse(t *testing.T) {
 		label string // over the record: what it is a record of
 	}{
 		{core.OracleOOB, "Not a response: after this request the target called the out-of-band sink", "the oracle's record of the callback that followed the request at left:"},
-		{core.OracleBrowser, "Not a response: the victim browser sent this request and ran the payload", "the oracle's record of the visit (the request it sent is the one at left):"},
+		{core.OracleBrowser, "Not a response: the victim browser sent this request and ran the payload", "the oracle's record of the visit (its request is the one at left):"},
 		{core.OracleCanary, "", ""},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {

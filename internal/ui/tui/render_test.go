@@ -263,7 +263,7 @@ func TestResponseNoteRowsCompact(t *testing.T) {
 	// at left ("the request below" in report.html).
 	for kind, want := range map[core.OracleKind]string{
 		core.OracleOOB:     "the oracle's record of the callback that followed the request at left:",
-		core.OracleBrowser: "the oracle's record of the visit (the request it sent is the one at left):",
+		core.OracleBrowser: "the oracle's record of the visit (its request is the one at left):",
 		core.OracleCanary:  "the oracle's record:",
 		"":                 "the oracle's record:",
 	} {
