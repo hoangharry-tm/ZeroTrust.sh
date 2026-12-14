@@ -176,7 +176,7 @@ func TestConfirmedRouteLabel(t *testing.T) {
 		page := reportPage(t, dir)
 		want := `<dt class="lab">Submitted route</dt><dd>GET /items</dd>`
 		if !withEvent {
-			want = `<dt class="lab">Route</dt><dd>GET /items · from the PoC request (the candidate gave no route)</dd>`
+			want = `<dt class="lab">Route</dt><dd>GET /items · taken from the PoC request</dd>`
 		}
 		if !strings.Contains(page, want) || strings.Contains(page, "Submitted request") || strings.Contains(page, `<dt class="lab">PoC request</dt>`) {
 			t.Errorf("event %v: report.html lacks %q, or still says Submitted request, or repeats the PoC request", withEvent, want)

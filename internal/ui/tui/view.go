@@ -851,7 +851,7 @@ const provenMeaning = "the oracle that confirmed the exploit, or — if none is 
 // faintRouteMeaning is the help pane's gloss on a faint ROUTE: one taken
 // from the PoC request (runfs.RouteFromPoC). report.html says the same to
 // a screen reader in the route cell.
-const faintRouteMeaning = "faint: the PoC request's path; the candidate gave no route"
+const faintRouteMeaning = "faint: from the PoC request; the candidate gave no route"
 
 // provenW is the width of the PROVEN BY column: its header; the longest
 // oracle name, browser, is shorter.

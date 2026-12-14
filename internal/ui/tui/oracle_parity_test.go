@@ -413,7 +413,7 @@ func TestPoCRouteParity(t *testing.T) {
 			v.m.filter = ""
 			v.m.w, v.m.h, v.m.candSel = 120, 44, id
 			frame := plain(v.m.render())
-			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
+			if got := strings.Contains(frame, "ROUTE      GET /reflect · taken from the PoC request"); got != tc.poc {
 				t.Errorf("TUI ROUTE row shown: %v, want %v", got, tc.poc)
 			}
 			// A screen reader hears where the route came from, as the
@@ -426,7 +426,7 @@ func TestPoCRouteParity(t *testing.T) {
 			if len(pm) != 1 || pm[0][3] != tc.want || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
 				t.Errorf("report.html route cell %q, want %q labelled %q (from the PoC: %v)", pm, tc.want, label, tc.poc)
 			}
-			if got := strings.Contains(v.page, "GET /reflect · from the PoC request (the candidate gave no route)"); got != tc.poc {
+			if got := strings.Contains(v.page, "GET /reflect · taken from the PoC request"); got != tc.poc {
 				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
 			}
 		})
@@ -501,7 +501,7 @@ func TestCandidateRouteParity(t *testing.T) {
 			}
 			v.m.w, v.m.h, v.m.candSel = 120, 44, id
 			frame := plain(v.m.render())
-			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
+			if got := strings.Contains(frame, "ROUTE      GET /reflect · taken from the PoC request"); got != tc.poc {
 				t.Errorf("TUI ROUTE row shown: %v, want %v", got, tc.poc)
 			}
 			if got := strings.Contains(frame, "from the PoC request"); got != tc.poc {
@@ -515,7 +515,7 @@ func TestCandidateRouteParity(t *testing.T) {
 			if len(pm) != 1 || pm[0][3] != tc.pageWant || (pm[0][1] == " poc") != tc.poc || pm[0][2] != label {
 				t.Errorf("report.html route cell %q, want %q labelled %q (from the PoC: %v)", pm, tc.pageWant, label, tc.poc)
 			}
-			if got := strings.Contains(v.page, `<dt class="lab">Route</dt><dd>GET /reflect · from the PoC request (the candidate gave no route)</dd>`); got != tc.poc {
+			if got := strings.Contains(v.page, `<dt class="lab">Route</dt><dd>GET /reflect · taken from the PoC request</dd>`); got != tc.poc {
 				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
 			}
 			if got := strings.Contains(v.page, `<dt class="lab">Submitted route</dt>`); got != tc.submitted {

@@ -80,7 +80,7 @@ func TestHelpKeepsItsLastLine(t *testing.T) {
 		}
 		m.help = true
 		frame := plain(m.render())
-		for _, w := range []string{"PROVEN BY       " + provenMeaning, "ROUTE           faint: the PoC request's path; the candidate gave no route", confirmedLegend, "Read-only: the only thing this screen can send the engine is cancel."} {
+		for _, w := range []string{"PROVEN BY       " + provenMeaning, "ROUTE           faint: from the PoC request; the candidate gave no route", confirmedLegend, "Read-only: the only thing this screen can send the engine is cancel."} {
 			if !strings.Contains(frame, w) {
 				t.Errorf("replay %v: help lacks %q:\n%s", replay, w, frame)
 			}

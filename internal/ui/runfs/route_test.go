@@ -32,10 +32,10 @@ func TestPoCRoute(t *testing.T) {
 }
 
 func TestPoCRouteText(t *testing.T) {
-	if got := PoCRouteText("GET", "/fetch"); got != "GET /fetch · from the PoC request (the candidate gave no route)" {
+	if got := PoCRouteText("GET", "/fetch"); got != "GET /fetch · taken from the PoC request" {
 		t.Errorf("%q", got)
 	}
-	if got := PoCRouteText("", "/fetch"); got != "/fetch · from the PoC request (the candidate gave no route)" {
+	if got := PoCRouteText("", "/fetch"); got != "/fetch · taken from the PoC request" {
 		t.Errorf("no method: %q", got)
 	}
 }
