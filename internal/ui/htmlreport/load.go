@@ -83,7 +83,7 @@ func (in *inputs) loadPoCs(runDir string) {
 	st, err := os.Lstat(dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			in.notef("pocs/ could not be read: %v", err)
+			in.notes = append(in.notes, runfs.ReadNote("pocs/", err))
 		} else if len(in.run.Confirmed) > 0 {
 			in.notef("pocs/ not present; confirmed findings are shown without their PoC and evidence")
 		}
@@ -96,7 +96,7 @@ func (in *inputs) loadPoCs(runDir string) {
 	err = runfs.ReadPoCs(dir, maxPoCTotalBytes, func(name string, b []byte) {
 		var f core.Finding
 		if err := json.Unmarshal(b, &f); err != nil {
-			in.notef("pocs/%s is not a valid finding: %v", name, err)
+			in.notef("pocs/%s is not a valid finding: %s", name, runfs.ErrText(err))
 			return
 		}
 		if f.ID == "" {
@@ -115,7 +115,7 @@ func (in *inputs) loadPoCs(runDir string) {
 		in.pocs[f.ID] = f
 	}, func(n string) { in.notes = append(in.notes, n) })
 	if err != nil {
-		in.notef("pocs/ could not be read: %v", err)
+		in.notes = append(in.notes, runfs.ReadNote("pocs/", err))
 	}
 }
 
@@ -125,7 +125,7 @@ func (in *inputs) loadEvents(runDir string) {
 	f, err := runfs.Open(filepath.Join(runDir, "events.jsonl"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			in.notef("events.jsonl was skipped: %v", err)
+			in.notef("events.jsonl was skipped: %s", runfs.ErrText(err))
 		}
 		return
 	}
@@ -138,7 +138,7 @@ func (in *inputs) loadEvents(runDir string) {
 			return
 		}
 		if err != nil {
-			in.notef("events.jsonl was read only up to a problem (%d events kept): %v", in.evTotal, err)
+			in.notef("events.jsonl was read only up to a problem (%d events kept): %s", in.evTotal, runfs.ErrText(err))
 			return
 		}
 		in.evTotal++

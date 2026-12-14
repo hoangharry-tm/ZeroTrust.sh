@@ -143,7 +143,7 @@ func ReadPoCs(dir string, budget int64, use func(name string, data []byte), note
 			continue
 		}
 		if err != nil {
-			note(fmt.Sprintf("pocs/%s could not be read: %v", name, err))
+			note(ReadNote("pocs/"+name, err))
 			continue
 		}
 		total += int64(len(b))

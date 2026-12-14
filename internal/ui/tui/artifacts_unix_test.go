@@ -43,7 +43,7 @@ func TestLoadArtifactsRefusesFIFOsAndSymlinks(t *testing.T) {
 		select {
 		case a := <-done:
 			got := notesText(a)
-			for _, want := range []string{"run.json unreadable: not a regular file: it is a FIFO", "proxy.jsonl was skipped: not a regular file: it is a FIFO"} {
+			for _, want := range []string{"run.json could not be read: not a regular file: it is a FIFO", "proxy.jsonl was skipped: not a regular file: it is a FIFO"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("missing note %q in:\n%s", want, got)
 				}
@@ -69,7 +69,7 @@ func TestLoadArtifactsRefusesFIFOsAndSymlinks(t *testing.T) {
 			t.Errorf("a symlinked file was followed: run id %q, %d proxy exchanges", a.runID, len(a.calls))
 		}
 		got := notesText(a)
-		for _, want := range []string{"run.json unreadable: not a regular file: it is a symlink", "proxy.jsonl was skipped: not a regular file: it is a symlink"} {
+		for _, want := range []string{"run.json could not be read: not a regular file: it is a symlink", "proxy.jsonl was skipped: not a regular file: it is a symlink"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing note %q in:\n%s", want, got)
 			}

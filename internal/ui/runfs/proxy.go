@@ -44,7 +44,7 @@ func ScanProxy(r io.Reader, limit int64, cited func(id string) bool, cite func(*
 			break
 		}
 		if err != nil {
-			note(fmt.Sprintf("proxy.jsonl could not be read to the end: %v", err))
+			note("proxy.jsonl could not be read to the end: " + ErrText(err))
 			break
 		}
 		if tooLong {
@@ -87,5 +87,5 @@ func ScanProxy(r io.Reader, limit int64, cited func(id string) bool, cite func(*
 // cannot be opened (it is a directory, a FIFO, a symlink, or unreadable).
 // err is raw: the caller sanitises the note.
 func ProxyOpenNote(err error) string {
-	return fmt.Sprintf("proxy.jsonl was skipped: %v", err)
+	return "proxy.jsonl was skipped: " + ErrText(err)
 }

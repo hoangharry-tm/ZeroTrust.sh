@@ -189,7 +189,7 @@ func (a *artifacts) pocsDir(dir string) string {
 	case errors.Is(err, fs.ErrNotExist):
 		return p
 	case err != nil:
-		a.note("pocs/ unreadable: " + err.Error())
+		a.note(runfs.ReadNote("pocs/", err))
 		return ""
 	case !st.IsDir():
 		what := runfs.DescribeType(st.Mode())
@@ -220,7 +220,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		a.note("run.json unusable: " + bad.Reason + "; verdicts come from events only")
 		return
 	case err != nil:
-		a.note("run.json unreadable: " + err.Error())
+		a.note(runfs.ReadNote("run.json", err))
 		return
 	}
 	r := &j.File
@@ -284,7 +284,7 @@ func (a *artifacts) loadPoCs(dir string) {
 		file := cell(name)
 		var f core.Finding
 		if err := json.Unmarshal(b, &f); err != nil {
-			a.note("pocs/" + file + " corrupt: " + err.Error())
+			a.note("pocs/" + file + " corrupt: " + runfs.ErrText(err))
 			return
 		}
 		if f.ID == "" {
@@ -318,7 +318,7 @@ func (a *artifacts) loadPoCs(dir string) {
 		a.pocs = append(a.pocs, newPoCEvidence(key(f.ID), file, f))
 	}, a.note)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		a.note("pocs/ unreadable: " + err.Error())
+		a.note(runfs.ReadNote("pocs/", err))
 	}
 }
 
