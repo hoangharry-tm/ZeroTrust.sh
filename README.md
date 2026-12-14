@@ -44,7 +44,16 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
    OLLAMA_CONTEXT_LENGTH=16384 ollama serve
    ```
 
-2. In the first terminal, from a clone:
+   If another Ollama server is already on port 11434, `ollama serve` fails
+   with "address already in use" and that server keeps its default window.
+   On macOS that is the Ollama app: quit it first, or set the context length
+   in the app's settings. On Linux the install script usually starts a
+   systemd service: stop it with `sudo systemctl stop ollama`, or run
+   `sudo systemctl edit ollama`, add
+   `Environment="OLLAMA_CONTEXT_LENGTH=16384"` under `[Service]`, and
+   restart it.
+
+2. In the first terminal, from a clone, on the v2 branch:
 
    ```sh
    ollama pull qwen3:8b
@@ -54,13 +63,10 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
    ./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
    ```
 
-On macOS, if the Ollama app is running, `ollama serve` fails with "address
-already in use" and the app's server keeps its default window: quit the app
-first, or set the context length in the app's settings. That default (4096
-tokens on the Ollama 0.30.10 install this was checked on; it can differ by
-release and machine) is smaller than the agents' prompts can grow, and Ollama
-drops the overflow without an error. The CONTEXT column of `ollama ps` shows
-the window a loaded model is using.
+Ollama's default window (4096 tokens on the Ollama 0.30.10 install this was
+checked on; it can differ by release and machine) is smaller than the agents'
+prompts can grow, and Ollama drops the overflow without an error. The CONTEXT
+column of `ollama ps` shows the window a loaded model is using.
 
 `make tools` downloads the pinned, checksum-verified scanners into
 `.tools/bin`; [`tools/tools.lock`](tools/tools.lock) pins them for those two
