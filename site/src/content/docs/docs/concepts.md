@@ -78,6 +78,31 @@ failed if every candidate errored. If the attacker cannot be stopped,
 nothing is confirmed: the stage fails and every candidate is listed with
 verdict `error`.
 
+### Example: two refuted candidates
+
+These lines come from `zerotrust view --ui plain --speed inf` on one
+recorded run, 20261214-034417-f78a (2026-12-14 UTC): qwen3:8b through a
+local Ollama, against `testdata/vulnapp`. Only the lines where candidates
+were submitted and judged are shown, with the run's summary line.
+
+```text
+  14:53  attack    submitted      injection   SQLi in /items route exfiltrates secrets table row  /items
+  24:53  attack    submitted      ssrf        SSRF via /fetch endpoint
+  55:45  attack    partial        55m34s   attack wall-clock timeout
+  56:11  confirm   UNCONFIRMED    injection   -        SQLi in /items route exfiltrates secrets table row  canary oracle: unconfirmed; oob oracle: unconfirmed
+  56:11  confirm   UNCONFIRMED    ssrf        -        SSRF via /fetch endpoint  oob oracle: unconfirmed
+                   run.json       0 confirmed of 2 candidates
+```
+
+The agents submitted two candidates before the attack stage hit its time
+limit, which made that stage `partial`. The confirm stage still checked both.
+Every oracle that applies to each class ran (the canary and out-of-band
+oracles for the injection candidate, the out-of-band oracle for the SSRF one)
+and none saw the exploit, so both are `unconfirmed`: refuted. They appear in
+`run.json`, `report.md` and `report.html` with that verdict and the oracles'
+notes, and not in `findings.sarif` or `pocs/`. The `-` in the oracle column
+means no oracle confirmed the candidate.
+
 ## Context modes
 
 `--context-mode` sets how much the agents know before they start. It is the

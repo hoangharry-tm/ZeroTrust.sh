@@ -10,6 +10,8 @@ on:
       # The build checks its copies of these against the sources.
       - "design/tokens.css"
       - "docs/brand/**"
+      # The landing frame is checked against the demo run.
+      - "docs/demo/runs/**"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       # The build checks its copies of these against the sources.
       - "design/tokens.css"
       - "docs/brand/**"
+      # The landing frame is checked against the demo run.
+      - "docs/demo/runs/**"
       - ".github/workflows/site.yml"
 
 # Least privilege: the build only reads the repo.
