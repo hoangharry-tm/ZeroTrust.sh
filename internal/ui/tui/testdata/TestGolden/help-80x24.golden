@@ -16,9 +16,9 @@
 ┃ ERROR           confirmation could not be completed                          ┃
 ┃ NOT EVALUATED   no applicable oracle could run                               ┃
 ┃ PROVEN BY       the oracle that confirmed the exploit, or — if none is named ┃
+┃ ROUTE           faint: the PoC request's path; the candidate named none      ┃
 ┃ confirmed = reproduced against a freshly reset target                        ┃
 ┃                                                                              ┃
 ┃ Read-only: the only thing this screen can send the engine is cancel.         ┃
-┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  HELP   ? close   q quit                               run 20261212-153000-a1b2 

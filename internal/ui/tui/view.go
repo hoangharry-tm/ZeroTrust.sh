@@ -848,6 +848,11 @@ const confirmedLegend = "confirmed = reproduced against a freshly reset target"
 // provenMeaning is the help pane's gloss on provenLabel.
 const provenMeaning = "the oracle that confirmed the exploit, or — if none is named"
 
+// faintRouteMeaning is the help pane's gloss on a faint ROUTE: one taken
+// from the PoC request (runfs.RouteFromPoC). report.html says the same to
+// a screen reader in the route cell.
+const faintRouteMeaning = "faint: the PoC request's path; the candidate named none"
+
 // provenW is the width of the PROVEN BY column: its header; the longest
 // oracle name, browser, is shorter.
 const provenW = len(provenLabel)
@@ -1173,15 +1178,23 @@ func (m *model) helpPane(w, h int) []line {
 	for _, r := range keys {
 		inner = append(inner, line{{text: " "}, {text: fit(r.k, 16), role: rEmph}, {text: r.d, role: rBody}})
 	}
-	inner = append(inner, nil, line{{text: " "}, {text: "VERDICTS", role: rLabel}})
+	// The two blank rows are dropped when the pane is short (a replay's
+	// two extra keys at 24 rows): the one before the last line first, then
+	// the one between the sections, so every gloss and the last line stay.
+	// Each section has its heading, so neither runs into the other.
+	const glosses = 3                       // PROVEN BY, ROUTE, the CONFIRMED legend
+	rest := 1 + len(verdicts) + glosses + 1 // heading, verdicts, glosses, last line
+	if len(inner)+1+rest <= h-2 {
+		inner = append(inner, nil)
+	}
+	inner = append(inner, line{{text: " "}, {text: "VERDICTS", role: rLabel}})
 	for _, v := range verdicts {
 		word, wr := verdictCell(v)
 		inner = append(inner, line{{text: " "}, {text: fit(word, 16), role: wr}, {text: meaning[v], role: rBody}})
 	}
 	inner = append(inner, line{{text: " "}, {text: fit(provenLabel, 16), role: rLabel}, {text: provenMeaning, role: rBody}},
+		line{{text: " "}, {text: fit("ROUTE", 16), role: rLabel}, {text: faintRouteMeaning, role: rBody}},
 		line{{text: " "}, {text: confirmedLegend, role: rFaint}})
-	// The blank before the last line goes first when the pane is short
-	// (a replay's two extra keys at 24 rows), so the last line stays.
 	if len(inner)+2 <= h-2 {
 		inner = append(inner, nil)
 	}

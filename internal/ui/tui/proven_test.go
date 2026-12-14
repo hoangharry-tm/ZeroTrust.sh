@@ -68,8 +68,9 @@ func TestNotProvenSaysWhy(t *testing.T) {
 	}
 }
 
-// TestHelpKeepsItsLastLine: the help pane explains PROVEN BY and, in a
-// replay at the smallest height, still ends with its read-only line.
+// TestHelpKeepsItsLastLine: the help pane explains PROVEN BY, a faint
+// ROUTE and CONFIRMED and, in a replay at the smallest height, still ends
+// with its read-only line.
 func TestHelpKeepsItsLastLine(t *testing.T) {
 	for _, replay := range []bool{false, true} {
 		m := replayModel(t, fixture(t, "vulnapp-full"), 80, 24, modeNone, true)
@@ -79,7 +80,7 @@ func TestHelpKeepsItsLastLine(t *testing.T) {
 		}
 		m.help = true
 		frame := plain(m.render())
-		for _, w := range []string{"PROVEN BY       " + provenMeaning, "Read-only: the only thing this screen can send the engine is cancel."} {
+		for _, w := range []string{"PROVEN BY       " + provenMeaning, "ROUTE           faint: the PoC request's path; the candidate named none", confirmedLegend, "Read-only: the only thing this screen can send the engine is cancel."} {
 			if !strings.Contains(frame, w) {
 				t.Errorf("replay %v: help lacks %q:\n%s", replay, w, frame)
 			}
