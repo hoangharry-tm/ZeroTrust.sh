@@ -1,8 +1,8 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
 ┏━ AGENTS ━━━━━━━━━━━━━━━━━┓┌─ CALL  read_code ────────────────────────────────┐
-┃ AGENT      TIME    TOOLS ┃│ REQUEST                  RESPONSE      UNTRUSTED │
-┃ planner    ━╸─  0:12   2 ┃│ read_code                @app.route("/items")    │
-┃ ├ injecti… ━━━  0:24   6 ┃│                          def items():            │
+┃ AGENT       TIME   TOOLS ┃│ REQUEST                  RESPONSE      UNTRUSTED │
+┃ planner     ━─  0:12   2 ┃│ read_code                @app.route("/items")    │
+┃ ├ injection ━━  0:24   6 ┃│                          def items():            │
 ┃›│ ├ read_code          — ┃│ app/app.py lines 100-12      # VULNERABLE: the i │
 ┃ │ ├ GET /items?id=1  200 ┃│ 6                        d is concatenated strai │
 ┃ │ ├ GET /items?id=…  200 ┃│                          ght into the SQL text,  │

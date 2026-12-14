@@ -1,10 +1,10 @@
  ZeroTrust.sh  testdata/vulnapp  local-model                 budget $0.00 spent 
 ┏━ AGENTS ━━━━━━━━━━━━━━━━━┓┌─ AGENT  ssrf-2 ──────────────────────────────────┐
-┃ AGENT      TIME    TOOLS ┃│ AGENT      exploit-ssrf-2                        │
-┃ planner    ╸──  1:27   1 ┃│ TOOL CALLS 0                                     │
-┃ ├ injecti… ╸──  5:39   2 ┃│ ACTIVE     46:42                                 │
-┃ ├ ssrf-1   ╸──  6:09   3 ┃│ FIRST      17:13:30.100                          │
-┃›└ ssrf-2   ━━━ 46:42   0 ┃│ LAST EVENT 17:13:30.100                          │
+┃ AGENT       TIME   TOOLS ┃│ AGENT      exploit-ssrf-2                        │
+┃ planner     ╸─  1:27   1 ┃│ TOOL CALLS 0                                     │
+┃ ├ injection ╸─  5:39   2 ┃│ ACTIVE     46:42                                 │
+┃ ├ ssrf-1    ╸─  6:09   3 ┃│ FIRST      17:13:30.100                          │
+┃›└ ssrf-2    ━━ 46:42   0 ┃│ LAST EVENT 17:13:30.100                          │
 ┃                          ┃│ UNTIL      18:00:12.200, the end of the attack … │
 ┃                          ┃│ NOTE       This agent sent no event after LAST   │
 ┃                          ┃│            EVENT. The engine runs one agent at a │

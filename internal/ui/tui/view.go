@@ -755,11 +755,15 @@ func stageNameW(tw int) int {
 	return 9
 }
 
+// agentNameW is the width of the agents rows' name column. The narrow one
+// (the 28-column left pane, tw 24) fits a child row's tree mark, the
+// longest vulnerability class, injection, and a space, and leaves the TIME
+// bar its two-cell minimum. A numbered repeat (injection-2) is still cut.
 func agentNameW(tw int) int {
 	if tw >= 30 {
 		return 14
 	}
-	return 11
+	return 12
 }
 
 func (m *model) attackSpan() time.Duration {
