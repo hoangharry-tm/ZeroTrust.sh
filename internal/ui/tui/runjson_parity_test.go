@@ -61,6 +61,7 @@ func plainReplay(t *testing.T, dir string, evs []events.Event) string {
 	}
 	var buf bytes.Buffer
 	r := plainui.New(&buf, false)
+	r.UsePoCKinds(plainui.LoadPoCKinds(dir))
 	r.UseRunJSON(j)
 	for _, e := range evs {
 		r.Handle(e)

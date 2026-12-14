@@ -100,9 +100,19 @@ func TestDetailOverflowShortPane(t *testing.T) {
 	m.candSel = stalledRunID + "-001"
 	lay := computeLayout(80, 24)
 	lay.TopH = 6 // 4 inner rows: the head, 2 rows, the compact foot
+	total := len(m.detail(lay.RightW-2, lay.TopH-2, lay.Compact).main)
 	for off := 0; off < 12; off++ {
 		m.detailOff = off
 		rows := m.detailPane(lay)
+		// Two rows: the content row at the offset, then the count of the
+		// rows from the second on, until the last two are in view.
+		want := "│   ↓ " + strconv.Itoa(total-1-min(off, total-2)) + " more"
+		if off >= total-2 {
+			want = ""
+		}
+		if got := strings.TrimRight(strings.TrimSuffix(lineText(rows[3]), "│"), " "); want != "" && got != want {
+			t.Errorf("offset %d: count row %q, want %q", off, got, want)
+		}
 		mid := lineText(rows[2]) + "\n" + lineText(rows[3])
 		if strings.Contains(mid, "↑") || strings.Count(mid, "more") > 1 {
 			t.Errorf("offset %d: the two rows are %q", off, mid)

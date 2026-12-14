@@ -316,3 +316,24 @@ func TestViewPlainRunJSONWarnings(t *testing.T) {
 		t.Errorf("stderr = %q, want one sanitised line", w)
 	}
 }
+
+// TestViewPlainReadsPoCsWithoutRunJSON: with no run.json the plain replay
+// prints the events' verdicts, and its oracle column still prefers the
+// one the pocs file names, as the TUI does.
+func TestViewPlainReadsPoCsWithoutRunJSON(t *testing.T) {
+	dir := runDirWith(t, "vulnapp-full.jsonl", "")
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poc := `{"id":"20261212-153000-a1b2-001","confirmation":{"verdict":"confirmed","evidence":[{"kind":"oob"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "pocs", "20261212-153000-a1b2-001.json"), []byte(poc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain()); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`CONFIRMED +injection +oob `).MatchString(out.String()) {
+		t.Errorf("the pocs oracle is not shown without run.json:\n%s", out.String())
+	}
+}

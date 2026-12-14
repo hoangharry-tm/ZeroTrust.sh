@@ -81,6 +81,9 @@ type Renderer struct {
 	final   *RunJSON
 	orphans map[string]bool
 	printed map[string]bool
+	// kinds is the pocs kind of each finding (UsePoCKinds): the
+	// confirming oracle every view prefers (runfs.ConfirmingOracle).
+	kinds map[string]string
 }
 
 // New returns a Renderer writing to w. color enables ANSI SGR colour; pass
@@ -103,6 +106,21 @@ func (r *Renderer) UseRunJSON(j *RunJSON) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.final = j
+}
+
+// UsePoCKinds gives the Renderer the run directory's pocs kinds
+// (LoadPoCKinds), with or without run.json. Call it before the first event.
+func (r *Renderer) UsePoCKinds(kinds map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.kinds = kinds
+}
+
+// oracle is the confirming oracle for id (runfs.ConfirmingOracle): confirmed
+// is the verdict shown, ev its verdict event or nil.
+func (r *Renderer) oracle(id string, confirmed bool, ev *runfs.VerdictEvent) string {
+	o, _ := runfs.ConfirmingOracle(confirmed, r.kinds[id], ev)
+	return o
 }
 
 // Handle renders e. Kinds it does not show (agent and tool calls, unknown
@@ -187,7 +205,7 @@ func (r *Renderer) Close() {
 		// as report.html lists them.
 		for _, c := range j.j.File.Confirmed {
 			if !r.printed[c.ID] {
-				r.verdictLine(time.Time{}, "", c.ID, "confirmed", false, c.Class, j.oracle(c.ID, nil), sanitize.LineLimit(c.Title, maxTitle), "")
+				r.verdictLine(time.Time{}, "", c.ID, "confirmed", false, c.Class, r.oracle(c.ID, true, nil), sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
 		for _, c := range j.j.File.Unconfirmed {
@@ -291,7 +309,7 @@ func (r *Renderer) verdict(e events.Event) {
 	// only on a CONFIRMED line (verdictLine).
 	v, unconfirmed := e.Verdict, false
 	ev := &runfs.VerdictEvent{Verdict: e.Verdict, Oracle: e.Oracle}
-	oracle, _ := runfs.ConfirmingOracle(e.Verdict == "confirmed", "", ev)
+	oracle := r.oracle(e.CandidateID, e.Verdict == "confirmed", ev)
 	if r.final != nil {
 		l, ok := r.final.lookup(e.CandidateID)
 		if !ok {
@@ -301,7 +319,7 @@ func (r *Renderer) verdict(e events.Event) {
 		if l.Confirmed {
 			v = "confirmed"
 		}
-		oracle = r.final.oracle(e.CandidateID, ev)
+		oracle = r.oracle(e.CandidateID, l.Confirmed, ev)
 		r.printed[e.CandidateID] = true
 	}
 	r.verdictLine(e.Time, e.Stage, e.CandidateID, v, unconfirmed, e.Class, oracle, r.titles[e.CandidateID], e.Detail)

@@ -109,6 +109,7 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 	default:
 		printWarning(errOut, warning)
 		r := plain.New(out, env.plainColor())
+		r.UsePoCKinds(plain.LoadPoCKinds(runDir))
 		// A decoded run.json decides every verdict printed, as in the tui
 		// and report.html; without one the events' verdicts are printed,
 		// and stderr says so.
