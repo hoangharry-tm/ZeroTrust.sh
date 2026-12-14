@@ -82,7 +82,7 @@ func set(s ...string) map[string]bool {
 // TestFixturesMatchContract validates every complete fixture against the
 // contract rules, so golden tests built on them start from valid input.
 func TestFixturesMatchContract(t *testing.T) {
-	for _, name := range []string{"vulnapp-full.jsonl", "partial-failed.jsonl", "adversarial.jsonl"} {
+	for _, name := range []string{"vulnapp-full.jsonl", "partial-failed.jsonl", "adversarial.jsonl", "stalled-agent.jsonl"} {
 		t.Run(name, func(t *testing.T) {
 			evs, _ := readFixture(t, name)
 			if len(evs) == 0 {
@@ -154,7 +154,7 @@ func TestFullFixtureCoversEveryVerdict(t *testing.T) {
 // TestFixtureRoundTrip re-encodes the plain fixtures and compares bytes,
 // proving the files are exactly what this Event type writes.
 func TestFixtureRoundTrip(t *testing.T) {
-	for _, name := range []string{"vulnapp-full.jsonl", "partial-failed.jsonl"} {
+	for _, name := range []string{"vulnapp-full.jsonl", "partial-failed.jsonl", "stalled-agent.jsonl"} {
 		evs, data := readFixture(t, name)
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)

@@ -1,0 +1,42 @@
+{"seq":1,"time":"2026-12-12T17:00:00Z","kind":"stage_started","stage":"sandbox"}
+{"seq":2,"time":"2026-12-12T17:00:08.5Z","kind":"stage_ended","stage":"sandbox","status":"complete"}
+{"seq":3,"time":"2026-12-12T17:00:08.5Z","kind":"stage_started","stage":"recon"}
+{"seq":4,"time":"2026-12-12T17:00:12Z","kind":"stage_ended","stage":"recon","status":"complete"}
+{"seq":5,"time":"2026-12-12T17:00:12Z","kind":"stage_started","stage":"oracle"}
+{"seq":6,"time":"2026-12-12T17:00:12.2Z","kind":"stage_ended","stage":"oracle","status":"complete"}
+{"seq":7,"time":"2026-12-12T17:00:12.2Z","kind":"stage_started","stage":"attack"}
+{"seq":8,"time":"2026-12-12T17:00:12.3Z","kind":"invoke_agent","stage":"attack","agent":"planner"}
+{"seq":9,"time":"2026-12-12T17:01:40Z","kind":"budget_tick","stage":"attack","agent":"planner","usage":{"prompt_tokens":2400,"output_tokens":1100,"llm_calls":1,"usd":0}}
+{"seq":10,"time":"2026-12-12T17:01:40.1Z","kind":"execute_tool","stage":"attack","agent":"planner","tool":"submit_plan"}
+{"seq":11,"time":"2026-12-12T17:01:40.2Z","kind":"tool_returned","stage":"attack","agent":"planner","tool":"submit_plan"}
+{"seq":12,"time":"2026-12-12T17:01:40.3Z","kind":"invoke_agent","stage":"attack","agent":"exploit-injection-0"}
+{"seq":13,"time":"2026-12-12T17:03:50Z","kind":"budget_tick","stage":"attack","agent":"exploit-injection-0","usage":{"prompt_tokens":5700,"output_tokens":2700,"llm_calls":2,"usd":0}}
+{"seq":14,"time":"2026-12-12T17:03:50.1Z","kind":"execute_tool","stage":"attack","agent":"exploit-injection-0","tool":"http_request","method":"GET","route":"/items"}
+{"seq":15,"time":"2026-12-12T17:03:50.6Z","kind":"tool_returned","stage":"attack","agent":"exploit-injection-0","tool":"http_request","method":"GET","route":"/items","http_status":200}
+{"seq":16,"time":"2026-12-12T17:06:10Z","kind":"budget_tick","stage":"attack","agent":"exploit-injection-0","usage":{"prompt_tokens":9200,"output_tokens":4800,"llm_calls":3,"usd":0}}
+{"seq":17,"time":"2026-12-12T17:06:10.1Z","kind":"execute_tool","stage":"attack","agent":"exploit-injection-0","tool":"submit_finding"}
+{"seq":18,"time":"2026-12-12T17:06:10.2Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","route":"/items","candidate_id":"20261212-170000-c3d4-001","class":"injection","title":"SQLi in /items returns the secrets table"}
+{"seq":19,"time":"2026-12-12T17:06:10.2Z","kind":"tool_returned","stage":"attack","agent":"exploit-injection-0","tool":"submit_finding"}
+{"seq":20,"time":"2026-12-12T17:07:20Z","kind":"budget_tick","stage":"attack","agent":"exploit-injection-0","usage":{"prompt_tokens":13000,"output_tokens":5400,"llm_calls":4,"usd":0}}
+{"seq":21,"time":"2026-12-12T17:07:20.1Z","kind":"invoke_agent","stage":"attack","agent":"exploit-ssrf-1"}
+{"seq":22,"time":"2026-12-12T17:10:30Z","kind":"budget_tick","stage":"attack","agent":"exploit-ssrf-1","usage":{"prompt_tokens":16300,"output_tokens":8200,"llm_calls":5,"usd":0}}
+{"seq":23,"time":"2026-12-12T17:10:30.1Z","kind":"execute_tool","stage":"attack","agent":"exploit-ssrf-1","tool":"oob_token"}
+{"seq":24,"time":"2026-12-12T17:10:30.2Z","kind":"tool_returned","stage":"attack","agent":"exploit-ssrf-1","tool":"oob_token"}
+{"seq":25,"time":"2026-12-12T17:11:30Z","kind":"budget_tick","stage":"attack","agent":"exploit-ssrf-1","usage":{"prompt_tokens":19700,"output_tokens":9100,"llm_calls":6,"usd":0}}
+{"seq":26,"time":"2026-12-12T17:11:30.1Z","kind":"execute_tool","stage":"attack","agent":"exploit-ssrf-1","tool":"http_request","method":"GET","route":"/fetch?url=http://zt-oob:8081/tok-1"}
+{"seq":27,"time":"2026-12-12T17:11:30.3Z","kind":"tool_returned","stage":"attack","agent":"exploit-ssrf-1","tool":"http_request","method":"GET","route":"/fetch?url=http://zt-oob:8081/tok-1","http_status":200}
+{"seq":28,"time":"2026-12-12T17:12:40Z","kind":"budget_tick","stage":"attack","agent":"exploit-ssrf-1","usage":{"prompt_tokens":23500,"output_tokens":9900,"llm_calls":7,"usd":0}}
+{"seq":29,"time":"2026-12-12T17:12:40.1Z","kind":"execute_tool","stage":"attack","agent":"exploit-ssrf-1","tool":"submit_finding"}
+{"seq":30,"time":"2026-12-12T17:12:40.2Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-1","candidate_id":"20261212-170000-c3d4-002","class":"ssrf","title":"SSRF via the fetch endpoint"}
+{"seq":31,"time":"2026-12-12T17:12:40.2Z","kind":"tool_returned","stage":"attack","agent":"exploit-ssrf-1","tool":"submit_finding"}
+{"seq":32,"time":"2026-12-12T17:13:30Z","kind":"budget_tick","stage":"attack","agent":"exploit-ssrf-1","usage":{"prompt_tokens":28000,"output_tokens":10600,"llm_calls":8,"usd":0}}
+{"seq":33,"time":"2026-12-12T17:13:30.1Z","kind":"invoke_agent","stage":"attack","agent":"exploit-ssrf-2"}
+{"seq":34,"time":"2026-12-12T18:00:12.2Z","kind":"stage_ended","stage":"attack","status":"partial","detail":"attack wall-clock timeout"}
+{"seq":35,"time":"2026-12-12T18:00:12.2Z","kind":"stage_started","stage":"confirm"}
+{"seq":36,"time":"2026-12-12T18:00:38Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261212-170000-c3d4-001","class":"injection","title":"SQLi in /items returns the secrets table","verdict":"unconfirmed","detail":"canary oracle: unconfirmed; oob oracle: unconfirmed"}
+{"seq":37,"time":"2026-12-12T18:00:38Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261212-170000-c3d4-002","class":"ssrf","title":"SSRF via the fetch endpoint","verdict":"unconfirmed","detail":"oob oracle: unconfirmed"}
+{"seq":38,"time":"2026-12-12T18:00:38Z","kind":"stage_ended","stage":"confirm","status":"complete"}
+{"seq":39,"time":"2026-12-12T18:00:38Z","kind":"stage_started","stage":"teardown"}
+{"seq":40,"time":"2026-12-12T18:00:46Z","kind":"stage_ended","stage":"teardown","status":"complete"}
+{"seq":41,"time":"2026-12-12T18:00:46Z","kind":"stage_started","stage":"report"}
+{"seq":42,"time":"2026-12-12T18:00:46Z","kind":"stage_ended","stage":"report","status":"complete"}
