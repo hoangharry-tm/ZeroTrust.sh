@@ -64,6 +64,36 @@ func TestPoCOracleKind(t *testing.T) {
 	}
 }
 
+// TestConfirmingDetail: the description of the item PoCOracleKind names,
+// never a replay's or an earlier unnamed item's; the verdict event's detail
+// only without one.
+func TestConfirmingDetail(t *testing.T) {
+	item := func(k core.OracleKind, d string) core.Evidence { return core.Evidence{Kind: k, Description: d} }
+	many := []core.Evidence{}
+	for range MaxEvidenceItems {
+		many = append(many, item(core.OracleReplay, "replayed"))
+	}
+	many = append(many, item(core.OracleOOB, "past the cap"))
+	for _, tc := range []struct {
+		name string
+		ev   []core.Evidence
+		want string
+	}{
+		{"no pocs file", nil, "event"},
+		{"the oracle's item", []core.Evidence{item(core.OracleReplay, "replayed"), item("", "unnamed"), item(core.OracleOOB, "sink record 1"), item(core.OracleCanary, "later")}, "sink record 1"},
+		{"no description", []core.Evidence{item(core.OracleCanary, "")}, "event"},
+		{"replay only", []core.Evidence{item(core.OracleReplay, "replayed")}, "event"},
+		{"past the cap", many, "event"},
+	} {
+		if got := ConfirmingDetail(tc.ev, "event"); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		if i := PoCOracleEvidence(tc.ev); (i >= 0) != (PoCOracleKind(tc.ev) != "") {
+			t.Errorf("%s: index %d disagrees with the kind", tc.name, i)
+		}
+	}
+}
+
 // TestReadPoCKinds: one kind per finding ID, from the first file in name
 // order, as the TUI and report.html keep one file per ID; an undecodable
 // file and one with no ID are skipped.

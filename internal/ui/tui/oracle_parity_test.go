@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -159,8 +160,8 @@ func TestConfirmingOracleWithoutRunJSON(t *testing.T) {
 
 // TestStrayPoCNamesNoOracle: a pocs file for a candidate run.json lists as
 // unconfirmed (and whose verdict event says so) names no oracle in any
-// view: the pocs kind is only ever the confirming oracle of a confirmed
-// verdict.
+// view, and its description is no view's detail: the pocs file speaks only
+// for a confirmed verdict.
 func TestStrayPoCNamesNoOracle(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	const id = "20261212-120000-cafe-001"
@@ -170,10 +171,10 @@ func TestStrayPoCNamesNoOracle(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/fetch", core.Evidence{Kind: core.OracleOOB}))
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/fetch", core.Evidence{Kind: core.OracleOOB, Description: "stray sink record"}))
 	v := replayAll(t, dir, []events.Event{
 		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "ssrf", Method: "GET", Route: "/fetch"},
-		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Verdict: "unconfirmed"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Verdict: "unconfirmed", Detail: "no callback"},
 	}, nil)
 	c := v.m.st.candByID[id]
 	if c == nil {
@@ -185,7 +186,68 @@ func TestStrayPoCNamesNoOracle(t *testing.T) {
 	if pm := pageOracleRe.FindAllStringSubmatch(v.page, -1); len(pm) != 1 || pm[0][2] != "—" {
 		t.Errorf("report.html: %v", pm)
 	}
+	// Nor its description: DETAIL is the verdict event's.
+	if got := c.detailOf(&v.m.arts); got != "no callback" {
+		t.Errorf("TUI: DETAIL %q, want the verdict event's", got)
+	}
+	if strings.Contains(v.page, "stray sink record") {
+		t.Error("report.html shows the stray pocs description")
+	}
 	if strings.Contains(v.plain, "oob") || !regexp.MustCompile(`UNCONFIRMED +ssrf +- `).MatchString(v.plain) {
 		t.Errorf("plain names the stray pocs oracle:\n%s", v.plain)
+	}
+}
+
+// TestConfirmingDetailParity: the TUI's DETAIL and report.html's "Why"
+// for a confirmed finding are the description of the evidence item its
+// PROVEN BY names (runfs.ConfirmingDetail), sanitised: not a replay's, and
+// not the verdict event's detail, which they show only without one. A
+// colour code is dropped and a bidi control named, in both.
+func TestConfirmingDetailParity(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	pageWhyRe := regexp.MustCompile(`<span class="c-why( empty)?"><span class="vh">Why: </span>([^<]*)</span>`)
+	for _, tc := range []struct {
+		name string
+		pocs []core.Evidence
+		want string
+	}{
+		{"the oracle's item", []core.Evidence{
+			{Kind: core.OracleReplay, Description: "replayed twice"},
+			{Kind: core.OracleOOB, Description: "sink record 3: GET \"/TOKEN\"\x1b[31m from\u202e 172.24.0.3"},
+		}, `sink record 3: GET "/TOKEN" from⟦U+202E⟧ 172.24.0.3`},
+		{"no description", []core.Evidence{{Kind: core.OracleOOB}}, "event detail"},
+		{"no pocs file", nil, "event detail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+				"confirmed": []map[string]any{{"id": id, "class": "ssrf", "route": "GET /fetch"}}})
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pocs != nil {
+				writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/fetch", tc.pocs...))
+			}
+			v := replayAll(t, dir, []events.Event{
+				{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "ssrf", Method: "GET", Route: "/fetch"},
+				{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Oracle: "oob", Verdict: "confirmed", Detail: "event detail"},
+			}, nil)
+			c := v.m.st.candByID[id]
+			if c == nil {
+				t.Fatal("no candidate")
+			}
+			if got := c.detailOf(&v.m.arts); got != tc.want {
+				t.Errorf("TUI: DETAIL %q, want %q", got, tc.want)
+			}
+			v.m.w, v.m.h, v.m.candSel = 120, 44, id
+			if frame := plain(v.m.render()); !strings.Contains(frame, "DETAIL     "+tc.want) {
+				t.Errorf("TUI frame lacks DETAIL %q:\n%s", tc.want, frame)
+			}
+			pm := pageWhyRe.FindAllStringSubmatch(v.page, -1)
+			if len(pm) != 1 || html.UnescapeString(pm[0][2]) != tc.want {
+				t.Errorf("report.html: why %q, want %q", pm, tc.want)
+			}
+		})
 	}
 }

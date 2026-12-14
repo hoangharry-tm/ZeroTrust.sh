@@ -551,6 +551,25 @@ func (c *candidate) oracleOf(a *artifacts) (string, runfs.NoOracle) {
 	return runfs.ConfirmingOracle(c.verdictOf() == verdictConfirmed, kind, ev)
 }
 
+// detailOf is the candidate's DETAIL, by the rule report.html's "Why"
+// shares (runfs.ConfirmingDetail): for a confirmed candidate whose pocs file
+// the pane may use (pocsShown), the description of the evidence item its
+// PROVEN BY names, which the oracle wrote; else the detail of the verdict
+// event that explains its verdict (deciding). pocsShown needs no test of
+// the verdict beside it: it holds only for a shown verdict of confirmed
+// (run.json's, once decoded: useFinal).
+func (c *candidate) detailOf(a *artifacts) string {
+	if a.pocsShown(c) {
+		if d := a.pocDetail[c.ID]; d != "" {
+			return d
+		}
+	}
+	if d := c.deciding(); d != nil {
+		return d.Detail
+	}
+	return ""
+}
+
 // oracleName is oracleOf's oracle alone.
 func (c *candidate) oracleName(a *artifacts) string {
 	o, _ := c.oracleOf(a)

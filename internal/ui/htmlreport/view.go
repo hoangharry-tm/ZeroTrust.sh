@@ -606,15 +606,22 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		if v, ok := ix.verdict[c.ID]; ok {
 			ev = &runfs.VerdictEvent{Verdict: v.Verdict, Oracle: v.Oracle}
 		}
+		// Why: the shared rule (runfs.ConfirmingDetail), the description
+		// of the evidence item named under Proven by, else the verdict
+		// event's detail.
+		detail := ""
+		if v, ok := ix.verdict[c.ID]; ok {
+			detail = v.Detail
+		}
+		var evidence []core.Evidence
 		if !havePoC {
 			fv.Callout = "pocs/" + line(c.ID) + ".json was not readable, so this finding's PoC and oracle evidence cannot be shown. See the report notes."
-			if v, ok := ix.verdict[c.ID]; ok {
-				fv.Why = line(v.Detail)
-			}
 		} else {
-			kind = runfs.PoCOracleKind(f.Confirmation.Evidence)
+			evidence = f.Confirmation.Evidence
+			kind = runfs.PoCOracleKind(evidence)
 			fillConfirmed(&fv, f, in, slug(c.ID, n))
 		}
+		fv.Why = line(runfs.ConfirmingDetail(evidence, detail))
 		o, _ := runfs.ConfirmingOracle(true, kind, ev)
 		fv.Oracle = line(o)
 		out = append(out, fv)
@@ -680,16 +687,6 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 }
 
 func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
-	// The description of the evidence item whose kind is shown under
-	// Proven by (runfs.PoCOracleKind).
-	if k := runfs.PoCOracleKind(f.Confirmation.Evidence); k != "" {
-		for _, e := range f.Confirmation.Evidence {
-			if string(e.Kind) == k {
-				fv.Why = line(e.Description)
-				break
-			}
-		}
-	}
 	if n := in.evCount[f.ID]; n > 0 {
 		fv.EvCap = runfs.EvidenceCapLine(n) // numbers and fixed words only
 	}

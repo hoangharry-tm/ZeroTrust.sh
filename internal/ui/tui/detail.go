@@ -235,10 +235,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		}
 		return dv
 	}
-	detail := ""
-	if d := c.deciding(); d != nil {
-		detail = d.Detail
-	}
+	detail := c.detailOf(&m.arts)
 	o, or := dash(orc)
 	if orc == "" {
 		o = "— " + notProven(v, why)

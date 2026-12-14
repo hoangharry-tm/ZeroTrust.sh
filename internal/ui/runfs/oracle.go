@@ -60,15 +60,38 @@ func ConfirmingOracle(confirmed bool, pocKind string, ev *VerdictEvent) (oracle 
 // kind of its first evidence item that is not a replay, among the first
 // MaxEvidenceItems, or "".
 func PoCOracleKind(ev []core.Evidence) string {
+	if i := PoCOracleEvidence(ev); i >= 0 {
+		return string(ev[i].Kind)
+	}
+	return ""
+}
+
+// PoCOracleEvidence is the index of the evidence item PoCOracleKind names,
+// the oracle's own result, or -1 when there is none.
+func PoCOracleEvidence(ev []core.Evidence) int {
 	for i, e := range ev {
 		if i >= MaxEvidenceItems {
 			break
 		}
 		if e.Kind != core.OracleReplay && e.Kind != "" {
-			return string(e.Kind)
+			return i
 		}
 	}
-	return ""
+	return -1
+}
+
+// ConfirmingDetail is what every view shows of why a confirmed finding was
+// confirmed (the TUI's DETAIL, report.html's "Why"): the description of
+// the evidence item whose kind is shown as the confirming oracle
+// (PoCOracleEvidence), which the oracle wrote; else, when there is no such
+// item or it has no description, eventDetail, the candidate's verdict
+// event's detail. ev is the pocs file's evidence, nil without one. The
+// result is raw, untrusted text: each view sanitises it.
+func ConfirmingDetail(ev []core.Evidence, eventDetail string) string {
+	if i := PoCOracleEvidence(ev); i >= 0 && ev[i].Description != "" {
+		return ev[i].Description
+	}
+	return eventDetail
 }
 
 // ReadPoCKinds reads dir (a run's pocs/) through ReadPoCs, within budget,
