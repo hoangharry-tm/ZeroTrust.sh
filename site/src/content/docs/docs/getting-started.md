@@ -77,9 +77,10 @@ OLLAMA_CONTEXT_LENGTH=16384 ollama serve
 ```
 
 Ollama serves models with a 4096-token context window by default. The
-agents' prompts (system prompt, tool definitions and history) are larger
-than that. Ollama drops the part of a prompt that does not fit, without an
-error, and the agents lose their instructions and tool definitions.
+agents' prompts (system prompt, tool definitions and history) can grow
+larger than that. Ollama drops the part of a prompt that does not fit,
+without an error, and the agents lose their instructions and tool
+definitions.
 zerotrust talks to Ollama's OpenAI-compatible endpoint, which cannot set the
 window per request, so it has to be set on the server. A larger window uses
 more memory.

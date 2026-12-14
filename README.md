@@ -38,8 +38,8 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
 [Ollama](https://ollama.com) serving a model that supports tool calling
 (`ollama pull qwen3:8b`). Start Ollama in a second terminal with a larger
 context window: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`. Its 4096-token
-default is smaller than the agents' prompts, and Ollama drops the overflow
-without an error. From a clone:
+default is smaller than the agents' prompts can grow, and Ollama drops the
+overflow without an error. From a clone:
 
 ```sh
 make tools                # scanners: macOS arm64, Linux amd64
@@ -250,7 +250,8 @@ Known gaps:
   compromised Chrome can disturb the in-container supervisor loop.
 - zerotrust cannot set Ollama's context window, because it uses Ollama's
   OpenAI-compatible endpoint, and `doctor` does not check it. A server left
-  at the 4096-token default silently truncates the agents' prompts.
+  at the 4096-token default silently truncates any agent prompt that grows
+  past it.
 - On long runs an agent's history can outgrow even a 16384-token window,
   which fails the attack.
 - Development and testing have been on Docker Desktop for macOS on Apple

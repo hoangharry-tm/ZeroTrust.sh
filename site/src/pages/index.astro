@@ -32,7 +32,7 @@ const logo = logoRaw
 // Verified against the Makefile (tools, build) and cmd/zerotrust (doctor,
 // run --model; --provider defaults to ollama) on this branch.
 // The serve comment matches the getting-started page: Ollama's 4096-token
-// default window is smaller than the agents' prompts.
+// default window is smaller than the agents' prompts can grow.
 const commands = [
 	'make tools && make build',
 	'./build/zerotrust doctor',
