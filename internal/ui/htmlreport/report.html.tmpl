@@ -100,7 +100,7 @@
   {{- if .Stages}}
   <div class="scroll"><table class="grid flow stages">
     <thead><tr><th class="lab">Stage</th><th class="lab">Status</th><th class="lab num">Started</th><th class="lab num">Ended</th><th class="lab num">Duration</th><th class="lab">Detail</th></tr></thead>
-    <tbody>{{range .Stages}}<tr><td class="mono">{{.Stage}}</td><td class="mono {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty none">—</td>{{end}}</tr>{{end}}</tbody>
+    <tbody>{{range .Stages}}<tr><td class="mono name">{{.Stage}}</td><td class="mono name {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty none">—</td>{{end}}</tr>{{end}}</tbody>
   </table></div>
   {{- else}}
   <p class="muted">run.json has no manifest.</p>
@@ -108,7 +108,7 @@
   {{- if .Hardening}}
   <h3 class="lab sub-h hard">Hardening relaxed</h3>
   <p class="small muted">Capability grants from the harness spec, as run.json records them. Each relaxes the default hardening (cap_drop: ALL and no-new-privileges) for that one service; network, port, mount and resource isolation are not part of a grant.</p>
-  <div class="scroll"><table class="grid caps">
+  <div class="scroll"><table class="grid flow caps">
     <thead><tr><th class="lab">Service</th><th class="lab">Capabilities added</th><th class="lab">As recorded</th></tr></thead>
     <tbody>{{range .Hardening}}<tr><td class="mono brk">{{or .Service "—"}}</td><td class="mono brk">{{or .Caps "—"}}</td><td class="wrap small faint">{{.Text}}</td></tr>{{end}}</tbody>
   </table></div>
@@ -124,7 +124,7 @@
   {{- if .Trace}}
   <div class="scroll"><table class="grid flow trace">
     <thead><tr><th class="lab num">Time</th><th class="lab">Stage</th><th class="lab">Event</th></tr></thead>
-    <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
+    <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono name stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
   </table></div>
   {{- else}}
   <p class="muted">events.jsonl holds no events.</p>

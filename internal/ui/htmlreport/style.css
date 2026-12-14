@@ -100,6 +100,10 @@ table.trace tr.new-stage td { border-top: 1px solid var(--zt-line-strong); }
 table.trace td.ev { overflow-wrap: anywhere; min-width: 20rem; }
 table.trace td.time { color: var(--zt-text-faint); width: 1%; }
 table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
+/* a stage or status name the engine did not define can be long (quoted, up
+   to 64 bytes); it wraps inside its cell so the other columns stay in view.
+   The minimum keeps every engine stage and status name on one line. */
+table.grid td.name { white-space: normal; overflow-wrap: anywhere; min-width: calc(10ch + 24px); max-width: 16rem; }
 /* narrow screens: a table reflows into stacked rows (identifiers on the
    first line, prose below at full width), so nothing is cut off at the edge
    of a sideways-scrolling box. The stages table needs about 820px as a
@@ -109,8 +113,14 @@ table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
   table.flow thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   table.flow { border-top: 1px solid var(--zt-line-strong); }
   table.flow tr { display: grid; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--zt-line); }
-  table.flow td, table.flow td.mono.brk { border: 0; padding: 0 12px; width: auto; min-width: 0; max-width: none; text-align: left; }
+  /* margin 0: a td.wrap also matches the page's .wrap (margin: 0 auto),
+     which would centre a short cell once it is a grid item */
+  table.flow td, table.flow td.mono.brk { border: 0; margin: 0; padding: 0 12px; width: auto; min-width: 0; max-width: none; text-align: left; }
   table.flow td.wrap, table.trace td.ev { min-width: 0; grid-column: 1 / -1; }
+  table.flow td.name { max-width: none; }
+  /* a capability grant: service and capabilities on one line, the entry as
+     recorded below them */
+  table.caps tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   /* oracle and proxy_log_ref share the first line when both are short */
   table.evid tr { display: flex; flex-wrap: wrap; }
   table.evid td:nth-child(2) { order: 3; flex-basis: 100%; }
