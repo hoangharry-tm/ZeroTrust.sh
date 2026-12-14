@@ -97,7 +97,9 @@ var skipDirs = map[string]bool{
 }
 
 // findingSink collects the findings submitted during a run. It is safe for
-// concurrent use: multiple exploit agents may submit in parallel.
+// concurrent use. Exploit specialists run serially (one per plan item), but
+// ADK's default task runner can execute a single specialist's tool calls on
+// concurrent goroutines, so two submit_finding calls in one turn may race here.
 type findingSink struct {
 	mu       sync.Mutex
 	findings []core.Finding

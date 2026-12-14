@@ -89,6 +89,11 @@ untrusted data.
 Findings flow through a `submit_finding` function tool, not a response schema
 (OutputSchema is unreliable on OpenAI-compatible endpoints). Builds fakes of the
 sandbox/oracle/recon slices for its own tests.
+Exploit specialists run strictly serially: the attack stage runs one specialist
+per plan item, in order, each to completion before the next begins — no
+concurrent specialists and no sub-agents. The only concurrency is ADK's default
+task runner running multiple tool calls within a single specialist turn, which
+is why `findingSink` is mutex-guarded.
 
 ## Wiring (tech lead, Wave 2)
 `cmd/zerotrust` composes the four slices and drives the `RunManifest` across
