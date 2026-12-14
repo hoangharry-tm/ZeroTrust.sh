@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"bytes"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	plainui "github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
 )
 
 // TestEmptyStageNameShownAsDash: a stage event that names no stage shows
@@ -39,13 +42,48 @@ func TestEmptyStageNameShownAsDash(t *testing.T) {
 	if st == nil || st.Name != "" || st.Status != statusRunning {
 		t.Fatalf("no running unnamed stage: %+v", st)
 	}
-	if got := m.stageDetail(st, 60).title; got != "STAGE  —" {
-		t.Errorf("detail title = %q, want %q", got, "STAGE  —")
+	// The detail pane's title and the key bar: "—", faint.
+	m.leftActive, m.detailSrc, m.leftSel = true, paneLeft, "s:"
+	lay := computeLayout(m.w, m.h)
+	top := m.detailPane(lay)[0]
+	if got := lineText(top); !strings.Contains(got, " STAGE  — ") {
+		t.Errorf("detail title row = %q, want STAGE  —", got)
+	}
+	if !hasFaintDash(top) {
+		t.Errorf("the detail title's — is not faint: %+v", top)
 	}
 	if got := m.modeWord(); got != "—" {
 		t.Errorf("key bar = %q, want —", got)
 	}
+	if bar := m.keybar(lay); !hasFaintDash(bar) {
+		t.Errorf("the key bar's — is not faint: %+v", bar)
+	}
 	if !strings.Contains(v.page, `<tr><td class="mono name empty">—</td>`) {
 		t.Error("report.html's Stages table does not show the unnamed stage as —")
 	}
+	// plain: "—" in the stage column, painted like the faint elapsed
+	// time beside it in a colour replay.
+	if !regexp.MustCompile(`(?m)^ +0:00  — +started$`).MatchString(v.plain) {
+		t.Errorf("plain does not show the unnamed stage as —:\n%s", v.plain)
+	}
+	var buf bytes.Buffer
+	r := plainui.New(&buf, true)
+	for _, e := range evs {
+		r.Handle(e)
+	}
+	r.Close()
+	m2 := regexp.MustCompile("\x1b\\[([0-9;]+)m +0:00\x1b\\[0m  \x1b\\[([0-9;]+)m— +\x1b\\[0m").FindStringSubmatch(buf.String())
+	if m2 == nil || m2[1] != m2[2] {
+		t.Errorf("a colour plain replay does not paint the — faint: %q", buf.String())
+	}
+}
+
+// hasFaintDash reports whether l has a faint segment that is "—".
+func hasFaintDash(l line) bool {
+	for _, c := range l {
+		if strings.TrimSpace(c.text) == "—" && c.role == rFaint {
+			return true
+		}
+	}
+	return false
 }

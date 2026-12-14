@@ -120,7 +120,7 @@ func (r *Renderer) Handle(e events.Event) {
 	switch e.Kind {
 	case events.EventStageStarted:
 		r.stage, r.stageStart, r.budgetDone = e.Stage, e.Time, false
-		r.line(e.Time, e.Stage, r.paint(theme.ANSI.Fg, pad("started", theme.VerdictWidth)), "")
+		r.stageLine(e.Time, e.Stage, r.paint(theme.ANSI.Fg, pad("started", theme.VerdictWidth)), "")
 	case events.EventStageEnded:
 		r.stageEnded(e)
 	case events.EventCandidateSubmitted:
@@ -258,7 +258,7 @@ func (r *Renderer) stageEnded(e events.Event) {
 	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
 		rest = append(rest, d)
 	}
-	r.line(e.Time, e.Stage, r.paint(style, status), strings.Join(rest, "  "))
+	r.stageLine(e.Time, e.Stage, r.paint(style, status), strings.Join(rest, "  "))
 	if e.Stage == r.stage {
 		r.stage, r.stageStart = "", time.Time{}
 	}
@@ -397,8 +397,31 @@ func usageText(u events.Usage) string {
 }
 
 // line writes one line: elapsed time, stage, the fixed-width word column
-// (already padded and painted) and the rest.
+// (already padded and painted) and the rest. An event with no stage (a
+// stageless warning, say) leaves the stage column blank.
 func (r *Renderer) line(t time.Time, stage, word, rest string) {
+	stageCol := r.paint(theme.ANSI.Muted, strings.Repeat(" ", stageWidth))
+	if stage != "" {
+		// A stage the engine does not have is quoted and lowercased
+		// (runfs.StageName), as in the TUI and report.html.
+		stageCol = r.paint(theme.ANSI.Muted, fit(runfs.StageName(stage), stageWidth))
+	}
+	r.write(t, stageCol, word, rest)
+}
+
+// stageLine is line for a stage_started or stage_ended event: a stage
+// event that names no stage shows a faint "—" in the stage column, as the
+// TUI and report.html show it.
+func (r *Renderer) stageLine(t time.Time, stage, word, rest string) {
+	if stage != "" {
+		r.line(t, stage, word, rest)
+		return
+	}
+	r.write(t, r.paint(theme.ANSI.Faint, pad("—", stageWidth)), word, rest)
+}
+
+// write writes one line from its stage column, already fitted and painted.
+func (r *Renderer) write(t time.Time, stageCol, word, rest string) {
 	var b strings.Builder
 	el := "       "
 	if !t.IsZero() && !r.start.IsZero() {
@@ -406,13 +429,7 @@ func (r *Renderer) line(t time.Time, stage, word, rest string) {
 	}
 	b.WriteString(r.paint(theme.ANSI.Faint, el))
 	b.WriteString("  ")
-	stageCol := strings.Repeat(" ", stageWidth)
-	if stage != "" {
-		// A stage the engine does not have is quoted and lowercased
-		// (runfs.StageName), as in the TUI and report.html.
-		stageCol = fit(runfs.StageName(stage), stageWidth)
-	}
-	b.WriteString(r.paint(theme.ANSI.Muted, stageCol))
+	b.WriteString(stageCol)
 	b.WriteString("  ")
 	b.WriteString(word)
 	if rest != "" {

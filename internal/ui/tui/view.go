@@ -199,14 +199,28 @@ func fmtStage(d time.Duration) string {
 // boxTop is a pane's top border with its title. The focused pane is drawn
 // heavy (┏━) with an emphasised title: the shape carries focus.
 func boxTop(w int, title string, focused bool) line {
+	return boxTopFaint(w, title, "", focused)
+}
+
+// boxTopFaint is boxTop with faint text after the title (see
+// detailView.titleFaint).
+func boxTopFaint(w int, title, faint string, focused bool) line {
 	h, l, r, br := "─", "┌─", "┐", rLine
 	tr := rMuted
 	if focused {
 		h, l, r, br, tr = "━", "┏━", "┓", rAccent, rEmph
 	}
-	t := " " + truncate(title, max(0, w-6)) + " "
-	rest := w - 2 - width(t) - 1
-	return line{{text: l, role: br}, {text: t, role: tr}, {text: strings.Repeat(h, max(0, rest)) + r, role: br}}
+	room := max(0, w-6)
+	faint = truncate(faint, room)
+	t := line{{text: " " + truncate(title, max(0, room-width(faint))), role: tr}}
+	if faint != "" {
+		t = append(t, seg{text: faint, role: rFaint})
+	}
+	t = append(t, seg{text: " ", role: tr})
+	rest := w - 2 - t.width() - 1
+	out := line{{text: l, role: br}}
+	out = append(out, t...)
+	return append(out, seg{text: strings.Repeat(h, max(0, rest)) + r, role: br})
 }
 
 func boxBottom(w int, focused bool) line {
@@ -225,7 +239,12 @@ func boxSide(focused bool) seg {
 
 // box wraps inner rows (each fitted to w-2) in a border of height h.
 func box(w, h int, title string, focused bool, inner []line) []line {
-	out := []line{boxTop(w, title, focused)}
+	return boxFaint(w, h, title, "", focused, inner)
+}
+
+// boxFaint is box with faint text after the title.
+func boxFaint(w, h int, title, faint string, focused bool, inner []line) []line {
+	out := []line{boxTopFaint(w, title, faint, focused)}
 	side := boxSide(focused)
 	for i := 0; i < h-2; i++ {
 		var row line
@@ -953,6 +972,17 @@ type hint struct {
 	drop int
 }
 
+// modeRole is the key bar's role for modeWord: faint for the "—" of a
+// running stage with no name, so it never reads as a stage's name.
+func (m *model) modeRole() role {
+	if m.modeWord() == "—" {
+		if st := m.st.running(); st != nil && st.Name == "" {
+			return rFaint
+		}
+	}
+	return rEmph
+}
+
 func (m *model) modeWord() string {
 	switch {
 	case m.help:
@@ -1029,7 +1059,7 @@ func (m *model) hints() []hint {
 func fmtSpeed(v float64) string { return strconv.FormatFloat(v, 'g', 4, 64) + "×" }
 
 func (m *model) keybar(lay layout) line {
-	left := line{{text: " "}, {text: m.modeWord(), role: rEmph}}
+	left := line{{text: " "}, {text: m.modeWord(), role: m.modeRole()}}
 	var keys line
 	hs := m.hints()
 	if m.filtering {

@@ -12,10 +12,13 @@ import (
 // scrollable main part, a filler row for empty space, and a pinned foot.
 type detailView struct {
 	title string
-	head  line
-	main  []line
-	fill  line
-	foot  []line
+	// titleFaint follows title in the faint role: a placeholder such as
+	// the "—" of an unnamed stage, so it never reads as a name.
+	titleFaint string
+	head       line
+	main       []line
+	fill       line
+	foot       []line
 }
 
 const labelW = 11 // "VERDICT    "
@@ -42,7 +45,7 @@ func (m *model) detailPane(lay layout) []line {
 		inner = append(inner, dv.fill)
 	}
 	inner = append(inner, dv.foot...)
-	return box(w, h, dv.title, focused, inner)
+	return boxFaint(w, h, dv.title, dv.titleFaint, focused, inner)
 }
 
 func (m *model) detail(iw, ih int, compact bool) detailView {
@@ -315,7 +318,10 @@ func (m *model) stageDetail(st *stage, iw int) detailView {
 			main = append(main, labelRows(iw, strings.ToUpper(n.Kind), n.Text, rBody, 0)...)
 		}
 	})
-	return detailView{title: "STAGE  " + stageTitle(st), main: main}
+	if st.Name == "" {
+		return detailView{title: "STAGE  ", titleFaint: stageTitle(st), main: main}
+	}
+	return detailView{title: "STAGE  " + st.Name, main: main}
 }
 
 func (m *model) notesDetail(iw int) detailView {
