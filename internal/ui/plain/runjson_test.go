@@ -218,3 +218,29 @@ func TestOrphanNoteKeysOnTheFullID(t *testing.T) {
 		t.Errorf("the orphan note does not count 2:\n%.300s", out)
 	}
 }
+
+// TestReplayNamesFindingsWithoutVerdictEvents: run.json confirms X and Y
+// and lists U as error; the events submit X and U and name Y only on a
+// tool call, with no verdict event at all. Each still gets a verdict line
+// with run.json's verdict, since an event that prints no verdict line
+// does not name a finding's verdict.
+func TestReplayNamesFindingsWithoutVerdictEvents(t *testing.T) {
+	dir := writeRunJSON(t, map[string]any{"run_id": "r1",
+		"confirmed":              []map[string]any{{"id": "X", "title": "title-x"}, {"id": "Y", "title": "title-y"}},
+		"unconfirmed_candidates": []map[string]any{{"id": "U", "title": "title-u", "verdict": "error"}}})
+	evs := append(candidateEvents("X", "title-x", ""), candidateEvents("U", "title-u", "")...)
+	evs = append(evs, events.Event{Kind: events.EventToolCalled, Time: evs[0].Time, Stage: "attack", Agent: "a", Tool: "http_request", CandidateID: "Y"})
+	out := replayWith(t, dir, evs, false)
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^ +CONFIRMED +- +- +title-x$`),
+		regexp.MustCompile(`(?m)^ +CONFIRMED +- +- +title-y$`),
+		regexp.MustCompile(`(?m)^ +ERROR +- +- +title-u$`),
+	} {
+		if !want.MatchString(out) {
+			t.Errorf("missing %s:\n%s", want, out)
+		}
+	}
+	if n := len(confirmedWord.FindAllString(out, -1)); n != 2 || !strings.Contains(out, "2 confirmed of 3 candidates") {
+		t.Errorf("%d CONFIRMED lines against run.json's 2 of 3:\n%s", n, out)
+	}
+}

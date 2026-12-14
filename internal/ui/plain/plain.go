@@ -75,17 +75,17 @@ type Renderer struct {
 
 	// final is a valid run.json (UseRunJSON), nil for a live run or a
 	// replay without one; orphans is every candidate_submitted ID it does
-	// not list, in full, for the shared orphan note; mentioned is every ID
-	// it lists that some event names.
-	final     *RunJSON
-	orphans   map[string]bool
-	mentioned map[string]bool
+	// not list, in full, for the shared orphan note; printed is every ID it
+	// lists that already has a verdict line.
+	final   *RunJSON
+	orphans map[string]bool
+	printed map[string]bool
 }
 
 // New returns a Renderer writing to w. color enables ANSI SGR colour; pass
 // false under NO_COLOR, for a non-terminal, or for TERM=dumb.
 func New(w io.Writer, color bool) *Renderer {
-	return &Renderer{w: w, color: color, titles: map[string]string{}, orphans: map[string]bool{}, mentioned: map[string]bool{}}
+	return &Renderer{w: w, color: color, titles: map[string]string{}, orphans: map[string]bool{}, printed: map[string]bool{}}
 }
 
 // UseRunJSON makes a decoded run.json decide every verdict this Renderer
@@ -94,8 +94,8 @@ func New(w io.Writer, color bool) *Renderer {
 // CONFIRMED for an ID run.json does not confirm; a candidate it does not
 // list gets no verdict line, and Close names it on the shared orphan note
 // with the other shared notes and run.json's confirmed count. Close also
-// prints a verdict line for each candidate run.json lists that no event
-// named, so every finding it counts is named. Call it
+// prints a verdict line for each candidate run.json lists that no verdict
+// event named, so every finding it counts has one. Call it
 // before the first event. Without it (a live run, which has no run.json
 // yet) the events' verdicts are printed.
 func (r *Renderer) UseRunJSON(j *RunJSON) {
@@ -115,9 +115,6 @@ func (r *Renderer) Handle(e events.Event) {
 	}
 	if r.start.IsZero() && !e.Time.IsZero() {
 		r.start = e.Time
-	}
-	if _, ok := r.final.lookup(e.CandidateID); ok {
-		r.mentioned[e.CandidateID] = true
 	}
 	switch e.Kind {
 	case events.EventStageStarted:
@@ -170,15 +167,16 @@ func (r *Renderer) Close() {
 	}
 	r.closed = true
 	if j := r.final; j != nil {
-		// What run.json lists that no event named, in its own order:
-		// confirmed, then unconfirmed, as report.html lists them.
+		// What run.json lists that has no verdict line yet (no verdict
+		// event named it), in its own order: confirmed, then unconfirmed,
+		// as report.html lists them.
 		for _, c := range j.j.File.Confirmed {
-			if !r.mentioned[c.ID] {
+			if !r.printed[c.ID] {
 				r.verdictLine(time.Time{}, "", c.ID, "confirmed", false, c.Class, "", sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
 		for _, c := range j.j.File.Unconfirmed {
-			if !r.mentioned[c.ID] {
+			if !r.printed[c.ID] {
 				r.verdictLine(time.Time{}, "", c.ID, c.Verdict, true, c.Class, "", sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
@@ -265,6 +263,7 @@ func (r *Renderer) verdict(e events.Event) {
 		if l.Confirmed {
 			v = "confirmed"
 		}
+		r.printed[e.CandidateID] = true
 	}
 	r.verdictLine(e.Time, e.Stage, e.CandidateID, v, unconfirmed, e.Class, e.Oracle, r.titles[e.CandidateID], e.Detail)
 }
