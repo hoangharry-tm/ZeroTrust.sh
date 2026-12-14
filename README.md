@@ -30,7 +30,12 @@ The code is a from-scratch rewrite. It runs end to end, but it is early and
 there are no benchmark results yet, so this README makes no claim about how
 many vulnerabilities it finds or how often it is wrong.
 
-<!-- demo: docs/demo/demo.gif, to be recorded with docs/demo/demo.tape from a real run directory; its caption will state that run's model and date -->
+![A terminal replay of one recorded zerotrust run. The stages pane steps from sandbox to report while the candidates table fills; every candidate is marked CONFIRMED, and the evidence pane then shows, for each candidate in turn, the replayed request, the target's response and the oracle that proved it.](docs/demo/demo.gif)
+
+Sped-up replay (`zerotrust view --speed 12`) of one recorded run, 20261214-063740-2560 (2026-12-14 UTC): openai/gpt-oss-120b:floor through OpenRouter against testdata/vulnapp, the project's seeded test app. The 3 min 28 s run plays back in about 16 s, then each candidate's evidence is shown in turn. Six exploit agents submitted six candidates. Before each replay, the confirm stage reset and re-seeded the target, and each candidate was checked by its oracle: a planted canary, an out-of-band callback, or a victim browser. All six reproduced. Two of them are the same SSRF on /fetch, submitted by two agents. No candidate targeted vulnapp's stored-XSS route or any of its decoy routes. vulnapp is a correctness fixture, not a measure of capability. Canary and callback tokens are shown as placeholders (TOKEN-NN), with Content-Length adjusted to match. Recorded with a development build of v2 (a86cae4) merged with the UI branch (a9e710d); replayed with the UI branch at 46e7d0e.
+
+The run directory and the tape the GIF was rendered from are in
+[`docs/demo/`](docs/demo/).
 
 ## Quickstart
 
