@@ -484,10 +484,19 @@ func (m *model) runID() string {
 }
 
 // clock is "now" for durations: wall time while a live run is going, else
-// the last event's time, so a replay or a finished run shows run time.
+// run time: the last event's time, or, while a replay waits for its next
+// event, how far it has got towards it.
 func (m *model) clock() time.Time {
 	if m.live && !m.done {
 		return m.now()
+	}
+	// A replay's clock runs on between events, at the replay's speed, as
+	// a live run's does, up to the next event's time and never past it
+	// (replayCtl.position); it stands still while paused.
+	if m.ctl != nil && !m.done {
+		if p, ok := m.ctl.position(); ok && p.After(m.st.last) {
+			return p
+		}
 	}
 	return m.st.last
 }

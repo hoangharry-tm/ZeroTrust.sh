@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +107,59 @@ func TestKeybarModeWidth(t *testing.T) {
 		if width(w) > modeWidth {
 			t.Errorf("%q is wider than modeWidth %d", w, modeWidth)
 		}
+	}
+}
+
+// TestReplayClockRunsBetweenEvents: while a replay waits for its next
+// event, its clock runs at the replay's speed from the last event's time,
+// never past the next event's, stands still while paused, and keeps its
+// place across a speed change. Outside a wait it is the last event's time.
+func TestReplayClockRunsBetweenEvents(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	wall := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	m := replayModel(t, []events.Event{{Seq: 1, Kind: events.EventStageStarted, Time: t0, Stage: "confirm"}}, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(4)
+	m.ctl.nowFn = func() time.Time { return wall }
+	if got := m.clock(); !got.Equal(t0) {
+		t.Fatalf("before a wait the clock is %v, want the last event's %v", got, t0)
+	}
+	m.ctl.gap(t0, t0.Add(30*time.Second))
+	step := func(d time.Duration, want time.Duration) {
+		t.Helper()
+		wall = wall.Add(d)
+		if got := m.clock().Sub(t0); got != want {
+			t.Errorf("clock at +%v of run time, want +%v", got, want)
+		}
+	}
+	step(2*time.Second, 8*time.Second) // 4x
+	m.ctl.togglePause()
+	step(5*time.Second, 8*time.Second) // paused: still
+	m.ctl.togglePause()
+	step(time.Second, 12*time.Second)
+	m.ctl.scale(0.5) // 2x from here
+	step(time.Second, 14*time.Second)
+	step(time.Minute, 30*time.Second) // never past the next event
+	m.ctl.gap(time.Time{}, time.Time{})
+	step(time.Second, 0) // not waiting: the last event's time
+	m.done = true
+	m.ctl.gap(t0, t0.Add(30*time.Second))
+	step(time.Second, 0) // a finished replay shows run time only
+}
+
+// TestReplayGapEndsAtEvent: the replay is marked as waiting only between
+// events; when it yields an event, the clock is that event's time again.
+func TestReplayGapEndsAtEvent(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	c := newReplayCtl(maxSpeed)
+	evs := []events.Event{{Seq: 1, Time: t0}, {Seq: 2, Time: t0.Add(time.Millisecond)}, {Seq: 3, Time: t0.Add(2 * time.Millisecond)}}
+	n := 0
+	err := c.replay(context.Background(), evs, time.Second, func(events.Event) {
+		n++
+		if _, ok := c.position(); ok {
+			t.Errorf("event %d: the replay is still marked as waiting", n)
+		}
+	})
+	if err != nil || n != len(evs) {
+		t.Fatalf("replay: %v, %d events", err, n)
 	}
 }
