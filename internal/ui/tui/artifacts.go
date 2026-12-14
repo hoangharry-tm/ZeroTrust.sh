@@ -48,6 +48,9 @@ type exchange struct {
 	ReqHead, ReqBody   string
 	RespHead, RespBody string
 	Source             string // where the exchange came from, one line
+	// Empty, when set, is why there is no exchange: the request side
+	// shows it, faint, and the response side says none is recorded.
+	Empty string
 	// Brief is Source for a one-line foot, with what matters most first (a
 	// proxy log entry's ID), so a narrow pane cuts the least useful words.
 	// Empty means Source.
@@ -77,6 +80,7 @@ type artifacts struct {
 	budget  float64
 	final   map[string]finalVerdict
 	finalOK bool // run.json was valid: final holds every final verdict
+	dirRead bool // a run directory was read: pocs/ was looked for
 	// displayNote is runfs's note on run.json's display fields of the
 	// wrong type, made by merge after the orphan note, in every view's
 	// order of the shared notes.
@@ -123,6 +127,7 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 	if dir == "" {
 		return a
 	}
+	a.dirRead = true
 	pocs := a.pocsDir(dir)
 	a.loadRunJSON(filepath.Join(dir, "run.json"), pocs)
 	if pocs != "" {
@@ -632,26 +637,37 @@ func (a *artifacts) pocsShown(c *candidate) bool {
 	return c.verdictOf() == verdictConfirmed
 }
 
-// exchangeFor finds the best request/response for a candidate: the oracle's
-// evidence (a confirmed candidate's only), then the proxy log, then what
-// the events carried.
+// exchangeFor is a candidate's request and response: its oracle evidence,
+// which only a confirmed candidate has (pocs/), as report.html shows
+// exchanges only inside a confirmed finding. Nothing else in a run
+// directory links a candidate to an exchange: a proxy.jsonl entry names no
+// candidate, and the agent's last tool call on the candidate's route need
+// not be its PoC, so neither is matched by route; a misattributed exchange
+// would be worse than none. Without evidence the pane says why, in words
+// (noExchange), never with a bare dash.
 func exchangeFor(c *candidate, a artifacts) *exchange {
-	if x := a.evidence[c.ID]; x != nil && a.pocsShown(c) {
-		return x
-	}
-	if c.Route != "" {
-		if x := a.proxy[routeKey(c.Method, c.Route)]; x != nil {
+	if a.pocsShown(c) {
+		if x := a.evidence[c.ID]; x != nil {
 			return x
 		}
+		if !a.dirRead {
+			return &exchange{Empty: noRunDirText, Source: "none · no run directory read", Brief: "no exchange · no run directory read"}
+		}
+		return &exchange{Empty: noEvidenceText, Source: "none · pocs/ gave no exchange for this finding; see the notes",
+			Brief: "no exchange · see the notes"}
 	}
-	if c.Call != nil {
-		return callExchange(c.Call, a)
-	}
-	if c.Route != "" {
-		return &exchange{ReqHead: strings.TrimSpace(c.Method + " " + c.Route), Source: "events.jsonl · the route only"}
-	}
-	return nil
+	return &exchange{Empty: runfs.NoExchangeText, Source: "none · pocs/ is written for confirmed findings only",
+		Brief: "no exchange recorded"}
 }
+
+// noEvidenceText fills the request side of the pane for a candidate that
+// may show its pocs file but has no exchange from it: the file is missing,
+// unreadable or records no request or response, which the notes name.
+const noEvidenceText = "No request or response can be shown: this confirmed finding's pocs file is missing, could not be read or records neither. The notes say which."
+
+// noRunDirText fills it for a confirmed candidate when no run directory
+// has been read: an events-only replay, or a live run before its report.
+const noRunDirText = "No request or response is shown: a confirmed finding's exchange comes from its pocs file in the run directory, which this view has not read."
 
 // callExchange is a tool call's request and response: the proxy log's copy
 // when there is one, else the event fields.

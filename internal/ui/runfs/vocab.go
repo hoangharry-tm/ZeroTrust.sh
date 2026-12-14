@@ -132,3 +132,10 @@ func ProvenBy(verdict, oracle string) string {
 	}
 	return oracle
 }
+
+// NoExchangeText is what every view shows where a candidate's request and
+// response would be, for a candidate that is not confirmed. Only a
+// confirmed finding's PoC and oracle exchange are written (pocs/), and a
+// proxy.jsonl entry names no candidate, so no view matches one to a
+// candidate by route: a misattributed exchange would be worse than none.
+const NoExchangeText = "No request or response is recorded for a candidate that is not confirmed. The run writes a PoC and its oracle exchange (pocs/) for confirmed findings only, and proxy.jsonl does not say which candidate an exchange belongs to."

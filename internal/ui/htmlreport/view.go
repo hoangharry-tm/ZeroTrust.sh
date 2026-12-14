@@ -78,6 +78,10 @@ type findingView struct {
 	Expect   []string
 	PoCNotes string
 	Notes    []string
+	// NoExchange says why an unconfirmed entry shows no request or
+	// response (runfs.NoExchangeText), where a confirmed finding shows its
+	// evidence exchanges.
+	NoExchange string
 }
 
 // pocItem is one PoC request: its pane, or, when it is byte-identical to an
@@ -622,11 +626,15 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		}
 		fv.Why = line(why)
 		fv.Meta = []kv{{Label: "Candidate", Value: line(c.ID)}, {Label: "Verdict", Value: fv.Word, Class: "v-" + fv.Verdict}}
+		fv.NoExchange = runfs.NoExchangeText
 		if fv.Verdict == "unknown" {
 			fv.Meta = append(fv.Meta, kv{Label: "Raw verdict", Value: rawVerdict(c.Verdict)})
 		}
+		// The route the candidate_submitted event names, which is the
+		// finding's location, not a request: an unconfirmed entry has
+		// none recorded (NoExchange).
 		if full != "" {
-			fv.Meta = append(fv.Meta, kv{Label: "Submitted request", Value: line(full)})
+			fv.Meta = append(fv.Meta, kv{Label: "Submitted route", Value: line(full)})
 		}
 		switch fv.Verdict {
 		case "error":

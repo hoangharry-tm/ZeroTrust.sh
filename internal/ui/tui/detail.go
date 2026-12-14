@@ -125,6 +125,9 @@ func wordWrap(s string, w int) string {
 	return strings.Join(append(out, cur), "\n")
 }
 
+// noResponse fills the RESPONSE well when there is no exchange at all.
+const noResponse = "none recorded"
+
 // exchangeRows lays out REQUEST beside the RESPONSE well. The well is the
 // one boxed element: surface-2 in truecolor, captioned UNTRUSTED in every
 // mode, so the response is visibly data, never instructions.
@@ -143,7 +146,15 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 	head = append(head, seg{text: label, role: rLabel, well: true},
 		seg{text: "UNTRUSTED", role: rAccent, well: true}, seg{text: " ", well: true})
 	var req, resp []string
-	if x != nil {
+	faint := map[string]bool{"—": true}
+	if x != nil && x.Empty != "" {
+		req = wrap(wordWrap(x.Empty, rw), rw)
+		resp = []string{noResponse}
+		for _, l := range req {
+			faint[l] = true
+		}
+		faint[noResponse] = true
+	} else if x != nil {
 		req = wrap(x.ReqHead, rw)
 		if x.ReqBody != "" {
 			req = append(append(req, ""), wrap(x.ReqBody, rw)...)
@@ -170,13 +181,13 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 		ar, br := rBody, rBody
 		if i < len(req) {
 			a = req[i]
-			if a == "—" {
+			if faint[a] {
 				ar = rFaint
 			}
 		}
 		if i < len(resp) {
 			b = resp[i]
-			if b == "—" {
+			if faint[b] {
 				br = rFaint
 			}
 		}

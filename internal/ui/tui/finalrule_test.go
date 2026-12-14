@@ -115,8 +115,8 @@ func TestEventsOnlyConfirmedNeverShowsPoCs(t *testing.T) {
 	if n := a.evCount["o"]; n != 0 {
 		t.Errorf("the evidence-item count of o was kept: %d", n)
 	}
-	if x := exchangeFor(c, a); x != nil && strings.Contains(x.Source, "pocs/") {
-		t.Errorf("exchangeFor gives o its pocs evidence: %+v", x)
+	if x := exchangeFor(c, a); x == nil || x.ReqHead != "" || x.RespHead != "" || x.Empty != runfs.NoExchangeText {
+		t.Errorf("exchangeFor gives o an exchange: %+v", x)
 	}
 	wide, compact := frames(t, evs, a, "o", false)
 	for _, f := range []string{wide, compact} {
@@ -124,8 +124,10 @@ func TestEventsOnlyConfirmedNeverShowsPoCs(t *testing.T) {
 			t.Errorf("before the merge, o shows its pocs file:\n%s", f)
 		}
 	}
-	if !strings.Contains(wide, "SOURCE     events.jsonl · the route only") {
-		t.Errorf("o should show what the events carried:\n%s", wide)
+	// Before the merge as after it, o is not confirmed: the pane says no
+	// exchange is recorded for it, and matches none to it by route.
+	if !strings.Contains(wide, "SOURCE     none · pocs/ is written for confirmed findings") {
+		t.Errorf("o should say no exchange is recorded:\n%s", wide)
 	}
 }
 

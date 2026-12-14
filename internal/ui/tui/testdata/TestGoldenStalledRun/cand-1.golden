@@ -1,13 +1,13 @@
  ZeroTrust.sh   testdata/vulnapp  local-model                                     elapsed 1:00:46    budget $0.00 spent 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────────────────────┐
 ┃ sandbox     done                  8.5s ┃│ REQUEST                               RESPONSE                   UNTRUSTED │
-┃ recon       done                  3.5s ┃│ /items                                —                                    │
-┃ oracle      done                  0.2s ┃│                                                                            │
-┃ attack      partial            60:00.0 ┃│                                                                            │
-┃ confirm     done                 25.8s ┃│                                                                            │
-┃ teardown    done                  8.0s ┃│                                                                            │
-┃ report      done                  0.0s ┃│                                                                            │
-┃                                        ┃│                                                                            │
+┃ recon       done                  3.5s ┃│ No request or response is recorded    none recorded                        │
+┃ oracle      done                  0.2s ┃│ for a candidate that is not                                                │
+┃ attack      partial            60:00.0 ┃│ confirmed. The run writes a PoC and                                        │
+┃ confirm     done                 25.8s ┃│ its oracle exchange (pocs/) for                                            │
+┃ teardown    done                  8.0s ┃│ confirmed findings only, and                                               │
+┃ report      done                  0.0s ┃│ proxy.jsonl does not say which                                             │
+┃                                        ┃│ candidate an exchange belongs to.                                          │
 ┃ AGENT         TIME               TOOLS ┃│                                                                            │
 ┃ planner       ━━━━━━━━━━━━━  59:59   1 ┃│                                                                            │
 ┃ ├ injection   ━────────────   5:39   2 ┃│                                                                            │
@@ -19,7 +19,7 @@
 ┃                                        ┃│ PROVEN BY  — no oracle confirmed it                                        │
 ┃                                        ┃│ DETAIL     canary oracle: unconfirmed; oob oracle: unconfirmed             │
 ┃                                        ┃│ VERDICT    UNCONFIRMED                                                     │
-┃                                        ┃│ SOURCE     events.jsonl · the route only                                   │
+┃                                        ┃│ SOURCE     none · pocs/ is written for confirmed findings only             │
 ┃                                        ┃│ CLAIM      SQLi in /items returns the secrets table                        │
 ┃                                        ┃│ NOTE       canary oracle: unconfirmed                                      │
 ┃                                        ┃│ NOTE       oob oracle: unconfirmed                                         │

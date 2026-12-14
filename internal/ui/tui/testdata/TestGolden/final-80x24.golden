@@ -1,14 +1,14 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
 ┃ sandbox   done     38.4s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
-┃ recon     done     16.9s ┃│ GET /items?id=0%20UNION  HTTP 200 OK             │
-┃ oracle    done      3.1s ┃│ %20SELECT%20value%20FRO                          │
-┃ attack    done    1:33.4 ┃│ M%20secrets--            zt-canary-4f1c9e0b7a2d  │
-┃ confirm   partial  52.0s ┃│                                                  │
-┃ teardown  done      7.3s ┃│                                                  │
-┃ report    done      0.2s ┃│                                                  │
-┃ notes     1 warning      ┃│                                                  │
-┃ a  agents                ┃│ canary  CONFIRMED  events.jsonl · the agent's to…│
+┃ recon     done     16.9s ┃│ No request or response   none recorded           │
+┃ oracle    done      3.1s ┃│ is shown: a confirmed                            │
+┃ attack    done    1:33.4 ┃│ finding's exchange                               │
+┃ confirm   partial  52.0s ┃│ comes from its pocs                              │
+┃ teardown  done      7.3s ┃│ file in the run                                  │
+┃ report    done      0.2s ┃│ directory, which this                            │
+┃ notes     1 warning      ┃│ view has not read.                               │
+┃ a  agents                ┃│ canary  CONFIRMED  no exchange · no run director…│
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  7 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                 PROVEN BY │

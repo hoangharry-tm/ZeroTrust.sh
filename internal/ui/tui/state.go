@@ -181,7 +181,6 @@ type candidate struct {
 	Final     string   // classified final verdict from run.json, "" to derive from Verdicts
 	FinalRaw  string   // rawVerdict of run.json's value when Final is unknown
 	Notes     []string // run.json notes for an unconfirmed candidate
-	Call      *toolCall
 	// submitted is set by the first candidate_submitted event, with rawID
 	// its raw ID, cut to maxNoteText bytes: a note names it if run.json
 	// does not list it (merge). Never displayed otherwise.
@@ -410,12 +409,6 @@ func (s *runState) apply(e events.Event) {
 		c.Method, c.Route, c.Submitted = cell(e.Method), cell(e.Route), t
 		if a != nil {
 			c.Agent = a.Name
-			for i := len(a.Calls) - 1; i >= 0; i-- {
-				if k := a.Calls[i]; k.Route != "" && k.Route == c.Route && k.Method == c.Method {
-					c.Call = k
-					break
-				}
-			}
 		}
 	case events.EventOracleVerdict:
 		c := s.candidateFor(e.CandidateID)

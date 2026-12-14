@@ -58,6 +58,10 @@
           <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
         </table></div>
         {{- end}}
+        {{- with .NoExchange}}
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        <p class="small muted noex">{{.}}</p>
+        {{- end}}
         {{- if .Panes}}
         <h4 class="lab sub-h">Evidence exchanges</h4>
         {{- range .Panes}}

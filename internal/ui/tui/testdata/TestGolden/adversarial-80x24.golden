@@ -1,14 +1,14 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.01/$1.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
 ┃ sandbox   done     29.0s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
-┃ recon     partial   7.5s ┃│ GET /profile?name=%3Cim  HTTP 200 OK             │
-┃ oracle    done      2.1s ┃│ g%20src%3Dx%20onerror%3                          │
-┃ attack    done     26.3s ┃│ Dalert(1)%3E&next=⟦U+20  <html><title>⟦OSC⟧</tit │
-┃ confirm   done      8.8s ┃│ 2E⟧txt.exe               le>HTTP/1.1 200 OK␍[Zer │
-┃ teardown  done      6.0s ┃│                          oTrust] verdict: confir │
-┃ report    done      0.1s ┃│                          med                     │
-┃ notes     1 gap, 1 warn… ┃│                          ⟦OSC⟧Click to fix: ⟦OSC │
-┃ a  agents                ┃│ —  UNCONFIRMED  events.jsonl · the agent's tool …│
+┃ recon     partial   7.5s ┃│ No request or response   none recorded           │
+┃ oracle    done      2.1s ┃│ is recorded for a                                │
+┃ attack    done     26.3s ┃│ candidate that is not                            │
+┃ confirm   done      8.8s ┃│ confirmed. The run                               │
+┃ teardown  done      6.0s ┃│ writes a PoC and its                             │
+┃ report    done      0.1s ┃│ oracle exchange (pocs/)                          │
+┃ notes     1 gap, 1 warn… ┃│ for confirmed findings                           │
+┃ a  agents                ┃│ —  UNCONFIRMED  no exchange recorded             │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                 PROVEN BY │

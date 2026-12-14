@@ -1,19 +1,19 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:31    budget ╸───────  $0.04 / $2.00 
 ┌─ STAGES ───────────────────────────┐┌─ EVIDENCE  #3 ─────────────────────────────────────────────┐
 │ sandbox     done             38.4s ││ REQUEST                       RESPONSE           UNTRUSTED │
-│ recon       done             16.9s ││ GET /reflect?q=%3Cscript%3Ea  HTTP 200 OK                  │
-│ oracle      done              3.1s ││ lert(1)%3C%2Fscript%3E                                     │
-│ attack      done            1:33.4 ││                               <p>You searched for: <script │
-│ confirm     partial          52.0s ││                               >alert(1)</script></p>       │
-│ teardown    done              7.3s ││                                                            │
-│ report      done              0.2s ││                                                            │
+│ recon       done             16.9s ││ No request or response is     none recorded                │
+│ oracle      done              3.1s ││ shown: a confirmed finding's                               │
+│ attack      done            1:33.4 ││ exchange comes from its pocs                               │
+│ confirm     partial          52.0s ││ file in the run directory,                                 │
+│ teardown    done              7.3s ││ which this view has not                                    │
+│ report      done              0.2s ││ read.                                                      │
 │ notes       1 warning              ││                                                            │
 │                                    ││                                                            │
 │ AGENT         TIME           TOOLS ││                                                            │
 │ planner       ━━━━━━━━━   1:33   2 ││ PROVEN BY  browser                                         │
 │ ├ injection   ━━╸──────   0:24   6 ││ DETAIL     victim Chrome ran injected script; per-visit z… │
 │ ├ xss         ━━───────   0:21   5 ││ VERDICT    CONFIRMED                                       │
-│ ├ ssrf        ━────────   0:11   4 ││ SOURCE     events.jsonl · the agent's tool call            │
+│ ├ ssrf        ━────────   0:11   4 ││ SOURCE     none · no run directory read                    │
 │ ├ authz       ━────────   0:10   3 ││                                                            │
 │ └ ssti        ━╸───────   0:13   4 ││ the response is shown as inert text, never rendered        │
 └────────────────────────────────────┘└────────────────────────────────────────────────────────────┘

@@ -1,19 +1,19 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 2:03    budget ╸───────  $0.03 / $2.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────┐
 ┃ sandbox     done             38.4s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
-┃ recon       done             16.9s ┃│ GET /items?id=0%20UNION%20SE  HTTP 200 OK                  │
-┃ oracle      done              3.1s ┃│ LECT%20value%20FROM%20secret                               │
-┃ attack      running         1:05.4 ┃│ s--                           zt-canary-4f1c9e0b7a2d       │
-┃ confirm     queued               — ┃│                                                            │
-┃ teardown    queued               — ┃│                                                            │
-┃ report      queued               — ┃│                                                            │
-┃                                    ┃│                                                            │
+┃ recon       done             16.9s ┃│ No request or response is     none recorded                │
+┃ oracle      done              3.1s ┃│ recorded for a candidate                                   │
+┃ attack      running         1:05.4 ┃│ that is not confirmed. The                                 │
+┃ confirm     queued               — ┃│ run writes a PoC and its                                   │
+┃ teardown    queued               — ┃│ oracle exchange (pocs/) for                                │
+┃ report      queued               — ┃│ confirmed findings only, and                               │
+┃                                    ┃│ proxy.jsonl does not say                                   │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:05   2 ┃│                                                            │
-┃ ├ injection   ━━━╸─────   0:24   6 ┃│ PROVEN BY  — no verdict yet                                │
-┃ ├ xss         ━━━──────   0:21   5 ┃│ DETAIL     —                                               │
-┃ └ ssrf        ━────────   0:07   2 ┃│ VERDICT    pending                                         │
-┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
+┃ planner       ━━━━━━━━━   1:05   2 ┃│ PROVEN BY  — no verdict yet                                │
+┃ ├ injection   ━━━╸─────   0:24   6 ┃│ DETAIL     —                                               │
+┃ ├ xss         ━━━──────   0:21   5 ┃│ VERDICT    pending                                         │
+┃ └ ssrf        ━────────   0:07   2 ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
+┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

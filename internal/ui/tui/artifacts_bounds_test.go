@@ -429,7 +429,9 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 		m.st.merge(&m.arts)
 		for id, want := range map[string]string{
 			"r": "px-req · request from proxy.jsonl",
-			"p": "px-route · proxy.jsonl, the last exchange on this route",
+			// p's pocs file gives no exchange: the proxy log's last
+			// exchange on its route is not taken for it.
+			"p": "no exchange · see the notes",
 		} {
 			c := m.st.candidateFor(id)
 			if x := exchangeFor(c, m.arts); x == nil || x.brief() != want {

@@ -410,7 +410,9 @@ Content-Type: text/html; charset=utf-8
     <details class="error">
       <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-error">ERROR</span></span><span class="c-n"><span class="vh">Candidate: </span>004</span><span class="c-cls"><span class="vh">Class: </span>xss</span><span class="c-route"><span class="vh">Route: </span>POST /submit</span><span class="c-o empty"><span class="vh">Proven by: </span>—</span><span class="c-why"><span class="vh">Why: </span>browser oracle error: victim session check GET /inbox answered 500 after reset; stored XSS could not be checked</span></summary>
       <div class="fbody"><h3 class="title">Stored XSS: /submit message rendered unescaped on /inbox</h3><p class="callout">Error: confirmation could not be completed. This is not evidence that the candidate is a false positive.</p>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-004</dd></div><div><dt class="lab">Verdict</dt><dd class="v-error">ERROR</dd></div><div><dt class="lab">Submitted request</dt><dd>POST /submit</dd></div></dl>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-004</dd></div><div><dt class="lab">Verdict</dt><dd class="v-error">ERROR</dd></div><div><dt class="lab">Submitted route</dt><dd>POST /submit</dd></div></dl>
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        <p class="small muted noex">No request or response is recorded for a candidate that is not confirmed. The run writes a PoC and its oracle exchange (pocs/) for confirmed findings only, and proxy.jsonl does not say which candidate an exchange belongs to.</p>
         <h4 class="lab sub-h">Oracle notes</h4>
         <ul class="plain small"><li>browser oracle error: victim session check GET /inbox answered 500 after reset; stored XSS could not be checked</li></ul>
       </div>
@@ -418,7 +420,9 @@ Content-Type: text/html; charset=utf-8
     <details class="unconfirmed">
       <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-unconfirmed">UNCONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>002</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>GET /search</span><span class="c-o empty"><span class="vh">Proven by: </span>—</span><span class="c-why"><span class="vh">Why: </span>canary oracle: replayed PoC: no canary in the response (HTTP 200, 7 bytes)</span></summary>
       <div class="fbody"><h3 class="title">Possible SQL injection in GET /search id parameter</h3><p class="callout">Unconfirmed: at least one applicable oracle ran and none observed the exploit. Any applicable oracle that did not run is named in the notes.</p>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-002</dd></div><div><dt class="lab">Verdict</dt><dd class="v-unconfirmed">UNCONFIRMED</dd></div><div><dt class="lab">Submitted request</dt><dd>GET /search?id=0%20UNION%20SELECT%20value%20FROM%20secrets--</dd></div></dl>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-002</dd></div><div><dt class="lab">Verdict</dt><dd class="v-unconfirmed">UNCONFIRMED</dd></div><div><dt class="lab">Submitted route</dt><dd>GET /search?id=0%20UNION%20SELECT%20value%20FROM%20secrets--</dd></div></dl>
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        <p class="small muted noex">No request or response is recorded for a candidate that is not confirmed. The run writes a PoC and its oracle exchange (pocs/) for confirmed findings only, and proxy.jsonl does not say which candidate an exchange belongs to.</p>
         <h4 class="lab sub-h">Oracle notes</h4>
         <ul class="plain small"><li>canary oracle: replayed PoC: no canary in the response (HTTP 200, 7 bytes)</li></ul>
       </div>
@@ -426,7 +430,9 @@ Content-Type: text/html; charset=utf-8
     <details class="not_evaluated">
       <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-not_evaluated">NOT EVALUATED</span></span><span class="c-n"><span class="vh">Candidate: </span>005</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route"><span class="vh">Route: </span>GET /fetch</span><span class="c-o empty"><span class="vh">Proven by: </span>—</span><span class="c-why"><span class="vh">Why: </span>oob oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped</span></summary>
       <div class="fbody"><h3 class="title">Server-side request forgery in GET /fetch url parameter</h3><p class="callout">Not evaluated: no applicable oracle could run. Not evaluated is not a refutation.</p>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-005</dd></div><div><dt class="lab">Verdict</dt><dd class="v-not_evaluated">NOT EVALUATED</dd></div><div><dt class="lab">Submitted request</dt><dd>GET /fetch?url=http%3A%2F%2Fzt-oob%3A8080%2Ft-8c41d2</dd></div></dl>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261212-153000-a1b2-005</dd></div><div><dt class="lab">Verdict</dt><dd class="v-not_evaluated">NOT EVALUATED</dd></div><div><dt class="lab">Submitted route</dt><dd>GET /fetch?url=http%3A%2F%2Fzt-oob%3A8080%2Ft-8c41d2</dd></div></dl>
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        <p class="small muted noex">No request or response is recorded for a candidate that is not confirmed. The run writes a PoC and its oracle exchange (pocs/) for confirmed findings only, and proxy.jsonl does not say which candidate an exchange belongs to.</p>
         <h4 class="lab sub-h">Oracle notes</h4>
         <ul class="plain small"><li>oob oracle disabled: sandbox: OOB sink down: zt-oob exited (code 137) when the attacker was stopped</li></ul>
       </div>

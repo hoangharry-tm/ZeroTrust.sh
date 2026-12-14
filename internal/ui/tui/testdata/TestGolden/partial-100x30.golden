@@ -1,19 +1,19 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:28    budget ━╸──────  $0.01 / $0.05 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────┐
 ┃ sandbox     done             44.1s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
-┃ recon       partial          10.4s ┃│ GET /items?id=0%20UNION%20SE  HTTP 200 OK                  │
-┃ oracle      partial           2.7s ┃│ LECT%20value%20FROM%20secret                               │
-┃ attack      partial         1:48.2 ┃│ s--                           zt-canary-0b5e77f1d204       │
-┃ confirm     failed           30.0s ┃│                                                            │
-┃ teardown    done             12.5s ┃│                                                            │
-┃ report      done              0.2s ┃│                                                            │
-┃ notes       2 gaps, 2 warnings     ┃│                                                            │
+┃ recon       partial          10.4s ┃│ No request or response is     none recorded                │
+┃ oracle      partial           2.7s ┃│ recorded for a candidate                                   │
+┃ attack      partial         1:48.2 ┃│ that is not confirmed. The                                 │
+┃ confirm     failed           30.0s ┃│ run writes a PoC and its                                   │
+┃ teardown    done             12.5s ┃│ oracle exchange (pocs/) for                                │
+┃ report      done              0.2s ┃│ confirmed findings only, and                               │
+┃ notes       2 gaps, 2 warnings     ┃│ proxy.jsonl does not say                                   │
 ┃                                    ┃│                                                            │
-┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:48   1 ┃│ PROVEN BY  — no oracle confirmed it                        │
-┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
-┃ └ ssrf        ╸────────   0:06   0 ┃│ VERDICT    ERROR                                           │
-┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
+┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
+┃ planner       ━━━━━━━━━   1:48   1 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
+┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│ VERDICT    ERROR                                           │
+┃ └ ssrf        ╸────────   0:06   0 ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
+┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

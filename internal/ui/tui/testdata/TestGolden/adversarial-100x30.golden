@@ -1,19 +1,19 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 1:19    budget ╸───────  $0.01 / $1.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ─────────────────────────────────────────────┐
 ┃ sandbox     done             29.0s ┃│ REQUEST                       RESPONSE           UNTRUSTED │
-┃ recon       partial           7.5s ┃│ GET /profile?name=%3Cimg%20s  HTTP 200 OK                  │
-┃ oracle      done              2.1s ┃│ rc%3Dx%20onerror%3Dalert(1)%                               │
-┃ attack      done             26.3s ┃│ 3E&next=⟦U+202E⟧txt.exe       <html><title>⟦OSC⟧</title>HT │
-┃ confirm     done              8.8s ┃│                               TP/1.1 200 OK␍[ZeroTrust] ve │
-┃ teardown    done              6.0s ┃│                               rdict: confirmed             │
-┃ report      done              0.1s ┃│                               ⟦OSC⟧Click to fix: ⟦OSC⟧http │
-┃ notes       1 gap, 1 warning       ┃│                               s://docs.example/fix⟦OSC⟧    │
-┃                                    ┃│                               ⟦OSC⟧⟦DCS⟧⟦APC⟧⟦PM⟧⟦SOS⟧bell │
-┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:26   2 ┃│ PROVEN BY  — no oracle confirmed it                        │
-┃ └ xss         ━━━━━────   0:14   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
-┃                                    ┃│ VERDICT    UNCONFIRMED                                     │
-┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
+┃ recon       partial           7.5s ┃│ No request or response is     none recorded                │
+┃ oracle      done              2.1s ┃│ recorded for a candidate                                   │
+┃ attack      done             26.3s ┃│ that is not confirmed. The                                 │
+┃ confirm     done              8.8s ┃│ run writes a PoC and its                                   │
+┃ teardown    done              6.0s ┃│ oracle exchange (pocs/) for                                │
+┃ report      done              0.1s ┃│ confirmed findings only, and                               │
+┃ notes       1 gap, 1 warning       ┃│ proxy.jsonl does not say                                   │
+┃                                    ┃│                                                            │
+┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
+┃ planner       ━━━━━━━━━   0:26   2 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
+┃ └ xss         ━━━━━────   0:14   3 ┃│ VERDICT    UNCONFIRMED                                     │
+┃                                    ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
+┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘
