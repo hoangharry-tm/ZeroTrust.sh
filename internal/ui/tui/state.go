@@ -364,7 +364,9 @@ type runState struct {
 }
 
 // maxOpenCalls bounds runState.open in a view's state: past it the oldest
-// open call is never bounded there, and its pane keeps calling it running.
+// open call is bounded there only by the end of the attack stage (bound
+// walks the calls the view keeps then), so until that end its pane calls
+// it running.
 const maxOpenCalls = 4 * maxAgentCalls
 
 // bound ends the window of each open call that e shows had finished: no
@@ -380,8 +382,9 @@ const maxOpenCalls = 4 * maxAgentCalls
 //     events seam sends a tick after a model call that returned a
 //     response (internal/agent/events.go:35, an after-model callback). No
 //     tick follows a model call that did not: a model error, the
-//     contentless-response sentinel
-//     (model/openaimodel/internal/responses/response.go:168), whose error
+//     contentless-response sentinel (on the chat-completions API the engine
+//     uses, v2 366ac38 internal/agent/provider.go:136 and :144:
+//     model/openaimodel/internal/completions/response.go:55), whose error
 //     path skips the after-model callbacks (base_flow.go:1201-1209), a
 //     call a plugin refused, as the budget does (:1163-1166), or one past
 //     MaxLLMCalls (:1195). A missing tick only makes the bound later: the
@@ -395,10 +398,13 @@ const maxOpenCalls = 4 * maxAgentCalls
 //
 // An event with no time, or stamped before the call began, bounds nothing.
 func (s *runState) bound(e events.Event, a *agent, t time.Time) {
-	if len(s.open) == 0 || t.IsZero() {
+	if t.IsZero() {
 		return
 	}
 	end := e.Kind == events.EventStageEnded && key(e.Stage) == key("attack")
+	if len(s.open) == 0 && !end {
+		return
+	}
 	kept := s.open[:0]
 	for _, k := range s.open {
 		if k.Done {
@@ -422,6 +428,17 @@ func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 	}
 	clear(s.open[len(kept):])
 	s.open = kept
+	if end && !s.keepAllCalls {
+		// A call dropped from open past maxOpenCalls: the stage's end
+		// bounds it too.
+		for _, ag := range s.agents {
+			for _, k := range ag.Calls {
+				if !k.Done && !k.bounded && !t.Before(k.Called) {
+					k.bound, k.bounded, k.boundBy, k.boundN = t, true, boundEnd, s.n
+				}
+			}
+		}
+	}
 }
 
 func newRunState() *runState {

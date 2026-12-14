@@ -1420,3 +1420,64 @@ func TestReplayStageEdges(t *testing.T) {
 		t.Errorf("after the stage started again: %q", got[4])
 	}
 }
+
+// TestTrimmedOpenCallEndsWithTheStage: an open call the view dropped from
+// its open list (past maxOpenCalls; here other agents' calls are stamped
+// before it, so they bound nothing) is still bounded by the end of the
+// attack stage.
+func TestTrimmedOpenCallEndsWithTheStage(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	var evs []events.Event
+	for i := range maxOpenCalls + 1 {
+		j := i / maxAgentCalls
+		at := time.Duration(10-j)*time.Hour + time.Duration(i%maxAgentCalls)*time.Millisecond
+		evs = append(evs, events.Event{Time: t0.Add(at), Kind: events.EventToolCalled, Stage: "attack", Agent: "a" + strconv.Itoa(j), Tool: "frobnicate"})
+	}
+	evs = seqd(t0, append(evs, events.Event{Time: t0.Add(11 * time.Hour), Kind: events.EventStageEnded, Stage: "attack", Status: "complete"})...)
+	s := newRunState()
+	for _, e := range evs[:len(evs)-1] {
+		s.apply(e)
+	}
+	k := s.agentByName["a0"].Calls[0]
+	if k.bounded || slices.Contains(s.open, k) {
+		t.Fatalf("setup: the first call should be open and dropped from the open list (bounded %v)", k.bounded)
+	}
+	s.apply(evs[len(evs)-1])
+	if !k.bounded || k.boundBy != boundEnd {
+		t.Errorf("the first open call at the stage's end: bounded %v by %d", k.bounded, k.boundBy)
+	}
+	// So with every call left on the open list returned before the end.
+	var rets []events.Event
+	for i := range maxOpenCalls + 1 {
+		j := i / maxAgentCalls
+		if i%maxAgentCalls == 0 && j == 0 {
+			continue // the dropped call stays open
+		}
+		at := time.Duration(10-j)*time.Hour + time.Second + time.Duration(i%maxAgentCalls)*time.Millisecond
+		rets = append(rets, events.Event{Time: t0.Add(at), Kind: events.EventToolReturned, Stage: "attack", Agent: "a" + strconv.Itoa(j), Tool: "frobnicate"})
+	}
+	all := append(slices.Clone(evs[:len(evs)-1]), rets...)
+	all = append(all, events.Event{Time: t0.Add(6*time.Hour + 2*time.Second), Kind: events.EventBudgetTick, Stage: "attack", Agent: "a4"}, evs[len(evs)-1])
+	s = newRunState()
+	for _, e := range all[:len(all)-1] {
+		s.apply(e)
+	}
+	k = s.agentByName["a0"].Calls[0]
+	if k.bounded || k.Done || len(s.open) != 0 {
+		t.Fatalf("setup: the first call should be open, unbounded, with an empty open list (bounded %v, done %v, %d open)", k.bounded, k.Done, len(s.open))
+	}
+	s.apply(all[len(all)-1])
+	if !k.bounded || k.boundBy != boundEnd {
+		t.Errorf("the first open call, its list empty, at the stage's end: bounded %v by %d", k.bounded, k.boundBy)
+	}
+	// A call bounded before keeps its bound.
+	evs = seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "frobnicate", "", "", 0), ev(t0, 2*time.Second, events.EventBudgetTick, "x", "", "", "", 0),
+		events.Event{Time: t0.Add(time.Minute), Kind: events.EventStageEnded, Stage: "attack", Status: "complete"})
+	s = newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	if k := s.agentByName["x"].Calls[0]; k.boundBy != boundTick || !k.bound.Equal(t0.Add(2*time.Second)) {
+		t.Errorf("a call bounded by a tick, after the stage's end: by %d at %v", k.boundBy, k.bound)
+	}
+}
