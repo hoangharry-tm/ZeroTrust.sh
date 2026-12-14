@@ -533,6 +533,35 @@ func TestCandidateRouteParity(t *testing.T) {
 	}
 }
 
+// TestFirstSubmittedKept: a candidate submitted twice keeps the first
+// event's class, title, method, route and agent in the TUI, as report.html
+// keeps the first event; a repeat does not replace them.
+func TestFirstSubmittedKept(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"unconfirmed_candidates": []map[string]any{{"id": id, "verdict": "unconfirmed"}}})
+	v := replayAll(t, dir, []events.Event{
+		{Seq: 1, Kind: events.EventAgentInvoked, Time: t0, Stage: "attack", Agent: "xss"},
+		{Seq: 2, Kind: events.EventCandidateSubmitted, Time: t0.Add(time.Second), Stage: "attack", Agent: "xss", CandidateID: id, Class: "xss", Title: "first title", Method: "GET", Route: "/first"},
+		{Seq: 3, Kind: events.EventAgentInvoked, Time: t0.Add(2 * time.Second), Stage: "attack", Agent: "ssrf"},
+		{Seq: 4, Kind: events.EventCandidateSubmitted, Time: t0.Add(3 * time.Second), Stage: "attack", Agent: "ssrf", CandidateID: id, Class: "ssrf", Title: "second title", Method: "POST", Route: "/second"},
+		{Seq: 5, Kind: events.EventOracleVerdict, Time: t0.Add(4 * time.Second), Stage: "confirm", CandidateID: id, Verdict: "unconfirmed"},
+	}, nil)
+	c := v.m.st.candByID[id]
+	if c.Class != "xss" || c.Title != "first title" || c.Agent != "xss" || !c.Submitted.Equal(t0.Add(time.Second)) {
+		t.Errorf("TUI kept class %q, title %q, agent %q, time %v", c.Class, c.Title, c.Agent, c.Submitted)
+	}
+	if m, r, _ := c.route(&v.m.arts); m != "GET" || r != "/first" {
+		t.Errorf("TUI route %q %q, want the first event's", m, r)
+	}
+	pm := regexp.MustCompile(`<span class="c-route"><span class="vh">Route: </span>([^<]*)</span>`).FindStringSubmatch(v.page)
+	if pm == nil || pm[1] != "GET /first" {
+		t.Errorf("report.html route cell %q, want the first event's", pm)
+	}
+}
+
 // TestPoCRouteSanitised: the PoC request's path is agent-written, so the
 // route taken from it is sanitised (by runfs.CandidateRoute, from the raw
 // value the TUI keeps) before the table shows it.

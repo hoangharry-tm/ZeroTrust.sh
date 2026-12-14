@@ -186,7 +186,7 @@ type candidate struct {
 	Num   int
 	Class string
 	Title string
-	// Method and Route are the candidate_submitted event's, raw
+	// Method and Route are the first candidate_submitted event's, raw
 	// (runfs.RawRoute): runfs.CandidateRoute sanitises them, from the
 	// same raw values report.html gives it. Never displayed as is.
 	Method string
@@ -202,7 +202,10 @@ type candidate struct {
 	Notes      []string // run.json notes for an unconfirmed candidate
 	// submitted is set by the first candidate_submitted event, with rawID
 	// its raw ID, cut to maxNoteText bytes: a note names it if run.json
-	// does not list it (merge). Never displayed otherwise.
+	// does not list it (merge). Never displayed otherwise. fields is set
+	// by the first such event, whose class, title, method, route, agent
+	// and time the candidate keeps, as report.html keeps the first.
+	fields    bool
 	submitted bool
 	rawID     string
 	// unlisted is set once a verdict event arrives for a candidate a
@@ -436,10 +439,14 @@ func (s *runState) apply(e events.Event) {
 		if !c.submitted && e.CandidateID != "" {
 			c.submitted, c.rawID = true, e.CandidateID[:min(len(e.CandidateID), maxNoteText)]
 		}
-		c.Class, c.Title = cell(e.Class), cell(e.Title)
-		c.Method, c.Route, c.Submitted = runfs.RawRoute(e.Method), runfs.RawRoute(e.Route), t
-		if a != nil {
-			c.Agent = a.Name
+		// The first event's fields; a repeat does not replace them.
+		if !c.fields {
+			c.fields = true
+			c.Class, c.Title = cell(e.Class), cell(e.Title)
+			c.Method, c.Route, c.Submitted = runfs.RawRoute(e.Method), runfs.RawRoute(e.Route), t
+			if a != nil {
+				c.Agent = a.Name
+			}
 		}
 	case events.EventOracleVerdict:
 		c := s.candidateFor(e.CandidateID)
