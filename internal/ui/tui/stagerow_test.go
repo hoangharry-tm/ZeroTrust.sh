@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,5 +48,72 @@ func TestStageRowLongDurations(t *testing.T) {
 		if row := lineText(m.leftRow(leftRow{kind: lkStage, stage: st}, tw, false)); !strings.Contains(row, name+" ") || strings.Contains(row, "…") {
 			t.Errorf("narrow row %q cuts the name or the status", row)
 		}
+	}
+}
+
+// TestDetailOverflowSaysMore: at 80x24 the unconfirmed candidate's
+// explanation and the stalled agent's note are longer than the detail
+// pane. The pane never cuts them silently: its last row counts the rows
+// below, a scrolled pane's first row those above, and scrolling brings
+// every row into view.
+func TestDetailOverflowSaysMore(t *testing.T) {
+	m := stalledModel(t, 80, 24)
+	m.candSel = stalledRunID + "-001"
+	frame := plain(m.render())
+	if !strings.Contains(frame, "│   ↓ 5 more ") || strings.Contains(frame, "│   ↑ ") {
+		t.Errorf("top of the pane: want only a ↓ count:\n%s", frame)
+	}
+	seen := ""
+	for off := 0; off < 20; off++ {
+		m.detailOff = off
+		f := plain(m.render())
+		seen += f
+		if off > 0 && !strings.Contains(f, "↑ "+strconv.Itoa(min(off, m.detailOff)+1)+" more") {
+			t.Errorf("offset %d: no ↑ count:\n%s", off, f)
+		}
+	}
+	if m.detailOff != 4 {
+		t.Errorf("the pane scrolls to %d, want 4", m.detailOff)
+	}
+	if f := plain(m.render()); strings.Contains(f, "│   ↓ ") {
+		t.Errorf("scrolled to the end, the pane still says ↓:\n%s", f)
+	}
+	for _, part := range []string{"No request or response", "is recorded for a", "only, and proxy.jsonl", "does not say which", "candidate an exchange", "belongs to."} {
+		if !strings.Contains(seen, part) {
+			t.Errorf("no offset shows %q", part)
+		}
+	}
+
+	a := stalledModel(t, 80, 24)
+	a.Update(keyMsg("a"))
+	selectAgent(t, a, "ssrf-2")
+	if f := plain(a.render()); !strings.Contains(f, "│   ↓ 6 more ") {
+		t.Errorf("the stalled agent's note is cut with no count:\n%s", f)
+	}
+}
+
+// TestDetailOverflowShortPane: a detail pane of two rows shows a content
+// row above the ↓ count, and no ↑ count, so scrolling still reaches every
+// row; one of a single row has room for content only.
+func TestDetailOverflowShortPane(t *testing.T) {
+	m := stalledModel(t, 80, 24)
+	m.candSel = stalledRunID + "-001"
+	lay := computeLayout(80, 24)
+	lay.TopH = 6 // 4 inner rows: the head, 2 rows, the compact foot
+	for off := 0; off < 12; off++ {
+		m.detailOff = off
+		rows := m.detailPane(lay)
+		mid := lineText(rows[2]) + "\n" + lineText(rows[3])
+		if strings.Contains(mid, "↑") || strings.Count(mid, "more") > 1 {
+			t.Errorf("offset %d: the two rows are %q", off, mid)
+		}
+		if strings.Contains(lineText(rows[2]), "more") {
+			t.Errorf("offset %d: the content row is a count: %q", off, lineText(rows[2]))
+		}
+	}
+	lay.TopH = 5
+	m.detailOff = 0
+	if rows := m.detailPane(lay); strings.Contains(lineText(rows[2]), "more") {
+		t.Errorf("a one-row pane shows a count in place of its content: %q", lineText(rows[2]))
 	}
 }

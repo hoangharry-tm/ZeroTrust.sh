@@ -38,9 +38,21 @@ func (m *model) detailPane(lay layout) []line {
 	if dv.head != nil {
 		inner = append(inner, dv.head)
 	}
-	for i := m.detailOff; i < len(dv.main) && i < m.detailOff+avail; i++ {
-		inner = append(inner, dv.main[i])
+	end := min(len(dv.main), m.detailOff+avail)
+	shown := append([]line(nil), dv.main[m.detailOff:end]...)
+	// Rows past the pane are not cut silently: as the left pane does,
+	// the last row shown counts the rows below and, in a pane of three
+	// rows or more, the first counts those above; ↑↓ scroll them in.
+	// Either way every row can be reached: a two-row pane shows its
+	// content row above the count, and a one-row pane has no room for
+	// both.
+	if end < len(dv.main) && avail >= 2 {
+		shown[len(shown)-1] = moreLine("↓", len(dv.main)-end+1)
 	}
+	if m.detailOff > 0 && avail >= 3 {
+		shown[0] = moreLine("↑", m.detailOff+1)
+	}
+	inner = append(inner, shown...)
 	for len(inner) < ih-len(dv.foot) {
 		inner = append(inner, dv.fill)
 	}

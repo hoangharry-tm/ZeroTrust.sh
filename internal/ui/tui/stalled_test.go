@@ -162,22 +162,32 @@ func TestStalledAgentDetailSaysWhy(t *testing.T) {
 }
 
 // TestGoldenStalledRun pins the stalled run at 120×44, with its run
-// directory, on each candidate and on the stalled agent.
+// directory, on each candidate and on the stalled agent, and at 80×24
+// (agents unfolded with a for the agent), where the detail pane is too short for the
+// explanation and the note: its last row counts the rows below.
 func TestGoldenStalledRun(t *testing.T) {
-	for _, tc := range []struct{ name, cand, agent string }{
-		{"cand-1", stalledRunID + "-001", ""},
-		{"cand-2", stalledRunID + "-002", ""},
-		{"agent-ssrf-2", "", "ssrf-2"},
+	for _, tc := range []struct {
+		name, cand, agent string
+		w, h              int
+	}{
+		{"cand-1", stalledRunID + "-001", "", 120, 44},
+		{"cand-2", stalledRunID + "-002", "", 120, 44},
+		{"agent-ssrf-2", "", "ssrf-2", 120, 44},
+		{"cand-1-80x24", stalledRunID + "-001", "", 80, 24},
+		{"agent-ssrf-2-80x24", "", "ssrf-2", 80, 24},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := stalledModel(t, 120, 44)
+			m := stalledModel(t, tc.w, tc.h)
+			if tc.h < 30 && tc.agent != "" {
+				m.Update(keyMsg("a"))
+			}
 			if tc.agent != "" {
 				selectAgent(t, m, tc.agent)
 			} else {
 				m.candSel = tc.cand
 			}
 			out := plain(m.render())
-			checkFrame(t, out, 120, 44)
+			checkFrame(t, out, tc.w, tc.h)
 			golden.RequireEqual(t, out)
 		})
 	}

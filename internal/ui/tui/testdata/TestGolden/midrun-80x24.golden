@@ -7,7 +7,7 @@
 ┃ confirm  queued        — ┃│ confirmed. The run                               │
 ┃ teardown queued        — ┃│ writes a PoC and its                             │
 ┃ report   queued        — ┃│ oracle exchange (pocs/)                          │
-┃                          ┃│ for confirmed findings                           │
+┃                          ┃│   ↓ 5 more                                       │
 ┃ a  agents                ┃│ —  pending  no exchange recorded                 │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────┐

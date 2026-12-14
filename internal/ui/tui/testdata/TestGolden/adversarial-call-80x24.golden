@@ -1,6 +1,6 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.01/$1.00 
 ┌─ STAGES ─────────────────┐┏━ NOTES  2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-│ sandbox  done      29.0s │┃            load=alert(1)><svg onload=alert(1)><s ┃
+│ sandbox  done      29.0s │┃   ↑ 4 more                                       ┃
 │ recon    partial    7.5s │┃            vg onload=alert(1)><svg onload=alert( ┃
 │ oracle   done       2.1s │┃            1)><svg onload=alert(1)><svg onload=a ┃
 │ attack   done      26.3s │┃            lert(1)><svg onload=alert(1)><svg onl ┃
@@ -8,7 +8,7 @@
 │ teardown done       6.0s │┃            g onload=alert(1)><svg onload=alert(1 ┃
 │ report   done       0.1s │┃            )><svg onload=alert(1)><svg onload=al ┃
 │›notes    1 gap, 1 warni… │┃            ert(1)><svg onload=alert(1)><svg onlo ┃
-│ a  agents                │┃            ad=alert(1)><svg onload=alert(1)><svg ┃
+│ a  agents                │┃   ↓ 38 more                                      ┃
 └──────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                 PROVEN BY │

@@ -7,7 +7,7 @@
 ┃ confirm     done              8.8s ┃│ run writes a PoC and its                                   │
 ┃ teardown    done              6.0s ┃│ oracle exchange (pocs/) for                                │
 ┃ report      done              0.1s ┃│ confirmed findings only, and                               │
-┃ notes       1 gap, 1 warning       ┃│ proxy.jsonl does not say                                   │
+┃ notes       1 gap, 1 warning       ┃│   ↓ 3 more                                                 │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
 ┃ planner       ━━━━━━━━━   0:26   2 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │

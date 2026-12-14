@@ -7,7 +7,7 @@
 ┃ confirm  failed    30.0s ┃│ confirmed. The run                               │
 ┃ teardown done      12.5s ┃│ writes a PoC and its                             │
 ┃ report   done       0.2s ┃│ oracle exchange (pocs/)                          │
-┃ notes    2 gaps, 2 warn… ┃│ for confirmed findings                           │
+┃ notes    2 gaps, 2 warn… ┃│   ↓ 5 more                                       │
 ┃ a  agents                ┃│ —  ERROR  no exchange recorded                   │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐

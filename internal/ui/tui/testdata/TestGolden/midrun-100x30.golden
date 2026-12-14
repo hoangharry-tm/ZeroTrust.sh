@@ -7,7 +7,7 @@
 ┃ confirm     queued               — ┃│ run writes a PoC and its                                   │
 ┃ teardown    queued               — ┃│ oracle exchange (pocs/) for                                │
 ┃ report      queued               — ┃│ confirmed findings only, and                               │
-┃                                    ┃│ proxy.jsonl does not say                                   │
+┃                                    ┃│   ↓ 3 more                                                 │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━━━━━━   1:05   2 ┃│ PROVEN BY  — no verdict yet                                │
 ┃ ├ injection   ━━━╸─────   0:24   6 ┃│ DETAIL     —                                               │

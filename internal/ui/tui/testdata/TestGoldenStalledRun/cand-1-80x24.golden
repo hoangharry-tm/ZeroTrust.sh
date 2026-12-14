@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  local-model                 budget $0.00 spent 
+┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
+┃ sandbox  done       8.5s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
+┃ recon    done       3.5s ┃│ No request or response   none recorded           │
+┃ oracle   done       0.2s ┃│ is recorded for a                                │
+┃ attack   partial 1:00:00 ┃│ candidate that is not                            │
+┃ confirm  done      25.8s ┃│ confirmed. The run                               │
+┃ teardown done       8.0s ┃│ writes a PoC and its                             │
+┃ report   done       0.0s ┃│ oracle exchange (pocs/)                          │
+┃                          ┃│   ↓ 5 more                                       │
+┃ a  agents                ┃│ —  UNCONFIRMED  no exchange recorded             │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+┌─ CANDIDATES  2 ──────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
+│ › 1 UNCONFIRMED    injection /items                                —         │
+│   2 UNCONFIRMED    ssrf      —                                     —         │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   a agents   ? help   q quit          

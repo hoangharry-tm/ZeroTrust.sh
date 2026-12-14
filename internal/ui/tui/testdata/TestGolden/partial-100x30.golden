@@ -7,7 +7,7 @@
 ┃ confirm     failed           30.0s ┃│ run writes a PoC and its                                   │
 ┃ teardown    done             12.5s ┃│ oracle exchange (pocs/) for                                │
 ┃ report      done              0.2s ┃│ confirmed findings only, and                               │
-┃ notes       2 gaps, 2 warnings     ┃│ proxy.jsonl does not say                                   │
+┃ notes       2 gaps, 2 warnings     ┃│   ↓ 3 more                                                 │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
 ┃ planner       ━━━━━━━━━   1:48   1 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │

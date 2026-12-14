@@ -8,7 +8,7 @@
 ┃ teardown done      12.5s ┃│            urce tree                             │
 ┃ report   done       0.2s ┃│ WARNING    oracle: victim login: check GET /inbo │
 ┃›notes    2 gaps, 2 warn… ┃│            x answered 302, want 2xx; stored-XSS  │
-┃ a  agents                ┃│            confirmation unavailable              │
+┃ a  agents                ┃│   ↓ 3 more                                       │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  1 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                 PROVEN BY │
