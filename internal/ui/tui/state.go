@@ -182,12 +182,15 @@ type verdict struct {
 }
 
 type candidate struct {
-	ID     string // key of the raw candidate ID; never displayed as is
-	Num    int
-	Class  string
-	Title  string
-	Method string // the candidate_submitted event's
-	Route  string // the candidate_submitted event's
+	ID    string // key of the raw candidate ID; never displayed as is
+	Num   int
+	Class string
+	Title string
+	// Method and Route are the candidate_submitted event's, raw
+	// (runfs.RawRoute): runfs.CandidateRoute sanitises them, from the
+	// same raw values report.html gives it. Never displayed as is.
+	Method string
+	Route  string
 	// finalRoute is run.json's route for a confirmed candidate, which
 	// carries its own method; route decides which one is shown.
 	finalRoute string
@@ -434,7 +437,7 @@ func (s *runState) apply(e events.Event) {
 			c.submitted, c.rawID = true, e.CandidateID[:min(len(e.CandidateID), maxNoteText)]
 		}
 		c.Class, c.Title = cell(e.Class), cell(e.Title)
-		c.Method, c.Route, c.Submitted = cell(e.Method), cell(e.Route), t
+		c.Method, c.Route, c.Submitted = runfs.RawRoute(e.Method), runfs.RawRoute(e.Route), t
 		if a != nil {
 			c.Agent = a.Name
 		}

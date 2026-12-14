@@ -97,7 +97,7 @@ type artifacts struct {
 	evCount     map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
 	pocKind     map[string]string    // candidate ID -> runfs.PoCOracleKind of its pocs file, when it names one
 	pocDetail   map[string]string    // candidate ID -> runfs.ConfirmingDetail of its pocs file, sanitised, when it has one
-	pocRoute    map[string][2]string // candidate ID -> runfs.PoCRoute (method, path) of its pocs file, sanitised, when it has one
+	pocRoute    map[string][2]string // candidate ID -> runfs.PoCRoute (method, path) of its pocs file, raw (runfs.RawRoute; runfs.CandidateRoute sanitises), when it has one
 	// calls holds, for each HTTP tool call of the events loadArtifacts was
 	// given, the proxy.jsonl entries logged while it ran with its method
 	// and route (callMatch); matched is set once that was done, by plan
@@ -131,6 +131,8 @@ type pocEvidence struct {
 }
 
 type finalVerdict struct {
+	// Route is raw (runfs.RawRoute): runfs.CandidateRoute sanitises it,
+	// as it does for report.html.
 	Verdict, Raw, Class, Title, Route, Agent string
 	Notes                                    []string
 }
@@ -246,7 +248,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	}
 	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {
-		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
+		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: runfs.RawRoute(c.Route), Agent: word(c.Specialist)}
 	}
 	for _, c := range r.Unconfirmed {
 		// Classified on the raw value. An entry in the unconfirmed list can
@@ -315,7 +317,7 @@ func (a *artifacts) loadPoCs(dir string) {
 			a.pocDetail[key(f.ID)] = body(d)
 		}
 		if m, p := runfs.PoCRoute(f); p != "" {
-			a.pocRoute[key(f.ID)] = [2]string{cell(m), cell(p)}
+			a.pocRoute[key(f.ID)] = [2]string{runfs.RawRoute(m), runfs.RawRoute(p)}
 		}
 		if n := len(ev); n > runfs.MaxEvidenceItems {
 			a.note(runfs.EvidenceNote(name, n))

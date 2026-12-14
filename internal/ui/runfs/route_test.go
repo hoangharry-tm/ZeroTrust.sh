@@ -59,6 +59,14 @@ func TestCandidateRoute(t *testing.T) {
 		{"run.json spaces", "", "", "  ", true, "GET", "/poc", out{"GET", "/poc", RouteFromPoC}},
 		{"the PoC's, confirmed only", "", "", "", false, "GET", "/poc", out{"", "", RouteNamedNone}},
 		{"no PoC path", "", "", "", true, "GET", " ", out{"", "", RouteNamedNone}},
+		{"an escape alone names none", "GET", "\x1b[1m", "", true, "GET", "/poc", out{"GET", "/poc", RouteFromPoC}},
+		{"a line break alone names none", "GET", "\n", "", true, "GET", "/poc", out{"GET", "/poc", RouteFromPoC}},
+		{"CR LF and spaces name none", "GET", " \r\n ", "GET /fetch", true, "GET", "/poc", out{"GET", "/fetch", RouteFromRunJSON}},
+		{"a format character alone names none", "", "\u202e", "", true, "GET", "/poc", out{"GET", "/poc", RouteFromPoC}},
+		{"a blank method is none", "\n", "/x", "", true, "", "", out{"", "/x", RouteFromEvent}},
+		{"sanitised, not stripped", "G\x1b[1mET", "/a\nb\u202e", "", true, "", "", out{"GET", "/a␤b⟦U+202E⟧", RouteFromEvent}},
+		{"run.json's method alone names none", "", "", "GET", true, "POST", "/poc", out{"POST", "/poc", RouteFromPoC}},
+		{"a blank PoC method", "", "", "", true, "\x1b[1m", "/poc", out{"", "/poc", RouteFromPoC}},
 	} {
 		m, tg, from := CandidateRoute(tc.evM, tc.evR, tc.run, tc.confirmed, tc.pocM, tc.pocP)
 		if got := (out{m, tg, from}); got != tc.want {
@@ -66,16 +74,38 @@ func TestCandidateRoute(t *testing.T) {
 		}
 	}
 	for in, want := range map[string][2]string{
-		"GET /items":   {"GET", "/items"},
-		"  POST  /a  ": {"POST", "/a"},
-		"/items":       {"", "/items"},
-		"get /items":   {"", "get /items"},
-		"GET":          {"", "GET"},
-		"HTTP://x /a":  {"", "HTTP://x /a"},
-		"A/B /c":       {"", "A/B /c"},
+		"GET /items":    {"GET", "/items"},
+		"  POST  /a  ":  {"POST", "/a"},
+		"/items":        {"", "/items"},
+		"get /items":    {"", "get /items"},
+		"GET":           {"GET", ""}, // a method alone: no route
+		" POST\t":       {"POST", ""},
+		"GET\n/x":       {"GET", "/x"},
+		"\x1b[1mGET /x": {"GET", "/x"},
+		"\u202e /x":     {"", "⟦U+202E⟧ /x"}, // a marked word is not a method
+		"GET \x1b[1m":   {"GET", ""},
+		"\n":            {"", ""},
+		"M-SEARCH *":    {"M-SEARCH", "*"},
+		"HTTP://x /a":   {"", "HTTP://x /a"},
+		"A/B /c":        {"", "A/B /c"},
 	} {
 		if m, tg := SplitRoute(in); [2]string{m, tg} != want {
 			t.Errorf("SplitRoute(%q) = %q %q, want %q", in, m, tg, want)
 		}
+	}
+}
+
+// TestRouteFieldRawCap: a raw field is read only to MaxRouteRawBytes, so
+// a view that keeps it cut there (RawRoute) gets the same result.
+func TestRouteFieldRawCap(t *testing.T) {
+	long := strings.Repeat(" ", MaxRouteRawBytes) + "/x"
+	if got := RouteField(long); got != "" {
+		t.Errorf("RouteField reads past the raw cap: %q", got)
+	}
+	if got := RouteField(RawRoute(long)); got != RouteField(long) {
+		t.Errorf("RawRoute changes the result: %q", got)
+	}
+	if got := RouteField(strings.Repeat("a", 2*MaxRouteBytes)); len(got) > MaxRouteBytes {
+		t.Errorf("RouteField is %d bytes, over MaxRouteBytes", len(got))
 	}
 }

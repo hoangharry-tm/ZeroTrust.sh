@@ -451,6 +451,18 @@ func TestCandidateRouteParity(t *testing.T) {
 		{"an event method, no route", "GET", "", "", "/reflect", "/reflect", true, false, false},
 		{"an event route of spaces, run.json /fetch", "GET", "   ", "GET /fetch", "GET /fetch", "GET /fetch", false, false, true},
 		{"an event route beats run.json's", "GET", " /items ", "GET /fetch", "GET /items", "GET /items", false, true, false},
+		// Hostile fields: both views give runfs.CandidateRoute the raw
+		// values, so a field of controls, escapes or format characters
+		// alone is no route in each, and a blank method is dropped.
+		{"an event route of a colour code alone", "GET", "\x1b[1m", "", "/reflect", "/reflect", true, false, false},
+		{"an event route of a line break alone", "GET", "\n", "", "/reflect", "/reflect", true, false, false},
+		{"an event route of CR LF and spaces, run.json /fetch", "GET", " \r\n ", "GET /fetch", "GET /fetch", "GET /fetch", false, false, true},
+		{"an event route of one space", "GET", " ", "", "/reflect", "/reflect", true, false, false},
+		{"an event route of a bidi override alone", "GET", "\u202e", "", "/reflect", "/reflect", true, false, false},
+		{"an event method of a line break, route /x", "\n", "/x", "", "/x", "/x", false, true, false},
+		{"an event route with a colour code in it", "GET", "/x\x1b[1m", "", "GET /x", "GET /x", false, true, false},
+		{"run.json's route a method alone", "", "", "GET", "/reflect", "/reflect", true, false, false},
+		{"run.json's route a bidi override alone", "", "", "\u202e", "/reflect", "/reflect", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -505,6 +517,15 @@ func TestCandidateRouteParity(t *testing.T) {
 			if got := strings.Contains(v.page, `<dt class="lab">Submitted route</dt>`); got != tc.submitted {
 				t.Errorf("report.html Submitted route row shown: %v, want %v", got, tc.submitted)
 			}
+			if tc.submitted && !strings.Contains(v.page, `<dt class="lab">Submitted route</dt><dd>`+tc.pageWant+`</dd>`) {
+				t.Errorf("report.html Submitted route row is not %q", tc.pageWant)
+			}
+			// run.json's route is a template row only when it names one
+			// the table does not show: here, under the event's route.
+			wantTpl := tc.submitted && tc.runRoute != ""
+			if got := strings.Contains(v.page, `<dt class="lab">Route template</dt>`); got != wantTpl {
+				t.Errorf("report.html Route template row shown: %v, want %v", got, wantTpl)
+			}
 			if got := strings.Contains(v.page, `<dt class="lab">PoC request</dt><dd>GET http://zt-target:8080/reflect?q=1</dd>`); got != tc.request {
 				t.Errorf("report.html PoC request row shown: %v, want %v", got, tc.request)
 			}
@@ -513,7 +534,8 @@ func TestCandidateRouteParity(t *testing.T) {
 }
 
 // TestPoCRouteSanitised: the PoC request's path is agent-written, so the
-// route taken from it is sanitised before the table shows it.
+// route taken from it is sanitised (by runfs.CandidateRoute, from the raw
+// value the TUI keeps) before the table shows it.
 func TestPoCRouteSanitised(t *testing.T) {
 	const id = "20261212-120000-cafe-001"
 	dir := t.TempDir()
@@ -522,12 +544,18 @@ func TestPoCRouteSanitised(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f := pocFinding(id, "/re\x1b[2Jflect\u202e")
-	f.PoC.Requests[0].Method = "G\x1b[1mET"
-	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
-	a := loadArtifacts(dir, nil)
-	if got := a.pocRoute[id]; got != [2]string{"GET", "/reflect⟦U+202E⟧"} { // the method's colour code dropped too
-		t.Errorf("route %q", got)
+	for method, want := range map[string]string{
+		"G\x1b[1mET": "GET", // the colour code dropped
+		"\u202e":     "",    // a method of a format character alone is none
+	} {
+		f := pocFinding(id, "/re\x1b[2Jflect\u202e")
+		f.PoC.Requests[0].Method = method
+		writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
+		a := loadArtifacts(dir, nil)
+		p := a.pocRoute[id] // raw: the shared rule sanitises it
+		if m, r, from := runfs.CandidateRoute("", "", "", true, p[0], p[1]); m != want || r != "/reflect⟦U+202E⟧" || from != runfs.RouteFromPoC {
+			t.Errorf("method %q: route %q %q from %v", method, m, r, from)
+		}
 	}
 }
 

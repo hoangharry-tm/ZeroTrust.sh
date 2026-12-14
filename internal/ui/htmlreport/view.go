@@ -558,7 +558,8 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		fv.Verdict, fv.Word = verdictView(string(core.VerdictConfirmed))
 		f, havePoC := in.pocs[c.ID]
 		// The route, by the order every view shares
-		// (runfs.CandidateRoute): the candidate_submitted event's, else
+		// (runfs.CandidateRoute, which takes the raw fields and
+		// sanitises them): the candidate_submitted event's, else
 		// run.json's, else the PoC request's. One from the PoC is its
 		// path alone in the table, marked; its detail row gives the
 		// method.
@@ -601,8 +602,10 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 				fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
 			}
 		}
-		if strings.TrimSpace(c.Route) != "" && line(methodPath(runfs.SplitRoute(c.Route))) != fv.Route {
-			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})
+		// run.json's route, when it names one (runfs.SplitRoute) and the
+		// table shows another.
+		if m, t := runfs.SplitRoute(c.Route); t != "" && line(methodPath(m, t)) != fv.Route {
+			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(strings.TrimSpace(m + " " + t))})
 		}
 		// Proven by: the shared rule (runfs.ConfirmingOracle), for an
 		// ID run.json confirms: the pocs file's kind, else the last

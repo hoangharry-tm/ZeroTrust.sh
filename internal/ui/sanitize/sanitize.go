@@ -89,6 +89,18 @@ func LineLimit(s string, maxBytes int) string {
 	return sanitize(s, true, maxBytes)
 }
 
+// Visible reports whether Line(s) shows anything but whitespace and the
+// marks sanitising puts in place of what it does not show as is: a stripped
+// escape sequence, a control picture (␤ ␍ ␛ …), a ⟦…⟧ marker for a format
+// character or a control string. A field made only of those names nothing
+// a reader could act on, so a caller may treat it as absent. Characters
+// that are text in s are counted as they are, a literal "␤" included.
+func Visible(s string) bool {
+	w := writer{limit: -1, probe: true}
+	scan(&w, s, true)
+	return w.seen
+}
+
 // Control characters the scanner treats specially.
 const (
 	vs16 = 0xfe0f // variation selector-16, dropped
@@ -117,8 +129,14 @@ func sanitize(s string, line bool, limit int) string {
 	} else {
 		w.b.Grow(limit)
 	}
+	scan(&w, s, line)
+	return w.String()
+}
 
-	for i := 0; i < len(s) && !w.full; {
+// scan is the pass itself. A probe writer (Visible) stops at the first
+// character shown as itself that is not whitespace.
+func scan(w *writer, s string, line bool) {
+	for i := 0; i < len(s) && !w.full && !(w.probe && w.seen); {
 		r, n := utf8.DecodeRuneInString(s[i:]) // invalid byte → (U+FFFD, 1)
 		switch {
 		case r == esc:
@@ -161,10 +179,12 @@ func sanitize(s string, line bool, limit int) string {
 			w.put(codepointMarker(r))
 		default:
 			w.putRune(r)
+			if !unicode.IsSpace(r) {
+				w.seen = true
+			}
 		}
 		i += n
 	}
-	return w.String()
 }
 
 // escSequence recognises a complete escape sequence whose ESC has already
@@ -338,6 +358,8 @@ type writer struct {
 	limit int  // < 0: unlimited
 	cut   int  // output length at the last boundary that still leaves room for Ellipsis
 	full  bool // a piece did not fit: the output is truncated
+	probe bool // Visible: stop once seen
+	seen  bool // a character shown as itself that is not whitespace was written
 }
 
 func (w *writer) put(p string) {

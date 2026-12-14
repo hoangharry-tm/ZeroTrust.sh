@@ -319,3 +319,31 @@ func FuzzText(f *testing.F) {
 		}
 	})
 }
+
+// TestVisible: a field shows something only when Line keeps a character as
+// itself that is not whitespace; escape sequences, controls, line breaks
+// and format characters, whatever marks they leave, do not count.
+func TestVisible(t *testing.T) {
+	for s, want := range map[string]bool{
+		"":                           false,
+		" ":                          false,
+		"\n":                         false,
+		" \r\n ":                     false,
+		"\t\r":                       false,
+		"\x1b[1m":                    false,
+		"\x1b]0;title\x07":           false,
+		"\u202e\u200b\u2028":         false,
+		"\x00\x7f\u0085":             false,
+		"\ufe0f":                     false,
+		"/x":                         true,
+		"\x1b[1m/x":                  true,
+		" \u202ea":                   true,
+		"␤":                          true, // the character itself, not a mark
+		"\xff":                       true, // shown as U+FFFD
+		strings.Repeat(" ", 9) + "x": true,
+	} {
+		if got := Visible(s); got != want {
+			t.Errorf("Visible(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
