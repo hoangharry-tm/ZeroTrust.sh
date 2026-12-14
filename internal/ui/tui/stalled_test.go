@@ -213,3 +213,57 @@ func TestToolsColumnCountsToolCalls(t *testing.T) {
 		t.Errorf("injection detail lacks TOOL CALLS 2:\n%s", frame)
 	}
 }
+
+// heldEvents: the attack stage starts at stalledBase, agent x is invoked
+// at +1s and sends its last event at last, and the attack stage ends with
+// end (status partial; a zero end is a stage_ended event with no time).
+func heldEvents(last time.Duration, end time.Time) []events.Event {
+	return []events.Event{
+		{Seq: 1, Time: stalledBase, Kind: events.EventStageStarted, Stage: "attack"},
+		{Seq: 2, Time: stalledBase.Add(time.Second), Kind: events.EventAgentInvoked, Stage: "attack", Agent: "exploit-x-0"},
+		{Seq: 3, Time: stalledBase.Add(last), Kind: events.EventBudgetTick, Stage: "attack", Agent: "exploit-x-0"},
+		{Seq: 4, Time: end, Kind: events.EventStageEnded, Stage: "attack", Status: "partial"},
+	}
+}
+
+// TestHeldUntilNeedsAnEnd: an attack stage that ended with no time on
+// record (a stage_ended event without one) has no end to run the last
+// agent to: it is not running, so the agent is not held to now either, and
+// its span is its own events'.
+func TestHeldUntilNeedsAnEnd(t *testing.T) {
+	s := newRunState()
+	for _, e := range heldEvents(2*time.Second, time.Time{}) {
+		s.apply(e)
+	}
+	now := stalledBase.Add(time.Hour)
+	if h := s.heldUntil(now); !h.IsZero() {
+		t.Errorf("heldUntil = %v, want none for an attack stage ended with no time", h)
+	}
+	if a := s.agentByName["exploit-x-0"]; a == nil || s.span(a, now) != time.Second {
+		t.Errorf("span of the last agent is not its own events' (1s)")
+	}
+}
+
+// TestUntilNeedsASecond: the agent invoked last is held to the end of the
+// attack stage, but the detail says so (UNTIL, NOTE) only when that adds a
+// second or more past its last event; under a second it is the agent's own
+// time, rounded away by every clock the pane shows.
+func TestUntilNeedsASecond(t *testing.T) {
+	for _, tc := range []struct {
+		gap  time.Duration
+		want bool
+	}{
+		{0, false},
+		{999 * time.Millisecond, false},
+		{time.Second, true},
+		{time.Minute, true},
+	} {
+		evs := heldEvents(10*time.Second, stalledBase.Add(10*time.Second+tc.gap))
+		m := replayModel(t, evs, 120, 44, modeNone, true)
+		selectAgent(t, m, "x")
+		frame := plain(m.render())
+		if got := strings.Contains(frame, "UNTIL      ") && strings.Contains(frame, "NOTE       This agent sent no event"); got != tc.want {
+			t.Errorf("%v past its last event: UNTIL and NOTE shown = %v, want %v:\n%s", tc.gap, got, tc.want, frame)
+		}
+	}
+}
