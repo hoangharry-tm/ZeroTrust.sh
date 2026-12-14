@@ -20,6 +20,7 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/pipeline"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/tui"
 )
 
@@ -242,7 +243,7 @@ func runPipeline(ctx context.Context, out, errOut io.Writer, cfg runConfig, ui r
 		return exitCode(1, err)
 	}
 
-	ui.title = fmt.Sprintf("%s / %s %s", sourceRoot, cfg.provider, cfg.model)
+	ui.title = runTitle(sourceRoot, string(cfg.provider), cfg.model)
 	ui.budget = cfg.budgetUSD
 	pcfg := buildPipelineConfig(cfg, tc, os.Getenv, runLogger(ui, errOut))
 	return executeRun(ctx, out, errOut, pcfg, ui)
@@ -524,4 +525,11 @@ func printSummary(out io.Writer, res pipeline.Result) {
 	}
 	fmt.Fprintf(&b, "confirmed findings: %d (of %d candidates)\n", len(res.Confirmed), res.CandidateCount)
 	_, _ = io.WriteString(out, b.String())
+}
+
+// runTitle is the live TUI's header: the target, shown as every view shows
+// a path (runfs.DisplayPath, so no absolute path reaches a screenshot),
+// then the provider and model.
+func runTitle(sourceRoot, provider, model string) string {
+	return fmt.Sprintf("%s / %s %s", runfs.DisplayPath(sourceRoot), provider, model)
 }

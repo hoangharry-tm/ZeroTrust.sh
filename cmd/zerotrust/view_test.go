@@ -337,3 +337,58 @@ func TestViewPlainReadsPoCsWithoutRunJSON(t *testing.T) {
 		t.Errorf("the pocs oracle is not shown without run.json:\n%s", out.String())
 	}
 }
+
+// TestViewTUITitleHidesTheRunPath: the replay's header names the run
+// directory relative to the working directory when it lies inside it,
+// otherwise by its final element only: an absolute path would put the
+// folders of this machine into every screenshot.
+func TestViewTUITitleHidesTheRunPath(t *testing.T) {
+	old := runTUIReplay
+	t.Cleanup(func() { runTUIReplay = old })
+	var got tui.Options
+	runTUIReplay = func(_ context.Context, _ []events.Event, opts tui.Options) error {
+		got = opts
+		return nil
+	}
+	tty := termEnv{stdinTTY: true, stdoutTTY: true, term: "xterm"}
+	b, err := os.ReadFile(eventsFixtures + "truncated.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := runDirWith(t, "truncated.jsonl", "")
+	work := t.TempDir()
+	t.Chdir(work)
+	inside := filepath.Join(work, "runs", "20261214-063740-2560")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inside, "events.jsonl"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{
+		inside:     "replay " + filepath.Join("runs", "20261214-063740-2560"),
+		outsideDir: "replay " + filepath.Base(outsideDir),
+	} {
+		if err := runView(context.Background(), &bytes.Buffer{}, &bytes.Buffer{}, tty, dir, viewFlags{ui: "tui", speed: 4}); err != nil {
+			t.Fatal(err)
+		}
+		if got.Title != want || got.RunDir != dir {
+			t.Errorf("title %q (run dir %q), want %q", got.Title, got.RunDir, want)
+		}
+	}
+}
+
+// TestRunTitleHidesTheTargetPath: the live header names the target as the
+// replay header names a run directory.
+func TestRunTitleHidesTheTargetPath(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	for in, want := range map[string]string{
+		filepath.Join(work, "testdata", "vulnapp"): filepath.Join("testdata", "vulnapp") + " / ollama m",
+		"/home/someone/private-folder/vulnapp":     "vulnapp / ollama m",
+	} {
+		if got := runTitle(in, "ollama", "m"); got != want {
+			t.Errorf("runTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

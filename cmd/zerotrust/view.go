@@ -99,7 +99,7 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 	switch mode {
 	case uiTUI:
 		err = runTUISafely(func() error {
-			return runTUIReplay(ctx, evs, tui.Options{RunDir: runDir, Speed: f.speed, Title: "replay " + runDir})
+			return runTUIReplay(ctx, evs, tui.Options{RunDir: runDir, Speed: f.speed, Title: "replay " + runfs.DisplayPath(runDir)})
 		})
 		// The warning would be hidden by the full-screen tui; say it after.
 		printWarning(errOut, warning)

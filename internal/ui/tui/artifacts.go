@@ -220,7 +220,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	}
 	r := &j.File
 	a.finalOK = true
-	a.runID, a.model, a.target, a.budget = runfs.RunIDText(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
+	a.runID, a.model, a.target, a.budget = runfs.RunIDText(r.RunID), cell(r.Model), cell(runfs.DisplayPath(r.Settings.TargetDir)), r.Settings.BudgetUSD
 	for _, n := range j.Notes {
 		a.note(n)
 	}
