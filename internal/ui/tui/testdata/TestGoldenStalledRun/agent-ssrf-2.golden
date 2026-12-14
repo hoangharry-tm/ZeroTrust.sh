@@ -3,7 +3,7 @@
 ┃ sandbox     done                  8.5s ┃│ AGENT      exploit-ssrf-2                                                  │
 ┃ recon       done                  3.5s ┃│ TOOL CALLS 0                                                               │
 ┃ oracle      done                  0.2s ┃│ ACTIVE     46:42                                                           │
-┃ attack      partial            60:00.0 ┃│ FIRST      17:13:30.100                                                    │
+┃ attack      partial            1:00:00 ┃│ FIRST      17:13:30.100                                                    │
 ┃ confirm     done                 25.8s ┃│ LAST EVENT 17:13:30.100                                                    │
 ┃ teardown    done                  8.0s ┃│ UNTIL      18:00:12.200, the end of the attack stage                       │
 ┃ report      done                  0.0s ┃│ NOTE       This agent sent no event after LAST EVENT. The engine runs one  │

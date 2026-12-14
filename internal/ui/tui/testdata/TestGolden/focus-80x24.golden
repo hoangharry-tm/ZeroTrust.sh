@@ -1,13 +1,13 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
 ┌─ STAGES ─────────────────┐┌─ EVIDENCE  #3 ───────────────────────────────────┐
-│ sandbox   done     38.4s ││ REQUEST                  RESPONSE      UNTRUSTED │
-│ recon     done     16.9s ││ No request or response   none recorded           │
-│ oracle    done      3.1s ││ is shown: a confirmed                            │
-│ attack    done    1:33.4 ││ finding's exchange                               │
-│ confirm   partial  52.0s ││ comes from its pocs                              │
-│ teardown  done      7.3s ││ file in the run                                  │
-│ report    done      0.2s ││ directory, which this                            │
-│ notes     1 warning      ││ view has not read.                               │
+│ sandbox  done      38.4s ││ REQUEST                  RESPONSE      UNTRUSTED │
+│ recon    done      16.9s ││ No request or response   none recorded           │
+│ oracle   done       3.1s ││ is shown: a confirmed                            │
+│ attack   done     1:33.4 ││ finding's exchange                               │
+│ confirm  partial   52.0s ││ comes from its pocs                              │
+│ teardown done       7.3s ││ file in the run                                  │
+│ report   done       0.2s ││ directory, which this                            │
+│ notes    1 warning       ││ view has not read.                               │
 │ a  agents                ││ browser  CONFIRMED  no exchange · no run directo…│
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓

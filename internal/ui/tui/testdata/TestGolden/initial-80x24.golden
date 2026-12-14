@@ -1,12 +1,12 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE ───────────────────────────────────────┐
-┃ sandbox   queued       — ┃│ waiting for the first event                      │
-┃ recon     queued       — ┃│                                                  │
-┃ oracle    queued       — ┃│                                                  │
-┃ attack    queued       — ┃│                                                  │
-┃ confirm   queued       — ┃│                                                  │
-┃ teardown  queued       — ┃│                                                  │
-┃ report    queued       — ┃│                                                  │
+┃ sandbox  queued        — ┃│ waiting for the first event                      │
+┃ recon    queued        — ┃│                                                  │
+┃ oracle   queued        — ┃│                                                  │
+┃ attack   queued        — ┃│                                                  │
+┃ confirm  queued        — ┃│                                                  │
+┃ teardown queued        — ┃│                                                  │
+┃ report   queued        — ┃│                                                  │
 ┃                          ┃│                                                  │
 ┃ a  agents                ┃│                                                  │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘

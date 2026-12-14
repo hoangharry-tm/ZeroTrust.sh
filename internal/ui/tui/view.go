@@ -185,10 +185,15 @@ func fmtClock(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-// fmtStage formats a stage duration: 38.2s under a minute, else 6:48.0.
+// fmtStage formats a stage duration: 38.2s under a minute, 6:48.0 under
+// an hour, else 1:00:12, as the header's elapsed time: at most seven
+// columns below ten hours.
 func fmtStage(d time.Duration) string {
 	if d < time.Minute {
 		return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + "s"
+	}
+	if d >= time.Hour {
+		return fmtClock(d)
 	}
 	ds := int(d / (100 * time.Millisecond))
 	return fmt.Sprintf("%d:%02d.%d", ds/600, ds/10%60, ds%10)
@@ -679,28 +684,27 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 			{text: fit("TIME", tw-agentNameW(tw)-callsW), role: rLabel}, {text: fitRight("TOOLS", callsW), role: rLabel}}
 	case lkStage:
 		st := r.stage
-		nameW := 12
-		if tw < 30 {
-			nameW = 10
-		}
+		nameW := stageNameW(tw)
 		word, wr := stageWord(st)
 		nr := rBody
 		if st.Status == statusRunning {
 			nr = rEmph
 		}
-		durW := 7
 		dur := m.stageDur(st)
 		ds, dr := "—", rFaint
 		if dur >= 0 {
 			ds, dr = fmtStage(dur), rMuted
 		}
+		// The duration keeps its full width and a space before it, so a
+		// status word never runs into it.
+		durW := max(7, width(ds))
 		if st.Name == "" {
 			nr = rFaint
 		}
 		return selRow(selected, line{
 			{text: fit(stageTitle(st), nameW), role: nr},
-			{text: fit(word, tw-nameW-durW), role: wr},
-			{text: fitRight(ds, durW), role: dr},
+			{text: fit(word, tw-nameW-durW-1), role: wr},
+			{text: " " + fitRight(ds, durW), role: dr},
 		}, tw+2)
 	case lkNotes:
 		gaps, warns, other := 0, 0, 0
@@ -724,10 +728,7 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 		if other > 0 {
 			parts = append(parts, plural(other, "note"))
 		}
-		nameW := 12
-		if tw < 30 {
-			nameW = 10
-		}
+		nameW := stageNameW(tw)
 		return selRow(selected, line{{text: fit("notes", nameW)}, {text: strings.Join(parts, ", "), role: rAccent}}, tw+2)
 	case lkAgent:
 		return selRow(selected, m.agentCells(r, tw), tw+2)
@@ -742,6 +743,16 @@ func plural(n int, w string) string {
 		return "1 " + w
 	}
 	return strconv.Itoa(n) + " " + w + "s"
+}
+
+// stageNameW is the width of the stage and notes rows' name column. The
+// narrow one still fits the longest engine stage name, teardown, and a
+// space.
+func stageNameW(tw int) int {
+	if tw >= 30 {
+		return 12
+	}
+	return 9
 }
 
 func agentNameW(tw int) int {

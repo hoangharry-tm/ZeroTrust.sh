@@ -3,7 +3,7 @@
 ┃ sandbox     done                  8.5s ┃│ REQUEST                               RESPONSE                   UNTRUSTED │
 ┃ recon       done                  3.5s ┃│ No request or response is recorded    none recorded                        │
 ┃ oracle      done                  0.2s ┃│ for a candidate that is not                                                │
-┃ attack      partial            60:00.0 ┃│ confirmed. The run writes a PoC and                                        │
+┃ attack      partial            1:00:00 ┃│ confirmed. The run writes a PoC and                                        │
 ┃ confirm     done                 25.8s ┃│ its oracle exchange (pocs/) for                                            │
 ┃ teardown    done                  8.0s ┃│ confirmed findings only, and                                               │
 ┃ report      done                  0.0s ┃│ proxy.jsonl does not say which                                             │
