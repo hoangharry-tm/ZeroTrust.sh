@@ -872,14 +872,16 @@ func (m *model) callCells(r leftRow, tw int) line {
 	}
 }
 
-// displayRoute is "METHOD route" with the route percent-decoded for reading,
-// then sanitised again: decoding can produce control bytes.
+// displayRoute is "METHOD route" with the method within
+// runfs.MaxMethodBytes (runfs.MethodField), so a long one cannot push the
+// route out of a row, and the route percent-decoded for reading, then
+// sanitised again: decoding can produce control bytes.
 func displayRoute(method, route string) string {
 	r := route
 	if d, err := url.PathUnescape(route); err == nil {
 		r = d
 	}
-	return cell(strings.TrimSpace(method + " " + r))
+	return cell(strings.TrimSpace(runfs.MethodField(method) + " " + r))
 }
 
 // ---- candidates table ---------------------------------------------------

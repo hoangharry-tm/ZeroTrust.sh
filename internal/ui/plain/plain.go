@@ -36,7 +36,7 @@ const (
 	maxTitle  = 120
 	maxRoute  = 160
 	maxDetail = 240
-	maxShort  = 40 // method, candidate ID, a raw unknown verdict
+	maxShort  = 40 // candidate ID, a raw unknown verdict
 )
 
 // Fixed column widths. A value that does not fit is cut, so a crafted
@@ -300,7 +300,7 @@ func (r *Renderer) candidate(e events.Event) {
 	if m, t, from := runfs.CandidateRoute(e.Method, e.Route, "", false, "", ""); from == runfs.RouteFromEvent {
 		route := sanitize.LineLimit(t, maxRoute)
 		if m != "" {
-			route = sanitize.LineLimit(m, maxShort) + " " + route
+			route = m + " " + route // within runfs.MaxMethodBytes
 		}
 		parts = append(parts, r.paint(theme.ANSI.Muted, route))
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // A tool call's pane shows a proxy.jsonl entry as the call's own exchange
@@ -251,7 +252,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		}
 	}
 	if k.Route != "" {
-		x.ReqHead = strings.TrimSpace(k.Method + " " + k.Route)
+		x.ReqHead = strings.TrimSpace(runfs.MethodField(k.Method) + " " + k.Route)
 	} else {
 		x.ReqHead = k.Tool
 	}

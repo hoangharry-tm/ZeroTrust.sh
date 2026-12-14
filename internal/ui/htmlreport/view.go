@@ -371,12 +371,15 @@ func safeSlug(s string) string {
 	return b.String()
 }
 
+// eventRoute is an event's "METHOD route" for a trace row, the method
+// within runfs.MaxMethodBytes (runfs.MethodField) so a long one cannot
+// push the route out of the row.
 func eventRoute(e events.Event) string {
 	if e.Route == "" {
 		return ""
 	}
-	if e.Method != "" {
-		return e.Method + " " + e.Route
+	if m := runfs.MethodField(e.Method); m != "" {
+		return m + " " + e.Route
 	}
 	return e.Route
 }
@@ -807,7 +810,7 @@ func requestPane(label, aside string, r *core.HTTPRequest) pane {
 		return p
 	}
 	var b strings.Builder
-	b.WriteString(sanitize.LineLimit(r.Method, 32))
+	b.WriteString(runfs.MethodField(r.Method))
 	b.WriteByte(' ')
 	b.WriteString(sanitize.LineLimit(r.URL, textCap))
 	b.WriteByte('\n')
@@ -942,7 +945,7 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	case events.EventAgentInvoked:
 		return "agent", "lead-faint", join(e.Agent, "invoked")
 	case events.EventToolCalled:
-		return "tool", "lead-faint", join(e.Agent+" → "+e.Tool, strings.TrimSpace(e.Method+" "+e.Route), e.Detail)
+		return "tool", "lead-faint", join(e.Agent+" → "+e.Tool, strings.TrimSpace(runfs.MethodField(e.Method)+" "+e.Route), e.Detail)
 	case events.EventToolReturned:
 		st := ""
 		if e.HTTPStatus != 0 {

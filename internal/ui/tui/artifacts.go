@@ -559,9 +559,12 @@ func requestURI(raw string) string {
 	return u.RequestURI()
 }
 
+// formatRequest is a request's head and body for a pane. The method is
+// within runfs.MaxMethodBytes (runfs.MethodField), as report.html shows
+// it, so a long one cannot push the URL out of the head.
 func formatRequest(r core.HTTPRequest) (head, bodyText string) {
 	var b strings.Builder
-	b.WriteString(r.Method)
+	b.WriteString(runfs.MethodField(r.Method))
 	b.WriteByte(' ')
 	b.WriteString(requestURI(r.URL))
 	hasHost := false
