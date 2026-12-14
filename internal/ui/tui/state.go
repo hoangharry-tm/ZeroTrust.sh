@@ -150,6 +150,21 @@ func (k *toolCall) shown() (method, route string) {
 	return runfs.MethodField(k.Method), runfs.RouteField(k.Route)
 }
 
+// routed reports whether the call names a route a view can show: one
+// whose shown form is empty (whitespace, controls or marks alone) is no
+// route, so it is never matched to a proxy.jsonl entry either.
+func (k *toolCall) routed() bool {
+	_, r := k.shown()
+	return r != ""
+}
+
+// cutRaw reports whether a raw method or route is longer than
+// runfs.RawRoute keeps: such a call is keyed on a prefix, so it is never
+// matched.
+func cutRaw(method, route string) bool {
+	return len(method) > runfs.MaxRouteRawBytes || len(route) > runfs.MaxRouteRawBytes
+}
+
 // callRef names a tool call across two states folded from the same
 // events: its agent's key and its per-agent ID.
 type callRef struct {
@@ -173,6 +188,10 @@ type toolCall struct {
 	// execute_tool matched: its Called is the return's time, not when the
 	// call began, so it has no window to match proxy.jsonl in.
 	orphan bool
+	// cut marks a call whose raw method or route was longer than
+	// runfs.RawRoute keeps (cutRaw): its key would be a prefix, which
+	// another request could share, so it is never matched.
+	cut bool
 }
 
 type agent struct {
@@ -418,7 +437,7 @@ func (s *runState) apply(e events.Event) {
 		}
 		a.addCall(&toolCall{
 			Agent: a.Name, Tool: cell(e.Tool), Method: runfs.RawRoute(e.Method), Route: runfs.RawRoute(e.Route),
-			Args: callText(e.Detail), Called: t,
+			Args: callText(e.Detail), Called: t, cut: cutRaw(e.Method, e.Route),
 		})
 	case events.EventToolReturned:
 		if a == nil {
@@ -447,15 +466,17 @@ func (s *runState) apply(e events.Event) {
 			call = byTool
 		}
 		if call == nil {
-			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t, orphan: true}
+			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t, orphan: true, cut: cutRaw(e.Method, e.Route)}
 			a.addCall(call)
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
 		if call.Route == "" {
 			call.Route = route
+			call.cut = call.cut || cutRaw("", e.Route)
 		}
 		if call.Method == "" {
 			call.Method = method
+			call.cut = call.cut || cutRaw(e.Method, "")
 		}
 	case events.EventCandidateSubmitted:
 		c := s.candidateFor(e.CandidateID)

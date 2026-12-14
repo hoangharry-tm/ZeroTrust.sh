@@ -10,6 +10,7 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
 // A tool call's pane shows a proxy.jsonl entry as the call's own exchange
@@ -99,7 +100,7 @@ func newCallPlan(evs []events.Event) callPlan {
 	all := map[string][]*toolCall{}
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
-			if k.Route != "" && !k.orphan && !k.Called.IsZero() {
+			if k.routed() && !k.cut && !k.orphan && !k.Called.IsZero() {
 				rk := routeKey(k.Method, k.Route)
 				all[rk] = append(all[rk], k)
 			}
@@ -192,7 +193,7 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // load, and an open call's entry is the future there.
 func callExchange(k *toolCall, a artifacts) *exchange {
 	m := a.calls[k.ref]
-	if k.Done && k.Route != "" && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
+	if k.Done && k.routed() && !k.cut && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -208,8 +209,12 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		return &x
 	}
 	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
-	if k.Route != "" && a.matched && a.refsOK {
+	routed := k.routed()
+	if routed && a.matched && a.refsOK {
 		switch n := a.plan.overlap[k.ref]; {
+		case k.cut:
+			x.Source += "; its method or route is longer than the matching limit, so no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · route longer than the matching limit, not matched"
 		case !k.Done:
 			x.Source += "; it has not returned, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · not returned, no proxy entry matched"
@@ -224,7 +229,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			x.Source += "; it ran at the same time as " + other + " with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a same-route call, no proxy entry shown"
 		case m == nil && a.plan.total[routeKey(k.Method, k.Route)] == 0:
-			x.Source += "; proxy.jsonl has no entry with its method and route at all"
+			x.Source += "; proxy.jsonl has no entry with its method and route at all" + hiddenNote(k)
 			x.Brief = "events.jsonl · no proxy entry on its route"
 		case m == nil:
 			t := a.plan.total[routeKey(k.Method, k.Route)]
@@ -263,10 +268,22 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		}
 	case !k.Done:
 		x.RespHead = "(waiting for the tool)"
-	case k.Route != "":
+	case routed:
 		x.RespHead = "(no HTTP status)"
 	}
 	return x
+}
+
+// hiddenNote is said, when proxy.jsonl has no entry with a call's method
+// and route, of a call whose method or route holds characters a view
+// shows as marks (controls, escapes, format characters): an entry may
+// read the same as its request line, but none matches it exactly.
+func hiddenNote(k *toolCall) string {
+	m, r := strings.TrimSpace(k.Method), strings.TrimSpace(k.Route)
+	if sanitize.Line(m) == m && sanitize.Line(r) == r {
+		return ""
+	}
+	return " (its method or route holds characters shown as marks, so no logged entry matches it exactly)"
 }
 
 // idText is an entry ID as shown: sanitised, or a placeholder for none.
