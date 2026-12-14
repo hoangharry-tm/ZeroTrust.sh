@@ -48,9 +48,10 @@ in every file:
 
 The placeholders contain no angle brackets, so they stay inert in HTML, JSON
 and decoded request bodies. Each value was also replaced in its URL-encoded,
-hex and base64 forms. `proxy.jsonl` stores bodies base64-encoded; for each of
-the 11 messages whose body changed, `Content-Length` was recomputed to match
-the new body.
+hex and base64 forms. Message bodies are stored base64-encoded, and 11 of
+them changed: 8 in `proxy.jsonl`, and the oracle's evidence response in each
+of `pocs/` 001, 004 and 006. For each of those messages `Content-Length` was
+recomputed to match the new body.
 
 The numbering has a gap: there is no `TOKEN-11`. That value was part of the
 victim's password, and the whole password was replaced by `CRED-01` first,

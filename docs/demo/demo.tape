@@ -46,8 +46,9 @@ Type "zerotrust view runs/20261214-063740-2560 --speed 12"
 Sleep 600ms
 Enter
 
-# The replay of the whole run: about 18 s at --speed 12 (measured; the elapsed
-# clock reads 3:28 from the 18th second on). 20 s leaves a margin before Tab.
+# The replay of the whole run takes about 16 s from Enter at --speed 12
+# (measured); the elapsed clock reaches 3:28 about 19 s into the GIF. 20 s
+# leaves a margin before Tab.
 Sleep 20s
 
 # Two Tabs move focus to the candidates table; arrows select, the evidence
