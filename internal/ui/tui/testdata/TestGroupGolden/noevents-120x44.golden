@@ -1,0 +1,44 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                     elapsed 0:00    budget $0.00 spent 
+┌─ STAGES ───────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────┐
+│ sandbox     queued                   — ││ VERDICT    CONFIRMED · each by its own oracle                              │
+│ recon       queued                   — ││ CLASS      injection                                                       │
+│ oracle      queued                   — ││ ROUTE      /items · from the PoC request                                   │
+│ attack      queued                   — ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│ confirm     queued                   — ││            confirmed on its own, and run.json lists every one.             │
+│ teardown    queued                   — ││ MEMBERS    20261201-090000-gr04-001, 20261201-090000-gr04-002,             │
+│ report      queued                   — ││            20261201-090000-gr04-003, 20261201-090000-gr04-004              │
+│                                        ││                                                                            │
+│ AGENT         TIME               TOOLS ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││ ⏎ → shows its members                                                      │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  7  7 confirmed · 3 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS      ROUTE                                                        PROVEN BY   AGENT         ┃
+┃▌› + CONFIRMED      injection  /items  4 candidates · 001, 002, 003, 004                                              ┃
+┃▌  5 CONFIRMED      ssrf       GET /fetch                                                   oob         exploit-ssrf  ┃
+┃▌  6 CONFIRMED      ssrf       GET /fetch                                                   oob         exploit-ssrf  ┃
+┃▌  7 CONFIRMED      ssti       GET /render                                                  canary      exploit-ssti  ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃   confirmed = reproduced against a freshly reset target                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit                   run 20261201-090000-gr04 

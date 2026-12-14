@@ -1,0 +1,48 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                                         elapsed 1:06    budget $0.00 spent 
+┌─ STAGES ───────────────────────────────────┐┌─ GROUP  3 candidates ──────────────────────────────────────────────────────────────────────┐
+│ sandbox     done                      2.0s ││ VERDICT    CONFIRMED · each by its own oracle                                              │
+│ recon       done                      2.0s ││ CLASS      injection                                                                       │
+│ oracle      done                      2.0s ││ ROUTE      GET /items                                                                      │
+│ attack      done                     30.0s ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│ confirm     done                     20.0s ││            own, and run.json lists every one.                                              │
+│ teardown    done                      2.0s ││ MEMBERS    20261201-090000-gr01-001, 20261201-090000-gr01-003, 20261201-090000-gr01-005    │
+│ report      done                      2.0s ││                                                                                            │
+│                                            ││                                                                                            │
+│ AGENT         TIME                   TOOLS ││                                                                                            │
+│ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││                                                                                            │
+│ ssrf          ━╸───────────────   0:02   0 ││                                                                                            │
+│ xss           ━╸───────────────   0:02   0 ││                                                                                            │
+│ authz         ─────────────────   0:00   0 ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││ ⏎ ← hides its members                                                                      │
+└────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  22  19 confirmed · 13 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS      ROUTE                                                                           PROVEN BY   AGENT         ┃
+┃▌›  − CONFIRMED      injection  GET /items  3 candidates · 001, 003, 005                                                                  ┃
+┃▌  ├  1 CONFIRMED      injection  GET /items                                                                    canary      injection     ┃
+┃▌  ├  3 CONFIRMED      injection  GET /items                                                                    canary      injection     ┃
+┃▌  └  5 CONFIRMED      injection  GET /items                                                                    canary      injection     ┃
+┃▌   2 CONFIRMED      ssrf       GET /fetch                                                                      oob         ssrf          ┃
+┃▌   4 CONFIRMED      ssrf       GET /fetch                                                                      oob         ssrf          ┃
+┃▌   + CONFIRMED      xss        GET /items  3 candidates · 006, 007, 008                                                                  ┃
+┃▌   9 CONFIRMED      injection  GET /search?q=1                                                                 canary      injection     ┃
+┃▌  10 CONFIRMED      injection  GET /search?q=2                                                                 canary      injection     ┃
+┃▌  11 CONFIRMED      injection  GET /search?q=1                                                                 canary      injection     ┃
+┃▌  12 CONFIRMED      injection  GET /a b                                                                        canary      injection     ┃
+┃▌  13 CONFIRMED      injection  GET /a b                                                                        canary      injection     ┃
+┃▌  14 CONFIRMED      injection  GET /A b                                                                        canary      injection     ┃
+┃▌  15 CONFIRMED      injection  —                                                                               canary      injection     ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ ← collapse   / filter   ? help   q quit                                     run 20261201-090000-gr01 

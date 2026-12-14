@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+┌─ STAGES ─────────────────┐┌─ EVIDENCE  #1 ───────────────────────────────────┐
+│ sandbox  done       2.0s ││ REQUEST                  RESPONSE      UNTRUSTED │
+│ recon    done       2.0s ││ GET /items               —                       │
+│ oracle   done       2.0s ││ Host: zt-target:5000                             │
+│ attack   done      30.0s ││                                                  │
+│ confirm  done      20.0s ││                                                  │
+│ teardown done       2.0s ││                                                  │
+│ report   done       2.0s ││                                                  │
+│                          ││                                                  │
+│ a  agents                ││ canary  CONFIRMED  PoC request 1, agent-written …│
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+┏━ CANDIDATES  4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS     ROUTE                                 PROVEN BY ┃
+┃▌› 1 CONFIRMED      injection GET /items                            canary    ┃
+┃   2 UNCONFIRMED    xss       GET /q                                —         ┃
+┃   3 UNCONFIRMED    xss       GET /q                                —         ┃
+┃   4 UNCONFIRMED    xss       GET /q                                —         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ evidence   / filter   ? help   q quit    

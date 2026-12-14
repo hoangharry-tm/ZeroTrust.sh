@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+┌─ STAGES ─────────────────┐┌─ GROUP  4 candidates ────────────────────────────┐
+│ sandbox  queued        — ││ VERDICT    CONFIRMED · each by its own oracle    │
+│ recon    queued        — ││ CLASS      injection                             │
+│ oracle   queued        — ││ ROUTE      /items · from the PoC request         │
+│ attack   queued        — ││ NOTE       Grouped for reading only: each        │
+│ confirm  queued        — ││            candidate was submitted and confirmed │
+│ teardown queued        — ││            on its own, and run.json lists every  │
+│ report   queued        — ││   ↓ 5 more                                       │
+│                          ││                                                  │
+│ a  agents                ││ ⏎ → shows its members                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+┏━ CANDIDATES  7  7 confirmed · 3 distinct by class and route ━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS     ROUTE                                 PROVEN BY ┃
+┃▌› + CONFIRMED      injection /items  4 candidates · 001, 002, 003, 004       ┃
+┃▌  5 CONFIRMED      ssrf      GET /fetch                            oob       ┃
+┃▌  6 CONFIRMED      ssrf      GET /fetch                            oob       ┃
+┃▌  7 CONFIRMED      ssti      GET /render                           canary    ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit    

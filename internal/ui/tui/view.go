@@ -1056,6 +1056,7 @@ func (m *model) candPane(lay layout) []line {
 	iw := w - 2
 	focused := m.focus == paneCands && !m.help
 	cs := m.visibleCands()
+	items, gr := m.candItems()
 	maxNum := 1
 	for _, c := range m.st.cands {
 		maxNum = max(maxNum, c.Num)
@@ -1079,12 +1080,17 @@ func (m *model) candPane(lay layout) []line {
 	inner := []line{hdr}
 	view := h - 3
 	sel := -1
-	if len(cs) > 0 {
-		sel = m.candIndex(cs)
+	if len(items) > 0 {
+		sel = m.itemIndex(items, gr)
 	}
-	m.candOff = scrollTo(m.candOff, sel, view, len(cs))
-	for i := m.candOff; i < len(cs) && len(inner) <= view; i++ {
-		inner = append(inner, m.candRow(cs[i], cols, iw, i == sel))
+	m.candOff = scrollTo(m.candOff, sel, view, len(items))
+	for i := m.candOff; i < len(items) && len(inner) <= view; i++ {
+		it := items[i]
+		if it.header() {
+			inner = append(inner, m.groupRow(gr.Groups[it.g], cols, iw, i == sel))
+			continue
+		}
+		inner = append(inner, m.memberRow(it.c, it.branch, cols, iw, i == sel))
 	}
 	// The legend says what CONFIRMED means, where a spare row allows.
 	if !lay.Compact && len(inner) < view+1 && len(cs) > 0 {
@@ -1102,6 +1108,12 @@ func (m *model) candPane(lay layout) []line {
 		}
 		inner = append(inner, line{{text: "   "}, {text: msg, role: rFaint}})
 	}
+	// When some candidates group, the title says how many are confirmed
+	// and how many of them are distinct (runfs.Grouping.Summary), after
+	// the title, which it never pushes out.
+	if s := gr.Summary(); s != "" {
+		return boxFaint(w, h, title, truncate("  "+s, max(0, w-6-width(title))), focused, inner)
+	}
 	return box(w, h, title, focused, inner)
 }
 
@@ -1113,6 +1125,13 @@ func dash(s string) (string, role) {
 }
 
 func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line {
+	return m.memberRow(c, "", cols, iw, selected)
+}
+
+// memberRow is candRow for a member of an open group: branch is its tree
+// mark, which sets the row in, its ROUTE column that much narrower. With
+// no branch it is candRow.
+func (m *model) memberRow(c *candidate, branch string, cols candCols, iw int, selected bool) line {
 	v := c.verdictOf()
 	rule := seg{text: " "}
 	if v == verdictConfirmed {
@@ -1131,10 +1150,16 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 	}
 	orc, or := dash(c.oracleName(&m.arts))
 	cls, cr := dash(c.Class)
-	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
+	cells := line{{text: " "}}
+	routeW := cols.routeW
+	if branch != "" {
+		cells = append(cells, seg{text: branch, role: rFaint})
+		routeW = max(1, routeW-width(branch))
+	}
+	cells = append(cells, line{{text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
 		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
 		{text: fit(cls, 9), role: cr}, {text: strings.Repeat(" ", cols.clsGap)},
-		{text: fit(route, cols.routeW), role: rr}, {text: "  "}}
+		{text: fit(route, routeW), role: rr}, {text: "  "}}...)
 	if cols.titleW > 0 {
 		t, tr := dash(c.Title)
 		if tr == rBody {
@@ -1255,7 +1280,20 @@ func (m *model) hints() []hint {
 	case paneDetail:
 		hs = append(hs, hint{"↑↓", "scroll", 5})
 	case paneCands:
-		hs = append(hs, hint{"↑↓", "select", 5}, hint{"⏎", "evidence", 6})
+		hs = append(hs, hint{"↑↓", "select", 5})
+		// A group's own row opens and closes; a member's row opens its
+		// evidence, and ← closes its group.
+		it, gr, ok := m.selectedItem()
+		switch {
+		case ok && it.header() && m.groupOpen[gr.Groups[it.g].Key]:
+			hs = append(hs, hint{"⏎ ←", "collapse", 6})
+		case ok && it.header():
+			hs = append(hs, hint{"⏎ →", "expand", 6})
+		case ok && it.g >= 0:
+			hs = append(hs, hint{"⏎", "evidence", 6}, hint{"←", "collapse", 6})
+		default:
+			hs = append(hs, hint{"⏎", "evidence", 6})
+		}
 	}
 	if m.ctl != nil && !m.done {
 		speed, paused := m.ctl.get()
@@ -1352,6 +1390,11 @@ func (m *model) helpPane(w, h int) []line {
 		{"g G", "first, last"},
 		{"?", "close this help"},
 		{"q  ctrl+c", "quit; while a live run goes, cancel it, then leave the view"},
+	}
+	// The group keys are listed only when some candidates group, so a
+	// run with no group shows the help it always did.
+	if len(m.grouping().Groups) > 0 {
+		keys = append(keys[:3:3], append([]row{{"→ ←", "open or close a candidate group; enter does too"}}, keys[3:]...)...)
 	}
 	if m.ctl != nil {
 		keys = append(keys[:len(keys)-1:len(keys)-1], row{"space", "pause or resume the replay"},

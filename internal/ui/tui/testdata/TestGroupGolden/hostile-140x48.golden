@@ -1,0 +1,48 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                                         elapsed 1:06    budget $0.00 spent 
+┌─ STAGES ───────────────────────────────────┐┌─ EVIDENCE  #18 ────────────────────────────────────────────────────────────────────────────┐
+│ sandbox     done                      2.0s ││ REQUEST                                       RESPONSE                           UNTRUSTED │
+│ recon       done                      2.0s ││ GET /items                                    —                                            │
+│ oracle      done                      2.0s ││ Host: zt-target:5000                                                                       │
+│ attack      done                     30.0s ││                                                                                            │
+│ confirm     done                     20.0s ││                                                                                            │
+│ teardown    done                      2.0s ││                                                                                            │
+│ report      done                      2.0s ││                                                                                            │
+│                                            ││                                                                                            │
+│ AGENT         TIME                   TOOLS ││                                                                                            │
+│ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││                                                                                            │
+│ xss           ━╸───────────────   0:02   0 ││                                                                                            │
+│ ssrf          ━━───────────────   0:03   0 ││                                                                                            │
+│ <img src=x o… ━━───────────────   0:03   0 ││                                                                                            │
+│ "exploit-inj… ━━───────────────   0:03   0 ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││                                                                                            │
+│                                            ││ PROVEN BY  canary                                                                          │
+│                                            ││ DETAIL     fixture evidence from the canary oracle                                         │
+│                                            ││ VERDICT    CONFIRMED                                                                       │
+│                                            ││ SOURCE     PoC request 1, agent-written · pocs/20261201-090000-gr02-018.json               │
+│                                            ││ CLAIM      Candidate 18                                                                    │
+│                                            ││                                                                                            │
+│                                            ││ the response is shown as inert text, never rendered                                        │
+└────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  18  18 confirmed · 16 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS      ROUTE                                                                           PROVEN BY   AGENT         ┃
+┃▌   3 CONFIRMED      injection  GET /x                                                                          canary      injection     ┃
+┃▌   4 CONFIRMED      xss        GET /q⟦U+202E⟧                                                                  browser     xss           ┃
+┃▌   5 CONFIRMED      xss        GET /q⟦U+202E⟧                                                                  browser     xss           ┃
+┃▌   6 CONFIRMED      xss        GET /q⟦U+202E⟧                                                                  browser     xss           ┃
+┃▌   7 CONFIRMED      ssrf       GET /l/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…  oob         ssrf          ┃
+┃▌   8 CONFIRMED      ssrf       GET /l/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…  oob         ssrf          ┃
+┃▌   9 CONFIRMED      ssrf       GET /l/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…  oob         ssrf          ┃
+┃▌   + CONFIRMED      <img src…  GET /p/{id}?<script>alert(1)</script>  3 candidates · 010, 011, 012                                       ┃
+┃▌  13 CONFIRMED      injection  GET /items                                                                      canary      "exploit-inj… ┃
+┃▌  14 CONFIRMED      injection  GET /items                                                                      canary      "exploit-inj… ┃
+┃▌  15 CONFIRMED      injection  GET /items                                                                      canary      "exploit-inj… ┃
+┃▌  16 CONFIRMED      injection  GET /items                                                                      canary      injection     ┃
+┃▌  17 CONFIRMED      injection  GET /items                                                                      canary      injection     ┃
+┃▌› 18 CONFIRMED      injection  GET /items                                                                      canary      injection     ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ evidence   / filter   ? help   q quit                                       run 20261201-090000-gr02 

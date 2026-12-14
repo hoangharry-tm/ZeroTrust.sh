@@ -78,8 +78,11 @@ func (m *model) detail(iw, ih int, compact bool) detailView {
 			}
 		}
 	}
-	if c := m.selectedCand(); c != nil {
-		return m.candDetail(c, iw, ih, compact)
+	if it, gr, ok := m.selectedItem(); ok {
+		if it.header() {
+			return m.groupDetail(gr.Groups[it.g], iw)
+		}
+		return m.candDetail(it.c, iw, ih, compact)
 	}
 	if st := m.st.running(); st != nil {
 		return m.stageDetail(st, iw)

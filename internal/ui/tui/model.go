@@ -147,6 +147,11 @@ type model struct {
 	leftOff    int
 	candSel    string
 	candOff    int
+	// candGroup is the key of the group whose own row is selected
+	// (runfs.Group.Key), "" when the selection is a candidate (candSel);
+	// groupOpen holds the keys of the open groups (group.go).
+	candGroup  string
+	groupOpen  map[string]bool
 	detailOff  int
 	showAgents bool
 	help       bool
@@ -371,6 +376,16 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.move(1 << 20)
 	case "enter":
 		m.enter()
+	case "right", "l":
+		if m.focus == paneCands {
+			if it, _, ok := m.selectedItem(); ok && it.header() {
+				m.openGroup(true)
+			}
+		}
+	case "left", "h":
+		if m.focus == paneCands {
+			m.openGroup(false)
+		}
 	}
 	return nil
 }
@@ -403,12 +418,12 @@ func (m *model) move(d int) {
 		}
 		m.detailSrc, m.detailOff = paneLeft, 0
 	case paneCands:
-		cs := m.visibleCands()
-		if len(cs) == 0 {
+		items, gr := m.candItems()
+		if len(items) == 0 {
 			return
 		}
-		i := clampInt(m.candIndex(cs)+d, 0, len(cs)-1)
-		m.candSel = cs[i].ID
+		i := clampInt(m.itemIndex(items, gr)+d, 0, len(items)-1)
+		m.selectItem(items[i], gr)
 		m.detailSrc, m.detailOff = paneCands, 0
 	case paneDetail:
 		m.detailOff = max(0, m.detailOff+d)
@@ -430,6 +445,13 @@ func (m *model) enter() {
 		}
 		m.detailSrc = paneLeft
 	case paneCands:
+		// A group's own row opens or closes the group; any other row
+		// opens its evidence.
+		if it, gr, ok := m.selectedItem(); ok && it.header() {
+			m.openGroup(!m.groupOpen[gr.Groups[it.g].Key])
+			m.detailSrc, m.detailOff = paneCands, 0
+			return
+		}
 		m.detailSrc, m.focus, m.detailOff = paneCands, paneDetail, 0
 	}
 }
@@ -453,21 +475,14 @@ func (m *model) visibleCands() []*candidate {
 	return out
 }
 
-func (m *model) candIndex(cs []*candidate) int {
-	for i, c := range cs {
-		if c.ID == m.candSel {
-			return i
-		}
-	}
-	return 0
-}
-
+// selectedCand is the candidate of the selected row, nil when the table
+// is empty or the selection is a group's own row.
 func (m *model) selectedCand() *candidate {
-	cs := m.visibleCands()
-	if len(cs) == 0 {
+	it, _, ok := m.selectedItem()
+	if !ok {
 		return nil
 	}
-	return cs[m.candIndex(cs)]
+	return it.c
 }
 
 // runID is the run's ID from whatever source has it.

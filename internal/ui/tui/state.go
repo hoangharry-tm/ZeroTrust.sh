@@ -336,6 +336,10 @@ type candidate struct {
 	// decoded run.json does not list: it shows as pending, never with the
 	// events' verdict, until merge drops it (useFinal).
 	unlisted bool
+	// rawClass is the first candidate_submitted event's class, raw, cut
+	// one byte past runfs.MaxGroupClassBytes (groupClass): grouping reads
+	// it (runfs.CandidateGroupID). Never displayed.
+	rawClass string
 }
 
 // runState is everything the TUI knows about a run, folded from events (and,
@@ -686,7 +690,7 @@ func (s *runState) apply(e events.Event) {
 		// The first event's fields; a repeat does not replace them.
 		if !c.fields {
 			c.fields = true
-			c.Class, c.Title = cell(e.Class), cell(e.Title)
+			c.Class, c.Title, c.rawClass = cell(e.Class), cell(e.Title), groupClass(e.Class)
 			c.Method, c.Route, c.Submitted = runfs.RawRoute(e.Method), runfs.RawRoute(e.Route), t
 			if a != nil {
 				c.Agent = a.Name

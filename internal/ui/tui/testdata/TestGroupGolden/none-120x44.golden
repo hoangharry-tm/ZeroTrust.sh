@@ -1,0 +1,44 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                     elapsed 1:06    budget $0.00 spent 
+┌─ STAGES ───────────────────────────────┐┌─ EVIDENCE  #1 ─────────────────────────────────────────────────────────────┐
+│ sandbox     done                  2.0s ││ REQUEST                               RESPONSE                   UNTRUSTED │
+│ recon       done                  2.0s ││ GET /items                            —                                    │
+│ oracle      done                  2.0s ││ Host: zt-target:5000                                                       │
+│ attack      done                 30.0s ││                                                                            │
+│ confirm     done                 20.0s ││                                                                            │
+│ teardown    done                  2.0s ││                                                                            │
+│ report      done                  2.0s ││                                                                            │
+│                                        ││                                                                            │
+│ AGENT         TIME               TOOLS ││                                                                            │
+│ injection     ─────────────   0:00   0 ││                                                                            │
+│ xss           ━━━━━━━━━━━━━   0:12   0 ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││ PROVEN BY  canary                                                          │
+│                                        ││ DETAIL     fixture evidence from the canary oracle                         │
+│                                        ││ VERDICT    CONFIRMED                                                       │
+│                                        ││ SOURCE     PoC request 1, agent-written ·                                  │
+│                                        ││            pocs/20261201-090000-gr05-001.json                              │
+│                                        ││ CLAIM      Candidate 1                                                     │
+│                                        ││                                                                            │
+│                                        ││ the response is shown as inert text, never rendered                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   # VERDICT        CLASS      ROUTE                                                        PROVEN BY   AGENT         ┃
+┃▌› 1 CONFIRMED      injection  GET /items                                                   canary      injection     ┃
+┃   2 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
+┃   3 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
+┃   4 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃   confirmed = reproduced against a freshly reset target                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ evidence   / filter   ? help   q quit                   run 20261201-090000-gr05 

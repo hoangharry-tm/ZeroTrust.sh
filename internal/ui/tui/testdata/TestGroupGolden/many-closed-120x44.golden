@@ -1,0 +1,44 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                     elapsed 1:06    budget $0.00 spent 
+┌─ STAGES ───────────────────────────────┐┌─ GROUP  55 candidates ─────────────────────────────────────────────────────┐
+│ sandbox     done                  2.0s ││ VERDICT    CONFIRMED · each by its own oracle                              │
+│ recon       done                  2.0s ││ CLASS      injection                                                       │
+│ oracle      done                  2.0s ││ ROUTE      /items · from the PoC request                                   │
+│ attack      done                 30.0s ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│ confirm     done                 20.0s ││            confirmed on its own, and run.json lists every one.             │
+│ teardown    done                  2.0s ││ MEMBERS    20261201-090000-gr03-001, 20261201-090000-gr03-002,             │
+│ report      done                  2.0s ││            20261201-090000-gr03-003, 20261201-090000-gr03-004,             │
+│                                        ││            20261201-090000-gr03-005, 20261201-090000-gr03-006,             │
+│ AGENT         TIME               TOOLS ││            20261201-090000-gr03-007, 20261201-090000-gr03-008,             │
+│ injection     ━━━━━━━━━━━━━   0:24   0 ││            20261201-090000-gr03-009, 20261201-090000-gr03-010,             │
+│ ssti          ─────────────   0:00   0 ││            20261201-090000-gr03-011, 20261201-090000-gr03-012,             │
+│                                        ││            20261201-090000-gr03-013, 20261201-090000-gr03-014,             │
+│                                        ││            20261201-090000-gr03-015, 20261201-090000-gr03-016,             │
+│                                        ││            20261201-090000-gr03-017, 20261201-090000-gr03-018,             │
+│                                        ││            20261201-090000-gr03-019, 20261201-090000-gr03-020,             │
+│                                        ││            20261201-090000-gr03-021, 20261201-090000-gr03-022,             │
+│                                        ││            20261201-090000-gr03-023, 20261201-090000-gr03-024,             │
+│                                        ││            20261201-090000-gr03-025, 20261201-090000-gr03-026,             │
+│                                        ││            20261201-090000-gr03-027, 20261201-090000-gr03-028,             │
+│                                        ││            20261201-090000-gr03-029, 20261201-090000-gr03-030,             │
+│                                        ││            20261201-090000-gr03-031, 20261201-090000-gr03-032,             │
+│                                        ││            20261201-090000-gr03-033, 20261201-090000-gr03-034,             │
+│                                        ││   ↓ 11 more                                                                │
+│                                        ││                                                                            │
+│                                        ││ ⏎ → shows its members                                                      │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  56  56 confirmed · 2 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS      ROUTE                                                       PROVEN BY   AGENT         ┃
+┃▌›  + CONFIRMED      injection  /items  55 candidates · 001, 002, 003, 004, 005, 006, 007, 008, 009, 010 +45 more     ┃
+┃▌  56 CONFIRMED      ssti       GET /render                                                 canary      ssti          ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃   confirmed = reproduced against a freshly reset target                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit                   run 20261201-090000-gr03 

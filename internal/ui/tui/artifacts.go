@@ -154,6 +154,9 @@ type finalVerdict struct {
 	// as it does for report.html.
 	Verdict, Raw, Class, Title, Route, Agent string
 	Notes                                    []string
+	// RawClass is a confirmed entry's class, raw, cut as candidate's
+	// rawClass is (groupClass), for grouping. Never displayed.
+	RawClass string
 }
 
 // loadArtifacts reads run.json, pocs/*.json and proxy.jsonl from dir. It
@@ -327,7 +330,7 @@ func (a *artifacts) loadRunJSON(path, pocs string, named map[string]bool) {
 	}
 	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {
-		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: runfs.RawRoute(c.Route), Agent: word(c.Specialist)}
+		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: runfs.RawRoute(c.Route), Agent: word(c.Specialist), RawClass: groupClass(c.Class)}
 	}
 	for _, c := range r.Unconfirmed {
 		// Classified on the raw value. An entry in the unconfirmed list can

@@ -1,0 +1,250 @@
+package tui
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/exp/golden"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
+)
+
+// groupDir is one of the synthetic run directories for candidate groups
+// (internal/ui/runfs/testdata/groups, see its README).
+func groupDir(name string) string { return filepath.Join("..", "runfs", "testdata", "groups", name) }
+
+// groupEvents is groupDir(name)'s events.jsonl, nil when it has none.
+func groupEvents(t testing.TB, name string) []events.Event {
+	t.Helper()
+	f, err := os.Open(filepath.Join(groupDir(name), "events.jsonl"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	evs, err := events.ReadJSONL(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+// groupModel is a finished replay of groupDir(name) with its run
+// directory read, as `zerotrust view` shows it, at w×h.
+func groupModel(t testing.TB, name string, w, h int) *model {
+	t.Helper()
+	evs := groupEvents(t, name)
+	m := replayModel(t, nil, w, h, modeANSI, false)
+	m.setArts(loadArtifacts(groupDir(name), evs))
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	return m
+}
+
+// TestGroupGolden snapshots the candidates table with groups closed and
+// open, and a member selected, without colour, at the sizes the TUI is
+// checked at.
+func TestGroupGolden(t *testing.T) {
+	cases := []struct {
+		name, fixture string
+		keys          []string
+	}{
+		{"mixed-closed", "mixed", []string{"tab", "tab"}},
+		{"mixed-open", "mixed", []string{"tab", "tab", "enter"}},
+		{"mixed-member", "mixed", []string{"tab", "tab", "right", "down", "down"}},
+		{"many-closed", "many", []string{"tab", "tab"}},
+		{"many-open", "many", []string{"tab", "tab", "enter", "down"}},
+		{"hostile", "hostile", []string{"tab", "tab", "G"}},
+		{"noevents", "noevents", []string{"tab", "tab"}},
+		{"none", "none", []string{"tab", "tab"}},
+	}
+	for _, sz := range [][2]int{{80, 24}, {120, 44}, {140, 48}} {
+		for _, gc := range cases {
+			t.Run(fmt.Sprintf("%s-%dx%d", gc.name, sz[0], sz[1]), func(t *testing.T) {
+				m := groupModel(t, gc.fixture, sz[0], sz[1])
+				m.modeFixed = false // the program's ASCII profile: no colour
+				out := drive(t, m, sz[0], sz[1], gc.keys)
+				checkFrame(t, out, sz[0], sz[1])
+				golden.RequireEqual(t, out)
+			})
+		}
+	}
+}
+
+// tuiGroups is each group of a finished TUI as the parity tests compare
+// it: class, route, from the PoC or not, and every member's full ID.
+func tuiGroups(m *model) (groups []string, summary string) {
+	gr := m.grouping()
+	for _, g := range gr.Groups {
+		groups = append(groups, groupLine(g.Class, g.Route, g.FromPoC, m.memberIDs(g, false)))
+	}
+	return groups, gr.Summary()
+}
+
+// groupLine is one group in the parity tests' terms.
+func groupLine(class, route string, poc bool, ids []string) string {
+	return fmt.Sprintf("%s | %s | poc=%v | %s", class, route, poc, strings.Join(ids, " "))
+}
+
+func TestGroupKeys(t *testing.T) {
+	m := groupModel(t, "mixed", 120, 44)
+	m.focus = paneCands
+	items, gr := m.candItems()
+	if !items[0].header() || gr.Groups[items[0].g].Route != "GET /items" {
+		t.Fatalf("first row is not the injection group's: %+v", items[0])
+	}
+	n := len(items)
+	m.key(keyMsg("enter"))
+	if items, _ = m.candItems(); len(items) != n+3 {
+		t.Fatalf("enter on a group row: %d rows, want %d", len(items), n+3)
+	}
+	if m.focus != paneCands {
+		t.Error("enter on a group row moved the focus")
+	}
+	m.key(keyMsg("enter"))
+	if items, _ = m.candItems(); len(items) != n {
+		t.Fatalf("enter again: %d rows, want %d", len(items), n)
+	}
+	m.key(keyMsg("right"))
+	m.key(keyMsg("right")) // already open: stays open
+	if items, _ = m.candItems(); len(items) != n+3 {
+		t.Fatalf("right: %d rows, want %d", len(items), n+3)
+	}
+	m.key(keyMsg("down"))
+	m.key(keyMsg("down"))
+	if c := m.selectedCand(); c == nil || c.ID != "20261201-090000-gr01-003" {
+		t.Fatalf("second member not selected: %v", c)
+	}
+	// A member opens its own evidence, as any candidate does.
+	m.key(keyMsg("enter"))
+	if m.focus != paneDetail {
+		t.Fatal("enter on a member did not open its evidence")
+	}
+	lay := computeLayout(m.w, m.h)
+	if dv := m.detail(lay.RightW-2, lay.TopH-2, lay.Compact); dv.title != "EVIDENCE  #3" {
+		t.Errorf("evidence title %q", dv.title)
+	}
+	m.focus = paneCands
+	m.key(keyMsg("left"))
+	if items, _ = m.candItems(); len(items) != n {
+		t.Fatalf("left on a member: %d rows, want %d", len(items), n)
+	}
+	if it, _, _ := m.selectedItem(); !it.header() {
+		t.Error("left on a member did not select its group's row")
+	}
+	// A candidate in no group: left and right do nothing.
+	m.key(keyMsg("down"))
+	before, _ := m.candItems()
+	m.key(keyMsg("right"))
+	m.key(keyMsg("left"))
+	if after, _ := m.candItems(); len(after) != len(before) {
+		t.Error("left or right changed the table on a candidate in no group")
+	}
+}
+
+// TestGroupReplayGating: a replayed frame groups only candidates whose
+// verdict events it has reached. The injection group forms at the third
+// member's verdict, not before, and the summary counts only confirmed
+// verdicts replayed so far.
+func TestGroupReplayGating(t *testing.T) {
+	dir := groupDir("mixed")
+	evs := groupEvents(t, "mixed")
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.setArts(loadArtifacts(dir, evs))
+	confirmed := 0
+	formed := map[string]string{} // group route+class -> candidate whose verdict formed it
+	for _, e := range evs {
+		m.st.apply(e)
+		if e.Kind == events.EventOracleVerdict && e.Verdict == "confirmed" {
+			confirmed++
+		}
+		gr := m.grouping()
+		if gr.Confirmed != confirmed {
+			t.Fatalf("after seq %d: %d confirmed counted, %d replayed", e.Seq, gr.Confirmed, confirmed)
+		}
+		if e.Kind != events.EventOracleVerdict && len(gr.Groups) > 0 && confirmed == 0 {
+			t.Fatalf("a group before any verdict, at seq %d", e.Seq)
+		}
+		for _, g := range gr.Groups {
+			k := g.Class + " " + g.Route
+			if _, ok := formed[k]; !ok {
+				formed[k] = e.CandidateID
+			}
+			for _, i := range g.Members {
+				if m.st.cands[i].verdictOf() != verdictConfirmed {
+					t.Fatalf("seq %d: member %s has no confirmed verdict yet", e.Seq, m.st.cands[i].ID)
+				}
+			}
+		}
+		if s := gr.Summary(); (s == "") != (len(gr.Groups) == 0) {
+			t.Fatalf("seq %d: summary %q with %d groups", e.Seq, s, len(gr.Groups))
+		}
+	}
+	want := map[string]string{
+		"injection GET /items": "20261201-090000-gr01-005",
+		"xss GET /items":       "20261201-090000-gr01-008",
+	}
+	for k, id := range want {
+		if formed[k] != id {
+			t.Errorf("group %q formed at %q's event, want its third member %q", k, formed[k], id)
+		}
+	}
+	if len(formed) != len(want) {
+		t.Errorf("groups formed: %v", formed)
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	if got := m.grouping().Summary(); got != "19 confirmed · 13 distinct by class and route" {
+		t.Errorf("final summary %q", got)
+	}
+}
+
+// TestGroupReplayMidAttack: during the attack stage nothing is confirmed,
+// so nothing groups and the title has no summary.
+func TestGroupReplayMidAttack(t *testing.T) {
+	evs := groupEvents(t, "many")
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.setArts(loadArtifacts(groupDir("many"), evs))
+	for _, e := range evs {
+		if e.Kind == events.EventStageStarted && e.Stage == "confirm" {
+			break
+		}
+		m.st.apply(e)
+	}
+	if len(m.st.cands) != 56 {
+		t.Fatalf("%d candidates submitted, want 56", len(m.st.cands))
+	}
+	if gr := m.grouping(); len(gr.Groups) != 0 || gr.Confirmed != 0 {
+		t.Fatalf("mid-attack: %d groups, %d confirmed", len(gr.Groups), gr.Confirmed)
+	}
+	if out := plain(m.render()); strings.Contains(out, "distinct by class and route") || strings.Contains(out, "56 candidates ·") {
+		t.Fatalf("mid-attack frame shows grouping:\n%s", out)
+	}
+}
+
+// TestGroupRowTruncation: the group row keeps the member count whole and
+// says how many IDs it could not show.
+func TestGroupRowTruncation(t *testing.T) {
+	ids := []string{"001", "002", "003", "004", "005"}
+	cases := map[int]string{
+		100: "5 candidates · 001, 002, 003, 004, 005",
+		34:  "5 candidates · 001, 002 +3 more",
+		20:  "5 candidates",
+		3:   "5 candidates",
+	}
+	for w, want := range cases {
+		if got := groupIDsText(ids, w); got != want {
+			t.Errorf("width %d: %q, want %q", w, got, want)
+		}
+	}
+	_ = runfs.GroupMin
+}

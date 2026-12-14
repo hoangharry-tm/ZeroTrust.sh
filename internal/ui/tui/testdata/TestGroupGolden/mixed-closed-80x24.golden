@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+┌─ STAGES ─────────────────┐┌─ GROUP  3 candidates ────────────────────────────┐
+│ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
+│ recon    done       2.0s ││ CLASS      injection                             │
+│ oracle   done       2.0s ││ ROUTE      GET /items                            │
+│ attack   done      30.0s ││ NOTE       Grouped for reading only: each        │
+│ confirm  done      20.0s ││            candidate was submitted and confirmed │
+│ teardown done       2.0s ││            on its own, and run.json lists every  │
+│ report   done       2.0s ││   ↓ 4 more                                       │
+│                          ││                                                  │
+│ a  agents                ││ ⏎ → shows its members                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+┏━ CANDIDATES  22  19 confirmed · 13 distinct by class and route ━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
+┃▌›  + CONFIRMED      injection GET /items  3 candidates · 001, 003, 005       ┃
+┃▌   2 CONFIRMED      ssrf      GET /fetch                           oob       ┃
+┃▌   4 CONFIRMED      ssrf      GET /fetch                           oob       ┃
+┃▌   + CONFIRMED      xss       GET /items  3 candidates · 006, 007, 008       ┃
+┃▌   9 CONFIRMED      injection GET /search?q=1                      canary    ┃
+┃▌  10 CONFIRMED      injection GET /search?q=2                      canary    ┃
+┃▌  11 CONFIRMED      injection GET /search?q=1                      canary    ┃
+┃▌  12 CONFIRMED      injection GET /a b                             canary    ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit    
