@@ -1,0 +1,285 @@
+{
+ "run_id": "20261201-090000-gr02",
+ "zerotrust_version": "v0.0.0-fixture",
+ "overall": "complete",
+ "manifest": {
+  "run_id": "20261201-090000-gr02",
+  "started": "2026-12-01T09:00:00Z",
+  "ended": "2026-12-01T09:01:07Z",
+  "stages": [
+   {
+    "stage": "sandbox",
+    "status": "complete",
+    "started": "2026-12-01T09:00:00Z",
+    "ended": "2026-12-01T09:00:02Z"
+   },
+   {
+    "stage": "recon",
+    "status": "complete",
+    "started": "2026-12-01T09:00:03Z",
+    "ended": "2026-12-01T09:00:05Z"
+   },
+   {
+    "stage": "oracle",
+    "status": "complete",
+    "started": "2026-12-01T09:00:06Z",
+    "ended": "2026-12-01T09:00:08Z"
+   },
+   {
+    "stage": "attack",
+    "status": "complete",
+    "started": "2026-12-01T09:00:09Z",
+    "ended": "2026-12-01T09:00:39Z"
+   },
+   {
+    "stage": "confirm",
+    "status": "complete",
+    "started": "2026-12-01T09:00:40Z",
+    "ended": "2026-12-01T09:01:00Z"
+   },
+   {
+    "stage": "teardown",
+    "status": "complete",
+    "started": "2026-12-01T09:01:01Z",
+    "ended": "2026-12-01T09:01:03Z"
+   },
+   {
+    "stage": "report",
+    "status": "complete",
+    "started": "2026-12-01T09:01:04Z",
+    "ended": "2026-12-01T09:01:06Z"
+   }
+  ]
+ },
+ "provider": "openai",
+ "model": "fixture-model",
+ "context_mode": "source+static",
+ "settings": {
+  "target_dir": "testdata/groups-app"
+ },
+ "usage": {
+  "llm_calls": 0
+ },
+ "stop_reason": "fixture",
+ "candidate_count": 18,
+ "confirmed_count": 18,
+ "confirmed": [
+  {
+   "id": "20261201-090000-gr02-001",
+   "class": "injection",
+   "title": "Candidate 1",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 10,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-001.json"
+  },
+  {
+   "id": "20261201-090000-gr02-002",
+   "class": "injection",
+   "title": "Candidate 2",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 11,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-002.json"
+  },
+  {
+   "id": "20261201-090000-gr02-003",
+   "class": "injection",
+   "title": "Candidate 3",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 12,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-003.json"
+  },
+  {
+   "id": "20261201-090000-gr02-004",
+   "class": "xss",
+   "title": "Candidate 4",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 13,
+   "specialist": "exploit-xss",
+   "poc_path": "pocs/20261201-090000-gr02-004.json"
+  },
+  {
+   "id": "20261201-090000-gr02-005",
+   "class": "xss",
+   "title": "Candidate 5",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 14,
+   "specialist": "exploit-xss",
+   "poc_path": "pocs/20261201-090000-gr02-005.json"
+  },
+  {
+   "id": "20261201-090000-gr02-006",
+   "class": "xss",
+   "title": "Candidate 6",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 15,
+   "specialist": "exploit-xss",
+   "poc_path": "pocs/20261201-090000-gr02-006.json"
+  },
+  {
+   "id": "20261201-090000-gr02-007",
+   "class": "ssrf",
+   "title": "Candidate 7",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 16,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr02-007.json"
+  },
+  {
+   "id": "20261201-090000-gr02-008",
+   "class": "ssrf",
+   "title": "Candidate 8",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 17,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr02-008.json"
+  },
+  {
+   "id": "20261201-090000-gr02-009",
+   "class": "ssrf",
+   "title": "Candidate 9",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 18,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr02-009.json"
+  },
+  {
+   "id": "20261201-090000-gr02-010",
+   "class": "<img src=x onerror=alert(1)>",
+   "title": "Candidate 10",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 19,
+   "specialist": "exploit-<img src=x onerror=alert(1)>",
+   "poc_path": "pocs/20261201-090000-gr02-010.json"
+  },
+  {
+   "id": "20261201-090000-gr02-011",
+   "class": "<img src=x onerror=alert(1)>",
+   "title": "Candidate 11",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 20,
+   "specialist": "exploit-<img src=x onerror=alert(1)>",
+   "poc_path": "pocs/20261201-090000-gr02-011.json"
+  },
+  {
+   "id": "20261201-090000-gr02-012",
+   "class": "<img src=x onerror=alert(1)>",
+   "title": "Candidate 12",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 21,
+   "specialist": "exploit-<img src=x onerror=alert(1)>",
+   "poc_path": "pocs/20261201-090000-gr02-012.json"
+  },
+  {
+   "id": "20261201-090000-gr02-013",
+   "class": "inj\u001b[1mection",
+   "title": "Candidate 13",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 22,
+   "specialist": "exploit-inj\u001b[1mection",
+   "poc_path": "pocs/20261201-090000-gr02-013.json"
+  },
+  {
+   "id": "20261201-090000-gr02-014",
+   "class": "inj\u001b[1mection",
+   "title": "Candidate 14",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 23,
+   "specialist": "exploit-inj\u001b[1mection",
+   "poc_path": "pocs/20261201-090000-gr02-014.json"
+  },
+  {
+   "id": "20261201-090000-gr02-015",
+   "class": "inj\u001b[1mection",
+   "title": "Candidate 15",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 24,
+   "specialist": "exploit-inj\u001b[1mection",
+   "poc_path": "pocs/20261201-090000-gr02-015.json"
+  },
+  {
+   "id": "20261201-090000-gr02-016",
+   "class": "injection",
+   "title": "Candidate 16",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 25,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-016.json"
+  },
+  {
+   "id": "20261201-090000-gr02-017",
+   "class": "injection",
+   "title": "Candidate 17",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 26,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-017.json"
+  },
+  {
+   "id": "20261201-090000-gr02-018",
+   "class": "injection",
+   "title": "Candidate 18",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 27,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr02-018.json"
+  }
+ ],
+ "unconfirmed_candidates": []
+}

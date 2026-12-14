@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr05-001",
+ "class": "injection",
+ "title": "Candidate 1",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 10,
+  "route": ""
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "http://zt-target:5000/items"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-injection"
+}

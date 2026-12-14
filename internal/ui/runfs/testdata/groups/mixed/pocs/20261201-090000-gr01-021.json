@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr01-021",
+ "class": "authz",
+ "title": "Candidate 21",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 30,
+  "route": ""
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "http://zt-target:5000/api/notes/1"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-authz"
+}

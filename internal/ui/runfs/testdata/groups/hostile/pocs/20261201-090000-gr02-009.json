@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr02-009",
+ "class": "ssrf",
+ "title": "Candidate 9",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 18,
+  "route": ""
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "http://zt-target:5000/l"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "oob",
+    "description": "fixture evidence from the oob oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-ssrf"
+}

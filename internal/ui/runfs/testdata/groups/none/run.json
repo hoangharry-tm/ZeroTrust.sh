@@ -1,0 +1,109 @@
+{
+ "run_id": "20261201-090000-gr05",
+ "zerotrust_version": "v0.0.0-fixture",
+ "overall": "complete",
+ "manifest": {
+  "run_id": "20261201-090000-gr05",
+  "started": "2026-12-01T09:00:00Z",
+  "ended": "2026-12-01T09:01:07Z",
+  "stages": [
+   {
+    "stage": "sandbox",
+    "status": "complete",
+    "started": "2026-12-01T09:00:00Z",
+    "ended": "2026-12-01T09:00:02Z"
+   },
+   {
+    "stage": "recon",
+    "status": "complete",
+    "started": "2026-12-01T09:00:03Z",
+    "ended": "2026-12-01T09:00:05Z"
+   },
+   {
+    "stage": "oracle",
+    "status": "complete",
+    "started": "2026-12-01T09:00:06Z",
+    "ended": "2026-12-01T09:00:08Z"
+   },
+   {
+    "stage": "attack",
+    "status": "complete",
+    "started": "2026-12-01T09:00:09Z",
+    "ended": "2026-12-01T09:00:39Z"
+   },
+   {
+    "stage": "confirm",
+    "status": "complete",
+    "started": "2026-12-01T09:00:40Z",
+    "ended": "2026-12-01T09:01:00Z"
+   },
+   {
+    "stage": "teardown",
+    "status": "complete",
+    "started": "2026-12-01T09:01:01Z",
+    "ended": "2026-12-01T09:01:03Z"
+   },
+   {
+    "stage": "report",
+    "status": "complete",
+    "started": "2026-12-01T09:01:04Z",
+    "ended": "2026-12-01T09:01:06Z"
+   }
+  ]
+ },
+ "provider": "openai",
+ "model": "fixture-model",
+ "context_mode": "source+static",
+ "settings": {
+  "target_dir": "testdata/groups-app"
+ },
+ "usage": {
+  "llm_calls": 0
+ },
+ "stop_reason": "fixture",
+ "candidate_count": 4,
+ "confirmed_count": 1,
+ "confirmed": [
+  {
+   "id": "20261201-090000-gr05-001",
+   "class": "injection",
+   "title": "Candidate 1",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 10,
+   "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr05-001.json"
+  }
+ ],
+ "unconfirmed_candidates": [
+  {
+   "id": "20261201-090000-gr05-002",
+   "class": "xss",
+   "title": "Candidate 2",
+   "verdict": "unconfirmed",
+   "notes": [
+    "fixture note: no sign of the exploit"
+   ]
+  },
+  {
+   "id": "20261201-090000-gr05-003",
+   "class": "xss",
+   "title": "Candidate 3",
+   "verdict": "unconfirmed",
+   "notes": [
+    "fixture note: no sign of the exploit"
+   ]
+  },
+  {
+   "id": "20261201-090000-gr05-004",
+   "class": "xss",
+   "title": "Candidate 4",
+   "verdict": "unconfirmed",
+   "notes": [
+    "fixture note: no sign of the exploit"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{"seq":1,"time":"2026-12-01T09:00:00Z","kind":"stage_started","stage":"sandbox"}
+{"seq":2,"time":"2026-12-01T09:00:02Z","kind":"stage_ended","stage":"sandbox","status":"complete"}
+{"seq":3,"time":"2026-12-01T09:00:03Z","kind":"stage_started","stage":"recon"}
+{"seq":4,"time":"2026-12-01T09:00:05Z","kind":"stage_ended","stage":"recon","status":"complete"}
+{"seq":5,"time":"2026-12-01T09:00:06Z","kind":"stage_started","stage":"oracle"}
+{"seq":6,"time":"2026-12-01T09:00:08Z","kind":"stage_ended","stage":"oracle","status":"complete"}
+{"seq":7,"time":"2026-12-01T09:00:09Z","kind":"stage_started","stage":"attack"}
+{"seq":8,"time":"2026-12-01T09:00:10Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-001","class":"injection","title":"Candidate 1","method":"GET","route":"/items"}
+{"seq":9,"time":"2026-12-01T09:00:11Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr01-002","class":"ssrf","title":"Candidate 2","method":"GET","route":"/fetch"}
+{"seq":10,"time":"2026-12-01T09:00:12Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-003","class":"injection","title":"Candidate 3","method":"GET","route":"/items"}
+{"seq":11,"time":"2026-12-01T09:00:13Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr01-004","class":"ssrf","title":"Candidate 4","method":"GET","route":"/fetch"}
+{"seq":12,"time":"2026-12-01T09:00:14Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-005","class":"injection","title":"Candidate 5","method":"GET","route":"/items"}
+{"seq":13,"time":"2026-12-01T09:00:15Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr01-006","class":"xss","title":"Candidate 6","method":"GET","route":"/items"}
+{"seq":14,"time":"2026-12-01T09:00:16Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr01-007","class":"xss","title":"Candidate 7","method":"GET","route":"/items"}
+{"seq":15,"time":"2026-12-01T09:00:17Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr01-008","class":"xss","title":"Candidate 8","method":"GET","route":"/items"}
+{"seq":16,"time":"2026-12-01T09:00:19Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-009","class":"injection","title":"Candidate 9","method":"GET","route":"/search?q=1"}
+{"seq":17,"time":"2026-12-01T09:00:20Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-010","class":"injection","title":"Candidate 10","method":"GET","route":"/search?q=2"}
+{"seq":18,"time":"2026-12-01T09:00:21Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-011","class":"injection","title":"Candidate 11","method":"GET","route":"/search?q=1"}
+{"seq":19,"time":"2026-12-01T09:00:22Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-012","class":"injection","title":"Candidate 12","method":"GET","route":"/a%20b"}
+{"seq":20,"time":"2026-12-01T09:00:23Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-013","class":"injection","title":"Candidate 13","method":"GET","route":"/a b"}
+{"seq":21,"time":"2026-12-01T09:00:24Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-014","class":"injection","title":"Candidate 14","method":"GET","route":"/A%20b"}
+{"seq":22,"time":"2026-12-01T09:00:25Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-015","class":"injection","title":"Candidate 15"}
+{"seq":23,"time":"2026-12-01T09:00:27Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-016","class":"injection","title":"Candidate 16"}
+{"seq":24,"time":"2026-12-01T09:00:28Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-017","class":"injection","title":"Candidate 17"}
+{"seq":25,"time":"2026-12-01T09:00:29Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-018","class":"injection","title":"Candidate 18","method":"GET","route":"/items"}
+{"seq":26,"time":"2026-12-01T09:00:30Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-019","class":"injection","title":"Candidate 19","method":"GET","route":"/items"}
+{"seq":27,"time":"2026-12-01T09:00:31Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-020","class":"injection","title":"Candidate 20","method":"GET","route":"/items"}
+{"seq":28,"time":"2026-12-01T09:00:32Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr01-021","class":"authz","title":"Candidate 21","method":"GET","route":"/api/notes/1"}
+{"seq":29,"time":"2026-12-01T09:00:33Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr01-022","class":"injection","title":"Candidate 22","method":"POST","route":"/items"}
+{"seq":30,"time":"2026-12-01T09:00:39Z","kind":"stage_ended","stage":"attack","status":"complete"}
+{"seq":31,"time":"2026-12-01T09:00:40Z","kind":"stage_started","stage":"confirm"}
+{"seq":32,"time":"2026-12-01T09:00:41Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-001","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":33,"time":"2026-12-01T09:00:41Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-002","class":"ssrf","oracle":"oob","verdict":"confirmed","detail":"confirmed by the oob oracle (fixture)"}
+{"seq":34,"time":"2026-12-01T09:00:42Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-003","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":35,"time":"2026-12-01T09:00:43Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-004","class":"ssrf","oracle":"oob","verdict":"confirmed","detail":"confirmed by the oob oracle (fixture)"}
+{"seq":36,"time":"2026-12-01T09:00:43Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-005","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":37,"time":"2026-12-01T09:00:44Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-006","class":"xss","oracle":"browser","verdict":"confirmed","detail":"confirmed by the browser oracle (fixture)"}
+{"seq":38,"time":"2026-12-01T09:00:45Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-007","class":"xss","oracle":"browser","verdict":"confirmed","detail":"confirmed by the browser oracle (fixture)"}
+{"seq":39,"time":"2026-12-01T09:00:45Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-008","class":"xss","oracle":"browser","verdict":"confirmed","detail":"confirmed by the browser oracle (fixture)"}
+{"seq":40,"time":"2026-12-01T09:00:46Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-009","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":41,"time":"2026-12-01T09:00:47Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-010","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":42,"time":"2026-12-01T09:00:47Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-011","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":43,"time":"2026-12-01T09:00:48Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-012","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":44,"time":"2026-12-01T09:00:49Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-013","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":45,"time":"2026-12-01T09:00:49Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-014","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":46,"time":"2026-12-01T09:00:50Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-015","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":47,"time":"2026-12-01T09:00:51Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-016","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":48,"time":"2026-12-01T09:00:51Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-017","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":49,"time":"2026-12-01T09:00:52Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-018","class":"injection","oracle":"canary","verdict":"unconfirmed","detail":"no sign of the exploit (fixture)"}
+{"seq":50,"time":"2026-12-01T09:00:53Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-019","class":"injection","oracle":"canary","verdict":"unconfirmed","detail":"no sign of the exploit (fixture)"}
+{"seq":51,"time":"2026-12-01T09:00:53Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-020","class":"injection","oracle":"canary","verdict":"unconfirmed","detail":"no sign of the exploit (fixture)"}
+{"seq":52,"time":"2026-12-01T09:00:54Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-021","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":53,"time":"2026-12-01T09:00:55Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr01-022","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":54,"time":"2026-12-01T09:01:00Z","kind":"stage_ended","stage":"confirm","status":"complete"}
+{"seq":55,"time":"2026-12-01T09:01:01Z","kind":"stage_started","stage":"teardown"}
+{"seq":56,"time":"2026-12-01T09:01:03Z","kind":"stage_ended","stage":"teardown","status":"complete"}
+{"seq":57,"time":"2026-12-01T09:01:04Z","kind":"stage_started","stage":"report"}
+{"seq":58,"time":"2026-12-01T09:01:06Z","kind":"stage_ended","stage":"report","status":"complete"}

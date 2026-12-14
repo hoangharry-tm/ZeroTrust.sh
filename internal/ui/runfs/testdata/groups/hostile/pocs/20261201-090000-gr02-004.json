@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr02-004",
+ "class": "xss",
+ "title": "Candidate 4",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 13,
+  "route": ""
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "http://zt-target:5000/q"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "browser",
+    "description": "fixture evidence from the browser oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-xss"
+}
