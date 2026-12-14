@@ -29,9 +29,6 @@ go.work.sum
 # Scan/run artifacts
 /runs/
 
-# A GIF recorded from the synthetic fixture (docs/demo/demo.tape); never a demo
-/docs/demo/demo-synthetic.gif
-
 # Pinned external tools installed by `make tools`
 /.tools/
 

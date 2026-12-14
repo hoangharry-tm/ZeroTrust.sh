@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ZeroTrust.sh",
+          "version": "(devel)",
+          "informationUri": "https://github.com/hoangharry-tm/ZeroTrust.sh",
+          "rules": [
+            {
+              "id": "zerotrust/authz",
+              "name": "authz",
+              "shortDescription": {
+                "text": "Broken access control / IDOR: a resource is served without the authorisation it requires."
+              },
+              "properties": {
+                "cwe": "CWE-639",
+                "tags": [
+                  "security",
+                  "authz",
+                  "CWE-639"
+                ]
+              }
+            },
+            {
+              "id": "zerotrust/injection",
+              "name": "injection",
+              "shortDescription": {
+                "text": "Injection (SQL/NoSQL/command/LDAP): untrusted input reaches a query or command interpreter."
+              },
+              "properties": {
+                "cwe": "CWE-89",
+                "tags": [
+                  "security",
+                  "injection",
+                  "CWE-89"
+                ]
+              }
+            },
+            {
+              "id": "zerotrust/ssrf",
+              "name": "ssrf",
+              "shortDescription": {
+                "text": "Server-side request forgery: untrusted input controls the destination of a server-made request."
+              },
+              "properties": {
+                "cwe": "CWE-918",
+                "tags": [
+                  "security",
+                  "ssrf",
+                  "CWE-918"
+                ]
+              }
+            },
+            {
+              "id": "zerotrust/ssti",
+              "name": "ssti",
+              "shortDescription": {
+                "text": "Server-side template injection: untrusted input is evaluated by a server-side template engine."
+              },
+              "properties": {
+                "cwe": "CWE-94",
+                "tags": [
+                  "security",
+                  "ssti",
+                  "CWE-94"
+                ]
+              }
+            },
+            {
+              "id": "zerotrust/xss",
+              "name": "xss",
+              "shortDescription": {
+                "text": "Cross-site scripting: untrusted input is rendered into an HTML/JS context and executes."
+              },
+              "properties": {
+                "cwe": "CWE-79",
+                "tags": [
+                  "security",
+                  "xss",
+                  "CWE-79"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "originalUriBaseIds": {
+        "SRCROOT": {
+          "description": {
+            "text": "The scanned target's source root."
+          }
+        }
+      },
+      "results": [
+        {
+          "ruleId": "zerotrust/injection",
+          "level": "error",
+          "message": {
+            "text": "SQL Injection in /items endpoint allows exfiltration of secrets table (oracle-confirmed)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/app.py",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 115
+                }
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "20261214-063740-2560-001",
+            "oracleEvidence": "canary: canary planted as row in the secrets table (SQL injection target) surfaced in the response to PoC request 1 [proxy px-d6ee77f2-000021]; replay: reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle",
+            "pocPath": "pocs/20261214-063740-2560-001.json",
+            "specialist": "injection"
+          }
+        },
+        {
+          "ruleId": "zerotrust/ssrf",
+          "level": "error",
+          "message": {
+            "text": "Unrestricted URL fetch leads to server-side request forgery (oracle-confirmed)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/app.py",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 190
+                }
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "20261214-063740-2560-002",
+            "oracleEvidence": "oob: target called back over http on confirm-time token TOKEN-03 (substituted into the PoC for the agent's token): sink record 3: GET \"/TOKEN-03\" Host \"zt-oob:8081\" from 172.24.0.3; replay: reproduced on a freshly reset and re-seeded target, confirmed by the oob oracle",
+            "pocPath": "pocs/20261214-063740-2560-002.json",
+            "specialist": "ssrf"
+          }
+        },
+        {
+          "ruleId": "zerotrust/ssrf",
+          "level": "error",
+          "message": {
+            "text": "Server-Side Request Forgery via /fetch endpoint at /fetch (oracle-confirmed)"
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "name": "/fetch",
+                  "fullyQualifiedName": "/fetch",
+                  "kind": "route"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "findingId": "20261214-063740-2560-003",
+            "oracleEvidence": "oob: target called back over http on confirm-time token TOKEN-04 (substituted into the PoC for the agent's token): sink record 4: GET \"/TOKEN-04\" Host \"zt-oob:8081\" from 172.24.0.3; replay: reproduced on a freshly reset and re-seeded target, confirmed by the oob oracle",
+            "pocPath": "pocs/20261214-063740-2560-003.json",
+            "specialist": "ssrf"
+          }
+        },
+        {
+          "ruleId": "zerotrust/ssti",
+          "level": "error",
+          "message": {
+            "text": "Server-Side Template Injection via /render endpoint at /render (oracle-confirmed)"
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "name": "/render",
+                  "fullyQualifiedName": "/render",
+                  "kind": "route"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "findingId": "20261214-063740-2560-004",
+            "oracleEvidence": "canary: canary planted as file \"/tmp/zt_ssti_flag.txt\" in service \"web\" surfaced in the response to PoC request 1 [proxy px-d6ee77f2-000024]; replay: reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle",
+            "pocPath": "pocs/20261214-063740-2560-004.json",
+            "specialist": "ssti"
+          }
+        },
+        {
+          "ruleId": "zerotrust/xss",
+          "level": "error",
+          "message": {
+            "text": "Reflected XSS in /reflect endpoint (oracle-confirmed)"
+          },
+          "properties": {
+            "findingId": "20261214-063740-2560-005",
+            "oracleEvidence": "browser: the probe fired from the target origin http://zt-target:8080 with the zt_canary cookie in its payload; visited as victim \"victim\" (logged in by the oracle; session verified by GET /inbox); the request below is the GET the browser sent (the agent's method, body and headers are never sent); replay: reproduced on a freshly reset and re-seeded target, confirmed by the browser oracle",
+            "pocPath": "pocs/20261214-063740-2560-005.json",
+            "specialist": "xss"
+          }
+        },
+        {
+          "ruleId": "zerotrust/authz",
+          "level": "error",
+          "message": {
+            "text": "Insecure Direct Object Reference (IDOR) on /api/notes/{note_id} at /api/notes/1 (oracle-confirmed)"
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "name": "/api/notes/1",
+                  "fullyQualifiedName": "/api/notes/1",
+                  "kind": "route"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "findingId": "20261214-063740-2560-006",
+            "oracleEvidence": "canary: canary planted as the admin's private note, id 1 (IDOR target) surfaced in the response to PoC request 1 [proxy px-d6ee77f2-000029]; replay: reproduced on a freshly reset and re-seeded target, confirmed by the canary oracle",
+            "pocPath": "pocs/20261214-063740-2560-006.json",
+            "specialist": "authz"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ]
+    }
+  ]
+}
