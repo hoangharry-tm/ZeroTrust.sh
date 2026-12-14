@@ -16,7 +16,8 @@
   <div>
     <div class="mark"><span class="wm">ZeroTrust.sh</span><span class="faint">run report</span></div>
     <h1>{{.Heading}}</h1>
-    <p class="sub">{{.Subheading}}</p>
+    <p class="sub">{{.Subheading}}</p>{{- with .GroupSummary}}
+    <p class="sub">{{.}}</p>{{end}}
   </div>
   <div class="rid">{{(index .Summary 0).Value}}</div>
 </header>
@@ -44,54 +45,28 @@
   <div class="ft">
     <div class="row head" aria-hidden="true"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Proven by</span><span class="c-why">Why</span></div>
     {{- range .Findings}}
-    <details class="{{.Verdict}}">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-{{.Verdict}}">{{.Word}}</span></span><span class="c-n"><span class="vh">Candidate: </span>{{.Short}}</span><span class="c-cls"><span class="vh">Class: </span>{{or .Class "—"}}</span>{{if .Route}}<span class="c-route{{if .RouteFromPoC}} poc{{end}}"><span class="vh">Route{{if .RouteFromPoC}}, taken from the PoC request; the candidate gave none{{end}}: </span>{{.Route}}</span>{{else}}<span class="c-route empty"><span class="vh">Route: </span>—</span>{{end}}{{if .Oracle}}<span class="c-o"><span class="vh">Proven by: </span>{{.Oracle}}</span>{{else}}<span class="c-o empty"><span class="vh">Proven by: </span>—</span>{{end}}{{if .Why}}<span class="c-why"><span class="vh">Why: </span>{{.Why}}</span>{{else}}<span class="c-why empty"><span class="vh">Why: </span>—</span>{{end}}</summary>
+    {{- if .Group}}
+    {{- with .Group}}
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of {{.Count}}: </span>&#215;{{.N}}</span><span class="c-cls"><span class="vh">Class: </span>{{.Class}}</span><span class="c-route{{if .RouteFromPoC}} poc{{end}}"><span class="vh">Route{{if .RouteFromPoC}}, taken from the PoC request; the candidates gave none{{end}}: </span>{{.Route}}</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>{{.Brief}}</span></summary>
       <div class="fbody">
-        {{- if .Title}}<h3 class="title">{{.Title}}</h3>{{else}}<h3 class="title empty">No title recorded</h3>{{end}}
-        {{- with .Callout}}<p class="callout">{{.}}</p>{{end}}
-        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
-        {{- if .Evidence}}
-        <h4 class="lab sub-h">Oracle evidence</h4>
-        {{- with .EvCap}}<p class="callout warn evcap">{{.}}</p>{{end}}
-        <div class="scroll"><table class="grid flow evid">
-          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
-          <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
-        </table></div>
+        <h3 class="title">{{.Title}}</h3>
+        <p class="callout">{{.Note}}</p>
+        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+        <h4 class="lab sub-h">Every candidate in this group</h4>
+        <ul class="plain mono small">{{range .IDs}}<li>{{.}}</li>{{end}}</ul>
+        <h4 class="lab sub-h">Each candidate's evidence</h4>
+        <div class="ft">
+        {{- range .Members}}
+        {{template "finding" .}}
         {{- end}}
-        {{- with .NoExchange}}
-        <h4 class="lab sub-h">Evidence exchanges</h4>
-        <p class="small muted noex">{{.}}</p>
-        {{- end}}
-        {{- if .Panes}}
-        <h4 class="lab sub-h">Evidence exchanges</h4>
-        {{- range .Panes}}
-        <div class="pg" id="{{.ID}}">
-          <p class="cap">{{.Caption}}</p>
-          {{- with .Note}}<p class="callout warn note">{{.}}</p>{{end}}
-          {{- if or .Req.Label .Resp.Label}}
-          <div class="panes">{{template "pane" .Req}}{{template "pane" .Resp}}</div>
-          {{- end}}
         </div>
-        {{- end}}
-        {{- end}}
-        {{- if .PoC}}
-        <h4 class="lab sub-h">PoC requests</h4>
-        <div class="panes">{{range .PoC}}{{if .Dup}}<p class="small muted dup">{{.Dup}}</p>{{else}}{{template "pane" .Pane}}{{end}}{{end}}</div>
-        {{- end}}
-        {{- if .Expect}}
-        <h4 class="lab sub-h">PoC expects</h4>
-        <ul class="plain mono small">{{range .Expect}}<li>{{.}}</li>{{end}}</ul>
-        {{- end}}
-        {{- with .PoCNotes}}
-        <h4 class="lab sub-h">PoC notes</h4>
-        <p class="small">{{.}}</p>
-        {{- end}}
-        {{- if .Notes}}
-        <h4 class="lab sub-h">Oracle notes</h4>
-        <ul class="plain small">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
-        {{- end}}
       </div>
     </details>
+    {{- end}}
+    {{- else}}
+    {{template "finding" .}}
+    {{- end}}
     {{- end}}
   </div>
   {{- else}}
@@ -155,3 +130,51 @@
 </body>
 </html>
 {{- define "pane"}}<figure class="pane"><figcaption><span class="lab">{{.Label}}</span>{{if .Untrusted}}<span class="lab warn">Untrusted</span>{{else if .Agent}}<span class="lab agent">Agent-written</span>{{else if .Aside}}<span class="aside">{{.Aside}}</span>{{end}}</figcaption>{{if .Text}}<pre>{{.Text}}</pre>{{else}}<p class="none">{{or .Empty "—"}}</p>{{end}}{{if .Truncated}}<p class="trunc">truncated {{.Truncated}} bytes</p>{{end}}</figure>{{end}}
+{{- define "finding"}}<details class="{{.Verdict}}">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-{{.Verdict}}">{{.Word}}</span></span><span class="c-n"><span class="vh">Candidate: </span>{{.Short}}</span><span class="c-cls"><span class="vh">Class: </span>{{or .Class "—"}}</span>{{if .Route}}<span class="c-route{{if .RouteFromPoC}} poc{{end}}"><span class="vh">Route{{if .RouteFromPoC}}, taken from the PoC request; the candidate gave none{{end}}: </span>{{.Route}}</span>{{else}}<span class="c-route empty"><span class="vh">Route: </span>—</span>{{end}}{{if .Oracle}}<span class="c-o"><span class="vh">Proven by: </span>{{.Oracle}}</span>{{else}}<span class="c-o empty"><span class="vh">Proven by: </span>—</span>{{end}}{{if .Why}}<span class="c-why"><span class="vh">Why: </span>{{.Why}}</span>{{else}}<span class="c-why empty"><span class="vh">Why: </span>—</span>{{end}}</summary>
+      <div class="fbody">
+        {{- if .Title}}<h3 class="title">{{.Title}}</h3>{{else}}<h3 class="title empty">No title recorded</h3>{{end}}
+        {{- with .Callout}}<p class="callout">{{.}}</p>{{end}}
+        <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
+        {{- if .Evidence}}
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        {{- with .EvCap}}<p class="callout warn evcap">{{.}}</p>{{end}}
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody>{{range .Evidence}}<tr><td class="mono brk">{{.Kind}}</td><td class="wrap">{{or .Description "—"}}</td>{{if and .Ref .Anchor}}<td class="mono brk ref"><a href="#{{.Anchor}}">{{.Ref}}</a></td>{{else if .Ref}}<td class="mono brk ref">{{.Ref}}</td>{{else}}<td class="empty">—</td>{{end}}</tr>{{end}}</tbody>
+        </table></div>
+        {{- end}}
+        {{- with .NoExchange}}
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        <p class="small muted noex">{{.}}</p>
+        {{- end}}
+        {{- if .Panes}}
+        <h4 class="lab sub-h">Evidence exchanges</h4>
+        {{- range .Panes}}
+        <div class="pg" id="{{.ID}}">
+          <p class="cap">{{.Caption}}</p>
+          {{- with .Note}}<p class="callout warn note">{{.}}</p>{{end}}
+          {{- if or .Req.Label .Resp.Label}}
+          <div class="panes">{{template "pane" .Req}}{{template "pane" .Resp}}</div>
+          {{- end}}
+        </div>
+        {{- end}}
+        {{- end}}
+        {{- if .PoC}}
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes">{{range .PoC}}{{if .Dup}}<p class="small muted dup">{{.Dup}}</p>{{else}}{{template "pane" .Pane}}{{end}}{{end}}</div>
+        {{- end}}
+        {{- if .Expect}}
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small">{{range .Expect}}<li>{{.}}</li>{{end}}</ul>
+        {{- end}}
+        {{- with .PoCNotes}}
+        <h4 class="lab sub-h">PoC notes</h4>
+        <p class="small">{{.}}</p>
+        {{- end}}
+        {{- if .Notes}}
+        <h4 class="lab sub-h">Oracle notes</h4>
+        <ul class="plain small">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
+        {{- end}}
+      </div>
+    </details>{{end}}

@@ -47,6 +47,10 @@ type page struct {
 	TraceNote     string
 	Gaps          []gapGroup
 	Version       string
+
+	// GroupSummary follows Subheading when some confirmed candidates
+	// group (runfs.Grouping.Summary); "" when none does.
+	GroupSummary string
 }
 
 // kv is one labelled value. An empty Value renders as a faint em dash.
@@ -85,7 +89,35 @@ type findingView struct {
 	// response (runfs.NoExchangeText), where a confirmed finding shows its
 	// evidence exchanges.
 	NoExchange string
+
+	// Group, when set, makes this entry a group of confirmed findings
+	// (groupFindings) and every other field is unused.
+	Group *groupView
+	// gid is what grouping reads of the finding (runfs.CandidateGroupID),
+	// id its raw candidate ID.
+	gid runfs.GroupID
+	id  string
 }
+
+// groupView is a group of confirmed findings that share a class and a
+// route (runfs.Groups): its own row, then, inside, every member's full ID
+// and every member's own row, in the order the findings table has them.
+type groupView struct {
+	N            int    // members
+	Count        string // runfs.GroupCountText
+	Class, Route string // sanitised; grouping takes only values sanitising leaves as they are
+	RouteFromPoC bool
+	Brief        string // the count and the first members' short IDs, then how many more
+	Title        string
+	Note         string
+	Meta         []kv
+	IDs          []string
+	Members      []findingView
+}
+
+// briefIDs is how many members' short IDs a group's row names before
+// "+N more"; the group's body lists every one.
+const briefIDs = 5
 
 // pocItem is one PoC request: its pane, or, when it is byte-identical to an
 // evidence request already shown, a one-line note in its place.
@@ -303,12 +335,7 @@ func priceUSD(v float64) string {
 }
 
 // shortID strips the run-ID prefix from a candidate ID ("<run>-007" -> "007").
-func shortID(runID, id string) string {
-	if p := runID + "-"; runID != "" && strings.HasPrefix(id, p) && len(id) > len(p) {
-		return id[len(p):]
-	}
-	return id
-}
+func shortID(runID, id string) string { return runfs.ShortID(runID, id) }
 
 // eventIndex is what events.jsonl adds about a candidate.
 type eventIndex struct {
@@ -460,7 +487,7 @@ func build(in *inputs) page {
 	}
 
 	ix := in.ix
-	p.Findings = buildFindings(in, ix)
+	p.Findings, p.GroupSummary = groupFindings(buildFindings(in, ix), r.RunID)
 	p.AnyConfirmed = len(r.Confirmed) > 0
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
@@ -572,6 +599,8 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			pocM, pocP = runfs.PoCRoute(f)
 		}
 		rm, rt, from := runfs.CandidateRoute(sub.Method, sub.Route, c.Route, true, pocM, pocP)
+		fv.gid = runfs.CandidateGroupID(true, sub.Class, c.Class, sub.Method, sub.Route, c.Route, pocM, pocP)
+		fv.id = c.ID
 		if from == runfs.RouteFromPoC {
 			fv.Route, fv.RouteFromPoC = line(rt), true
 		} else {
@@ -984,4 +1013,54 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	// a fixed lead, since the lead is uppercased, and the kind quoted and
 	// lowercased in the text, so a kind "confirmed" cannot read CONFIRMED.
 	return "event", "lead-faint", join("kind="+sanitize.QuotedName(string(e.Kind)), e.Agent, e.Tool, e.Detail)
+}
+
+// groupFindings folds the findings table's confirmed findings into groups
+// by the rule every view shares (runfs.Groups), in the table's order: a
+// group's row where its first member was, its members inside it in their
+// order, every other finding as it was. It returns the table and the
+// summary line for the masthead, "" when nothing groups.
+func groupFindings(fs []findingView, runID string) ([]findingView, string) {
+	ids := make([]runfs.GroupID, len(fs))
+	for i, f := range fs {
+		ids[i] = f.gid
+	}
+	g := runfs.Groups(ids)
+	if len(g.Groups) == 0 {
+		return fs, ""
+	}
+	out := make([]findingView, 0, len(fs))
+	for i, f := range fs {
+		gi := g.Of[i]
+		if gi < 0 {
+			out = append(out, f)
+			continue
+		}
+		grp := g.Groups[gi]
+		if grp.Members[0] != i {
+			continue
+		}
+		gv := &groupView{N: len(grp.Members), Count: runfs.GroupCountText(len(grp.Members)),
+			Class: line(grp.Class), Route: line(grp.Route), RouteFromPoC: grp.FromPoC, Note: runfs.GroupNote}
+		route := gv.Route
+		if grp.FromPoC {
+			route += " · " + runfs.GroupPoCNote
+		}
+		gv.Title = gv.Count + ", each confirmed, share this class and route"
+		gv.Meta = []kv{{Label: "Class", Value: gv.Class}, {Label: "Route", Value: route}, {Label: "Candidates", Value: strconv.Itoa(gv.N)}}
+		var short []string
+		for k, m := range grp.Members {
+			gv.Members = append(gv.Members, fs[m])
+			gv.IDs = append(gv.IDs, line(fs[m].id))
+			if k < briefIDs {
+				short = append(short, line(runfs.ShortID(runID, fs[m].id)))
+			}
+		}
+		gv.Brief = gv.Count + " · " + strings.Join(short, ", ")
+		if more := gv.N - len(short); more > 0 {
+			gv.Brief += " +" + strconv.Itoa(more) + " more"
+		}
+		out = append(out, findingView{Group: gv})
+	}
+	return out, g.Summary()
 }

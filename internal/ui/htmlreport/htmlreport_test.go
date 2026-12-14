@@ -235,7 +235,13 @@ func directives(csp string) map[string][]string {
 }
 
 func TestCSPHashesMatchInlineContent(t *testing.T) {
-	page := writeReport(t, copyDir(t, fixtureDir))
+	checkCSP(t, writeReport(t, copyDir(t, fixtureDir)))
+}
+
+// checkCSP holds page to its policy: no script, one hashed stylesheet
+// whose hash matches, no style attribute, the meta before the style.
+func checkCSP(t *testing.T, page string) {
+	t.Helper()
 	csp, inl, tags := parsePage(t, page)
 	if csp == "" {
 		t.Fatal("no CSP meta element")
@@ -369,6 +375,20 @@ func hostileRun(t *testing.T) string {
 
 func TestHostileContentRendersInert(t *testing.T) {
 	page := writeReport(t, hostileRun(t))
+	checkInert(t, page)
+	// The payloads are shown, escaped, not dropped.
+	for _, want := range []string{"&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;svg onload=alert(1)&gt;", "⟦U&#43;202E⟧", "⟦OSC⟧", "␀", "␍"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("escaped payload %q not shown", want)
+		}
+	}
+}
+
+// checkInert holds page to the elements and attributes report.html may
+// carry: no script, no event handler, no off-page link or source, and no
+// raw markup, control or bidi character from the run directory.
+func checkInert(t *testing.T, page string) {
+	t.Helper()
 	_, inl, tags := parsePage(t, page)
 
 	allowed := map[string]bool{
@@ -407,12 +427,6 @@ func TestHostileContentRendersInert(t *testing.T) {
 	for _, bad := range []string{"<script", "<img", "<svg", "</script><script", "\x1b", "\u202e", "\u202c", "\x07", "\x00", "\r"} {
 		if strings.Contains(lower, bad) {
 			t.Errorf("raw %q present in output", bad)
-		}
-	}
-	// The payloads are shown, escaped, not dropped.
-	for _, want := range []string{"&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;svg onload=alert(1)&gt;", "⟦U&#43;202E⟧", "⟦OSC⟧", "␀", "␍"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("escaped payload %q not shown", want)
 		}
 	}
 }
