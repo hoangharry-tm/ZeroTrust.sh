@@ -236,10 +236,22 @@ type toolCall struct {
 	// (internal/agent/events.go:58-60).
 	errored bool
 	// bound, set when bounded, is the time of an event that shows a call
-	// with no tool_returned event had finished by then (runState.bound).
+	// with no tool_returned event had finished by then (runState.bound),
+	// and boundBy the kind of that event.
 	bound   time.Time
 	bounded bool
+	boundBy boundKind
 }
+
+// boundKind is the kind of event that bounded an open call
+// (runState.bound).
+type boundKind int
+
+const (
+	boundTick  boundKind = iota + 1 // a budget_tick of its own agent
+	boundOther                      // an event of another agent
+	boundEnd                        // the end of the attack stage
+)
 
 type agent struct {
 	key       string // key of the raw name, as agentByName holds it
@@ -343,16 +355,25 @@ const maxOpenCalls = 4 * maxAgentCalls
 // only the before-tool callbacks, which send execute_tool), so without a
 // bound it would be taken to run until the end of the run. It ends at:
 //
-//   - a budget_tick of its own agent: the events seam sends one after each
-//     model call (internal/agent/events.go:35), and ADK makes the next
-//     model call only once every tool call of the turn has returned
+//   - a budget_tick of its own agent (boundTick): ADK makes the agent's
+//     next model call only once every tool call of the turn has returned
 //     (base_flow.go:984 and :1025; the barrier is platform.RunTasks,
-//     platform/exec.go:68-98, waited on at base_flow.go:1796);
-//   - any event of another agent: the engine runs its agents one at a time,
-//     each to its end (v2 366ac38 internal/agent/engine.go:243 the planner,
-//     then :259-287 each specialist, runAgent ranging over r.Run at :385);
-//   - the end of the attack stage, sent once the engine has returned
-//     (internal/pipeline/run.go:228-236).
+//     platform/exec.go:68-95, waited on at base_flow.go:1796), and the
+//     events seam sends a tick after a model call that returned a
+//     response (internal/agent/events.go:35, an after-model callback). No
+//     tick follows a model call that did not: a model error, the
+//     contentless-response sentinel
+//     (model/openaimodel/internal/responses/response.go:168), whose error
+//     path skips the after-model callbacks (base_flow.go:1201-1209), a
+//     call a plugin refused, as the budget does (:1163-1166), or one past
+//     MaxLLMCalls (:1195). A missing tick only makes the bound later: the
+//     next bound below, or none;
+//   - any event of another agent (boundOther): the engine runs its agents
+//     one at a time, each to its end (v2 366ac38 internal/agent/engine.go:243
+//     the planner, then :259-287 each specialist, runAgent ranging over
+//     r.Run at :385);
+//   - the end of the attack stage (boundEnd), sent once the engine has
+//     returned (internal/pipeline/run.go:228-236).
 //
 // An event with no time, or stamped before the call began, bounds nothing.
 func (s *runState) bound(e events.Event, a *agent, t time.Time) {
@@ -365,10 +386,18 @@ func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 		if k.Done {
 			continue
 		}
-		other := a != nil && k.ref.agent != a.key
-		own := a != nil && k.ref.agent == a.key && e.Kind == events.EventBudgetTick
-		if (end || other || own) && !t.Before(k.Called) {
-			k.bound, k.bounded = t, true
+		by := boundKind(0)
+		switch {
+		case end:
+			by = boundEnd
+		case a == nil:
+		case k.ref.agent != a.key:
+			by = boundOther
+		case e.Kind == events.EventBudgetTick:
+			by = boundTick
+		}
+		if by != 0 && !t.Before(k.Called) {
+			k.bound, k.bounded, k.boundBy = t, true, by
 			continue
 		}
 		kept = append(kept, k)

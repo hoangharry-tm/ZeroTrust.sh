@@ -883,10 +883,10 @@ func callSource(t *testing.T, evs []events.Event, dir, ag, route string) string 
 	return ""
 }
 
-// TestOpenCallIsBounded: a call with no tool_returned event (ADK sends none
-// for a tool the agent does not have, and runs no such tool) is bounded by
-// its agent's next budget_tick, by any event of another agent, or by the
-// end of the attack stage: a call after that bound is not blocked by it.
+// TestOpenCallIsBounded: a call with no tool_returned event (as when the
+// agent calls a tool it does not have) is bounded by its agent's next
+// budget_tick, by any event of another agent, or by the end of the attack
+// stage: a call after that bound is not blocked by it.
 // With no bound, it blocks a later call, and the reason says it may still
 // have been running, never that it ran.
 func TestOpenCallIsBounded(t *testing.T) {
@@ -960,11 +960,22 @@ func TestOpenCallIsBounded(t *testing.T) {
 	if status != "no return event" {
 		t.Errorf("bounded open call: STATUS %q", status)
 	}
-	// Bounded, its own reason says it has no return event; unbounded, that
-	// it has not returned.
-	evs = seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0), tick("x", 2*time.Second))
-	if src := callSource(t, evs, dir, "x", "/a"); !strings.Contains(src, "no tool_returned event came for it, though its agent went on") {
-		t.Errorf("bounded open http_request: %q", src)
+	// Bounded, its own reason says no return event came before what
+	// bounded it, by its kind, and gives a cause only as a possibility;
+	// unbounded, that it has not returned.
+	open := ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0)
+	for _, tc := range []struct {
+		bound events.Event
+		want  string
+	}{
+		{tick("x", 2*time.Second), "no tool_returned event came for it before its agent's next model call returned (its budget_tick event), as happens"},
+		{ev(t0, 2*time.Second, events.EventAgentInvoked, "y", "", "", "", 0), "no tool_returned event came for it before another agent's event (the engine runs one agent at a time), as happens"},
+		{events.Event{Time: t0.Add(2 * time.Second), Kind: events.EventStageEnded, Stage: "attack", Status: "complete"}, "no tool_returned event came for it before the attack stage ended, as happens"},
+	} {
+		src := callSource(t, seqd(t0, open, tc.bound), dir, "x", "/a")
+		if want := "events.jsonl · the agent's tool call; " + tc.want + " when the agent calls a tool it does not have, so no proxy.jsonl entry is matched to it"; src != want {
+			t.Errorf("bounded open http_request: %q, want %q", src, want)
+		}
 	}
 	evs = seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0))
 	if src := callSource(t, evs, dir, "x", "/a"); !strings.Contains(src, "it has not returned") {
@@ -1082,5 +1093,66 @@ func TestBoundAndMaybeOnOneRoute(t *testing.T) {
 	src = callExchange(s.agents[0].Calls[0], loadArtifacts(proxyDir(t, t0, pxEntry{"px-1", 500 * ms, "GET", cut + "bbbbbbbbbb"}), evs)).Source
 	if !strings.HasSuffix(src, "; a call whose route events.jsonl may have cut short, and which may have been sent with its method and route, may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown") {
 		t.Errorf("the call alongside a cut one with no return: %q", src)
+	}
+}
+
+// TestBoundEdges: an event with no time bounds no call, not even one whose
+// execute_tool has no time either; one stamped at the very moment a call
+// began bounds it.
+func TestBoundEdges(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	dir := proxyDir(t, t0)
+	untimed := func(kind events.EventKind, ag, tool, method, route string) events.Event {
+		return events.Event{Kind: kind, Stage: "attack", Agent: ag, Tool: tool, Method: method, Route: route}
+	}
+	for name, evs := range map[string][]events.Event{
+		"no time, a call with none": seqd(t0, untimed(events.EventToolCalled, "x", "http_request", "GET", "/a"), untimed(events.EventAgentInvoked, "y", "", "", "")),
+		"no time, a timed call":     seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0), untimed(events.EventBudgetTick, "x", "", "", "")),
+	} {
+		s := newRunState()
+		for _, e := range evs {
+			s.apply(e)
+		}
+		if k := s.agentByName["x"].Calls[0]; k.bounded {
+			t.Errorf("%s: bounded at %v", name, k.bound)
+		}
+		if src := callSource(t, evs, dir, "x", "/a"); !strings.HasSuffix(src, "; it has not returned, so no proxy.jsonl entry is matched to it") {
+			t.Errorf("%s: %q", name, src)
+		}
+	}
+	evs := seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0), ev(t0, time.Second, events.EventBudgetTick, "x", "", "", "", 0))
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	if k := s.agentByName["x"].Calls[0]; !k.bounded || !k.bound.Equal(t0.Add(time.Second)) || k.boundBy != boundTick {
+		t.Errorf("a tick at the call's start: bounded %v at %v by %d", k.bounded, k.bound, k.boundBy)
+	}
+}
+
+// TestPlanBoundsPastTheViewLimit: the view keeps maxOpenCalls open calls;
+// the plan keeps every one, so an open call followed by more than that
+// many others is still bounded there, and a call on its route after the
+// bound gets its entry.
+func TestPlanBoundsPastTheViewLimit(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	dir := proxyDir(t, t0, pxEntry{"px-1", 1500 * ms, "GET", "/a"}, pxEntry{"px-2", 3500 * ms, "GET", "/a"})
+	evs := []events.Event{ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0)}
+	for i := range maxOpenCalls {
+		evs = append(evs, ev(t0, time.Second+time.Duration(i+1)*time.Microsecond, events.EventToolCalled, "x", "read_code", "", "", 0))
+	}
+	evs = append(evs, ev(t0, 2*time.Second, events.EventBudgetTick, "x", "", "", "", 0),
+		ev(t0, 3*time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		ev(t0, 4*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	evs = seqd(t0, evs...)
+	a := loadArtifacts(dir, evs)
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	calls := s.agentByName["x"].Calls
+	if src := callExchange(calls[len(calls)-1], a).Source; !strings.HasPrefix(src, "proxy.jsonl px-2 ·") {
+		t.Errorf("the call after the bound: %q", src)
 	}
 }

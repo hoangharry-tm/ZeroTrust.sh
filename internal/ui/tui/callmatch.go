@@ -450,7 +450,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			x.Source += "; " + src
 			x.Brief = brief
 		case !k.Done && k.bounded:
-			x.Source += "; no tool_returned event came for it, though its agent went on (ADK sends none for a tool the agent does not have, and runs no such tool), so no proxy.jsonl entry is matched to it"
+			x.Source += "; " + boundText(k.boundBy) + ", as happens when the agent calls a tool it does not have, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no return event, no proxy entry matched"
 		case !k.Done:
 			x.Source += "; it has not returned, so no proxy.jsonl entry is matched to it"
@@ -576,6 +576,19 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 // xssSource is the SOURCE of an xss_check matched to an entry, between the
 // entry's ID and its host.
 const xssSource = "logged while it ran, with the method and route its victim browser would request; nothing in the run directory shows it is the visit's"
+
+// boundText says what bounded an open call (runState.bound) by its kind,
+// and nothing more: a later tool_returned event may still come for it,
+// and what kept it from returning is not in the run directory.
+func boundText(by boundKind) string {
+	switch by {
+	case boundTick:
+		return "no tool_returned event came for it before its agent's next model call returned (its budget_tick event)"
+	case boundOther:
+		return "no tool_returned event came for it before another agent's event (the engine runs one agent at a time)"
+	}
+	return "no tool_returned event came for it before the attack stage ended"
+}
 
 // hiddenNote is said, when proxy.jsonl has no entry with a call's method
 // and route, of a call whose method or route holds characters the view
