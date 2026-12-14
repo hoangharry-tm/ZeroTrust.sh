@@ -81,8 +81,12 @@ If another Ollama server is already on port 11434, `ollama serve` fails with
 that is the Ollama app: quit it first, or set the context length in the
 app's settings. On Linux the install script usually starts a systemd
 service: stop it with `sudo systemctl stop ollama`, or run
-`sudo systemctl edit ollama`, add `Environment="OLLAMA_CONTEXT_LENGTH=16384"`
-under `[Service]`, and restart it.
+`sudo systemctl edit ollama`, add these lines, and restart it:
+
+```ini
+[Service]
+Environment="OLLAMA_CONTEXT_LENGTH=16384"
+```
 
 Ollama's default context window is 4096 tokens on the Ollama 0.30.10 install
 this was checked on; the default can differ by release and machine. The
