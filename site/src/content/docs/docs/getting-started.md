@@ -78,15 +78,18 @@ OLLAMA_CONTEXT_LENGTH=16384 ollama serve
 
 If another Ollama server is already on port 11434, `ollama serve` fails with
 "address already in use" and that server keeps its default window. On macOS
-that is the Ollama app: quit it first, or set the context length in the
-app's settings. On Linux the install script usually starts a systemd
-service: stop it with `sudo systemctl stop ollama`, or run
-`sudo systemctl edit ollama`, add these lines, and restart it:
+that is usually the Ollama app: quit it first, or set the context length in
+the app's settings and keep the app running instead of `ollama serve`. On
+Linux the install script usually starts a systemd service: stop it with
+`sudo systemctl stop ollama`, or run `sudo systemctl edit ollama` and add
+these lines:
 
 ```ini
 [Service]
 Environment="OLLAMA_CONTEXT_LENGTH=16384"
 ```
+
+Then run `sudo systemctl restart ollama` instead of `ollama serve`.
 
 Ollama's default context window is 4096 tokens on the Ollama 0.30.10 install
 this was checked on; the default can differ by release and machine. The

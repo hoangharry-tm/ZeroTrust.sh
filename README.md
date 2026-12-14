@@ -46,19 +46,26 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
 
    If another Ollama server is already on port 11434, `ollama serve` fails
    with "address already in use" and that server keeps its default window.
-   On macOS that is the Ollama app: quit it first, or set the context length
-   in the app's settings. On Linux the install script usually starts a
-   systemd service: stop it with `sudo systemctl stop ollama`, or run
-   `sudo systemctl edit ollama`, add these lines, and restart it:
+   On macOS that is usually the Ollama app: quit it first, or set the context
+   length in the app's settings and keep the app running instead of
+   `ollama serve`. On Linux the install script usually starts a systemd
+   service: stop it with `sudo systemctl stop ollama`, or run
+   `sudo systemctl edit ollama` and add these lines:
 
    ```ini
    [Service]
    Environment="OLLAMA_CONTEXT_LENGTH=16384"
    ```
 
-2. In the first terminal, from a clone, on the v2 branch:
+   Then run `sudo systemctl restart ollama` instead of `ollama serve`.
+
+2. In the first terminal, from a clone of the repository, on the `v2` branch:
 
    ```sh
+   git clone https://github.com/hoangharry-tm/ZeroTrust.sh
+   cd ZeroTrust.sh
+   git switch v2
+
    ollama pull qwen3:8b
    make tools                # scanners: macOS arm64, Linux amd64
    make build                # build/zerotrust
