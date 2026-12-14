@@ -53,9 +53,12 @@ import (
 // The order counts from the start of proxy.jsonl, so a proxy clock behind
 // the events' cannot drop the first call's entry from it; with early, no
 // matched call's key has an entry before the stage anyway. The stage's
-// start is the first stage_started event of the attack stage (a later one
-// does not move it); until a frame has replayed that event, it shows no
-// call an entry, and names no start.
+// start is the first stage_started event of the attack stage: until a
+// frame has replayed it, or when it has no time, the frame shows no call
+// an entry and names no start. Once a frame has replayed a second one
+// (the engine starts the attack stage once), it shows no call an entry
+// either: traffic of the stages between the two starts could not be told
+// from the attack's.
 //
 // A replay plans from all its events at load, but a frame judges a call's
 // others from the events it has replayed (callPlan.at): a call none of
@@ -70,10 +73,12 @@ import (
 //     calls replayed later;
 //   - the entries are counted (count, ord) up to the attack stage's end as
 //     the whole log leaves it: the last stage_ended, or none if the stage
-//     started again after it.
+//     started again after it, so whether an entry is at the call's place
+//     can depend on an end replayed later.
 //
-// The reasons name neither: no count of calls or entries, no end the frame
-// has not replayed, and no start it has not replayed.
+// The reasons name neither: no count of calls or entries, no entry's place
+// before the frame has replayed that end, no end the frame has not
+// replayed, and no start it has not replayed.
 //
 // For http_request the entry must also answer with the status the tool got,
 // or have no response when the tool got the proxy's own 502 (v2 366ac38
@@ -161,14 +166,15 @@ type callPlan struct {
 	// byCalled holds every call by the event that began it (calledN: its
 	// return, for an orphan); events counts the events planned from; endN
 	// numbers the one that ended the attack stage (0: none, or the stage
-	// started again after it), and fromN the stage_started that began it
-	// (0: none with a time).
-	byCalled            map[int]*toolCall
-	events, endN, fromN int
+	// started again after it); fromN numbers its first stage_started
+	// (0: none), and againN the second (0: none).
+	byCalled                    map[int]*toolCall
+	events, endN, fromN, againN int
 	// calls counts the calls on each key over all of events.jsonl.
 	calls map[string]int
-	// from is the time of the attack stage's first stage_started event;
-	// to its end, zero while it runs or once it started again.
+	// from is the time of the attack stage's first stage_started event,
+	// zero if it has none; to its end, zero while it runs or once it
+	// started again.
 	from, to time.Time
 	// count numbers the entries on each route up to the end of the attack
 	// stage as they are read; seen holds the IDs read so far.
@@ -243,8 +249,11 @@ func newCallPlan(evs []events.Event) callPlan {
 			switch e.Kind {
 			case events.EventStageStarted:
 				p.endN = 0
-				if p.fromN == 0 && !e.Time.IsZero() {
+				switch {
+				case p.fromN == 0:
 					p.from, p.fromN = e.Time, s.n
+				case p.againN == 0:
+					p.againN = s.n
 				}
 			case events.EventStageEnded:
 				p.endN = s.n
@@ -580,12 +589,15 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 	pk := a.plan.callFor(k, n)
 	m := a.calls[pk]
 	f := a.plan.at(pk, n)
-	// complete: the frame has applied every event; started and ended: the
-	// start and the end of the attack stage are among them.
+	// complete: the frame has applied every event; started: the attack
+	// stage's first start is among them, with a time; again: a second
+	// start is; endSeen: the end the entries are counted up to is.
 	complete := n >= a.plan.events
-	started := a.plan.fromN > 0 && a.plan.fromN <= n
-	ended := complete || a.plan.endN > 0 && a.plan.endN <= n
-	if pk != nil && started && k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
+	started := a.plan.fromN > 0 && a.plan.fromN <= n && !a.plan.from.IsZero()
+	again := a.plan.againN > 0 && a.plan.againN <= n
+	endSeen := a.plan.endN > 0 && a.plan.endN <= n
+	ended := complete || endSeen
+	if started && !again && k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -710,6 +722,13 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, " + ans + ", but the tool got " + strconv.Itoa(k.Status) +
 				", so the entry may be another client's (the proxy never logs a request Go's server answers itself) and it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window answered otherwise, none shown"
+		case again:
+			held := "in the events replayed so far"
+			if complete {
+				held = "in events.jsonl"
+			}
+			x.Source += "; the attack stage started more than once " + held + ", so its proxy.jsonl entries cannot be told from another stage's traffic and none is matched to it"
+			x.Brief = "events.jsonl · the attack stage started again, none shown"
 		case !started:
 			held := "the events replayed so far hold"
 			if complete {
@@ -738,17 +757,22 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 		case m.ord == 0:
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
+		case !complete && !endSeen:
+			// The entry's place is counted up to an end the frame has not
+			// replayed, so it is not named.
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is not at this call's place among the entries on this method and route that this view counts: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
+			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		default:
-			// Before the frame reaches the end of the attack stage, the
-			// entries are counted without naming it; before it reaches
-			// the last event, the call's place is among the calls so far.
+			// The entries are counted up to the end of the attack stage,
+			// or, with no end that has a time, over all of proxy.jsonl;
+			// before the last event, the call's place is among the calls
+			// so far.
 			scope, so := " up to the end of the attack stage", ""
+			if a.plan.to.IsZero() {
+				scope = ""
+			}
 			if !complete {
 				so = " so far"
-				if !ended {
-					// Whether an end comes later is not the frame's to say.
-					scope = " among those this view counts"
-				}
 			}
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is the " + ordinal(m.ord) + " on this method and route in proxy.jsonl" + scope + ", and this is the " +
 				ordinal(f.ord) + " call on it" + so + ": the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
