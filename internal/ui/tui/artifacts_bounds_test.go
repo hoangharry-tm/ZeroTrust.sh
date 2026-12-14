@@ -183,6 +183,7 @@ func TestRefNoteIsOneLine(t *testing.T) {
 	m := newModel(Options{}, false, nil)
 	m.setMode(modeNone, true)
 	m.arts = a
+	m.st.merge(&m.arts) // a finished view: every note shows
 	dv := m.notesDetail(60)
 	labels := 0
 	for _, l := range dv.main {

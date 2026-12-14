@@ -135,6 +135,11 @@ type note struct {
 	Stage string
 	Kind  string // gap | warning | display
 	Text  string
+	// A run-directory note that tells of a verdict or of evidence is held
+	// back while a replay has not got there (model.held): holdID until
+	// that candidate's verdict event (its key), holdAll until the merge.
+	holdID  string
+	holdAll bool
 }
 
 // callRef names a tool call across two states folded from the same
@@ -222,6 +227,9 @@ type candidate struct {
 // in replay, from the run directory). It is owned by the Bubble Tea update
 // loop and never touched from another goroutine.
 type runState struct {
+	// settled is set by merge: the run is over and every run-directory
+	// note may show (model.held).
+	settled bool
 	// keepAllCalls keeps every tool call of every agent, past
 	// maxAgentCalls: the state callWindows folds needs every call to
 	// number the calls on a route.

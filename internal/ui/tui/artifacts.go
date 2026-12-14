@@ -175,9 +175,26 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 // name, a proxy_log_ref) is untrusted and must not start a line of its own.
 // Past maxNotes it is only counted, on one closing note kept last, so a
 // note made later (when the state merges the artifacts) is counted too.
-func (a *artifacts) note(text string) {
+func (a *artifacts) note(text string) { a.addNote(note{Kind: "display", Text: text}) }
+
+// noteFor is a note that tells of candidate id's verdict or evidence (a
+// pocs file is written for confirmed findings only): a replay holds it
+// back until that candidate's verdict event (model.held).
+func (a *artifacts) noteFor(id, text string) {
+	a.addNote(note{Kind: "display", Text: text, holdID: id})
+}
+
+// noteHeld is such a note that names no candidate the view knows (run.json's
+// own notes, a pocs file that names none): a replay holds it back until
+// the merge.
+func (a *artifacts) noteHeld(text string) {
+	a.addNote(note{Kind: "display", Text: text, holdAll: true})
+}
+
+func (a *artifacts) addNote(n note) {
 	if len(a.notes) < maxNotes {
-		a.notes = append(a.notes, note{Kind: "display", Text: sanitize.LineLimit(text, maxNoteText)})
+		n.Text = sanitize.LineLimit(n.Text, maxNoteText)
+		a.notes = append(a.notes, n)
 		return
 	}
 	a.notesOver++
@@ -238,7 +255,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	a.finalOK = true
 	a.runID, a.model, a.target, a.budget = runfs.RunIDText(r.RunID), cell(r.Model), cell(runfs.SettingsPath(r.Settings.TargetDir)), r.Settings.BudgetUSD
 	for _, n := range j.Notes {
-		a.note(n)
+		a.noteHeld(n)
 	}
 	// Every capability grant that relaxed a service's default hardening is
 	// shown, up to runfs.MaxGrants, as report.html and a plain replay show
@@ -285,7 +302,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil && !errors.Is(err, fs.ErrPermission) {
 			// The untrusted ID goes last, so the note's cap cuts it, not
 			// the words that say what is wrong.
-			a.note("no oracle evidence for a confirmed candidate: pocs/" + id + ".json is missing")
+			a.noteFor(key(id), "no oracle evidence for a confirmed candidate: pocs/"+id+".json is missing")
 		}
 	}
 }
@@ -299,17 +316,17 @@ func (a *artifacts) loadPoCs(dir string) {
 		file := cell(name)
 		var f core.Finding
 		if err := json.Unmarshal(b, &f); err != nil {
-			a.note("pocs/" + file + " corrupt: " + runfs.ErrText(err))
+			a.noteHeld("pocs/" + file + " corrupt: " + runfs.ErrText(err))
 			return
 		}
 		if f.ID == "" {
-			a.note("pocs/" + file + " has no finding id")
+			a.noteHeld("pocs/" + file + " has no finding id")
 			return
 		}
 		// Repeats are found on the full ID, as report.html finds them; key
 		// keeps IDs that share a long prefix apart.
 		if kept, dup := seen[f.ID]; dup {
-			a.note("pocs/" + file + " repeats finding id " + cell(f.ID) + "; the first file, " + kept + ", was kept")
+			a.noteFor(key(f.ID), "pocs/"+file+" repeats finding id "+cell(f.ID)+"; the first file, "+kept+", was kept")
 			return
 		}
 		seen[f.ID] = file
@@ -324,7 +341,7 @@ func (a *artifacts) loadPoCs(dir string) {
 			a.pocRoute[key(f.ID)] = [2]string{runfs.RawRoute(m), runfs.RawRoute(p)}
 		}
 		if n := len(ev); n > runfs.MaxEvidenceItems {
-			a.note(runfs.EvidenceNote(name, n))
+			a.noteFor(key(f.ID), runfs.EvidenceNote(name, n))
 			a.evCount[key(f.ID)] = n
 			ev = ev[:runfs.MaxEvidenceItems]
 		}
@@ -334,7 +351,7 @@ func (a *artifacts) loadPoCs(dir string) {
 			}
 		}
 		a.pocs = append(a.pocs, newPoCEvidence(key(f.ID), file, f))
-	}, a.note)
+	}, a.noteHeld)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		a.note(runfs.ReadNote("pocs/", err))
 	}
@@ -395,7 +412,7 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 	missing, firstMissing := 0, ""
 	defer func() {
 		if missing > 0 {
-			a.refNote(file, missing, firstMissing)
+			a.refNote(p.id, file, missing, firstMissing)
 		}
 	}()
 	for _, ev := range p.evidence {
@@ -465,17 +482,17 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 
 // refNote is one file's note for the proxy_log_refs its shown evidence
 // cites that proxy.jsonl did not supply.
-func (a *artifacts) refNote(file string, n int, first string) {
+func (a *artifacts) refNote(id, file string, n int, first string) {
 	ref := cell(first)
 	switch {
 	case n == 1 && a.refsOK:
-		a.note(file + ": proxy_log_ref " + ref + " was not found in proxy.jsonl")
+		a.noteFor(id, file+": proxy_log_ref "+ref+" was not found in proxy.jsonl")
 	case n == 1:
-		a.note(file + ": proxy_log_ref " + ref + " cites proxy.jsonl, which was not read")
+		a.noteFor(id, file+": proxy_log_ref "+ref+" cites proxy.jsonl, which was not read")
 	case a.refsOK:
-		a.note(file + ": " + strconv.Itoa(n) + " proxy_log_refs were not found in proxy.jsonl (the first: " + ref + ")")
+		a.noteFor(id, file+": "+strconv.Itoa(n)+" proxy_log_refs were not found in proxy.jsonl (the first: "+ref+")")
 	default:
-		a.note(file + ": " + strconv.Itoa(n) + " proxy_log_refs cite proxy.jsonl, which was not read (the first: " + ref + ")")
+		a.noteFor(id, file+": "+strconv.Itoa(n)+" proxy_log_refs cite proxy.jsonl, which was not read (the first: "+ref+")")
 	}
 }
 
@@ -629,6 +646,7 @@ func (s *runState) merge(a *artifacts) {
 	for _, c := range s.cands {
 		c.settled = true
 	}
+	s.settled = true
 }
 
 // finalAllows is the run.json half of the rule for using a candidate's

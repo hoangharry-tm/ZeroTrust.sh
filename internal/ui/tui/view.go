@@ -309,7 +309,9 @@ func (m *model) eachNote(fn func(note)) {
 		fn(n)
 	}
 	for _, n := range m.arts.notes {
-		fn(n)
+		if !m.held(n) {
+			fn(n)
+		}
 	}
 	if m.dropped > 0 {
 		fn(note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
@@ -332,6 +334,24 @@ func (m *model) eachNote(fn func(note)) {
 	}
 }
 
+// held reports whether a run-directory note is held back: it tells of a
+// verdict or of evidence the replay has not reached. A note for one
+// candidate shows once that candidate's verdict event has been replayed;
+// any other such note, and every note once the run is over (merge), shows
+// then. A note about the files alone is never held.
+func (m *model) held(n note) bool {
+	switch {
+	case m.st.settled:
+		return false
+	case n.holdAll:
+		return true
+	case n.holdID != "":
+		c := m.st.candByID[n.holdID]
+		return c == nil || c.awaiting()
+	}
+	return false
+}
+
 // notes lists every note; only the notes pane, which shows them all, needs
 // the list.
 func (m *model) notes() []note {
@@ -342,8 +362,13 @@ func (m *model) notes() []note {
 
 // hasNotes reports whether there is any note, without building them.
 func (m *model) hasNotes() bool {
-	if len(m.st.notes) > 0 || len(m.arts.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
+	if len(m.st.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
 		return true
+	}
+	for _, n := range m.arts.notes {
+		if !m.held(n) {
+			return true
+		}
 	}
 	for _, a := range m.st.agents {
 		if a.Trimmed > 0 {

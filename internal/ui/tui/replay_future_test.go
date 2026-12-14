@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -192,5 +193,96 @@ func TestReplayOpenCallShowsNoEntry(t *testing.T) {
 	m.st.apply(evs[2]) // tool_returned
 	if x := callExchange(k, m.arts); !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") || x.EntryStatus != 200 {
 		t.Errorf("a returned call lacks its entry: %q", x.Source)
+	}
+}
+
+// TestReplayHoldsVerdictNotes: notes built at load that tell of a verdict
+// or of evidence are held back in a replay. run.json confirms a, b and e
+// and lists a twice. pocs/ holds a's file, past the evidence cap; z.json,
+// which repeats a's ID; e's file, which cites a proxy_log_ref proxy.jsonl
+// lacks; c.json, which is corrupt; and d.json, a directory. b's file is
+// missing. Before any event only the note about proxy.jsonl's own lines
+// shows; a's notes show once a's verdict is replayed, b's once b's is,
+// e's once e's is, and run.json's repeat note and the notes on files that
+// name no candidate at the merge.
+func TestReplayHoldsVerdictNotes(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	confirmed := []map[string]any{{"id": "a", "class": "xss"}, {"id": "b", "class": "xss"}, {"id": "e", "class": "xss"}, {"id": "a", "class": "xss"}}
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "confirmed": confirmed})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs", "d.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	capPoC(t, dir, "a")
+	writeJSON(t, filepath.Join(dir, "pocs", "z.json"), pocFinding("a", "/again"))
+	writeJSON(t, filepath.Join(dir, "pocs", "e.json"), pocFinding("e", "/e", core.Evidence{Kind: core.OracleCanary, ProxyLogRef: "px-gone"}))
+	writeJSON(t, filepath.Join(dir, "pocs", "n.json"), pocFinding("", "/n"))
+	if err := os.WriteFile(filepath.Join(dir, "pocs", "c.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "proxy.jsonl"), []byte("not json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var evs []events.Event
+	for i, id := range []string{"a", "b", "e"} {
+		evs = append(evs, events.Event{Seq: uint64(i + 1), Kind: events.EventCandidateSubmitted, Time: t0.Add(time.Duration(i) * time.Second), Stage: "attack", CandidateID: id, Class: "xss"})
+	}
+	for i, id := range []string{"a", "b", "e"} {
+		evs = append(evs, events.Event{Seq: uint64(i + 4), Kind: events.EventOracleVerdict, Time: t0.Add(time.Duration(i+3) * time.Second), Stage: "confirm", CandidateID: id, Verdict: "confirmed"})
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(dir, evs))
+	const (
+		file    = "proxy.jsonl: 1 line(s)"
+		capped  = "pocs/a.json holds"
+		again   = "pocs/z.json repeats finding id a"
+		missing = "pocs/b.json is missing"
+		ref     = "pocs/e.json: proxy_log_ref px-gone"
+		corrupt = "pocs/c.json corrupt"
+		folder  = "pocs/d.json"
+		noID    = "pocs/n.json has no finding id"
+		repeat  = "run.json lists 1 candidate(s) more than once"
+	)
+	check := func(when string, want ...string) {
+		t.Helper()
+		var got strings.Builder
+		m.eachNote(func(n note) { got.WriteString(n.Text + "\n") })
+		for _, w := range []string{file, capped, again, missing, ref, corrupt, folder, noID, repeat} {
+			if strings.Contains(got.String(), w) != slices.Contains(want, w) {
+				t.Errorf("%s: note %q shown: %v, want %v:\n%s", when, w, !slices.Contains(want, w), slices.Contains(want, w), got.String())
+			}
+		}
+		if m.hasNotes() != (got.Len() > 0) {
+			t.Errorf("%s: hasNotes disagrees with the notes shown", when)
+		}
+	}
+	check("before any event", file)
+	for _, e := range evs[:3] {
+		m.st.apply(e)
+	}
+	check("all submitted", file)
+	m.st.apply(evs[3])
+	check("a's verdict", file, capped, again)
+	m.st.apply(evs[4])
+	check("b's verdict", file, capped, again, missing)
+	m.st.apply(evs[5])
+	check("e's verdict", file, capped, again, missing, ref)
+	m.done = true
+	m.st.merge(&m.arts)
+	check("the merge", file, capped, again, missing, ref, corrupt, folder, noID, repeat)
+}
+
+// TestRefNotesHeldForTheirFinding: every form of the proxy_log_ref note is
+// held for the finding whose file it names.
+func TestRefNotesHeldForTheirFinding(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		for _, n := range []int{1, 2} {
+			a := artifacts{refsOK: ok}
+			a.refNote("k", "pocs/f.json", n, "px-1")
+			if len(a.notes) != 1 || a.notes[0].holdID != "k" {
+				t.Errorf("refsOK %v, %d refs: notes %+v, want one held for k", ok, n, a.notes)
+			}
+		}
 	}
 }
