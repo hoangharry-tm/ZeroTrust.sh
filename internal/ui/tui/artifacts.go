@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,13 +90,11 @@ type artifacts struct {
 	pocKind     map[string]string    // candidate ID -> runfs.PoCOracleKind of its pocs file, when it names one
 	// calls holds, for each HTTP tool call of the events loadArtifacts was
 	// given, the proxy.jsonl entries logged while it ran with its method
-	// and route (callMatch); matched is set once that was done.
+	// and route (callMatch); matched is set once that was done, by plan
+	// (callmatch.go).
 	calls   map[callRef]*callMatch
 	matched bool
-	// overlap counts, for each such call whose run overlapped another's
-	// with the same method and route, those others: no entry is matched
-	// to it (callWindows).
-	overlap map[callRef]int
+	plan    callPlan
 
 	// pocs holds each confirmed finding's evidence until proxy.jsonl has
 	// been read, so evidence that cites a proxy log entry by ID
@@ -143,8 +140,8 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 	if pocs != "" {
 		a.loadPoCs(pocs)
 	}
-	want, overlap := callWindows(evs)
-	a.matched, a.overlap = evs != nil, overlap
+	a.plan = newCallPlan(evs)
+	a.matched = evs != nil
 	a.refs = map[string]*core.ProxyLogEntry{}
 	for _, p := range a.pocs {
 		for _, ev := range p.evidence {
@@ -153,7 +150,7 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 			}
 		}
 	}
-	a.loadProxy(filepath.Join(dir, "proxy.jsonl"), want)
+	a.loadProxy(filepath.Join(dir, "proxy.jsonl"))
 	a.resolvePoCs()
 	return a
 }
@@ -456,7 +453,7 @@ func (a *artifacts) refNote(file string, n int, first string) {
 // one exchange of a tool call (matchEntry). An uncited line that does not
 // decode as a whole entry is not used for that, and not counted:
 // report.html never decodes it either.
-func (a *artifacts) loadProxy(path string, want map[string][]*toolCall) {
+func (a *artifacts) loadProxy(path string) {
 	f, err := runfs.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -471,117 +468,14 @@ func (a *artifacts) loadProxy(path string, want map[string][]*toolCall) {
 			if _, needed := a.refs[e.ID]; needed {
 				a.refs[e.ID] = e
 			}
-			a.matchEntry(e, want)
+			a.matchEntry(e)
 		},
 		func(line []byte) {
 			var e core.ProxyLogEntry
 			if json.Unmarshal(line, &e) == nil {
-				a.matchEntry(&e, want)
+				a.matchEntry(&e)
 			}
 		}, a.note)
-}
-
-// callMatch is what proxy.jsonl holds for one tool call: the distinct
-// entry IDs logged while it ran with its method and route, and the
-// exchange of the first. Only a call with exactly one is shown with it.
-type callMatch struct {
-	ids []string // distinct, at most two kept: two already mean ambiguous
-	n   int
-	x   *exchange
-}
-
-// callWindows folds evs into a state of their own, as the view folds them,
-// and returns each finished HTTP tool call by its method and route, so
-// proxy.jsonl can be matched to calls while it is read and never held.
-//
-// An agent may run several tool calls of one turn at once, and the events
-// carry no call ID: when two calls with the same method and route were
-// running at the same moment, an entry logged then may be either's, and
-// which tool_returned ends which call is not known either. Such calls are
-// left out of the match and counted in overlap instead, so no entry is
-// ever shown for them. With them gone, the windows left on a route are
-// disjoint, so no entry can fall within two of them.
-func callWindows(evs []events.Event) (map[string][]*toolCall, map[callRef]int) {
-	s := newRunState()
-	for _, e := range evs {
-		s.apply(e)
-	}
-	byRoute := map[string][]*toolCall{}
-	for _, ag := range s.agents {
-		for _, k := range ag.Calls {
-			// An open call has no Returned, which is before its Called.
-			if k.Route != "" && !k.Called.IsZero() && !k.Returned.Before(k.Called) {
-				rk := routeKey(k.Method, k.Route)
-				byRoute[rk] = append(byRoute[rk], k)
-			}
-		}
-	}
-	overlap := map[callRef]int{}
-	for rk, ks := range byRoute {
-		sort.SliceStable(ks, func(i, j int) bool { return ks[i].Called.Before(ks[j].Called) })
-		for i, k := range ks {
-			// ks is in start order: the calls that overlap k and start
-			// after it are the ones right after it that start before
-			// k returns.
-			for _, o := range ks[i+1:] {
-				if o.Called.After(k.Returned) {
-					break
-				}
-				overlap[k.ref]++
-				overlap[o.ref]++
-			}
-		}
-		kept := ks[:0:0]
-		for _, k := range ks {
-			if overlap[k.ref] == 0 {
-				kept = append(kept, k)
-			}
-		}
-		byRoute[rk] = kept
-	}
-	return byRoute, overlap
-}
-
-// matchEntry counts e for every tool call with its method and route that
-// was running when e was logged: e's time lies between the call's
-// execute_tool and tool_returned events. A call is shown with an entry
-// only if it is the one entry so counted (callExchange); the time window,
-// not the order of the log, decides, so the oracle's later replay of a
-// request is never taken for the agent's own. The proxy's src field is an
-// address, not a network name, so it does not tell the attacker's traffic
-// from the oracle's and is not used to filter.
-func (a *artifacts) matchEntry(e *core.ProxyLogEntry, want map[string][]*toolCall) {
-	// An entry with no time is before every call's Called, which is set.
-	for _, k := range want[routeKey(e.Request.Method, requestURI(e.Request.URL))] {
-		if e.Time.Before(k.Called) || e.Time.After(k.Returned) {
-			continue
-		}
-		m := a.calls[k.ref]
-		if m == nil {
-			m = &callMatch{}
-			a.calls[k.ref] = m
-		}
-		if slices.Contains(m.ids, e.ID) {
-			continue // a copy of an entry already counted: the first is kept
-		}
-		m.n++
-		if len(m.ids) < 2 {
-			m.ids = append(m.ids, e.ID)
-		}
-		if m.n > 1 {
-			m.x = nil
-			continue
-		}
-		x := &exchange{Source: "proxy.jsonl " + cell(e.ID) + " · the one entry with this method and route logged while the call ran, from " + cell(e.Src),
-			Brief: cell(e.ID) + " · proxy.jsonl, logged while the call ran"}
-		x.ReqHead, x.ReqBody = formatRequest(e.Request)
-		if e.Response != nil {
-			x.RespHead, x.RespBody = formatResponse(*e.Response)
-		} else {
-			x.RespHead = "(no response recorded)"
-		}
-		m.x = x
-	}
 }
 
 // requestURI is the path and query of a raw URL, or the raw value if it does
@@ -592,10 +486,6 @@ func requestURI(raw string) string {
 		return raw
 	}
 	return u.RequestURI()
-}
-
-func routeKey(method, route string) string {
-	return strings.ToUpper(strings.TrimSpace(method)) + " " + requestURI(strings.TrimSpace(route))
 }
 
 func formatRequest(r core.HTTPRequest) (head, bodyText string) {
@@ -763,54 +653,3 @@ const noEvidenceText = "No request or response can be shown: this confirmed find
 // noRunDirText fills it for a confirmed candidate when no run directory
 // has been read: an events-only replay, or a live run before its report.
 const noRunDirText = "No request or response is shown: a confirmed finding's exchange comes from its pocs file in the run directory, which this view has not read."
-
-// callExchange is a tool call's request and response: the proxy log's
-// entry when exactly one with the call's method and route was logged while
-// the call ran (matchEntry), else what the call's own events carry, with a
-// source that says why no proxy entry is shown. It never picks one of
-// several entries, nor one logged outside the call.
-func callExchange(k *toolCall, a artifacts) *exchange {
-	m := a.calls[k.ref]
-	if k.Route != "" && m != nil && m.x != nil { // nil once a second entry is counted
-		return m.x
-	}
-	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
-	if k.Route != "" && a.matched && a.refsOK {
-		switch n := a.overlap[k.ref]; {
-		case !k.Done:
-			x.Source += "; it has not returned, so no proxy.jsonl entry is matched to it"
-			x.Brief = "events.jsonl · not returned, no proxy entry matched"
-		case n > 0:
-			other := "another call"
-			if n > 1 {
-				other = strconv.Itoa(n) + " other calls"
-			}
-			x.Source += "; it ran at the same time as " + other + " with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
-			x.Brief = "events.jsonl · ran alongside a same-route call, no proxy entry shown"
-		case m == nil:
-			x.Source += "; proxy.jsonl has no entry with its method and route logged while it ran"
-			x.Brief = "events.jsonl · no proxy entry logged while it ran"
-		default:
-			x.Source += "; proxy.jsonl has " + strconv.Itoa(m.n) + " entries with its method and route logged while it ran (" +
-				cell(m.ids[0]) + ", " + cell(m.ids[1]) + "), so none is shown"
-			x.Brief = "events.jsonl · " + strconv.Itoa(m.n) + " proxy entries in its window, none shown"
-		}
-	}
-	if k.Route != "" {
-		x.ReqHead = strings.TrimSpace(k.Method + " " + k.Route)
-	} else {
-		x.ReqHead = k.Tool
-	}
-	switch {
-	case k.Status > 0:
-		x.RespHead = "HTTP " + strconv.Itoa(k.Status)
-		if t := http.StatusText(k.Status); t != "" {
-			x.RespHead += " " + t
-		}
-	case !k.Done:
-		x.RespHead = "(waiting for the tool)"
-	case k.Route != "":
-		x.RespHead = "(no HTTP status)"
-	}
-	return x
-}

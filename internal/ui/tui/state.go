@@ -153,6 +153,10 @@ type toolCall struct {
 	Result                     string // tool_returned detail (untrusted)
 	Called, Returned           time.Time
 	Done                       bool
+	// orphan marks a call made up from a tool_returned event that no open
+	// execute_tool matched: its Called is the return's time, not when the
+	// call began, so it has no window to match proxy.jsonl in.
+	orphan bool
 }
 
 type agent struct {
@@ -167,6 +171,7 @@ type agent struct {
 	Expanded   bool
 	isPlanner  bool
 	lastActive time.Time // latest event of this agent or, for the planner, of any agent
+	keepAll    bool      // never trim Calls (runState.keepAllCalls)
 }
 
 type verdict struct {
@@ -205,17 +210,21 @@ type candidate struct {
 // in replay, from the run directory). It is owned by the Bubble Tea update
 // loop and never touched from another goroutine.
 type runState struct {
-	stages      []*stage
-	agents      []*agent
-	agentByName map[string]*agent
-	cands       []*candidate
-	candByID    map[string]*candidate
-	usage       *events.Usage
-	notes       []note
-	first, last time.Time
-	runID       string
-	unknown     int
-	nextNum     int
+	// keepAllCalls keeps every tool call of every agent, past
+	// maxAgentCalls: the state callWindows folds needs every call to
+	// number the calls on a route.
+	keepAllCalls bool
+	stages       []*stage
+	agents       []*agent
+	agentByName  map[string]*agent
+	cands        []*candidate
+	candByID     map[string]*candidate
+	usage        *events.Usage
+	notes        []note
+	first, last  time.Time
+	runID        string
+	unknown      int
+	nextNum      int
 	// lastInvoked is the agent of the latest invoke_agent event: the one
 	// the engine is running, or was when the attack stage ended (heldUntil).
 	lastInvoked *agent
@@ -274,7 +283,7 @@ func (s *runState) agentFor(name string, t time.Time) *agent {
 	if a, ok := s.agentByName[k]; ok {
 		return a
 	}
-	a := &agent{key: k, Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner"}
+	a := &agent{key: k, Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner", keepAll: s.keepAllCalls}
 	s.agentByName[k] = a
 	if a.isPlanner {
 		s.agents = append([]*agent{a}, s.agents...)
@@ -413,7 +422,7 @@ func (s *runState) apply(e events.Event) {
 			call = byTool
 		}
 		if call == nil {
-			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t}
+			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t, orphan: true}
 			a.addCall(call)
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
@@ -568,7 +577,7 @@ func (a *agent) addCall(k *toolCall) {
 	k.ID = a.nextCall
 	k.ref = callRef{a.key, k.ID}
 	a.Calls = append(a.Calls, k)
-	if over := len(a.Calls) - maxAgentCalls; over > 0 {
+	if over := len(a.Calls) - maxAgentCalls; over > 0 && !a.keepAll {
 		clear(a.Calls[:over])
 		a.Calls = append(a.Calls[:0], a.Calls[over:]...)
 		a.Trimmed += over
