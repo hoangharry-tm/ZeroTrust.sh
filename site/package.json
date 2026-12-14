@@ -6,12 +6,13 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "prebuild": "node scripts/sync-design.mjs --check",
+    "prebuild": "node scripts/sync-design.mjs --check && node --test scripts/landing-frame.test.mjs && node scripts/landing-frame.mjs --check",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
     "sync:design": "node scripts/sync-design.mjs",
-    "check:design": "node scripts/sync-design.mjs --check"
+    "check:design": "node scripts/sync-design.mjs --check",
+    "landing-frame": "node scripts/landing-frame.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.10",

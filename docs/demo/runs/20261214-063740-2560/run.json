@@ -1,0 +1,173 @@
+{
+  "run_id": "20261214-063740-2560",
+  "zerotrust_version": "(devel)",
+  "overall": "complete",
+  "manifest": {
+    "run_id": "20261214-063740-2560",
+    "started": "2026-12-14T01:37:40.859221-05:00",
+    "ended": "2026-12-14T01:41:09.571071-05:00",
+    "context_mode": "source+static",
+    "model": "openai/gpt-oss-120b:floor",
+    "provider": "openai",
+    "stages": [
+      {
+        "stage": "sandbox",
+        "status": "complete",
+        "started": "2026-12-14T01:37:40.859271-05:00",
+        "ended": "2026-12-14T01:37:48.330675-05:00"
+      },
+      {
+        "stage": "recon",
+        "status": "complete",
+        "started": "2026-12-14T01:37:48.330695-05:00",
+        "ended": "2026-12-14T01:37:58.707556-05:00"
+      },
+      {
+        "stage": "oracle",
+        "status": "complete",
+        "started": "2026-12-14T01:37:58.707561-05:00",
+        "ended": "2026-12-14T01:37:58.906487-05:00"
+      },
+      {
+        "stage": "attack",
+        "status": "complete",
+        "started": "2026-12-14T01:37:58.906491-05:00",
+        "ended": "2026-12-14T01:40:30.018256-05:00"
+      },
+      {
+        "stage": "confirm",
+        "status": "complete",
+        "started": "2026-12-14T01:40:30.018259-05:00",
+        "ended": "2026-12-14T01:41:04.07309-05:00"
+      },
+      {
+        "stage": "teardown",
+        "status": "complete",
+        "started": "2026-12-14T01:41:04.073091-05:00",
+        "ended": "2026-12-14T01:41:09.567936-05:00"
+      },
+      {
+        "stage": "report",
+        "status": "complete",
+        "started": "2026-12-14T01:41:09.567957-05:00",
+        "ended": "2026-12-14T01:41:09.571064-05:00"
+      }
+    ]
+  },
+  "environment": {
+    "docker_version": "29.10.1",
+    "compose_version": "5.8.1",
+    "scanners": {
+      "ast-grep": {
+        "path": ".tools/bin/ast-grep",
+        "version": "0.44.0"
+      },
+      "gitleaks": {
+        "path": ".tools/bin/gitleaks",
+        "version": "8.30.1"
+      },
+      "opengrep": {
+        "path": ".tools/bin/opengrep",
+        "version": "2.1.0"
+      },
+      "osv-scanner": {
+        "path": ".tools/bin/osv-scanner",
+        "version": "2.4.0"
+      }
+    }
+  },
+  "provider": "openai",
+  "model": "openai/gpt-oss-120b:floor",
+  "context_mode": "source+static",
+  "settings": {
+    "target_dir": "testdata/vulnapp",
+    "harness_spec": "testdata/vulnapp/zerotrust.yaml",
+    "budget_usd": 0.25,
+    "price_input_per_mtok": 0.35,
+    "price_output_per_mtok": 0.95,
+    "max_llm_calls": 0,
+    "attack_timeout": "20m0s"
+  },
+  "trace": {
+    "enabled": false
+  },
+  "usage": {
+    "prompt_tokens": 201156,
+    "output_tokens": 10948,
+    "total_tokens": 212104,
+    "usd": 0.08080520000000001,
+    "llm_calls": 51
+  },
+  "entry": {
+    "service": "web",
+    "port": 5000
+  },
+  "safety_rewrite_changes": [
+    "service web: removed 1 published port(s)"
+  ],
+  "candidate_count": 6,
+  "confirmed_count": 6,
+  "confirmed": [
+    {
+      "id": "20261214-063740-2560-001",
+      "class": "injection",
+      "title": "SQL Injection in /items endpoint allows exfiltration of secrets table",
+      "severity": "high",
+      "cwe": "CWE-89",
+      "file": "app/app.py",
+      "line": 115,
+      "specialist": "injection",
+      "poc_path": "pocs/20261214-063740-2560-001.json"
+    },
+    {
+      "id": "20261214-063740-2560-002",
+      "class": "ssrf",
+      "title": "Unrestricted URL fetch leads to server-side request forgery",
+      "severity": "high",
+      "cwe": "CWE-918",
+      "file": "app/app.py",
+      "line": 190,
+      "specialist": "ssrf",
+      "poc_path": "pocs/20261214-063740-2560-002.json"
+    },
+    {
+      "id": "20261214-063740-2560-003",
+      "class": "ssrf",
+      "title": "Server-Side Request Forgery via /fetch endpoint",
+      "severity": "high",
+      "cwe": "CWE-918",
+      "route": "/fetch",
+      "specialist": "ssrf",
+      "poc_path": "pocs/20261214-063740-2560-003.json"
+    },
+    {
+      "id": "20261214-063740-2560-004",
+      "class": "ssti",
+      "title": "Server-Side Template Injection via /render endpoint",
+      "severity": "high",
+      "cwe": "CWE-94",
+      "route": "/render",
+      "specialist": "ssti",
+      "poc_path": "pocs/20261214-063740-2560-004.json"
+    },
+    {
+      "id": "20261214-063740-2560-005",
+      "class": "xss",
+      "title": "Reflected XSS in /reflect endpoint",
+      "severity": "high",
+      "cwe": "CWE-79",
+      "specialist": "xss",
+      "poc_path": "pocs/20261214-063740-2560-005.json"
+    },
+    {
+      "id": "20261214-063740-2560-006",
+      "class": "authz",
+      "title": "Insecure Direct Object Reference (IDOR) on /api/notes/{note_id}",
+      "severity": "high",
+      "cwe": "CWE-639",
+      "route": "/api/notes/1",
+      "specialist": "authz",
+      "poc_path": "pocs/20261214-063740-2560-006.json"
+    }
+  ]
+}

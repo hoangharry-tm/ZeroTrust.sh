@@ -4,8 +4,9 @@
 // em dash for any other verdict), an em dash for an empty cell. Synthetic
 // data, labelled as such. There is no replay column: every confirmed finding
 // passed its one replay, so it would always read 1/1; the legend says so
-// once instead.
-import frame from '../../data/landing-frame.json';
+// once instead. Its data is its own (findings-excerpt.json): unlike the hero's
+// frame it shows every verdict, which the recorded demo run does not have.
+import frame from '../../data/findings-excerpt.json';
 
 const words: Record<string, string> = {
 	confirmed: 'CONFIRMED',

@@ -1,16 +1,23 @@
 ---
-// The candidates pane of the confirm stage, drawn as text at 13px.
+// The candidates pane of `zerotrust view`, drawn as text at 13px, as the
+// README's demo GIF ends: after the replay of run 20261214-063740-2560, with
+// candidate 6 selected.
 //
-// It is rendered from src/data/landing-frame.json, a small synthetic fixture.
-// internal/ui/events/testdata/vulnapp-full.jsonl exists but is synthetic too,
-// and no recorded run exists yet. When one does, this component should read
-// its frames instead, and the title-bar label and caption below should go.
-// The command names no real model, so the frame cannot read as one model's
-// result.
+// It is rendered from src/data/landing-frame.json, which
+// scripts/landing-frame.mjs derives from the committed run directory
+// (docs/demo/runs/) and `npm run build` checks, so no row, verdict or oracle
+// here can differ from what that run recorded. The layout follows the TUI's
+// own pane: the alarm rule on confirmed rows, the footer line, the mode and
+// key hints below. The border keeps the light box-drawing set: the heavy set
+// the TUI uses for a focused pane lost its vertical strokes in the browser
+// (the site loads Plex Mono's latin subset only, so both come from a fallback
+// font). One static frame, no script, no motion.
 import frame from '../../data/landing-frame.json';
 
 type Candidate = (typeof frame.candidates)[number];
 type Seg = { t: string; c?: string };
+
+const REPO = 'https://github.com/hoangharry-tm/ZeroTrust.sh';
 
 const words: Record<string, string> = {
 	confirmed: 'CONFIRMED',
@@ -25,17 +32,26 @@ const tone: Record<string, string> = {
 	not_evaluated: 't-f',
 };
 
-// Column widths in cells. The verdict column fits the longest word.
-const W = { id: 2, verdict: 14, cls: 10, route: 30, oracle: 9 };
+// Column widths in cells. The verdict column fits the longest verdict word,
+// as in the TUI; the route column fits this run's longest route.
+const len = (s: string) => [...s].length;
+const W = {
+	id: 2,
+	verdict: 14,
+	cls: 10,
+	route: Math.max(len('ROUTE'), ...frame.candidates.map((k) => len(k.route))) + 2,
+	oracle: 11,
+	agent: Math.max(len('AGENT'), ...frame.candidates.map((k) => len(k.agent))),
+};
 
 const fit = (s: string, n: number) => {
 	const chars = [...s];
 	return chars.length > n ? chars.slice(0, n - 1).join('') + '…' : s + ' '.repeat(n - chars.length);
 };
-const right = (s: string, n: number) => ' '.repeat(Math.max(0, n - [...s].length)) + s;
+const right = (s: string, n: number) => ' '.repeat(Math.max(0, n - len(s))) + s;
 
 // Everything between the two vertical borders: marker, selection, columns.
-const inner = 2 + W.id + 1 + W.verdict + 1 + W.cls + 1 + W.route + 1 + W.oracle + 1;
+const inner = 2 + W.id + 1 + W.verdict + 1 + W.cls + 1 + W.route + 1 + W.oracle + 1 + W.agent + 1;
 
 const title = ` CANDIDATES  ${frame.candidates.length} `;
 const top: Seg[] = [
@@ -57,38 +73,54 @@ const header: Seg[] = [
 	{ t: ' ' },
 	{ t: fit('PROVEN BY', W.oracle), c: 't-f t-lab' },
 	{ t: ' ' },
+	{ t: fit('AGENT', W.agent), c: 't-f t-lab' },
+	{ t: ' ' },
 	{ t: '│', c: 't-ln' },
 ];
 
 function row(k: Candidate): Seg[] {
 	const sel = k.id === frame.selected;
-	const s = sel ? ' t-sel' : '';
-	const empty = (v: string, n: number): Seg =>
-		v ? { t: fit(v, n), c: s.trim() || undefined } : { t: fit('—', n), c: 't-f' + s };
+	// As in the TUI (view.go, candRow): on the selected row every cell but the
+	// verdict word takes the selection colours; elsewhere the number and the
+	// agent are muted, a route from the PoC request and an empty cell faint.
+	const tone_ = (rest?: string) => (sel ? 't-sel' : rest);
+	const dash = (v: string, n: number, rest?: string): Seg =>
+		v ? { t: fit(v, n), c: tone_(rest) } : { t: fit('—', n), c: tone_('t-f') };
 	return [
 		{ t: '│', c: 't-ln' },
 		// The alarm rule: a half block, only on confirmed rows.
 		{ t: k.verdict === 'confirmed' ? '▌' : ' ', c: 't-x' },
 		{ t: sel ? '›' : ' ', c: 't-a' },
-		{ t: right(String(k.id), W.id), c: 't-m' + s },
-		{ t: ' ', c: s.trim() || undefined },
-		{ t: fit(words[k.verdict], W.verdict), c: `${tone[k.verdict]} t-lab${s}` },
-		{ t: ' ', c: s.trim() || undefined },
-		{ t: fit(k.class, W.cls), c: s.trim() || undefined },
-		{ t: ' ', c: s.trim() || undefined },
-		{ t: fit(k.route, W.route), c: s.trim() || undefined },
-		{ t: ' ', c: s.trim() || undefined },
-		empty(k.oracle, W.oracle),
+		{ t: right(String(k.id), W.id), c: tone_('t-m') },
+		{ t: ' ', c: tone_() },
+		{ t: fit(words[k.verdict], W.verdict), c: `${tone[k.verdict]} t-lab${sel ? ' t-sel' : ''}` },
+		{ t: ' ', c: tone_() },
+		dash(k.class, W.cls),
+		{ t: ' ', c: tone_() },
+		dash(k.route, W.route, k.routeFrom === 'poc' ? 't-f' : undefined),
+		{ t: ' ', c: tone_() },
+		dash(k.oracle, W.oracle),
+		{ t: ' ', c: tone_() },
+		dash(k.agent, W.agent, 't-m'),
 		{ t: ' ' },
 		{ t: '│', c: 't-ln' },
 	];
 }
 
+const legend = '  confirmed = reproduced against a freshly reset target';
 const blank: Seg[] = [{ t: '│', c: 't-ln' }, { t: ' '.repeat(inner) }, { t: '│', c: 't-ln' }];
+const foot: Seg[] = [
+	{ t: '│', c: 't-ln' },
+	{ t: fit(legend, inner), c: 't-f' },
+	{ t: '│', c: 't-ln' },
+];
 const bottom: Seg[] = [{ t: '└' + '─'.repeat(inner) + '┘', c: 't-ln' }];
 const keys: Seg[] = [
 	{ t: ' ' },
-	{ t: 'CONFIRM', c: 't-e' },
+	{ t: 'REPLAY', c: 't-e' },
+	{ t: '   ' },
+	{ t: 'tab', c: 't-e' },
+	{ t: ' pane', c: 't-m' },
 	{ t: '   ' },
 	{ t: '↑↓', c: 't-e' },
 	{ t: ' select', c: 't-m' },
@@ -105,28 +137,41 @@ const lines: { segs: Seg[] }[] = [
 	{ segs: header },
 	...frame.candidates.map((k) => ({ segs: row(k) })),
 	{ segs: blank },
+	{ segs: foot },
 	{ segs: bottom },
 	{ segs: keys },
 ];
 
 const summary = frame.candidates.map((k) => {
 	const oracle = k.oracle ? `proven by the ${k.oracle} oracle` : 'no oracle confirmed it';
-	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle})`;
+	const route = k.routeFrom === 'poc' ? `${k.route} (route taken from the PoC request)` : k.route || 'no route';
+	return `${k.id}. ${k.class} ${route}: ${words[k.verdict]} (${oracle}; agent ${k.agent})`;
 });
 ---
 
 <figure class="term-fig">
 	<div class="term">
-		<div class="bar"><span>{frame.command}</span><span class="src">synthetic fixture</span></div>
+		{/* The command wraps between its words only, never at a hyphen inside one. */}
+		<div class="bar"><span>{frame.command.split(' ').map((w, i) => <Fragment>{i ? ' ' : ''}<span class="w">{w}</span></Fragment>)}</span><span class="src">recorded run</span></div>
 		{/* One expression, no template whitespace: inside <pre> every space counts. */}
 		<pre class="tui" aria-hidden="true">{lines.map((l) => <span class="ln">{l.segs.map((g) => (g.c ? <span class={g.c}>{g.t}</span> : g.t))}</span>)}</pre>
 	</div>
 	<p class="cue" aria-hidden="true">scroll →</p>
 	<figcaption>
-		<p>Illustrative frame from a synthetic fixture; a recorded run replaces this before launch.</p>
+		<p>
+			The candidates pane after a sped-up replay (<code>zerotrust view --speed 12</code>) of one
+			recorded run, {frame.run} ({frame.date} UTC): {frame.model} through OpenRouter against
+			testdata/vulnapp, the project's seeded test app; candidate {frame.selected} is selected, as the
+			README's GIF ends. Before each replay, the confirm stage
+			reset and re-seeded the target, and each candidate was checked by its oracle. All six
+			reproduced. Two of them are the same SSRF on /fetch, submitted by two agents. No candidate
+			targeted vulnapp's stored-XSS route or any of its decoy routes. vulnapp is a correctness
+			fixture, not a measure of capability.
+		</p>
+		<p><a href={`${REPO}/tree/v2/docs/demo`}>The run directory and the demo tape</a></p>
 		<details>
 			<summary>Text of this frame</summary>
-			<p>The confirm stage's candidates pane, candidate {frame.selected} selected:</p>
+			<p>The candidates pane after the replay, candidate {frame.selected} selected:</p>
 			<ul>{summary.map((s) => <li>{s}</li>)}</ul>
 		</details>
 	</figcaption>
@@ -154,6 +199,9 @@ const summary = frame.candidates.map((k) => {
 		font-family: var(--zt-font-mono);
 		font-size: var(--zt-text-xs);
 	}
+	.bar .w {
+		white-space: nowrap;
+	}
 	.bar .src {
 		color: var(--zt-text-faint);
 		text-transform: uppercase;
@@ -180,7 +228,10 @@ const summary = frame.candidates.map((k) => {
 	.tui :global(.t-x) { color: var(--zt-alarm); }
 	.tui :global(.t-ln) { color: var(--zt-line-strong); }
 	.tui :global(.t-lab) { font-weight: var(--zt-weight-medium); }
-	/* The selected row: a surface-2 tint; verdict words keep their colour. */
+	/* The selected row: a surface-2 tint and the emphasis colour, as in the
+	   TUI. Only the verdict word keeps its own colour; the rules after the
+	   first are for the four verdict tones (row() gives no other cell of the
+	   selected row a tone). */
 	.tui :global(.t-sel) { background: var(--zt-selection-bg); color: var(--zt-selection-fg); }
 	.tui :global(.t-sel.t-x) { color: var(--zt-alarm); }
 	.tui :global(.t-sel.t-a) { color: var(--zt-accent); }
@@ -188,7 +239,8 @@ const summary = frame.candidates.map((k) => {
 	.tui :global(.t-sel.t-f) { color: var(--zt-text-faint); }
 
 	/* A terminal frame cannot reflow, so where it is cut off it says so. The
-	   frame needs 585px (73 cells of 13px Plex Mono, its padding and border);
+	   frame needs 573px (70 cells of 13px Plex Mono, measured at 1440px wide,
+	   plus its padding and border);
 	   the query asks the hero, whose width the frame takes when stacked. */
 	.cue {
 		display: none;
@@ -199,12 +251,15 @@ const summary = frame.candidates.map((k) => {
 		font-size: var(--zt-text-xs);
 		line-height: var(--zt-text-xs-lh);
 	}
-	@container hero (max-width: 584px) {
+	@container hero (max-width: 572px) {
 		.cue {
 			display: block;
 		}
 	}
 	figcaption {
+		/* The caption wraps to the frame's width; it never widens the figure,
+		   whose width the hero's grid takes from the frame. */
+		contain: inline-size;
 		margin-top: var(--zt-space-12);
 		color: var(--zt-text-faint);
 		font-size: var(--zt-text-xs);
