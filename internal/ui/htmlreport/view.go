@@ -604,7 +604,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		if fv.Route == "" && havePoC {
 			if p := runfs.PoCRoute(f); p != "" {
 				fv.Route, fv.RouteFromPoC = line(p), true
-				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(p) + " · from the PoC request; the candidate named no route"})
+				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(p) + " · from the PoC request (the candidate named none)"})
 			}
 		}
 		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {

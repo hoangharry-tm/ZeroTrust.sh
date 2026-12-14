@@ -213,9 +213,10 @@ func TestResponseCaptionKeepsAGap(t *testing.T) {
 	}
 }
 
-// TestResponseNoteRows: a RespNote is broken between words, every word
-// kept, and faint, as the view's own words; the oracle's description
-// under it is body text, broken between words too.
+// TestResponseNoteRows: a RespNote, and the label over the oracle's
+// description, are broken between words, every word kept, and faint, as
+// the view's own words; the description under them is body text, broken
+// between words too.
 func TestResponseNoteRows(t *testing.T) {
 	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 " + strings.Repeat("abcdefghij ", 6)}
 	_, rows, _ := exchangeRows(x, 60)
@@ -234,8 +235,17 @@ func TestResponseNoteRows(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(note, " "); got != x.RespNote || len(note) < 2 {
+	if got := strings.Join(note, " "); got != x.RespNote+" "+recordLabel || len(note) < 2 {
 		t.Errorf("note rows %q, want %q over several rows", note, x.RespNote)
+	}
+	// The label follows the note with no blank row: it is all the view's
+	// own words, and the well is short.
+	for i, r := range rows {
+		if strings.HasSuffix(strings.TrimSpace(r[4].text), "evidence.") {
+			if i+1 >= len(rows) || !strings.HasPrefix(strings.TrimSpace(rows[i+1][4].text), "the oracle's") {
+				t.Error("a blank row parts the note from the label")
+			}
+		}
 	}
 	// The description, too, is broken between words, every word kept.
 	if got := strings.Join(body, " "); got != strings.TrimSpace(x.RespBody) || len(body) < 2 {

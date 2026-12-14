@@ -310,8 +310,12 @@ func TestEvidenceWithoutResponse(t *testing.T) {
 			}
 			v.m.w, v.m.h, v.m.candSel = 120, 44, id
 			frame := plain(v.m.render())
-			if !strings.Contains(frame, "Not a response:") || !strings.Contains(frame, `sink record 3: GET "/TOKEN"`) {
-				t.Errorf("TUI frame lacks the words or the record:\n%s", frame)
+			if !strings.Contains(frame, "Not a response:") || strings.Count(frame, `sink record 3: GET "/TOKEN"`) != 1 {
+				t.Errorf("TUI frame lacks the words, or does not show the record once:\n%s", frame)
+			}
+			// DETAIL points at the well, where the record already is.
+			if !strings.Contains(frame, "DETAIL     "+recordShown) {
+				t.Errorf("TUI DETAIL does not point at the well:\n%s", frame)
 			}
 		})
 	}
@@ -404,7 +408,7 @@ func TestPoCRouteParity(t *testing.T) {
 			if len(pm) != 1 || pm[0][2] != tc.want || (pm[0][1] == " poc") != tc.poc {
 				t.Errorf("report.html route cell %q, want %q (from the PoC: %v)", pm, tc.want, tc.poc)
 			}
-			if got := strings.Contains(v.page, "GET /reflect · from the PoC request; the candidate named no route"); got != tc.poc {
+			if got := strings.Contains(v.page, "GET /reflect · from the PoC request (the candidate named none)"); got != tc.poc {
 				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
 			}
 		})
@@ -425,5 +429,50 @@ func TestPoCRouteSanitised(t *testing.T) {
 	a := loadArtifacts(dir, nil)
 	if got := a.pocRoute[id]; got != "GET /reflect⟦U+202E⟧" {
 		t.Errorf("route %q", got)
+	}
+}
+
+// TestRecordShownOnce: DETAIL points at the response well only when the
+// well shows the oracle's record (an oob or browser item with no
+// response) and it is DETAIL's own text, a line break included; never for
+// an empty record, nor for a response body that reads the same.
+func TestRecordShownOnce(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	req := &core.HTTPRequest{Method: "GET", URL: "http://zt-target:8080/fetch"}
+	for _, tc := range []struct {
+		name string
+		ev   []core.Evidence
+		want string // DETAIL
+	}{
+		{"a record with a line break", []core.Evidence{{Kind: core.OracleOOB, Request: req, Description: "sink record 3\nfrom 172.24.0.3"}}, recordShown},
+		{"an empty record", []core.Evidence{{Kind: core.OracleOOB, Request: req}}, "—"},
+		{"a response that reads the same", []core.Evidence{{Kind: core.OracleCanary, Request: req,
+			Response: &core.HTTPResponse{Status: 200, Body: []byte("canary seen")}, Description: "canary seen"}}, "canary seen"},
+		// The well shows the second item's record; DETAIL is the first's.
+		{"another item's record", []core.Evidence{{Kind: core.OracleOOB, Description: "sink record 1"},
+			{Kind: core.OracleBrowser, Request: req, Description: "probe fired"}}, "sink record 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+				"confirmed": []map[string]any{{"id": id, "class": "ssrf"}}})
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/fetch", tc.ev...))
+			v := replayAll(t, dir, []events.Event{
+				{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "ssrf", Route: "/fetch"},
+				{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "ssrf", Verdict: "confirmed"},
+			}, nil)
+			v.m.w, v.m.h, v.m.candSel = 120, 44, id
+			frame := plain(v.m.render())
+			if !strings.Contains(frame, "DETAIL     "+tc.want) {
+				t.Errorf("DETAIL is not %q:\n%s", tc.want, frame)
+			}
+			if tc.want == recordShown && strings.Count(frame, "sink record 3␤from") != 1 {
+				t.Errorf("the record is not shown once, as one field:\n%s", frame)
+			}
+		})
 	}
 }

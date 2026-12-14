@@ -419,7 +419,8 @@ func (a *artifacts) pocExchange(p pocEvidence) *exchange {
 			x.RespHead = "(no response recorded)"
 		default:
 			if t := runfs.NoResponseText(ev.Kind); t != "" {
-				x.RespNote, x.RespBody = t, body(ev.Description)
+				// One field, as DETAIL is: a line break shows as ␤.
+				x.RespNote, x.RespBody = t, sanitize.Line(body(ev.Description))
 			}
 		}
 		// What came from proxy.jsonl leads: a narrow pane cuts the end.

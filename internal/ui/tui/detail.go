@@ -137,6 +137,17 @@ func wordWrap(s string, w int) string {
 	return strings.Join(append(out, cur), "\n")
 }
 
+// recordLabel heads the oracle's description where the RESPONSE well shows
+// it (exchange.RespNote). The description is the engine's text, shown as
+// written, and it was written for report.html, where the request is shown
+// below it ("the request below"); here it is at left, and the label says
+// so.
+const recordLabel = "the oracle's record (its request is at left):"
+
+// recordShown is the evidence pane's DETAIL when the RESPONSE well already
+// shows the same description, so the text is not shown twice.
+const recordShown = "the oracle's record, shown once, in the response well above"
+
 // noResponse fills the RESPONSE well when there is no exchange at all.
 const noResponse = "none recorded"
 
@@ -181,14 +192,23 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 			resp = clip(x.RespHead, ww)
 		}
 		if x.RespBody != "" {
-			if len(resp) > 0 {
+			// A blank row parts a response's head from its body; the
+			// label goes straight under the RespNote, all of it faint.
+			if len(resp) > 0 && x.RespNote == "" {
 				resp = append(resp, "")
 			}
 			// Under a RespNote the body is the oracle's description,
-			// prose: broken between words. A response body is cut at the
+			// prose: broken between words, under a faint label that says
+			// what it is and that its words about layout ("the request
+			// below") are report.html's. A response body is cut at the
 			// edge, byte for byte.
 			b := x.RespBody
 			if x.RespNote != "" {
+				label := wrap(wordWrap(recordLabel, ww), ww)
+				for _, l := range label {
+					faint[l] = true
+				}
+				resp = append(resp, label...)
 				b = wordWrap(b, ww)
 			}
 			resp = append(resp, wrap(b, ww)...)
@@ -254,6 +274,10 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		o = "— " + notProven(v, why)
 	}
 	dt, dr := dash(detail)
+	// The well already shows this text (exchangeFor never returns nil).
+	if x.RespNote != "" && x.RespBody != "" && x.RespBody == detail {
+		dt, dr = recordShown, rFaint
+	}
 	var labels []line
 	labels = append(labels, labelRows(iw, provenLabel, o, or, 1)...)
 	detailLines := 1
@@ -278,7 +302,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	}
 	if ih >= 22 {
 		if p := c.routeFromPoC(&m.arts); p != "" {
-			labels = append(labels, labelRows(iw, "ROUTE", wordWrap(p+" · from the PoC request; the candidate named no route", vw), rMuted, 2)...)
+			labels = append(labels, labelRows(iw, "ROUTE", wordWrap(p+" · from the PoC request (the candidate named none)", vw), rMuted, 2)...)
 		}
 		t, tr := dash(c.Title)
 		labels = append(labels, labelRows(iw, "CLAIM", wordWrap(t, vw), tr, 2)...)
