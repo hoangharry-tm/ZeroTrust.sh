@@ -334,6 +334,16 @@ func (m *model) hasNotes() bool {
 	return m.busDropped != nil && m.busDropped() > 0
 }
 
+// stageTitle is a stage's name as the stage row, its detail title and the
+// key bar show it: "—" when the event named no stage, as report.html's
+// Stages table shows it. Any other name is already runfs.StageName's.
+func stageTitle(st *stage) string {
+	if st.Name == "" {
+		return "—"
+	}
+	return st.Name
+}
+
 func (m *model) leftRows() []leftRow {
 	lay := computeLayout(m.w, m.h)
 	var rows []leftRow
@@ -670,8 +680,11 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 		if dur >= 0 {
 			ds, dr = fmtStage(dur), rMuted
 		}
+		if st.Name == "" {
+			nr = rFaint
+		}
 		return selRow(selected, line{
-			{text: fit(st.Name, nameW), role: nr},
+			{text: fit(stageTitle(st), nameW), role: nr},
 			{text: fit(word, tw-nameW-durW), role: wr},
 			{text: fitRight(ds, durW), role: dr},
 		}, tw+2)
@@ -961,7 +974,7 @@ func (m *model) modeWord() string {
 		if runfs.IsEngineStage(st.Name) {
 			return strings.ToUpper(st.Name)
 		}
-		return st.Name
+		return stageTitle(st)
 	}
 	switch {
 	case m.done && m.live:

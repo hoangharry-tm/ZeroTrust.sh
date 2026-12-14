@@ -315,7 +315,7 @@ func (m *model) stageDetail(st *stage, iw int) detailView {
 			main = append(main, labelRows(iw, strings.ToUpper(n.Kind), n.Text, rBody, 0)...)
 		}
 	})
-	return detailView{title: "STAGE  " + st.Name, main: main}
+	return detailView{title: "STAGE  " + stageTitle(st), main: main}
 }
 
 func (m *model) notesDetail(iw int) detailView {
