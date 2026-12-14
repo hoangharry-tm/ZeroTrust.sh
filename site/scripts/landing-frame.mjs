@@ -32,7 +32,12 @@
 //   - the verdict must be one of the four the pipeline writes, and a
 //     confirmed candidate's oracle one of its three oracles;
 //   - the start time must be an RFC 3339 string naming a real calendar
-//     time and offset (no 2026-02-30, no T24:00:00), as Go's time.Parse;
+//     time (no 2026-02-30, no T24:00:00) with an offset of at most 23:59,
+//     whose UTC date falls in years 0000-9999. This is deliberately
+//     stricter than Go's time.Parse, never looser: Go also accepts more
+//     than nine fraction digits, a comma before the fraction, single-digit
+//     fields and an offset hour of 24 or minute of 60, which this refuses;
+//     nothing Go refuses is accepted here;
 //   - a candidate ID must be the run ID, "-" and digits, and no two
 //     candidates may share an ID or a number; every confirmed ID in
 //     run.json must belong to a candidate, and its counts must match;
@@ -55,6 +60,9 @@ const VERDICTS = new Set(['confirmed', 'unconfirmed', 'error', 'not_evaluated'])
 const ORACLES = new Set(['canary', 'oob', 'browser']);
 // Length caps in characters (every accepted value is ASCII, so also bytes).
 export const CAPS = { route: 512, model: 128, agent: 64, class: 32, id: 64 };
+// A first word longer than this many bytes is not a method, as
+// runfs.MethodField cuts it at MaxMethodBytes and isMethod then fails.
+export const MAX_METHOD_BYTES = 40;
 // A raw route field (event, run.json or PoC URL) is refused over this many
 // UTF-8 bytes before anything else reads it, as runfs.MaxRouteRawBytes caps
 // it before CandidateRoute does.
@@ -160,14 +168,16 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 // run.json records a route with its method ("GET /fetch"); the table shows
 // the target alone. Like runfs.SplitRoute, the first word is a method only
 // if it is upper-case letters, "-" or "_" with at least one letter, and a
-// method with no target names no route.
+// method with no target names no route. A word over MAX_METHOD_BYTES is
+// not a method (it is ASCII if it could be one, so characters are bytes).
 export const runRoute = (raw) => {
 	const r = goTrim(raw);
 	if (!r) return '';
 	let k = 0;
 	while (k < r.length && !isGoSpace(r.charCodeAt(k))) k++;
 	const word = r.slice(0, k);
-	if (/^[A-Z_-]+$/.test(word) && /[A-Z]/.test(word)) return goTrim(r.slice(k));
+	const isMethod = word.length <= MAX_METHOD_BYTES && /^[A-Z_-]+$/.test(word) && /[A-Z]/.test(word);
+	if (isMethod) return goTrim(r.slice(k));
 	return r;
 };
 
@@ -220,6 +230,10 @@ export async function buildFrame(runDir, { run: runId = RUN, selected = SELECTED
 	const startedRaw = run.manifest.started;
 	const t = typeof startedRaw === 'string' ? RFC3339.exec(startedRaw) : null;
 	if (!t) fail(`run.json manifest.started is not an RFC 3339 time: ${show(startedRaw)}`);
+	// Checked before Date parses it, which would refuse it with no reason.
+	if (t[8] !== 'Z' && (Number(t[10]) > 23 || Number(t[11]) > 59)) {
+		fail(`run.json manifest.started has an impossible offset: ${show(startedRaw)}`);
+	}
 	const started = new Date(startedRaw);
 	if (Number.isNaN(started.getTime())) fail(`run.json manifest.started is not a valid time: ${show(startedRaw)}`);
 	// Date rolls an impossible time over (2026-02-30 becomes March 2,
@@ -228,11 +242,14 @@ export async function buildFrame(runDir, { run: runId = RUN, selected = SELECTED
 	const offset = t[8] === 'Z' ? 0 : (t[9] === '-' ? -1 : 1) * (Number(t[10]) * 60 + Number(t[11]));
 	const local = new Date(started.getTime() + offset * 60000);
 	const fields = [local.getUTCFullYear(), local.getUTCMonth() + 1, local.getUTCDate(), local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds()];
-	if (t[8] !== 'Z' && (Number(t[10]) > 23 || Number(t[11]) > 59)) {
-		fail(`run.json manifest.started has an impossible offset: ${show(startedRaw)}`);
-	}
 	if (fields.some((f, i) => f !== Number(t[i + 1]))) {
 		fail(`run.json manifest.started is not a real calendar time: ${show(startedRaw)}`);
+	}
+	// toISOString writes a year outside 0000-9999 with a sign and six
+	// digits, so slicing it would give a wrong date.
+	const utcYear = started.getUTCFullYear();
+	if (utcYear < 0 || utcYear > 9999) {
+		fail(`run.json manifest.started falls outside UTC years 0000-9999: ${show(startedRaw)}`);
 	}
 	const date = started.toISOString().slice(0, 10); // UTC
 	const candidateCount = count('run.json candidate_count', run.candidate_count);

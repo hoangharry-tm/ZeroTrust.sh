@@ -20,6 +20,7 @@ import {
 	show,
 	RUN,
 	CAPS,
+	MAX_METHOD_BYTES,
 	MAX_ROUTE_RAW_BYTES,
 	SHOW_MAX,
 } from './landing-frame.mjs';
@@ -116,7 +117,17 @@ const cases = [
 	['hour 24', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T24:00:00Z'; }), /not a real calendar time|not a valid time/],
 	['April 31st with a fraction', async (io) => io.run((d) => { d.manifest.started = '2026-04-31T06:37:40.859221Z'; }), /not a real calendar time/],
 	['minute 60', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:60:40Z'; }), /not a real calendar time|not a valid time/],
-	['an offset of +24:00', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:37:40+24:00'; }), /impossible offset|not a valid time/],
+	['an offset of +24:00', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:37:40+24:00'; }), /has an impossible offset/],
+	['an offset of -23:60', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:37:40-23:60'; }), /has an impossible offset/],
+	// round 4
+	['a UTC instant before year 0000', async (io) => io.run((d) => { d.manifest.started = '0000-01-01T00:00:00+01:00'; }), /outside UTC years 0000-9999/],
+	['a UTC instant after year 9999', async (io) => io.run((d) => { d.manifest.started = '9999-12-31T23:59:59-01:00'; }), /outside UTC years 0000-9999/],
+	['a raw route of 8193 bytes', async (io) => io.events((es) => { io.submitted(3)(es).route = '/' + 'a'.repeat(MAX_ROUTE_RAW_BYTES); }), /route of .* is longer than 8192 bytes/],
+	// 4097 two-byte characters: under the cap in UTF-16 units, over it in bytes.
+	['a multibyte raw route over the cap in bytes only', async (io) => io.events((es) => { io.submitted(3)(es).route = '\u00e9'.repeat(MAX_ROUTE_RAW_BYTES / 2 + 1); }), /route of .* is longer than 8192 bytes/],
+	// Exactly at the raw cap the raw check passes; the 512-character cap refuses.
+	['a raw route of exactly 8192 bytes, by the route cap', async (io) => io.events((es) => { io.submitted(3)(es).route = '/' + 'a'.repeat(MAX_ROUTE_RAW_BYTES - 1); }), /route of .* is longer than 512 characters/],
+	['a multibyte raw route of exactly 8192 bytes, by the route cap', async (io) => io.events((es) => { io.submitted(3)(es).route = '\u00e9'.repeat(MAX_ROUTE_RAW_BYTES / 2); }), /route of .* is longer than 512 characters/],
 	// The NaN guard: month 13 never parses, so it must be refused as invalid,
 	// before the calendar round trip could see it.
 	['month 13', async (io) => io.run((d) => { d.manifest.started = '2026-13-01T00:00:00Z'; }), /is not a valid time/],
@@ -138,6 +149,13 @@ test('the committed frame is what the committed run gives', async () => {
 	assert.equal(serialize(await buildFrame(fixture)), want);
 });
 
+test('start times at the edges of years 0000 and 9999 are accepted', async () => {
+	for (const [started, date] of [['0000-01-01T00:00:00Z', '0000-01-01'], ['9999-12-31T23:59:59Z', '9999-12-31'], ['0000-01-01T00:30:00+00:30', '0000-01-01']]) {
+		const dir = await planted((io) => io.run((d) => { d.manifest.started = started; }));
+		assert.equal((await buildFrame(dir)).date, date);
+	}
+});
+
 test('a route missing from the event comes from run.json', async () => {
 	const dir = await planted((io) => io.events((es) => { delete io.submitted(3)(es).route; }));
 	const c = (await buildFrame(dir)).candidates.find((k) => k.id === 3);
@@ -156,6 +174,9 @@ test('run.json routes split as runfs.SplitRoute splits them', () => {
 	assert.equal(runRoute('/fetch'), '/fetch');
 	assert.equal(runRoute('  POST   /api/x '), '/api/x');
 	assert.equal(runRoute('\ufeffGET /x'), '\ufeffGET /x'); // U+FEFF is not trimmed
+	// A method word is at most MAX_METHOD_BYTES, as runfs.MethodField cuts it.
+	assert.equal(runRoute('A'.repeat(MAX_METHOD_BYTES) + ' /x'), '/x');
+	assert.equal(runRoute('A'.repeat(MAX_METHOD_BYTES + 1) + ' /x'), 'A'.repeat(MAX_METHOD_BYTES + 1) + ' /x');
 });
 
 test('a 1 MB whitespace route is refused in well under a second', async () => {
