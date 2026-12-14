@@ -273,9 +273,9 @@ func TestViewPlainFollowsRunJSON(t *testing.T) {
 }
 
 // TestViewPlainRunJSONWarnings: a run.json the shared rule finds invalid
-// is named in plain words, and a read error that carries the run
-// directory's hostile name (an escape, a bidi override, a newline) is
-// sanitised to one line.
+// is named in plain words, and a read error is named in the TUI's words
+// with its cause alone: the run directory's hostile name (an escape, a
+// bidi override, a newline), which the error carries, is not shown.
 func TestViewPlainRunJSONWarnings(t *testing.T) {
 	dir := runDirWith(t, "vulnapp-full.jsonl", "")
 	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(`[{"run_id":"r1"}]`), 0o600); err != nil {
@@ -310,10 +310,8 @@ func TestViewPlainRunJSONWarnings(t *testing.T) {
 	if err := runView(context.Background(), &out, &errOut, termEnv{}, hostile, fastPlain()); err != nil {
 		t.Fatal(err)
 	}
-	w := errOut.String()
-	if !strings.HasPrefix(w, "zerotrust: warning: run.json unreadable: ") || !strings.Contains(w, "permission denied") ||
-		strings.Count(w, "\n") != 1 || strings.ContainsAny(w, "\x1b\u202e") || !strings.Contains(w, "␤X") {
-		t.Errorf("stderr = %q, want one sanitised line", w)
+	if w, want := errOut.String(), "zerotrust: warning: run.json could not be read: permission denied; verdicts come from events.jsonl only\n"; w != want {
+		t.Errorf("stderr = %q, want %q", w, want)
 	}
 }
 
