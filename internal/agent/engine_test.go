@@ -10,6 +10,8 @@ import (
 	"time"
 
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/model/openaimodel"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
@@ -304,6 +306,116 @@ func TestEngineMaxLLMCallsStopsRun(t *testing.T) {
 	if got := loop.Calls(); got != 3 {
 		t.Errorf("model calls = %d, want 3 (the budget is spent, then the next call is refused)", got)
 	}
+}
+
+// TestEngineContentlessResponseSoftFails drives a specialist whose model
+// returns a contentless response (no text, no tool call) on a turn that follows
+// an already-submitted candidate — the shape of the real context-window
+// exhaustion bug. The engine must stop only that specialist, keep its candidate,
+// let the next queued specialist run to completion, record a gap, and finish
+// partial (ErrContentlessResponse) rather than failing the whole attack.
+func TestEngineContentlessResponseSoftFails(t *testing.T) {
+	ctx := context.Background()
+
+	// A reactive scripted model drives two independent specialists. The ssrf
+	// specialist probes, submits a candidate, and then — on the follow-up call —
+	// the backend answers with neither text nor a tool call (as it does when the
+	// accumulated context overflows the served window). The authz specialist,
+	// queued after it, runs normally and submits its own candidate; it must be
+	// untouched by the ssrf specialist's failure.
+	m := NewScriptedModel("contentless", func(req *model.LLMRequest) FakeStep {
+		txt := RequestText(req)
+		probe := func(url string) FakeStep {
+			return FakeStep{Calls: []FakeCall{{Name: toolHTTPRequest, Args: map[string]any{"method": "GET", "url": url}}}, PromptTokens: 2600, OutputTokens: 10}
+		}
+		submit := func(title, url string) FakeStep {
+			return FakeStep{Calls: []FakeCall{{Name: toolSubmitFinding, Args: map[string]any{
+				"title": title,
+				"poc":   map[string]any{"requests": []any{map[string]any{"method": "GET", "url": url}}},
+			}}}, PromptTokens: 2800, OutputTokens: 40}
+		}
+		switch {
+		case strings.Contains(txt, "Attack the target for ssrf"):
+			switch {
+			case !HasToolResult(req, toolHTTPRequest):
+				return probe("/fetch?url=http://x/")
+			case !HasToolResult(req, toolSubmitFinding):
+				return submit("SSRF via url parameter on /fetch", "/fetch?url=http://x/")
+			default:
+				// Context window exhausted: no text, no tool call.
+				return FakeStep{Err: openaimodel.ErrNoTextOrToolContent}
+			}
+		case strings.Contains(txt, "Attack the target for authz"):
+			switch {
+			case !HasToolResult(req, toolHTTPRequest):
+				return probe("/admin")
+			case !HasToolResult(req, toolSubmitFinding):
+				return submit("IDOR on /admin", "/admin")
+			default:
+				return FakeStep{Text: "done", PromptTokens: 330, OutputTokens: 5}
+			}
+		default:
+			t.Errorf("unexpected agent request: %q", txt)
+			return FakeStep{Text: "stop"}
+		}
+	})
+
+	sb := &fakeSandbox{base: "http://target.internal:8080", resp: core.HTTPResponse{Status: 200, Body: []byte("ok")}}
+	e, err := NewEngine(EngineConfig{
+		Model:   m,
+		Sandbox: sb,
+		Target:  core.Target{},
+		Mode:    core.ContextSourceStaticPlan,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	// A pre-computed two-item queue, so no planner call is needed: ssrf (index 0,
+	// goes contentless) then authz (index 1, submits normally).
+	pack := core.ContextPack{
+		Mode: core.ContextSourceStaticPlan,
+		Plan: []core.AttackPlanItem{
+			{Class: core.ClassSSRF, Target: core.Route{Method: "GET", Path: "/fetch"}},
+			{Class: core.ClassAuthz, Target: core.Route{Method: "GET", Path: "/admin"}},
+		},
+	}
+
+	res, err := e.Attack(ctx, pack)
+	if !errors.Is(err, ErrContentlessResponse) {
+		t.Fatalf("Attack err = %v, want ErrContentlessResponse (a contentless response must soft-fail, not hard-fail)", err)
+	}
+	if res.Stopped != stopContentless {
+		t.Errorf("Stopped = %q, want %q", res.Stopped, stopContentless)
+	}
+
+	// Both candidates survive: the ssrf one submitted before the contentless
+	// turn, and the authz one from the specialist that still ran afterwards.
+	if len(res.Findings) != 2 {
+		t.Fatalf("findings = %d, want 2 (ssrf candidate kept + authz specialist still ran)", len(res.Findings))
+	}
+	gotClasses := map[core.VulnClass]bool{}
+	for _, f := range res.Findings {
+		gotClasses[f.Class] = true
+	}
+	if !gotClasses[core.ClassSSRF] || !gotClasses[core.ClassAuthz] {
+		t.Errorf("finding classes = %v, want both ssrf and authz", gotClasses)
+	}
+
+	// A gap records the contentless condition and names the stopped specialist.
+	if !gapsContain(res.Gaps, "contentless") || !gapsContain(res.Gaps, "exploit-ssrf-0") {
+		t.Errorf("gaps = %v, want a contentless gap naming exploit-ssrf-0", res.Gaps)
+	}
+}
+
+// gapsContain reports whether any gap string contains sub.
+func gapsContain(gaps []string, sub string) bool {
+	for _, g := range gaps {
+		if strings.Contains(g, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // requestsContain reports whether any text part of any request the model

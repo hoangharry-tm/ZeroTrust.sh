@@ -51,6 +51,45 @@ const (
 	maxSearchFiles = 20000
 )
 
+// Bound for a single probe result (an HTTP response body, a command's
+// stdout/stderr) appended to a specialist's conversation. A specialist runs many
+// turns and ADK appends every tool result verbatim to its context, so an
+// unbounded body per turn makes the prompt grow monotonically until it overflows
+// the model's served context window — at which point the backend answers with
+// neither text nor a tool call and the turn fails (handled soft; see
+// engine.ErrContentlessResponse). Capping each payload keeps the per-turn
+// contribution flat so the running context stays bounded for a sane per-agent
+// call budget. The cap is generous: a typical page, JSON error, or reflected
+// canary arrives whole, and when a large body is cut both its head and tail are
+// kept so a signal at either end survives. This is independent of the sandbox's
+// own per-stream exec cap (defaultOutputLimit) and the USD/call budget plugin;
+// it is purely a context-window guard.
+const (
+	maxToolBodyBytes  = 8 * 1024
+	toolBodyHeadBytes = 6 * 1024
+	toolBodyTailBytes = maxToolBodyBytes - toolBodyHeadBytes
+)
+
+// truncateToolBody bounds b to maxToolBodyBytes before it enters an agent's
+// context. A body at or under the cap is returned unchanged (same slice). A
+// larger body keeps its head and tail with an explicit, counted marker between
+// them, so the model reads that the payload was cut rather than mistaking a
+// partial body for the whole. Like the source-read cap it slices on a byte
+// boundary; invalid UTF-8 at the cut renders as U+FFFD, which is acceptable for
+// analysis.
+func truncateToolBody(b []byte) []byte {
+	if len(b) <= maxToolBodyBytes {
+		return b
+	}
+	dropped := len(b) - toolBodyHeadBytes - toolBodyTailBytes
+	marker := fmt.Sprintf("\n…[truncated %d bytes]…\n", dropped)
+	out := make([]byte, 0, toolBodyHeadBytes+len(marker)+toolBodyTailBytes)
+	out = append(out, b[:toolBodyHeadBytes]...)
+	out = append(out, marker...)
+	out = append(out, b[len(b)-toolBodyTailBytes:]...)
+	return out
+}
+
 // skipDirs are directory names the code tools never descend into.
 var skipDirs = map[string]bool{
 	".git": true, "node_modules": true, "vendor": true, ".svn": true,
@@ -321,7 +360,9 @@ func renderResponse(resp core.HTTPResponse) string {
 		}
 	}
 	b.WriteString("\n")
-	b.Write(resp.Body)
+	// Bound the body before it enters the agent's context; the status line and
+	// headers above are small and kept whole.
+	b.Write(truncateToolBody(resp.Body))
 	return fence("http-response", b.String())
 }
 
@@ -376,11 +417,15 @@ func newRunToolTool(sb core.Sandbox, allowed []string, logger *slog.Logger) (too
 			return execResult{}, fmt.Errorf("exec: %w", err)
 		}
 		return execResult{
-			ExitCode:  res.ExitCode,
-			Stdout:    fenceBytes("stdout", res.Stdout),
-			Stderr:    fenceBytes("stderr", res.Stderr),
+			ExitCode: res.ExitCode,
+			// Bound each stream before it enters the agent's context. The sandbox
+			// already caps a stream at defaultOutputLimit (1 MiB), which is far
+			// larger than a context window can hold; this second, tighter cap is
+			// the context-window guard.
+			Stdout:    fenceBytes("stdout", truncateToolBody(res.Stdout)),
+			Stderr:    fenceBytes("stderr", truncateToolBody(res.Stderr)),
 			TimedOut:  res.TimedOut,
-			Truncated: res.Truncated,
+			Truncated: res.Truncated || len(res.Stdout) > maxToolBodyBytes || len(res.Stderr) > maxToolBodyBytes,
 		}, nil
 	})
 }

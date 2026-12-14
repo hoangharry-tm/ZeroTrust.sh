@@ -359,3 +359,65 @@ func TestDefaultRunToolsMatchToolbox(t *testing.T) {
 		t.Errorf("defaultRunTools = %v, want %v (the toolbox image's tools)", defaultRunTools, want)
 	}
 }
+
+// TestTruncateToolBodyBoundsLargePayloads is the context-window guard: a tool
+// result at or under the cap is passed through untouched, while a larger one is
+// cut to head + marker + tail so a specialist's conversation cannot grow without
+// bound as it probes.
+func TestTruncateToolBodyBoundsLargePayloads(t *testing.T) {
+	// At or under the cap: unchanged.
+	small := []byte(strings.Repeat("a", maxToolBodyBytes))
+	if got := truncateToolBody(small); !slices.Equal(got, small) {
+		t.Errorf("a body at the cap (%d bytes) must pass through unchanged", maxToolBodyBytes)
+	}
+
+	// Over the cap: head and tail kept, an explicit counted marker between them,
+	// and the whole thing bounded to roughly the cap (plus the short marker).
+	head := strings.Repeat("H", toolBodyHeadBytes)
+	mid := strings.Repeat("M", 50_000) // the dropped middle
+	tail := strings.Repeat("T", toolBodyTailBytes)
+	big := []byte(head + mid + tail)
+
+	out := string(truncateToolBody(big))
+	wantMarker := "…[truncated 50000 bytes]…"
+	if !strings.Contains(out, wantMarker) {
+		t.Errorf("truncated body missing the marker %q; got head %q...", wantMarker, out[:40])
+	}
+	if !strings.HasPrefix(out, head) {
+		t.Error("truncated body must keep the head verbatim")
+	}
+	if !strings.HasSuffix(out, tail) {
+		t.Error("truncated body must keep the tail verbatim")
+	}
+	if strings.Contains(out, mid) {
+		t.Error("the dropped middle must not survive")
+	}
+	if len(out) >= len(big) {
+		t.Errorf("truncated len = %d, want well under the original %d", len(out), len(big))
+	}
+}
+
+// TestRenderResponseTruncatesLargeBody checks that http_request's rendered
+// response keeps the status line and headers whole but bounds a large body with
+// the truncation marker, before any of it reaches the agent's context.
+func TestRenderResponseTruncatesLargeBody(t *testing.T) {
+	resp := core.HTTPResponse{
+		Status:  200,
+		Headers: map[string][]string{"Content-Type": {"text/html"}},
+		Body:    []byte(strings.Repeat("B", maxToolBodyBytes*4)),
+	}
+	out := renderResponse(resp)
+	if !strings.Contains(out, "HTTP 200") {
+		t.Error("status line must survive")
+	}
+	if !strings.Contains(out, "Content-Type: text/html") {
+		t.Error("headers must survive")
+	}
+	if !strings.Contains(out, "[truncated ") {
+		t.Error("a large body must be truncated with the marker")
+	}
+	// Far smaller than the raw body, which would otherwise flood the context.
+	if len(out) > maxToolBodyBytes+1024 {
+		t.Errorf("rendered response len = %d, want ~<= cap %d", len(out), maxToolBodyBytes)
+	}
+}

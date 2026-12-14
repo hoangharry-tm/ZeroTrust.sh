@@ -223,6 +223,58 @@ func TestRunBudgetStopAttackPartial(t *testing.T) {
 	}
 }
 
+// TestRunContentlessResponseStopAttackPartial is the pipeline half of the
+// context-exhaustion fix: when the engine reports ErrContentlessResponse (one
+// agent ended on a response with no text and no tool call), the attack is a
+// soft failure. Confirmation still runs on the candidates collected before the
+// contentless turn, the gap the engine recorded surfaces in run.json, and the
+// run is partial — never failed, which would discard every candidate.
+func TestRunContentlessResponseStopAttackPartial(t *testing.T) {
+	cfg := baseCfg(t)
+	const gap = "exploit-ssrf-0: the model returned a contentless response (no text, no tool call)"
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}}},
+		attackRes: agent.Result{
+			Findings: []core.Finding{candidate(core.ClassInjection, "sqli")},
+			Stopped:  "contentless_response",
+			Gaps:     []string{gap},
+		},
+		attackErr: agent.ErrContentlessResponse,
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if stageStatus(t, res, core.StageAttack) != core.StatusPartial {
+		t.Error("attack should be partial on a contentless-response stop, not failed")
+	}
+	// Confirmation still runs on what was collected before the contentless turn.
+	if rt.stopAttackerCalls != 1 {
+		t.Error("confirm stage must stop the attacker and run")
+	}
+	if len(res.Confirmed) != 1 {
+		t.Errorf("confirmed = %d; confirmation should still run on the collected candidate", len(res.Confirmed))
+	}
+	if res.Overall != core.StatusPartial || res.ExitCode() != 2 {
+		t.Errorf("overall=%s exit=%d, want partial/2", res.Overall, res.ExitCode())
+	}
+	// The gap the engine recorded reaches the run's own output.
+	var rec struct {
+		AttackGaps []string `json:"attack_gaps"`
+	}
+	readRunJSON(t, res, &rec)
+	found := false
+	for _, g := range rec.AttackGaps {
+		if strings.Contains(g, "contentless response") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("run.json attack_gaps = %v, want the contentless-response gap", rec.AttackGaps)
+	}
+}
+
 func TestRunAttackTimeoutPartial(t *testing.T) {
 	cfg := baseCfg(t)
 	rt := &fakeRuntime{

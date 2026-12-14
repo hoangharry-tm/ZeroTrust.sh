@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model/openaimodel"
 	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
@@ -232,11 +234,25 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		}
 	}
 
+	// sawContentless records that at least one agent (the planner or a
+	// specialist) ended on a contentless model response. It is a soft failure:
+	// the run continues and finishes partial rather than failing the whole attack
+	// and discarding every candidate collected so far.
+	sawContentless := false
+
 	plan, err := e.plan(ctx, pack, b)
 	if err != nil {
-		r := finish(stopReason(err))
-		r.Plan = plan
-		return r, err
+		if !isContentlessResponse(err) {
+			r := finish(stopReason(err))
+			r.Plan = plan
+			return r, err
+		}
+		// The planner itself overflowed/returned contentless. Keep whatever queue
+		// it managed to submit (usually none) and carry on to the finish below, so
+		// the pipeline still confirms what any later work collects.
+		gaps.add(contentlessGap("planner"))
+		sawContentless = true
+		e.logger.WarnContext(ctx, "agent: planner stopped on a contentless model response", slog.Any("err", err))
 	}
 	e.logger.DebugContext(ctx, "agent: planned attack queue", slog.Int("items", len(plan)), slog.String("mode", e.mode.String()))
 
@@ -269,6 +285,18 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		}
 		input := exploitInput(item, e.sandbox.BaseURL(), pack, e.canaries, e.xssProbe)
 		if runErr := e.runAgent(ctx, a, input, b, e.maxLLMCalls, true); runErr != nil {
+			if isContentlessResponse(runErr) {
+				// This specialist's model returned neither text nor a tool call
+				// (commonly its context window was exhausted). Stop only this
+				// specialist: record the gap, keep its already-submitted
+				// candidates, and move on to the next queued surface. It never
+				// fails the whole attack.
+				gaps.add(contentlessGap(name))
+				sawContentless = true
+				e.logger.WarnContext(ctx, "agent: specialist stopped on a contentless model response",
+					slog.String("agent", name), slog.String("class", string(item.Class)))
+				continue
+			}
 			e.logger.DebugContext(ctx, "agent: exploit run stopped", slog.String("class", string(item.Class)), slog.Any("err", runErr))
 			r := finish(stopReason(runErr))
 			r.Plan = plan
@@ -280,6 +308,11 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 		r := finish(stopUsageUnreported)
 		r.Plan = plan
 		return r, fmt.Errorf("%w: the USD cap cannot be enforced", ErrUsageUnreported)
+	}
+	if sawContentless {
+		r := finish(stopContentless)
+		r.Plan = plan
+		return r, ErrContentlessResponse
 	}
 	r := finish("")
 	r.Plan = plan
@@ -370,6 +403,20 @@ func (e *Engine) runAgent(ctx context.Context, a adkagent.Agent, msg string, b *
 // stopUsageUnreported is Result.Stopped when a priced model reported no usage.
 const stopUsageUnreported = "usage_unreported"
 
+// ErrContentlessResponse is returned (wrapped) by Attack when at least one agent
+// ended on a model response that carried neither text nor a tool call. That is a
+// soft failure, not a hard one: the affected agent is stopped, every candidate
+// already submitted by any agent is preserved, and the run continues so the
+// pipeline can confirm what was collected. The commonest cause is a specialist
+// whose accumulated conversation overflowed the model's served context window
+// (see the tool-result truncation in tools.go, which bounds that growth). The
+// pipeline classifies this as a partial attack, like the budget/timeout stops.
+var ErrContentlessResponse = errors.New("agent: a model returned a contentless response (no text, no tool call)")
+
+// stopContentless is Result.Stopped (and the pipeline's StopReason) when a
+// contentless response ended one or more agents.
+const stopContentless = "contentless_response"
+
 // stopReason classifies a run-ending error as one of the caps, or "" otherwise.
 func stopReason(err error) string {
 	switch {
@@ -382,6 +429,32 @@ func stopReason(err error) string {
 	default:
 		return ""
 	}
+}
+
+// isContentlessResponse reports whether err is the backend signalling a model
+// turn that carried neither text nor a tool call. The ADK OpenAI-compatible
+// model path (which also serves Ollama) surfaces it as the exported sentinel
+// openaimodel.ErrNoTextOrToolContent, so match that typed signal first. The
+// string fallback is a guard against a differently-typed error carrying the same
+// message (a future ADK version, or another OpenAI-compatible adapter), so the
+// soft-fail does not silently regress into a hard attack failure if the typed
+// identity is ever lost.
+func isContentlessResponse(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, openaimodel.ErrNoTextOrToolContent) {
+		return true
+	}
+	return strings.Contains(err.Error(), "did not contain text or tool content")
+}
+
+// contentlessGap is the attack gap recorded when an agent ends on a contentless
+// response. It names the agent and the condition so the run output shows which
+// specialist was cut short and why; candidates it had already submitted survive.
+func contentlessGap(agentName string) string {
+	return agentName + ": the model returned a contentless response (no text, no tool call), " +
+		"likely the context window was exhausted; the agent was stopped and its submitted candidates kept"
 }
 
 // gapSet is an insertion-ordered set of gap strings, so repeated per-item gaps
