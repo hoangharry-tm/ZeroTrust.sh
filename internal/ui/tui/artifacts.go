@@ -626,6 +626,9 @@ func (s *runState) merge(a *artifacts) {
 	if s.runID == "" {
 		s.runID = a.runID
 	}
+	for _, c := range s.cands {
+		c.settled = true
+	}
 }
 
 // finalAllows is the run.json half of the rule for using a candidate's
@@ -637,15 +640,20 @@ func (a *artifacts) finalAllows(id string) bool {
 }
 
 // pocsShown reports whether the evidence pane may use c's pocs file (its
-// oracle evidence and evidence-item count), as report.html shows a pocs
-// file only inside a finding run.json confirms. With run.json decoded,
-// that is the only test, also before c's verdict event has arrived (the
-// verdict shown is then run.json's too, useFinal), so a candidate only the
-// events confirm never shows the file.
+// oracle evidence and evidence-item count, DETAIL and the route taken from
+// its PoC request), as report.html shows a pocs file only inside a finding
+// run.json confirms. Never while c is awaiting its verdict: in a replay
+// the file is the confirm stage's, which the replay has not reached. Then,
+// with run.json decoded, run.json must confirm c (the verdict shown is
+// run.json's too, useFinal), so a candidate only the events confirm never
+// shows the file.
 // Without it (missing, corrupt, or not yet written by a live run) c's
 // verdict from the events must be confirmed. report.html has no such
 // fallback: it is not written without a valid run.json.
 func (a *artifacts) pocsShown(c *candidate) bool {
+	if c.awaiting() {
+		return false
+	}
 	if a.finalOK {
 		return a.finalAllows(c.ID)
 	}
@@ -661,6 +669,9 @@ func (a *artifacts) pocsShown(c *candidate) bool {
 // would be worse than none. Without evidence the pane says why, in words
 // (noExchange), never with a bare dash.
 func exchangeFor(c *candidate, a artifacts) *exchange {
+	if c.awaiting() {
+		return &exchange{Empty: awaitingText, Source: "none · no verdict yet", Brief: "no verdict yet"}
+	}
 	if a.pocsShown(c) {
 		if x := a.evidence[c.ID]; x != nil {
 			return x
@@ -674,6 +685,10 @@ func exchangeFor(c *candidate, a artifacts) *exchange {
 	return &exchange{Empty: runfs.NoExchangeText, Source: "none · pocs/ is written for confirmed findings only",
 		Brief: "no exchange recorded"}
 }
+
+// awaitingText fills the request side of the pane for a candidate whose
+// verdict has not arrived: no oracle has reported on it yet.
+const awaitingText = "No verdict yet: no oracle has reported on this candidate. A confirmed finding's PoC and oracle exchange are shown once its verdict arrives."
 
 // noEvidenceText fills the request side of the pane for a candidate that
 // may show its pocs file but has no exchange from it: the file is missing,

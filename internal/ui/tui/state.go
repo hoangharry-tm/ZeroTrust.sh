@@ -208,6 +208,10 @@ type candidate struct {
 	fields    bool
 	submitted bool
 	rawID     string
+	// settled is set by merge, once the last event is in: from then on
+	// the candidate may show what run.json and pocs/ hold for it whether
+	// or not a verdict event for it arrived (awaiting).
+	settled bool
 	// unlisted is set once a verdict event arrives for a candidate a
 	// decoded run.json does not list: it shows as pending, never with the
 	// events' verdict, until merge drops it (useFinal).
@@ -500,6 +504,14 @@ func (s *runState) applyFinal(c *candidate) {
 	}
 	c.unlisted = true
 }
+
+// awaiting reports whether c waits for its verdict: no oracle_verdict
+// event for it has arrived and the run is not over (settled). A replay
+// reads run.json and pocs/ before its first event, and they were written
+// after the confirm stage; until the replay reaches c's verdict event,
+// nothing from them is shown for c (pocsShown), so no frame shows what
+// the run had not yet done.
+func (c *candidate) awaiting() bool { return !c.settled && len(c.Verdicts) == 0 }
 
 // verdictOf is a candidate's verdict: run.json's when known, otherwise the
 // strongest the oracle_verdict events carry (confirmed, then error, then

@@ -1,14 +1,14 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.03/$2.00 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #1 ───────────────────────────────────┐
 ┃ sandbox  done      38.4s ┃│ REQUEST                  RESPONSE      UNTRUSTED │
-┃ recon    done      16.9s ┃│ No request or response   none recorded           │
-┃ oracle   done       3.1s ┃│ is recorded for a                                │
-┃ attack   running  1:05.4 ┃│ candidate that is not                            │
-┃ confirm  queued        — ┃│ confirmed. The run                               │
-┃ teardown queued        — ┃│ writes a PoC and its                             │
-┃ report   queued        — ┃│ oracle exchange (pocs/)                          │
-┃                          ┃│   ↓ 5 more                                       │
-┃ a  agents                ┃│ —  pending  no exchange recorded                 │
+┃ recon    done      16.9s ┃│ No verdict yet: no       none recorded           │
+┃ oracle   done       3.1s ┃│ oracle has reported on                           │
+┃ attack   running  1:05.4 ┃│ this candidate. A                                │
+┃ confirm  queued        — ┃│ confirmed finding's PoC                          │
+┃ teardown queued        — ┃│ and oracle exchange are                          │
+┃ report   queued        — ┃│ shown once its verdict                           │
+┃                          ┃│ arrives.                                         │
+┃ a  agents                ┃│ —  pending  no verdict yet                       │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
 ┌─ CANDIDATES  4 ──────────────────────────────────────────────────────────────┐
 │   # VERDICT        CLASS     ROUTE                                 PROVEN BY │

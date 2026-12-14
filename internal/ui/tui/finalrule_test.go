@@ -109,8 +109,11 @@ func TestEventsOnlyConfirmedNeverShowsPoCs(t *testing.T) {
 	if a.pocsShown(c) {
 		t.Error("pocsShown allows o, which run.json does not confirm")
 	}
-	if !a.pocsShown(s.candidateFor("other")) {
-		t.Error("pocsShown refuses other, which run.json confirms, before the merge")
+	// "other" has no verdict event: before the merge it awaits its
+	// verdict, and its pocs file, written at confirm time, is not shown
+	// yet; once the run is over (merge) it is.
+	if a.pocsShown(s.candidateFor("other")) {
+		t.Error("pocsShown allows other before its verdict event, before the merge")
 	}
 	if n := a.evCount["o"]; n != 0 {
 		t.Errorf("the evidence-item count of o was kept: %d", n)
@@ -128,6 +131,10 @@ func TestEventsOnlyConfirmedNeverShowsPoCs(t *testing.T) {
 	// exchange is recorded for it, and matches none to it by route.
 	if !strings.Contains(wide, "SOURCE     none · pocs/ is written for confirmed findings") {
 		t.Errorf("o should say no exchange is recorded:\n%s", wide)
+	}
+	s.merge(&a)
+	if !a.pocsShown(s.candidateFor("other")) {
+		t.Error("pocsShown refuses other, which run.json confirms, after the merge")
 	}
 }
 
