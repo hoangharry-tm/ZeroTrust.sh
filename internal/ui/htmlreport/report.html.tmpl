@@ -100,7 +100,7 @@
   {{- if .Stages}}
   <div class="scroll"><table class="grid flow stages">
     <thead><tr><th class="lab">Stage</th><th class="lab">Status</th><th class="lab num">Started</th><th class="lab num">Ended</th><th class="lab num">Duration</th><th class="lab">Detail</th></tr></thead>
-    <tbody>{{range .Stages}}<tr><td class="mono name">{{.Stage}}</td><td class="mono name {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty none">—</td>{{end}}</tr>{{end}}</tbody>
+    <tbody>{{range .Stages}}<tr><td class="mono name{{if .StageKnown}} known{{end}}">{{.Stage}}</td><td class="mono name{{if .StatusKnown}} known{{end}} {{.StatusCl}}">{{or .Status "—"}}</td>{{if .Started}}<td class="num faint">{{.Started}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Ended}}<td class="num faint">{{.Ended}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Duration}}<td class="num">{{.Duration}}</td>{{else}}<td class="num empty">—</td>{{end}}{{if .Detail}}<td class="wrap small muted">{{.Detail}}</td>{{else}}<td class="empty none">—</td>{{end}}</tr>{{end}}</tbody>
   </table></div>
   {{- else}}
   <p class="muted">run.json has no manifest.</p>
@@ -127,7 +127,7 @@
   {{- if .Trace}}
   <div class="scroll"><table class="grid flow trace">
     <thead><tr><th class="lab num">Time</th><th class="lab">Stage</th><th class="lab">Event</th></tr></thead>
-    <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono name stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
+    <tbody>{{range .Trace}}<tr{{if .NewStage}} class="new-stage"{{end}}>{{if .Time}}<td class="num time">{{.Time}}</td>{{else}}<td class="num empty">—</td>{{end}}<td class="mono name{{if .StageKnown}} known{{end}} stage">{{or .Stage "—"}}</td><td class="ev">{{if .Lead}}<span class="lead {{.LeadClass}}">{{.Lead}}</span>{{end}}{{.Text}}</td></tr>{{end}}</tbody>
   </table></div>
   {{- else}}
   <p class="muted">events.jsonl holds no events.</p>

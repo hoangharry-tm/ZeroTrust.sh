@@ -13,7 +13,9 @@ import (
 // Trace tables stays in view at 1440px. The capability table reflows at
 // 820px like the others, and a short cell in the reflow is not centred by
 // the page's .wrap margin. The layout itself was checked in real renders;
-// this pins the markup and the rules it depends on.
+// this pins the markup and the rules it depends on. An engine name is marked
+// known and never breaks mid-word; only a name from the run directory alone
+// may wrap anywhere.
 func TestNameCellsWrap(t *testing.T) {
 	dir := copyDir(t, fixtureDir)
 	path := filepath.Join(dir, "run.json")
@@ -36,7 +38,8 @@ func TestNameCellsWrap(t *testing.T) {
 	q := `&#34;` + long + `&#34;`
 	for _, want := range []string{
 		`<tr><td class="mono name">` + q + `</td><td class="mono name st-pending">` + q + `</td>`,
-		`<td class="mono name stage">sandbox</td>`,
+		`<td class="mono name known stage">sandbox</td>`,
+		`<tr><td class="mono name known">recon</td><td class="mono name known st-complete">complete</td>`,
 		`<table class="grid flow caps">`,
 	} {
 		if !strings.Contains(page, want) {
@@ -48,6 +51,8 @@ func TestNameCellsWrap(t *testing.T) {
 		`table.grid td.name { white-space: normal; overflow-wrap: anywhere; min-width: calc(10ch + 24px); max-width: 16rem; }`,
 		`table.flow td, table.flow td.mono.brk { border: 0; margin: 0;`,
 		`table.flow td.name { max-width: none; }`,
+		`.lab.raw { text-transform: none; overflow-wrap: anywhere; }`,
+		`table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width: max-content; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css lacks %s", want)

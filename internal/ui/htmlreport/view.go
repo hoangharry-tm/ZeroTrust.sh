@@ -117,10 +117,13 @@ type stageView struct {
 	Stage    string
 	Status   string
 	StatusCl string
-	Started  string
-	Ended    string
-	Duration string
-	Detail   string
+	// StageKnown and StatusKnown mark an engine name: the cell keeps it
+	// whole, while a name from the run directory alone may wrap anywhere.
+	StageKnown, StatusKnown bool
+	Started                 string
+	Ended                   string
+	Duration                string
+	Detail                  string
 }
 
 // capView is one capability grant that relaxed a service's default
@@ -132,12 +135,13 @@ type capView struct {
 }
 
 type traceView struct {
-	Time      string
-	Stage     string
-	NewStage  bool
-	Lead      string
-	LeadClass string
-	Text      string
+	Time       string
+	Stage      string
+	StageKnown bool // an engine stage name (see stageView)
+	NewStage   bool
+	Lead       string
+	LeadClass  string
+	Text       string
 }
 
 type gapGroup struct {
@@ -798,13 +802,15 @@ func buildStages(r runfs.RunFile) []stageView {
 	out := make([]stageView, 0, len(r.Manifest.Stages))
 	for _, s := range r.Manifest.Stages {
 		out = append(out, stageView{
-			Stage:    runfs.StageName(string(s.Stage)),
-			Status:   statusText(string(s.Status)),
-			StatusCl: statusClass(string(s.Status)),
-			Started:  clock(s.Started),
-			Ended:    clock(s.Ended),
-			Duration: duration(s.Started, s.Ended),
-			Detail:   text(s.Detail),
+			Stage:       runfs.StageName(string(s.Stage)),
+			Status:      statusText(string(s.Status)),
+			StatusCl:    statusClass(string(s.Status)),
+			StageKnown:  runfs.IsEngineStage(string(s.Stage)),
+			StatusKnown: runfs.IsEngineStatus(string(s.Status)),
+			Started:     clock(s.Started),
+			Ended:       clock(s.Ended),
+			Duration:    duration(s.Started, s.Ended),
+			Detail:      text(s.Detail),
 		})
 	}
 	return out
@@ -841,7 +847,7 @@ func buildTrace(evs []events.Event, total int, final *runfs.RunJSON) ([]traceVie
 	out := make([]traceView, 0, len(evs))
 	prev := "\x00"
 	for _, e := range evs {
-		tv := traceView{Time: clock(e.Time), Stage: runfs.StageName(e.Stage)}
+		tv := traceView{Time: clock(e.Time), Stage: runfs.StageName(e.Stage), StageKnown: runfs.IsEngineStage(e.Stage)}
 		tv.NewStage = e.Stage != prev
 		prev = e.Stage
 		tv.Lead, tv.LeadClass, tv.Text = describe(e, final)

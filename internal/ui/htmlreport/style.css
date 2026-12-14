@@ -25,7 +25,7 @@ code, pre, .mono { font-family: var(--zt-font-mono); font-variant-numeric: tabul
 .faint { color: var(--zt-text-faint); }
 .small { font-size: 14px; line-height: 1.5; }
 .lab { font-family: var(--zt-font-mono); font-size: 12px; line-height: 1; letter-spacing: 0.04em; font-weight: 500; text-transform: uppercase; }
-.lab.raw { text-transform: none; } /* a label from the run directory, shown as it is */
+.lab.raw { text-transform: none; overflow-wrap: anywhere; } /* a label from the run directory, shown as it is; it may be long */
 .empty { color: var(--zt-text-faint); }
 
 /* masthead: left-heavy; the run identity sits right */
@@ -101,9 +101,11 @@ table.trace td.ev { overflow-wrap: anywhere; min-width: 20rem; }
 table.trace td.time { color: var(--zt-text-faint); width: 1%; }
 table.trace td.stage { width: 1%; color: var(--zt-text-muted); }
 /* a stage or status name the engine did not define can be long (quoted, up
-   to 64 bytes); it wraps inside its cell so the other columns stay in view.
-   The minimum keeps every engine stage and status name on one line. */
+   to 64 bytes); it wraps anywhere inside its cell so the other columns stay
+   in view. An engine name (.known) never breaks: it keeps one line at every
+   width, the reflow below included, which this rule outranks. */
 table.grid td.name { white-space: normal; overflow-wrap: anywhere; min-width: calc(10ch + 24px); max-width: 16rem; }
+table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width: max-content; }
 /* narrow screens: a table reflows into stacked rows (identifiers on the
    first line, prose below at full width), so nothing is cut off at the edge
    of a sideways-scrolling box. The stages table needs about 820px as a

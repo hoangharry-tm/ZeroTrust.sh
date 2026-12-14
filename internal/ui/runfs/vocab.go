@@ -42,6 +42,9 @@ func ScannerName(s string) string { return name(EngineScanners, s) }
 // IsEngineStage reports whether s is one of EngineStages, exactly.
 func IsEngineStage(s string) bool { return slices.Contains(EngineStages, s) }
 
+// IsEngineStatus reports whether s is one of EngineStatuses, exactly.
+func IsEngineStatus(s string) bool { return slices.Contains(EngineStatuses, s) }
+
 func name(known []string, s string) string {
 	// An absent name stays empty, so a view shows its own placeholder.
 	if s == "" || slices.Contains(known, s) {
