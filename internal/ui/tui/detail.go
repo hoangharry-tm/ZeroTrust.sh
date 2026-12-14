@@ -457,7 +457,8 @@ func (m *model) notesDetail(iw int) detailView {
 		if n.Kind == "display" {
 			label = "NOTE"
 		}
-		main = append(main, labelRows(iw, label, text, r, 0)...)
+		// Broken between words, as DETAIL is.
+		main = append(main, labelRows(iw, label, wordWrap(text, iw-1-labelW-1), r, 0)...)
 	}
 	return detailView{title: "NOTES  " + strconv.Itoa(len(ns)), main: main}
 }

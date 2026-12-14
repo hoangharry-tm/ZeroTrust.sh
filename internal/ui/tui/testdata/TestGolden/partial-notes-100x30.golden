@@ -1,12 +1,12 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model     elapsed 3:28    budget ━╸──────  $0.01 / $0.05 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ NOTES  4 ─────────────────────────────────────────────────┐
-┃ sandbox     done             44.1s ┃│ GAP        recon: opengrep skipped: not found (looked in b │
-┃ recon       partial          10.4s ┃│            uild/../.tools/bin, $ZT_OPENGREP, PATH)         │
+┃ sandbox     done             44.1s ┃│ GAP        recon: opengrep skipped: not found (looked in   │
+┃ recon       partial          10.4s ┃│            build/../.tools/bin, $ZT_OPENGREP, PATH)        │
 ┃ oracle      partial           2.7s ┃│ GAP        recon: osv-scanner failed: exit status 128: no  │
 ┃ attack      partial         1:48.2 ┃│            lockfile found under the source tree            │
 ┃ confirm     failed           30.0s ┃│ WARNING    oracle: victim login: check GET /inbox answered │
-┃ teardown    done             12.5s ┃│             302, want 2xx; stored-XSS confirmation unavail │
-┃ report      done              0.2s ┃│            able                                            │
+┃ teardown    done             12.5s ┃│            302, want 2xx; stored-XSS confirmation          │
+┃ report      done              0.2s ┃│            unavailable                                     │
 ┃›notes       2 gaps, 2 warnings     ┃│ WARNING    attack: budget exceeded: USD 0.050318 of 0.05;  │
 ┃                                    ┃│            stopping the agent team                         │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │

@@ -1,9 +1,9 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model       budget ╸───── $0.04/$2.00 
 ┌─ STAGES ─────────────────┐┏━ NOTES  1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-│ sandbox  done      38.4s │┃ WARNING    confirm: OOB oracle disabled: sandbox ┃
-│ recon    done      16.9s │┃            : OOB sink down: zt-oob exited (code  ┃
-│ oracle   done       3.1s │┃            137) when the attacker was stopped    ┃
-│ attack   done     1:33.4 │┃                                                  ┃
+│ sandbox  done      38.4s │┃ WARNING    confirm: OOB oracle disabled:         ┃
+│ recon    done      16.9s │┃            sandbox: OOB sink down: zt-oob exited ┃
+│ oracle   done       3.1s │┃            (code 137) when the attacker was      ┃
+│ attack   done     1:33.4 │┃            stopped                               ┃
 │ confirm  partial   52.0s │┃                                                  ┃
 │ teardown done       7.3s │┃                                                  ┃
 │ report   done       0.2s │┃                                                  ┃

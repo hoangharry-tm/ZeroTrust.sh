@@ -330,3 +330,30 @@ func TestDetailFieldsBreakBetweenWords(t *testing.T) {
 		t.Errorf("CLAIM rows read %q", got)
 	}
 }
+
+// TestNotesBreakBetweenWords: a note is broken between words, as DETAIL
+// is, every word kept; a word cut across two rows reads as two words.
+func TestNotesBreakBetweenWords(t *testing.T) {
+	m := newModel(Options{}, false, nil)
+	m.setMode(modeNone, true)
+	text := "pocs/20261214-063740-2560-002.json could not be read: permission denied; confirmed findings are shown without their PoC and evidence"
+	m.arts.note(text)
+	var rows []string
+	for _, l := range m.notesDetail(60).main {
+		rows = append(rows, strings.TrimSpace(l[len(l)-1].text))
+	}
+	if len(rows) < 2 || strings.Join(rows, " ") != text {
+		t.Fatalf("note rows %q, want %q over several rows", rows, text)
+	}
+	words := map[string]bool{}
+	for _, w := range strings.Fields(text) {
+		words[w] = true
+	}
+	for _, r := range rows {
+		for _, w := range strings.Fields(r) {
+			if !words[w] {
+				t.Errorf("row %q cuts a word: %q", r, w)
+			}
+		}
+	}
+}
