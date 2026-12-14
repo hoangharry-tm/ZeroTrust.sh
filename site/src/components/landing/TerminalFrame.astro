@@ -80,29 +80,28 @@ const header: Seg[] = [
 
 function row(k: Candidate): Seg[] {
 	const sel = k.id === frame.selected;
-	const s = sel ? ' t-sel' : '';
-	const plain = s.trim() || undefined;
-	const empty = (v: string, n: number): Seg =>
-		v ? { t: fit(v, n), c: plain } : { t: fit('—', n), c: 't-f' + s };
+	// As in the TUI (view.go, candRow): on the selected row every cell but the
+	// verdict word takes the selection colours; elsewhere the number and the
+	// agent are muted, a route from the PoC request and an empty cell faint.
+	const tone_ = (rest?: string) => (sel ? 't-sel' : rest);
+	const dash = (v: string, n: number, rest?: string): Seg =>
+		v ? { t: fit(v, n), c: tone_(rest) } : { t: fit('—', n), c: tone_('t-f') };
 	return [
 		{ t: '│', c: 't-ln' },
 		// The alarm rule: a half block, only on confirmed rows.
 		{ t: k.verdict === 'confirmed' ? '▌' : ' ', c: 't-x' },
 		{ t: sel ? '›' : ' ', c: 't-a' },
-		{ t: right(String(k.id), W.id), c: 't-m' + s },
-		{ t: ' ', c: plain },
-		{ t: fit(words[k.verdict], W.verdict), c: `${tone[k.verdict]} t-lab${s}` },
-		{ t: ' ', c: plain },
-		{ t: fit(k.class, W.cls), c: plain },
-		{ t: ' ', c: plain },
-		// A route taken from the PoC request is faint, as in the TUI; none is a dash.
-		k.route
-			? { t: fit(k.route, W.route), c: k.routeFrom === 'poc' ? 't-f' + s : plain }
-			: { t: fit('—', W.route), c: 't-f' + s },
-		{ t: ' ', c: plain },
-		empty(k.oracle, W.oracle),
-		{ t: ' ', c: plain },
-		{ t: fit(k.agent, W.agent), c: plain },
+		{ t: right(String(k.id), W.id), c: tone_('t-m') },
+		{ t: ' ', c: tone_() },
+		{ t: fit(words[k.verdict], W.verdict), c: `${tone[k.verdict]} t-lab${sel ? ' t-sel' : ''}` },
+		{ t: ' ', c: tone_() },
+		dash(k.class, W.cls),
+		{ t: ' ', c: tone_() },
+		dash(k.route, W.route, k.routeFrom === 'poc' ? 't-f' : undefined),
+		{ t: ' ', c: tone_() },
+		dash(k.oracle, W.oracle),
+		{ t: ' ', c: tone_() },
+		dash(k.agent, W.agent, 't-m'),
 		{ t: ' ' },
 		{ t: '│', c: 't-ln' },
 	];
@@ -229,7 +228,10 @@ const summary = frame.candidates.map((k) => {
 	.tui :global(.t-x) { color: var(--zt-alarm); }
 	.tui :global(.t-ln) { color: var(--zt-line-strong); }
 	.tui :global(.t-lab) { font-weight: var(--zt-weight-medium); }
-	/* The selected row: a surface-2 tint; verdict words keep their colour. */
+	/* The selected row: a surface-2 tint and the emphasis colour, as in the
+	   TUI. Only the verdict word keeps its own colour; the rules after the
+	   first are for the four verdict tones (row() gives no other cell of the
+	   selected row a tone). */
 	.tui :global(.t-sel) { background: var(--zt-selection-bg); color: var(--zt-selection-fg); }
 	.tui :global(.t-sel.t-x) { color: var(--zt-alarm); }
 	.tui :global(.t-sel.t-a) { color: var(--zt-accent); }
