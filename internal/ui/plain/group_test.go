@@ -1,0 +1,119 @@
+package plain
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
+)
+
+// groupDir is one of the synthetic run directories for candidate groups
+// (internal/ui/runfs/testdata/groups, see its README).
+func groupDir(name string) string { return filepath.Join("..", "runfs", "testdata", "groups", name) }
+
+// replayGroupDir is a plain replay of groupDir(name), as `zerotrust view
+// --ui plain` writes it: run.json, pocs/ and, when there is one,
+// events.jsonl.
+func replayGroupDir(t *testing.T, name string, color bool) string {
+	t.Helper()
+	dir := groupDir(name)
+	var evs []events.Event
+	if f, err := os.Open(filepath.Join(dir, "events.jsonl")); err == nil {
+		evs, err = events.ReadJSONL(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	j, err := LoadRunJSON(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	r := New(&buf, color)
+	r.UsePoCKinds(LoadPoCKinds(dir))
+	r.UsePoCRoutes(LoadPoCRoutes(dir))
+	r.UseRunJSON(j)
+	for _, e := range evs {
+		r.Handle(e)
+	}
+	r.Close()
+	return buf.String()
+}
+
+// TestGroupGolden: a group prints its line and then every member's full
+// ID on a line of its own, never cut to a count, under the summary line;
+// a run where nothing groups prints neither.
+func TestGroupGolden(t *testing.T) {
+	for _, name := range []string{"mixed", "hostile", "many", "noevents", "none"} {
+		for _, color := range []bool{false, true} {
+			if color && name != "mixed" {
+				continue
+			}
+			file := "groups-" + name + ".golden"
+			if color {
+				file = "groups-" + name + ".color.golden"
+			}
+			t.Run(file, func(t *testing.T) {
+				got := visibleESC(replayGroupDir(t, name, color))
+				path := filepath.Join("testdata", file)
+				if *update {
+					if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				want, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("%v (run go test ./internal/ui/plain -update)", err)
+				}
+				if got != string(want) {
+					t.Errorf("output differs from %s (rerun with -update to accept):\n--- got\n%s\n--- want\n%s", path, got, want)
+				}
+			})
+		}
+	}
+}
+
+// TestGroupLinesNeverCountAsVerdicts: the group lines carry no verdict
+// word, so a log reader counting CONFIRMED lines counts each candidate
+// once, and every member is listed in full.
+func TestGroupLinesNeverCountAsVerdicts(t *testing.T) {
+	out := replayGroupDir(t, "many", false)
+	if n := strings.Count(out, "CONFIRMED"); n != 56 {
+		t.Errorf("%d CONFIRMED words, want one per confirmed candidate (56)", n)
+	}
+	members := 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(verdictColumn(l)) == "member" {
+			members++
+			if !strings.Contains(l, "20261201-090000-gr03-") {
+				t.Errorf("member line without a full ID: %q", l)
+			}
+		}
+	}
+	if members != 55 {
+		t.Errorf("%d member lines, want 55", members)
+	}
+	if !strings.Contains(out, "grouped        56 confirmed · 2 distinct by class and route\n") {
+		t.Errorf("no summary line:\n%s", out)
+	}
+}
+
+// TestGroupHostileIsInert: the hostile fixture's lines hold no control
+// byte, and nothing but the clean, HTML-hostile class and route groups.
+func TestGroupHostileIsInert(t *testing.T) {
+	out := replayGroupDir(t, "hostile", false)
+	for _, l := range strings.Split(out, "\n") {
+		if sanitize.Line(l) != l {
+			t.Errorf("line changed by sanitising: %q", l)
+		}
+	}
+	if n := strings.Count(out, "\n                   group "); n != 1 {
+		t.Errorf("%d groups, want 1:\n%s", n, out)
+	}
+}

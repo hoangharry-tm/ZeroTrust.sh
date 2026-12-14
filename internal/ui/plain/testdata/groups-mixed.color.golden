@@ -1,0 +1,68 @@
+\e[90m   0:00\e[0m  \e[2msandbox \e[0m  started
+\e[90m   0:02\e[0m  \e[2msandbox \e[0m  complete       \e[90m2.0s   \e[0m
+\e[90m   0:03\e[0m  \e[2mrecon   \e[0m  started
+\e[90m   0:05\e[0m  \e[2mrecon   \e[0m  complete       \e[90m2.0s   \e[0m
+\e[90m   0:06\e[0m  \e[2moracle  \e[0m  started
+\e[90m   0:08\e[0m  \e[2moracle  \e[0m  complete       \e[90m2.0s   \e[0m
+\e[90m   0:09\e[0m  \e[2mattack  \e[0m  started
+\e[90m   0:10\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 1  \e[2mGET /items\e[0m
+\e[90m   0:11\e[0m  \e[2mattack  \e[0m  submitted      ssrf        Candidate 2  \e[2mGET /fetch\e[0m
+\e[90m   0:12\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 3  \e[2mGET /items\e[0m
+\e[90m   0:13\e[0m  \e[2mattack  \e[0m  submitted      ssrf        Candidate 4  \e[2mGET /fetch\e[0m
+\e[90m   0:14\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 5  \e[2mGET /items\e[0m
+\e[90m   0:15\e[0m  \e[2mattack  \e[0m  submitted      xss         Candidate 6  \e[2mGET /items\e[0m
+\e[90m   0:16\e[0m  \e[2mattack  \e[0m  submitted      xss         Candidate 7  \e[2mGET /items\e[0m
+\e[90m   0:17\e[0m  \e[2mattack  \e[0m  submitted      xss         Candidate 8  \e[2mGET /items\e[0m
+\e[90m   0:19\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 9  \e[2mGET /search?q=1\e[0m
+\e[90m   0:20\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 10  \e[2mGET /search?q=2\e[0m
+\e[90m   0:21\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 11  \e[2mGET /search?q=1\e[0m
+\e[90m   0:22\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 12  \e[2mGET /a%20b\e[0m
+\e[90m   0:23\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 13  \e[2mGET /a b\e[0m
+\e[90m   0:24\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 14  \e[2mGET /A%20b\e[0m
+\e[90m   0:25\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 15
+\e[90m   0:27\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 16
+\e[90m   0:28\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 17
+\e[90m   0:29\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 18  \e[2mGET /items\e[0m
+\e[90m   0:30\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 19  \e[2mGET /items\e[0m
+\e[90m   0:31\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 20  \e[2mGET /items\e[0m
+\e[90m   0:32\e[0m  \e[2mattack  \e[0m  submitted      authz       Candidate 21  \e[2mGET /api/notes/1\e[0m
+\e[90m   0:33\e[0m  \e[2mattack  \e[0m  submitted      injection   Candidate 22  \e[2mPOST /items\e[0m
+\e[90m   0:39\e[0m  \e[2mattack  \e[0m  complete       \e[90m30.0s  \e[0m
+\e[90m   0:40\e[0m  \e[2mconfirm \e[0m  started
+\e[90m   0:41\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 1  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:41\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  ssrf        oob      Candidate 2  \e[2mconfirmed by the oob oracle (fixture)\e[0m
+\e[90m   0:42\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 3  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:43\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  ssrf        oob      Candidate 4  \e[2mconfirmed by the oob oracle (fixture)\e[0m
+\e[90m   0:43\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 5  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:44\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Candidate 6  \e[2mconfirmed by the browser oracle (fixture)\e[0m
+\e[90m   0:45\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Candidate 7  \e[2mconfirmed by the browser oracle (fixture)\e[0m
+\e[90m   0:45\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Candidate 8  \e[2mconfirmed by the browser oracle (fixture)\e[0m
+\e[90m   0:46\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 9  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:47\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 10  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:47\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 11  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:48\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 12  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:49\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 13  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:49\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 14  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:50\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 15  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:51\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 16  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:51\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 17  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:52\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   -        Candidate 18  \e[2mno sign of the exploit (fixture)\e[0m
+\e[90m   0:53\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   -        Candidate 19  \e[2mno sign of the exploit (fixture)\e[0m
+\e[90m   0:53\e[0m  \e[2mconfirm \e[0m  \e[2mUNCONFIRMED  \e[0m  injection   -        Candidate 20  \e[2mno sign of the exploit (fixture)\e[0m
+\e[90m   0:54\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  authz       canary   Candidate 21  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:55\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Candidate 22  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   1:00\e[0m  \e[2mconfirm \e[0m  complete       \e[90m20.0s  \e[0m
+\e[90m   1:01\e[0m  \e[2mteardown\e[0m  started
+\e[90m   1:03\e[0m  \e[2mteardown\e[0m  complete       \e[90m2.0s   \e[0m
+\e[90m   1:04\e[0m  \e[2mreport  \e[0m  started
+\e[90m   1:06\e[0m  \e[2mreport  \e[0m  complete       \e[90m2.0s   \e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mrun.json     \e[0m  19 confirmed of 22 candidates
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mgrouped      \e[0m  19 confirmed · 13 distinct by class and route
+\e[90m       \e[0m  \e[2m        \e[0m  group          injection  \e[2mGET /items\e[0m  3 candidates
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-001
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-003
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-005
+\e[90m       \e[0m  \e[2m        \e[0m  group          xss  \e[2mGET /items\e[0m  3 candidates
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-006
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-007
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-008

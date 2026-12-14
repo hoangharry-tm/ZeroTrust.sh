@@ -1,0 +1,14 @@
+                   CONFIRMED      injection   canary   Candidate 1
+                   CONFIRMED      injection   canary   Candidate 2
+                   CONFIRMED      injection   canary   Candidate 3
+                   CONFIRMED      injection   canary   Candidate 4
+                   CONFIRMED      ssrf        oob      Candidate 5
+                   CONFIRMED      ssrf        oob      Candidate 6
+                   CONFIRMED      ssti        canary   Candidate 7
+                   run.json       7 confirmed of 7 candidates
+                   grouped        7 confirmed · 3 distinct by class and route
+                   group          injection  /items  (from the PoC request)  4 candidates
+                   member         canary   20261201-090000-gr04-001
+                   member         canary   20261201-090000-gr04-002
+                   member         canary   20261201-090000-gr04-003
+                   member         canary   20261201-090000-gr04-004

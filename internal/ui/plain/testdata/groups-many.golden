@@ -1,0 +1,184 @@
+   0:00  sandbox   started
+   0:02  sandbox   complete       2.0s
+   0:03  recon     started
+   0:05  recon     complete       2.0s
+   0:06  oracle    started
+   0:08  oracle    complete       2.0s
+   0:09  attack    started
+   0:10  attack    submitted      injection   Candidate 1
+   0:10  attack    submitted      injection   Candidate 2
+   0:10  attack    submitted      injection   Candidate 3
+   0:11  attack    submitted      injection   Candidate 4
+   0:11  attack    submitted      injection   Candidate 5
+   0:12  attack    submitted      injection   Candidate 6
+   0:12  attack    submitted      injection   Candidate 7
+   0:13  attack    submitted      injection   Candidate 8
+   0:13  attack    submitted      injection   Candidate 9
+   0:14  attack    submitted      injection   Candidate 10
+   0:14  attack    submitted      injection   Candidate 11
+   0:14  attack    submitted      injection   Candidate 12
+   0:15  attack    submitted      injection   Candidate 13
+   0:15  attack    submitted      injection   Candidate 14
+   0:16  attack    submitted      injection   Candidate 15
+   0:16  attack    submitted      injection   Candidate 16
+   0:17  attack    submitted      injection   Candidate 17
+   0:17  attack    submitted      injection   Candidate 18
+   0:18  attack    submitted      injection   Candidate 19
+   0:18  attack    submitted      injection   Candidate 20
+   0:18  attack    submitted      injection   Candidate 21
+   0:19  attack    submitted      injection   Candidate 22
+   0:19  attack    submitted      injection   Candidate 23
+   0:20  attack    submitted      injection   Candidate 24
+   0:20  attack    submitted      injection   Candidate 25
+   0:21  attack    submitted      injection   Candidate 26
+   0:21  attack    submitted      injection   Candidate 27
+   0:22  attack    submitted      injection   Candidate 28
+   0:22  attack    submitted      injection   Candidate 29
+   0:22  attack    submitted      injection   Candidate 30
+   0:23  attack    submitted      injection   Candidate 31
+   0:23  attack    submitted      injection   Candidate 32
+   0:24  attack    submitted      injection   Candidate 33
+   0:24  attack    submitted      injection   Candidate 34
+   0:25  attack    submitted      injection   Candidate 35
+   0:25  attack    submitted      injection   Candidate 36
+   0:26  attack    submitted      injection   Candidate 37
+   0:26  attack    submitted      injection   Candidate 38
+   0:26  attack    submitted      injection   Candidate 39
+   0:27  attack    submitted      injection   Candidate 40
+   0:27  attack    submitted      injection   Candidate 41
+   0:28  attack    submitted      injection   Candidate 42
+   0:28  attack    submitted      injection   Candidate 43
+   0:29  attack    submitted      injection   Candidate 44
+   0:29  attack    submitted      injection   Candidate 45
+   0:30  attack    submitted      injection   Candidate 46
+   0:30  attack    submitted      injection   Candidate 47
+   0:30  attack    submitted      injection   Candidate 48
+   0:31  attack    submitted      injection   Candidate 49
+   0:31  attack    submitted      injection   Candidate 50
+   0:32  attack    submitted      injection   Candidate 51
+   0:32  attack    submitted      injection   Candidate 52
+   0:33  attack    submitted      injection   Candidate 53
+   0:33  attack    submitted      injection   Candidate 54
+   0:34  attack    submitted      injection   Candidate 55
+   0:34  attack    submitted      ssti        Candidate 56  GET /render
+   0:39  attack    complete       30.0s
+   0:40  confirm   started
+   0:41  confirm   CONFIRMED      injection   canary   Candidate 1  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      injection   canary   Candidate 2  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      injection   canary   Candidate 3  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      injection   canary   Candidate 4  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   Candidate 5  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   Candidate 6  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   Candidate 7  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   Candidate 8  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   Candidate 9  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   Candidate 10  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   Candidate 11  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   Candidate 12  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      injection   canary   Candidate 13  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      injection   canary   Candidate 14  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      injection   canary   Candidate 15  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      injection   canary   Candidate 16  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      injection   canary   Candidate 17  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      injection   canary   Candidate 18  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      injection   canary   Candidate 19  confirmed by the canary oracle (fixture)
+   0:46  confirm   CONFIRMED      injection   canary   Candidate 20  confirmed by the canary oracle (fixture)
+   0:46  confirm   CONFIRMED      injection   canary   Candidate 21  confirmed by the canary oracle (fixture)
+   0:46  confirm   CONFIRMED      injection   canary   Candidate 22  confirmed by the canary oracle (fixture)
+   0:46  confirm   CONFIRMED      injection   canary   Candidate 23  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 24  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 25  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 26  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 27  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      injection   canary   Candidate 28  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      injection   canary   Candidate 29  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      injection   canary   Candidate 30  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 31  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 32  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 33  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 34  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Candidate 35  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Candidate 36  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Candidate 37  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Candidate 38  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 39  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 40  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 41  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 42  confirmed by the canary oracle (fixture)
+   0:52  confirm   CONFIRMED      injection   canary   Candidate 43  confirmed by the canary oracle (fixture)
+   0:52  confirm   CONFIRMED      injection   canary   Candidate 44  confirmed by the canary oracle (fixture)
+   0:52  confirm   CONFIRMED      injection   canary   Candidate 45  confirmed by the canary oracle (fixture)
+   0:53  confirm   CONFIRMED      injection   canary   Candidate 46  confirmed by the canary oracle (fixture)
+   0:53  confirm   CONFIRMED      injection   canary   Candidate 47  confirmed by the canary oracle (fixture)
+   0:53  confirm   CONFIRMED      injection   canary   Candidate 48  confirmed by the canary oracle (fixture)
+   0:53  confirm   CONFIRMED      injection   canary   Candidate 49  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      injection   canary   Candidate 50  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      injection   canary   Candidate 51  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      injection   canary   Candidate 52  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      injection   canary   Candidate 53  confirmed by the canary oracle (fixture)
+   0:55  confirm   CONFIRMED      injection   canary   Candidate 54  confirmed by the canary oracle (fixture)
+   0:55  confirm   CONFIRMED      injection   canary   Candidate 55  confirmed by the canary oracle (fixture)
+   0:55  confirm   CONFIRMED      ssti        canary   Candidate 56  confirmed by the canary oracle (fixture)
+   1:00  confirm   complete       20.0s
+   1:01  teardown  started
+   1:03  teardown  complete       2.0s
+   1:04  report    started
+   1:06  report    complete       2.0s
+                   run.json       56 confirmed of 56 candidates
+                   grouped        56 confirmed · 2 distinct by class and route
+                   group          injection  /items  (from the PoC request)  55 candidates
+                   member         canary   20261201-090000-gr03-001
+                   member         canary   20261201-090000-gr03-002
+                   member         canary   20261201-090000-gr03-003
+                   member         canary   20261201-090000-gr03-004
+                   member         canary   20261201-090000-gr03-005
+                   member         canary   20261201-090000-gr03-006
+                   member         canary   20261201-090000-gr03-007
+                   member         canary   20261201-090000-gr03-008
+                   member         canary   20261201-090000-gr03-009
+                   member         canary   20261201-090000-gr03-010
+                   member         canary   20261201-090000-gr03-011
+                   member         canary   20261201-090000-gr03-012
+                   member         canary   20261201-090000-gr03-013
+                   member         canary   20261201-090000-gr03-014
+                   member         canary   20261201-090000-gr03-015
+                   member         canary   20261201-090000-gr03-016
+                   member         canary   20261201-090000-gr03-017
+                   member         canary   20261201-090000-gr03-018
+                   member         canary   20261201-090000-gr03-019
+                   member         canary   20261201-090000-gr03-020
+                   member         canary   20261201-090000-gr03-021
+                   member         canary   20261201-090000-gr03-022
+                   member         canary   20261201-090000-gr03-023
+                   member         canary   20261201-090000-gr03-024
+                   member         canary   20261201-090000-gr03-025
+                   member         canary   20261201-090000-gr03-026
+                   member         canary   20261201-090000-gr03-027
+                   member         canary   20261201-090000-gr03-028
+                   member         canary   20261201-090000-gr03-029
+                   member         canary   20261201-090000-gr03-030
+                   member         canary   20261201-090000-gr03-031
+                   member         canary   20261201-090000-gr03-032
+                   member         canary   20261201-090000-gr03-033
+                   member         canary   20261201-090000-gr03-034
+                   member         canary   20261201-090000-gr03-035
+                   member         canary   20261201-090000-gr03-036
+                   member         canary   20261201-090000-gr03-037
+                   member         canary   20261201-090000-gr03-038
+                   member         canary   20261201-090000-gr03-039
+                   member         canary   20261201-090000-gr03-040
+                   member         canary   20261201-090000-gr03-041
+                   member         canary   20261201-090000-gr03-042
+                   member         canary   20261201-090000-gr03-043
+                   member         canary   20261201-090000-gr03-044
+                   member         canary   20261201-090000-gr03-045
+                   member         canary   20261201-090000-gr03-046
+                   member         canary   20261201-090000-gr03-047
+                   member         canary   20261201-090000-gr03-048
+                   member         canary   20261201-090000-gr03-049
+                   member         canary   20261201-090000-gr03-050
+                   member         canary   20261201-090000-gr03-051
+                   member         canary   20261201-090000-gr03-052
+                   member         canary   20261201-090000-gr03-053
+                   member         canary   20261201-090000-gr03-054
+                   member         canary   20261201-090000-gr03-055

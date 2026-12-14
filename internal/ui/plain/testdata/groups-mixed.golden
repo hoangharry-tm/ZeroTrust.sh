@@ -1,0 +1,68 @@
+   0:00  sandbox   started
+   0:02  sandbox   complete       2.0s
+   0:03  recon     started
+   0:05  recon     complete       2.0s
+   0:06  oracle    started
+   0:08  oracle    complete       2.0s
+   0:09  attack    started
+   0:10  attack    submitted      injection   Candidate 1  GET /items
+   0:11  attack    submitted      ssrf        Candidate 2  GET /fetch
+   0:12  attack    submitted      injection   Candidate 3  GET /items
+   0:13  attack    submitted      ssrf        Candidate 4  GET /fetch
+   0:14  attack    submitted      injection   Candidate 5  GET /items
+   0:15  attack    submitted      xss         Candidate 6  GET /items
+   0:16  attack    submitted      xss         Candidate 7  GET /items
+   0:17  attack    submitted      xss         Candidate 8  GET /items
+   0:19  attack    submitted      injection   Candidate 9  GET /search?q=1
+   0:20  attack    submitted      injection   Candidate 10  GET /search?q=2
+   0:21  attack    submitted      injection   Candidate 11  GET /search?q=1
+   0:22  attack    submitted      injection   Candidate 12  GET /a%20b
+   0:23  attack    submitted      injection   Candidate 13  GET /a b
+   0:24  attack    submitted      injection   Candidate 14  GET /A%20b
+   0:25  attack    submitted      injection   Candidate 15
+   0:27  attack    submitted      injection   Candidate 16
+   0:28  attack    submitted      injection   Candidate 17
+   0:29  attack    submitted      injection   Candidate 18  GET /items
+   0:30  attack    submitted      injection   Candidate 19  GET /items
+   0:31  attack    submitted      injection   Candidate 20  GET /items
+   0:32  attack    submitted      authz       Candidate 21  GET /api/notes/1
+   0:33  attack    submitted      injection   Candidate 22  POST /items
+   0:39  attack    complete       30.0s
+   0:40  confirm   started
+   0:41  confirm   CONFIRMED      injection   canary   Candidate 1  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      ssrf        oob      Candidate 2  confirmed by the oob oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   Candidate 3  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      ssrf        oob      Candidate 4  confirmed by the oob oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   Candidate 5  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      xss         browser  Candidate 6  confirmed by the browser oracle (fixture)
+   0:45  confirm   CONFIRMED      xss         browser  Candidate 7  confirmed by the browser oracle (fixture)
+   0:45  confirm   CONFIRMED      xss         browser  Candidate 8  confirmed by the browser oracle (fixture)
+   0:46  confirm   CONFIRMED      injection   canary   Candidate 9  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 10  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   Candidate 11  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      injection   canary   Candidate 12  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 13  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Candidate 14  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Candidate 15  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 16  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   Candidate 17  confirmed by the canary oracle (fixture)
+   0:52  confirm   UNCONFIRMED    injection   -        Candidate 18  no sign of the exploit (fixture)
+   0:53  confirm   UNCONFIRMED    injection   -        Candidate 19  no sign of the exploit (fixture)
+   0:53  confirm   UNCONFIRMED    injection   -        Candidate 20  no sign of the exploit (fixture)
+   0:54  confirm   CONFIRMED      authz       canary   Candidate 21  confirmed by the canary oracle (fixture)
+   0:55  confirm   CONFIRMED      injection   canary   Candidate 22  confirmed by the canary oracle (fixture)
+   1:00  confirm   complete       20.0s
+   1:01  teardown  started
+   1:03  teardown  complete       2.0s
+   1:04  report    started
+   1:06  report    complete       2.0s
+                   run.json       19 confirmed of 22 candidates
+                   grouped        19 confirmed · 13 distinct by class and route
+                   group          injection  GET /items  3 candidates
+                   member         canary   20261201-090000-gr01-001
+                   member         canary   20261201-090000-gr01-003
+                   member         canary   20261201-090000-gr01-005
+                   group          xss  GET /items  3 candidates
+                   member         browser  20261201-090000-gr01-006
+                   member         browser  20261201-090000-gr01-007
+                   member         browser  20261201-090000-gr01-008
