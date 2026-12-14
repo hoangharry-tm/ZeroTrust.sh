@@ -173,13 +173,22 @@ func loadEvents(runDir string) ([]events.Event, string, error) {
 	return evs, warning, nil
 }
 
-// runJSONWarning is the warning for a run.json a plain replay cannot use.
-// The error may carry an untrusted path or JSON excerpt; it is sanitised.
+// runJSONWarning is the warning for a run.json a plain replay cannot use:
+// missing, unreadable, or not valid by the rule every view shares
+// (runfs.DecodeRunJSON). A read error may carry an untrusted path; the
+// warning is sanitised to one line.
 func runJSONWarning(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
+	var bad *runfs.InvalidRunJSON
+	var w string
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return "run.json not found: verdicts come from events.jsonl only"
+	case errors.As(err, &bad):
+		w = "run.json unusable: " + bad.Reason
+	default:
+		w = "run.json unreadable: " + err.Error()
 	}
-	return sanitize.LineLimit("run.json unusable ("+err.Error()+"): verdicts come from events.jsonl only", 2<<10)
+	return sanitize.LineLimit(w+"; verdicts come from events.jsonl only", runfs.MaxNoteBytes)
 }
 
 func printWarning(w io.Writer, warning string) {

@@ -156,8 +156,24 @@ func verdictView(v string) (key, word string) {
 	return "unknown", "UNKNOWN" // an empty verdict too; its raw value shows as ""
 }
 
-// rawVerdict is an unknown verdict as shown: quoted, escapes visible.
-func rawVerdict(v string) string { return line(strconv.QuoteToASCII(v)) }
+// rawVerdict is an unknown verdict as shown: quoted, escapes visible, as
+// every view quotes it (sanitize.Quoted).
+func rawVerdict(v string) string { return sanitize.Quoted(v) }
+
+// listedView is the css key and word for what run.json says about a
+// candidate: CONFIRMED only for an entry of its confirmed list (after the
+// shared rules); an unconfirmed entry whose verdict reads "confirmed" is
+// UNKNOWN.
+func listedView(l runfs.Listing) (key, word string) {
+	if l.Confirmed {
+		return verdictView(string(core.VerdictConfirmed))
+	}
+	key, word = verdictView(l.Verdict)
+	if key == "confirmed" {
+		return "unknown", "UNKNOWN"
+	}
+	return key, word
+}
 
 // statusText is a run.json status as shown: one of the engine's words as
 // is, anything else quoted with its escapes visible (as the trace does), so
@@ -426,7 +442,7 @@ func build(in *inputs) page {
 	p.Env = buildEnv(r)
 	p.HasTrace = in.hasEvents
 	if in.hasEvents {
-		p.Trace, p.TraceNote = buildTrace(in.events, in.evTotal)
+		p.Trace, p.TraceNote = buildTrace(in.events, in.evTotal, in.final)
 	}
 	p.Gaps = []gapGroup{
 		{Title: "Recon gaps", Items: texts(r.ReconGaps)},
@@ -449,8 +465,13 @@ func build(in *inputs) page {
 		}
 	}
 	sort.Strings(orphans)
+	// The shared notes, in every view's order: repeat and contradiction
+	// (load), orphan, display fields.
 	if len(orphans) > 0 {
 		in.notes = append(in.notes, runfs.OrphanNote(orphans))
+	}
+	if n := in.final.DisplayNote(); n != "" {
+		in.notes = append(in.notes, n)
 	}
 	var extra []string
 	for id := range in.pocs {
@@ -462,7 +483,12 @@ func build(in *inputs) page {
 	if len(extra) > 0 {
 		in.notef("pocs/ holds finding(s) that run.json does not list as confirmed: %s", strings.Join(extra, ", "))
 	}
-	p.Notes = texts(in.notes)
+	// One line each, capped as the TUI and a plain replay cap a note, so
+	// an untrusted value in a note never starts a line of its own.
+	p.Notes = make([]string, 0, len(in.notes))
+	for _, n := range in.notes {
+		p.Notes = append(p.Notes, sanitize.LineLimit(n, runfs.MaxNoteBytes))
+	}
 	return p
 }
 
@@ -535,11 +561,8 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 	}
 	for _, c := range r.Unconfirmed {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(string(c.Class)), Title: text(c.Title)}
-		fv.Verdict, fv.Word = verdictView(c.Verdict)
-		if fv.Verdict == "confirmed" {
-			// An entry in the unconfirmed list never shows as confirmed.
-			fv.Verdict, fv.Word = "unknown", "UNKNOWN"
-		}
+		// An entry in the unconfirmed list never shows as confirmed.
+		fv.Verdict, fv.Word = listedView(runfs.Listing{Verdict: c.Verdict})
 		full := ""
 		if sub, ok := ix.submitted[c.ID]; ok {
 			fv.Route = line(methodPath(sub.Method, sub.Route))
@@ -735,7 +758,7 @@ func responsePane(r *core.HTTPResponse, aside string) pane {
 	return p
 }
 
-func buildStages(r runFile) []stageView {
+func buildStages(r runfs.RunFile) []stageView {
 	if r.Manifest == nil {
 		return nil
 	}
@@ -754,7 +777,7 @@ func buildStages(r runFile) []stageView {
 	return out
 }
 
-func buildEnv(r runFile) []kv {
+func buildEnv(r runfs.RunFile) []kv {
 	env := []kv{
 		{Label: "Docker", Value: line(r.Environment.DockerVersion)},
 		{Label: "Compose", Value: line(r.Environment.ComposeVersion)},
@@ -770,7 +793,9 @@ func buildEnv(r runFile) []kv {
 	return env
 }
 
-func buildTrace(evs []events.Event, total int) ([]traceView, string) {
+// buildTrace is the Trace section. run.json, which is canonical, decides
+// the word of every oracle_verdict row (describe).
+func buildTrace(evs []events.Event, total int, final *runfs.RunJSON) ([]traceView, string) {
 	note := ""
 	if len(evs) > maxTraceRows {
 		evs = evs[:maxTraceRows]
@@ -784,7 +809,7 @@ func buildTrace(evs []events.Event, total int) ([]traceView, string) {
 		tv := traceView{Time: clock(e.Time), Stage: line(e.Stage)}
 		tv.NewStage = e.Stage != prev
 		prev = e.Stage
-		tv.Lead, tv.LeadClass, tv.Text = describe(e)
+		tv.Lead, tv.LeadClass, tv.Text = describe(e, final)
 		tv.Lead = sanitize.LineLimit(tv.Lead, 64)
 		tv.Text = sanitize.LineLimit(tv.Text, traceCap)
 		out = append(out, tv)
@@ -794,7 +819,12 @@ func buildTrace(evs []events.Event, total int) ([]traceView, string) {
 
 // describe renders one event as a short lead word and a line of text. The
 // result is sanitised by the caller.
-func describe(e events.Event) (lead, class, txt string) {
+//
+// An oracle_verdict row takes run.json's word for a candidate it lists, so
+// the trace never says CONFIRMED for an ID run.json does not confirm; a
+// candidate it does not list gets a faint "unlisted" lead with the event's
+// own verdict quoted, as no view lists it as a finding (runfs.OrphanNote).
+func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	join := func(parts ...string) string {
 		var keep []string
 		for _, p := range parts {
@@ -831,9 +861,13 @@ func describe(e events.Event) (lead, class, txt string) {
 	case events.EventCandidateSubmitted:
 		return "candidate", "lead-faint", join(e.CandidateID, e.Class, eventRoute(e), e.Title)
 	case events.EventOracleVerdict:
-		key, word := verdictView(e.Verdict)
+		l, ok := final.Lookup(e.CandidateID)
+		if !ok {
+			return "unlisted", "lead-faint", join(e.CandidateID, e.Oracle, "verdict="+sanitize.Quoted(e.Verdict), "not in run.json", e.Detail)
+		}
+		key, word := listedView(l)
 		if key == "unknown" {
-			return word, "v-" + key, join(e.CandidateID, e.Oracle, "verdict="+strconv.QuoteToASCII(e.Verdict), e.Detail)
+			return word, "v-" + key, join(e.CandidateID, e.Oracle, "verdict="+sanitize.Quoted(l.Verdict), e.Detail)
 		}
 		return word, "v-" + key, join(e.CandidateID, e.Oracle, e.Detail)
 	case events.EventBudgetTick:

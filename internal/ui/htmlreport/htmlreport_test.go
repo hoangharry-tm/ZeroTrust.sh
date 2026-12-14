@@ -585,7 +585,7 @@ func TestTraceKeepsFirstRowsAndCountsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, note := buildTrace(in.events[:3], in.evTotal)
+	rows, note := buildTrace(in.events[:3], in.evTotal, in.final)
 	if len(rows) != 3 || !strings.Contains(note, fmt.Sprintf("%d more events in events.jsonl", in.evTotal-3)) {
 		t.Fatalf("rows = %d, note = %q", len(rows), note)
 	}

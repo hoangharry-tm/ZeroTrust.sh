@@ -162,7 +162,7 @@ func TestReplayRunJSONRules(t *testing.T) {
 }
 
 // TestLoadRunJSONErrors: a missing run.json is fs.ErrNotExist and a corrupt
-// one an error, so the replay falls back to the events' verdicts.
+// one an *runfs.InvalidRunJSON, so the replay falls back to the events' verdicts.
 func TestLoadRunJSONErrors(t *testing.T) {
 	if _, err := LoadRunJSON(t.TempDir()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing run.json: %v", err)
@@ -171,7 +171,8 @@ func TestLoadRunJSONErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(`{"confirmed":[`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRunJSON(dir); err == nil || !strings.Contains(err.Error(), "corrupt") {
+	var bad *runfs.InvalidRunJSON
+	if _, err := LoadRunJSON(dir); !errors.As(err, &bad) || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Errorf("corrupt run.json: %v", err)
 	}
 }

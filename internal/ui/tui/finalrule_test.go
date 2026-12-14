@@ -427,23 +427,29 @@ func TestRepeatedIDParity(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
 		"confirmed": []map[string]any{
-			{"id": "c", "class": "injection", "title": "first-c"}, {"id": "c", "class": "injection", "title": "second-c"}},
+			{"id": "c", "class": "injection", "title": "first-c"}, {"id": "x", "class": "injection", "title": "conf-x"},
+			{"id": "c", "class": "injection", "title": "second-c"}, {"id": "x", "class": "injection", "title": "conf-x"}},
 		"unconfirmed_candidates": []map[string]any{
 			{"id": "u", "class": "injection", "title": "first-u", "verdict": "error"},
+			{"id": "x", "class": "injection", "title": "unc-x", "verdict": "not_evaluated"},
 			{"id": "u", "class": "injection", "title": "second-u", "verdict": "unconfirmed"}}})
 	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	capPoC(t, dir, "c")
 	evs := append(submitted("c", "/c", "confirmed"), submitted("u", "/u", "error")...)
+	evs = append(evs, submitted("x", "/x", "confirmed")...)
 	writeEvents(t, dir, evs)
 	a := loadArtifacts(dir, evs)
 	page := reportPage(t, dir)
-	bothHave(t, a, page, runfs.RepeatNote([]string{"c", "u"}))
-	if rows, conf := findingRows(page); rows != 2 || conf != 1 {
-		t.Errorf("report.html: %d rows, %d confirmed; want 2 and 1", rows, conf)
+	// x, twice confirmed and once unconfirmed, is both repeated and
+	// contradicted: both notes, so the rules cannot run in the other order.
+	bothHave(t, a, page, runfs.RepeatNote([]string{"c", "u", "x"}))
+	bothHave(t, a, page, runfs.ContradictionNote([]string{"x"}))
+	if rows, conf := findingRows(page); rows != 3 || conf != 1 {
+		t.Errorf("report.html: %d rows, %d confirmed; want 3 and 1", rows, conf)
 	}
-	if !strings.Contains(page, "1 confirmed of 2 candidates") {
+	if !strings.Contains(page, "1 confirmed of 3 candidates") {
 		t.Error("report.html counts a repeated entry")
 	}
 	if !strings.Contains(page, "first-c") || !strings.Contains(page, "first-u") || strings.Contains(page, "second-") {
@@ -460,8 +466,11 @@ func TestRepeatedIDParity(t *testing.T) {
 	}
 	m.done = true
 	m.st.merge(&m.arts)
-	if len(m.st.cands) != 2 {
-		t.Fatalf("TUI lists %d candidates, want 2", len(m.st.cands))
+	if len(m.st.cands) != 3 {
+		t.Fatalf("TUI lists %d candidates, want 3", len(m.st.cands))
+	}
+	if x := m.st.candByID["x"]; x.verdictOf() != verdictNotEvaluated || x.Title != "unc-x" {
+		t.Errorf("TUI x: %q %q, want not_evaluated, unc-x", x.verdictOf(), x.Title)
 	}
 	c, u := m.st.candByID["c"], m.st.candByID["u"]
 	if c.verdictOf() != verdictConfirmed || c.Title != "first-c" {

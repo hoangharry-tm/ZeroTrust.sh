@@ -23,15 +23,14 @@ import (
 // and every file is opened through runfs: a symlink is not followed and a
 // FIFO is refused without blocking. A file over its cap is a visible note.
 //
-// The caps on pocs/ and proxy.jsonl are runfs's, shared with report.html, so
-// both views read the same files and lines and note what they skip alike.
+// The caps on run.json, pocs/ and proxy.jsonl are runfs's, shared with
+// report.html, so both views read the same files and lines and note what
+// they skip alike.
 const (
-	maxRunJSON = 32 << 20
-
 	// maxNotes caps the run-directory notes kept; the rest are counted on
 	// one closing note. maxNoteText caps one note.
 	maxNotes    = 100
-	maxNoteText = 2 << 10
+	maxNoteText = runfs.MaxNoteBytes
 )
 
 // The PoC and proxy.jsonl budgets are shared with report.html (runfs), so
@@ -73,10 +72,14 @@ type artifacts struct {
 	target    string
 	budget    float64
 	final     map[string]finalVerdict
-	finalOK   bool                 // run.json was decoded: final holds every final verdict
-	evidence  map[string]*exchange // candidate ID -> oracle evidence (pocs), confirmed candidates only
-	evCount   map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
-	proxy     map[string]*exchange // "METHOD /path?query" -> last proxy exchange
+	finalOK   bool // run.json was valid: final holds every final verdict
+	// displayNote is runfs's note on run.json's display fields of the
+	// wrong type, made by merge after the orphan note, in every view's
+	// order of the shared notes.
+	displayNote string
+	evidence    map[string]*exchange // candidate ID -> oracle evidence (pocs), confirmed candidates only
+	evCount     map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
+	proxy       map[string]*exchange // "METHOD /path?query" -> last proxy exchange
 
 	// pocs holds each confirmed finding's evidence until proxy.jsonl has
 	// been read, so evidence that cites a proxy log entry by ID
@@ -105,30 +108,6 @@ type pocEvidence struct {
 type finalVerdict struct {
 	Verdict, Raw, Class, Title, Route, Agent string
 	Notes                                    []string
-}
-
-// runJSON is the subset of run.json the TUI reads.
-type runJSON struct {
-	RunID    string `json:"run_id"`
-	Model    string `json:"model"`
-	Settings struct {
-		TargetDir string  `json:"target_dir"`
-		BudgetUSD float64 `json:"budget_usd"`
-	} `json:"settings"`
-	Confirmed []struct {
-		ID         string `json:"id"`
-		Class      string `json:"class"`
-		Title      string `json:"title"`
-		Route      string `json:"route"`
-		Specialist string `json:"specialist"`
-	} `json:"confirmed"`
-	Unconfirmed []struct {
-		ID      string   `json:"id"`
-		Class   string   `json:"class"`
-		Title   string   `json:"title"`
-		Verdict string   `json:"verdict"`
-		Notes   []string `json:"notes"`
-	} `json:"unconfirmed_candidates"`
 }
 
 // loadArtifacts reads run.json, pocs/*.json and proxy.jsonl from dir. It
@@ -206,57 +185,40 @@ func (a *artifacts) pocsDir(dir string) string {
 	return p
 }
 
-// loadRunJSON reads run.json at path. pocs is the evidence directory as
-// pocsDir returned it; "" skips the per-candidate evidence check.
+// loadRunJSON reads run.json at path with runfs.ReadRunJSON, the decoder
+// and validity rule every view shares, which has already applied the
+// shared rules: an ID a list repeats keeps that list's first entry, and an
+// ID in both lists is shown once, as not confirmed (the unconfirmed
+// entry), with no oracle evidence, no cap line and no missing-evidence
+// note. pocs is the evidence directory as pocsDir returned it; "" skips
+// the per-candidate evidence check.
 func (a *artifacts) loadRunJSON(path, pocs string) {
-	b, err := runfs.ReadFile(path, maxRunJSON)
-	if errors.Is(err, fs.ErrNotExist) {
+	j, err := runfs.ReadRunJSON(path)
+	var bad *runfs.InvalidRunJSON
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		a.note("run.json not found: verdicts come from events only")
 		return
-	}
-	if err != nil {
+	case errors.As(err, &bad):
+		a.note("run.json unusable: " + bad.Reason + "; verdicts come from events only")
+		return
+	case err != nil:
 		a.note("run.json unreadable: " + err.Error())
 		return
 	}
-	var r runJSON
-	if err := json.Unmarshal(b, &r); err != nil {
-		a.note("run.json corrupt: " + err.Error() + "; verdicts come from events only")
-		return
-	}
+	r := &j.File
 	a.finalOK = true
 	a.runID, a.model, a.target, a.budget = cell(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
-	// An ID in both lists is shown once, as not confirmed: the unconfirmed
-	// entry below replaces the confirmed one, as report.html drops the
-	// confirmed entry. It gets no oracle evidence, no cap line and no
-	// missing-evidence note.
-	confIDs, uncIDs := make([]string, 0, len(r.Confirmed)), make([]string, 0, len(r.Unconfirmed))
+	for _, n := range j.Notes {
+		a.note(n)
+	}
+	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {
-		confIDs = append(confIDs, c.ID)
-	}
-	for _, c := range r.Unconfirmed {
-		uncIDs = append(uncIDs, c.ID)
-	}
-	// An ID a list repeats keeps that list's first entry, as in report.html.
-	if rep := runfs.Repeated(confIDs, uncIDs); len(rep) > 0 {
-		a.note(runfs.RepeatNote(rep))
-	}
-	if both := runfs.BothListed(confIDs, uncIDs); len(both) > 0 {
-		a.note(runfs.ContradictionNote(both))
-	}
-	for _, c := range r.Confirmed {
-		if _, dup := a.final[key(c.ID)]; dup {
-			continue
-		}
 		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: cell(c.Route), Agent: word(c.Specialist)}
 	}
-	seenUnc := map[string]bool{}
 	for _, c := range r.Unconfirmed {
-		if seenUnc[c.ID] {
-			continue
-		}
-		seenUnc[c.ID] = true
 		// Classified on the raw value. An entry in the unconfirmed list can
-		// never show as confirmed, and a missing verdict is not a refutation.
+		// never show as confirmed.
 		f := finalVerdict{Verdict: classifyVerdict(c.Verdict), Class: cell(c.Class), Title: cell(c.Title)}
 		if f.Verdict == verdictConfirmed {
 			f.Verdict = verdictUnknown
@@ -599,6 +561,10 @@ func (s *runState) merge(a *artifacts) {
 		s.cands = kept
 		if len(orphans) > 0 {
 			a.note(runfs.OrphanNote(orphans))
+		}
+		if a.displayNote != "" {
+			a.note(a.displayNote)
+			a.displayNote = "" // made once, however often merge runs
 		}
 	}
 	ids := make([]string, 0, len(a.final))

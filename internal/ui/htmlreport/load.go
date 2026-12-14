@@ -8,11 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/report"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
@@ -21,9 +18,8 @@ import (
 // report must still degrade, not exhaust memory or hang, if a file is huge
 // or is not what it should be.
 const (
-	maxRunJSONBytes = 16 << 20
-	maxEventsBytes  = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
-	maxTraceRows    = 5000                 // timeline rows kept in memory and shown
+	maxEventsBytes = runfs.MaxEventsBytes // events are streamed, not held; more is a noted error
+	maxTraceRows   = 5000                 // timeline rows kept in memory and shown
 )
 
 // The PoC and proxy.jsonl budgets are shared with the TUI (runfs), so both
@@ -34,59 +30,11 @@ var (
 	maxProxyBytes    int64 = runfs.MaxProxyBytes    // all of proxy.jsonl
 )
 
-// runFile is the decoded shape of run.json. It mirrors the report package's
-// record, with string fields where the engine uses enum types, so an
-// unexpected value is shown rather than failing the decode.
-type runFile struct {
-	RunID            string `json:"run_id"`
-	ZeroTrustVersion string `json:"zerotrust_version"`
-	Overall          string `json:"overall"`
-	Manifest         *struct {
-		RunID   string             `json:"run_id"`
-		Started time.Time          `json:"started"`
-		Ended   time.Time          `json:"ended"`
-		Stages  []core.StageResult `json:"stages"`
-	} `json:"manifest"`
-	Environment struct {
-		DockerVersion  string                     `json:"docker_version"`
-		ComposeVersion string                     `json:"compose_version"`
-		Scanners       map[string]report.ToolInfo `json:"scanners"`
-	} `json:"environment"`
-	Provider    string            `json:"provider"`
-	Model       string            `json:"model"`
-	ContextMode string            `json:"context_mode"`
-	Settings    report.Settings   `json:"settings"`
-	Usage       report.TokenUsage `json:"usage"`
-	StopReason  string            `json:"stop_reason"`
-	Entry       struct {
-		Service string `json:"service"`
-		Port    int    `json:"port"`
-	} `json:"entry"`
-	ReconGaps      []string `json:"recon_gaps"`
-	OracleNotes    []string `json:"oracle_notes"`
-	AttackGaps     []string `json:"attack_gaps"`
-	SafetyChanges  []string `json:"safety_rewrite_changes"`
-	CandidateCount int      `json:"candidate_count"`
-	ConfirmedCount int      `json:"confirmed_count"`
-	Confirmed      []struct {
-		ID         string `json:"id"`
-		Class      string `json:"class"`
-		Title      string `json:"title"`
-		Severity   string `json:"severity"`
-		CWE        string `json:"cwe"`
-		Route      string `json:"route"`
-		File       string `json:"file"`
-		Line       int    `json:"line"`
-		Specialist string `json:"specialist"`
-		PoCPath    string `json:"poc_path"`
-	} `json:"confirmed"`
-	Unconfirmed []report.Unconfirmed `json:"unconfirmed_candidates"`
-}
-
 // inputs is everything read from a run directory, plus a note for every
 // file that was missing or could not be read in full.
 type inputs struct {
-	run       runFile
+	run       runfs.RunFile           // final.File: run.json after the shared rules
+	final     *runfs.RunJSON          // run.json as every view decodes it
 	pocs      map[string]core.Finding // by Finding.ID
 	evCount   map[string]int          // by Finding.ID: evidence items in the file, when over the cap
 	events    []events.Event          // the first maxTraceRows events, for the timeline
@@ -107,90 +55,26 @@ func (in *inputs) notef(format string, args ...any) {
 func load(runDir string) (*inputs, error) {
 	in := &inputs{pocs: map[string]core.Finding{}, evCount: map[string]int{}, proxy: map[string]core.ProxyLogEntry{}, ix: newEventIndex()}
 
-	b, err := runfs.ReadFile(filepath.Join(runDir, "run.json"), maxRunJSONBytes)
-	if err != nil {
+	// run.json is decoded and checked by the rule every view shares
+	// (runfs.DecodeRunJSON), which also keeps each list's first entry for
+	// an ID it repeats and shows an ID in both lists once, as not
+	// confirmed, with the shared notes for both. Without a valid run.json
+	// there is no report: it would have no canonical verdicts.
+	j, err := runfs.ReadRunJSON(filepath.Join(runDir, "run.json"))
+	var bad *runfs.InvalidRunJSON
+	switch {
+	case errors.As(err, &bad):
+		return nil, fmt.Errorf("htmlreport: invalid run.json: %w", err)
+	case err != nil:
 		return nil, fmt.Errorf("htmlreport: read run.json: %w", err)
 	}
-	if err := json.Unmarshal(b, &in.run); err != nil {
-		return nil, fmt.Errorf("htmlreport: invalid run.json: %w", err)
-	}
-	if strings.TrimSpace(in.run.RunID) == "" {
-		return nil, errors.New("htmlreport: invalid run.json: no run_id")
-	}
-	in.dropRepeated()
-	in.dropContradicted()
+	in.final, in.run = j, j.File
+	in.notes = append(in.notes, j.Notes...)
 
 	in.loadPoCs(runDir)
 	in.loadEvents(runDir)
 	in.loadProxy(runDir)
 	return in, nil
-}
-
-// dropRepeated keeps only the first entry for an ID run.json's confirmed
-// list, or its unconfirmed list, repeats, so the finding is shown once,
-// and makes the note the TUI makes for it (runfs.Repeated).
-func (in *inputs) dropRepeated() {
-	conf, unc := make([]string, 0, len(in.run.Confirmed)), make([]string, 0, len(in.run.Unconfirmed))
-	for _, c := range in.run.Confirmed {
-		conf = append(conf, c.ID)
-	}
-	for _, c := range in.run.Unconfirmed {
-		unc = append(unc, c.ID)
-	}
-	rep := runfs.Repeated(conf, unc)
-	if len(rep) == 0 {
-		return
-	}
-	seen := map[string]bool{}
-	keptC := in.run.Confirmed[:0]
-	for _, c := range in.run.Confirmed {
-		if !seen[c.ID] {
-			seen[c.ID] = true
-			keptC = append(keptC, c)
-		}
-	}
-	in.run.Confirmed = keptC
-	seen = map[string]bool{}
-	keptU := in.run.Unconfirmed[:0]
-	for _, c := range in.run.Unconfirmed {
-		if !seen[c.ID] {
-			seen[c.ID] = true
-			keptU = append(keptU, c)
-		}
-	}
-	in.run.Unconfirmed = keptU
-	in.notes = append(in.notes, runfs.RepeatNote(rep))
-}
-
-// dropContradicted drops from run.json's confirmed list every ID it also
-// lists as unconfirmed, so the finding is shown once, as not confirmed
-// (its unconfirmed entry), without oracle evidence, and counts as no
-// confirmed finding anywhere in the report. The TUI applies the same rule
-// (runfs.BothListed) and makes the same note.
-func (in *inputs) dropContradicted() {
-	conf, unc := make([]string, 0, len(in.run.Confirmed)), make([]string, 0, len(in.run.Unconfirmed))
-	for _, c := range in.run.Confirmed {
-		conf = append(conf, c.ID)
-	}
-	for _, c := range in.run.Unconfirmed {
-		unc = append(unc, c.ID)
-	}
-	both := runfs.BothListed(conf, unc)
-	if len(both) == 0 {
-		return
-	}
-	drop := make(map[string]bool, len(both))
-	for _, id := range both {
-		drop[id] = true
-	}
-	kept := in.run.Confirmed[:0]
-	for _, c := range in.run.Confirmed {
-		if !drop[c.ID] {
-			kept = append(kept, c)
-		}
-	}
-	in.run.Confirmed = kept
-	in.notes = append(in.notes, runfs.ContradictionNote(both))
 }
 
 func (in *inputs) loadPoCs(runDir string) {

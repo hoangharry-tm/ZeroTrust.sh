@@ -73,9 +73,10 @@ type Renderer struct {
 	usage  *events.Usage     // latest budget tick
 	titles map[string]string // candidate ID -> sanitised title
 
-	// final is a decoded run.json (UseRunJSON), nil for a live run or a
+	// final is a valid run.json (UseRunJSON), nil for a live run or a
 	// replay without one; orphans is every candidate_submitted ID it does
-	// not list, cut to maxNote bytes, for the shared orphan note.
+	// not list, cut to runfs.MaxNoteBytes bytes, for the shared orphan
+	// note.
 	final   *RunJSON
 	orphans map[string]bool
 }
@@ -163,7 +164,9 @@ func (r *Renderer) Close() {
 	}
 	r.closed = true
 	if j := r.final; j != nil {
-		notes := append([]string(nil), j.notes...)
+		// The shared notes, in every view's order: repeat, contradiction,
+		// orphan, display fields.
+		notes := append([]string(nil), j.j.Notes...)
 		var orphans []string
 		for id := range r.orphans {
 			orphans = append(orphans, id)
@@ -171,11 +174,14 @@ func (r *Renderer) Close() {
 		if len(orphans) > 0 {
 			notes = append(notes, runfs.OrphanNote(orphans))
 		}
+		if n := j.j.DisplayNote(); n != "" {
+			notes = append(notes, n)
+		}
 		for _, n := range notes {
-			r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("note", theme.VerdictWidth)), sanitize.LineLimit(n, maxNote))
+			r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("note", theme.VerdictWidth)), sanitize.LineLimit(n, runfs.MaxNoteBytes))
 		}
 		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("run.json", theme.VerdictWidth)),
-			fmt.Sprintf("%d confirmed of %d candidates", j.confirmed, len(j.verdicts)))
+			fmt.Sprintf("%d confirmed of %d candidates", j.j.ConfirmedCount(), j.j.CandidateCount()))
 	}
 	if r.usage != nil {
 		label := "final  "
@@ -212,7 +218,7 @@ func (r *Renderer) candidate(e events.Event) {
 	if e.CandidateID != "" {
 		r.titles[e.CandidateID] = title
 		if _, ok := r.final.lookup(e.CandidateID); r.final != nil && !ok {
-			r.orphans[e.CandidateID[:min(len(e.CandidateID), maxNote)]] = true
+			r.orphans[e.CandidateID[:min(len(e.CandidateID), runfs.MaxNoteBytes)]] = true
 		}
 	}
 	parts := []string{fit(e.Class, classWidth)}
@@ -231,37 +237,45 @@ func (r *Renderer) candidate(e events.Event) {
 func (r *Renderer) verdict(e events.Event) {
 	// With run.json, its entry decides the word; the event's oracle and
 	// detail stay, as the TUI keeps them beside run.json's verdict.
+	v, unconfirmed := e.Verdict, false
 	if r.final != nil {
-		v, ok := r.final.lookup(e.CandidateID)
+		l, ok := r.final.lookup(e.CandidateID)
 		if !ok {
 			return // not a finding: Close names it on the orphan note
 		}
-		e.Verdict = v.raw
-		if v.confirmed {
-			e.Verdict = "confirmed"
+		v, unconfirmed = l.Verdict, !l.Confirmed
+		if l.Confirmed {
+			v = "confirmed"
 		}
 	}
-	word, style, known := verdictWord(e.Verdict)
-	if v, _ := r.final.lookup(e.CandidateID); r.final != nil && !v.confirmed && known && e.Verdict == "confirmed" {
-		// An unconfirmed entry whose verdict reads "confirmed" is never
-		// shown as CONFIRMED.
+	r.verdictLine(e.Time, e.Stage, e.CandidateID, v, unconfirmed, e.Class, e.Oracle, r.titles[e.CandidateID], e.Detail)
+}
+
+// verdictLine writes one verdict line for the raw verdict v. unconfirmed
+// marks an entry of run.json's unconfirmed list: one whose verdict reads
+// "confirmed" is shown as UNKNOWN, never CONFIRMED. title is already
+// sanitised; every other field is raw.
+func (r *Renderer) verdictLine(t time.Time, stage, id, v string, unconfirmed bool, class, oracle, title, detail string) {
+	word, style, known := verdictWord(v)
+	if unconfirmed && v == "confirmed" {
 		word, style, known = "UNKNOWN", theme.ANSI.Faint, false
 	}
 	var parts []string
 	if !known {
-		// The raw value, sanitised, after the column: never in it.
-		parts = append(parts, r.paint(theme.ANSI.Faint, "verdict="+strconv.Quote(sanitize.LineLimit(e.Verdict, maxShort))))
+		// The raw value, quoted as every view quotes it, after the
+		// column: never in it.
+		parts = append(parts, r.paint(theme.ANSI.Faint, "verdict="+sanitize.Quoted(v)))
 	}
-	parts = append(parts, fit(e.Class, classWidth), fit(e.Oracle, oracleWidth))
-	if t, ok := r.titles[e.CandidateID]; ok && t != "" {
-		parts = append(parts, t)
-	} else if id := sanitize.LineLimit(e.CandidateID, maxShort); id != "" {
-		parts = append(parts, id)
+	parts = append(parts, fit(class, classWidth), fit(oracle, oracleWidth))
+	if title != "" {
+		parts = append(parts, title)
+	} else if s := sanitize.LineLimit(id, maxShort); s != "" {
+		parts = append(parts, s)
 	}
-	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
+	if d := sanitize.LineLimit(detail, maxDetail); d != "" {
 		parts = append(parts, r.paint(theme.ANSI.Muted, d))
 	}
-	r.line(e.Time, e.Stage, r.paint(style, pad(word, theme.VerdictWidth)), strings.Join(parts, "  "))
+	r.line(t, stage, r.paint(style, pad(word, theme.VerdictWidth)), strings.Join(parts, "  "))
 }
 
 // budgetTick records the latest usage and prints the stage's one budget

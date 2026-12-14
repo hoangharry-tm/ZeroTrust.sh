@@ -104,7 +104,7 @@ func TestLoadArtifactsMissingAndCorrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = loadArtifacts(bad, nil)
-	if len(a.notes) != 1 || !strings.Contains(a.notes[0].Text, "run.json corrupt") || strings.ContainsRune(a.notes[0].Text, 0x1b) {
+	if len(a.notes) != 1 || !strings.Contains(a.notes[0].Text, "run.json unusable: not valid JSON") || strings.ContainsRune(a.notes[0].Text, 0x1b) {
 		t.Fatalf("corrupt run.json: %+v", a.notes)
 	}
 	if a := loadArtifacts("", nil); len(a.notes) != 0 {

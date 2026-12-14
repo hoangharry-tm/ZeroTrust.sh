@@ -271,3 +271,48 @@ func TestViewPlainFollowsRunJSON(t *testing.T) {
 		}
 	}
 }
+
+// TestViewPlainRunJSONWarnings: a run.json the shared rule finds invalid
+// is named in plain words, and a read error that carries the run
+// directory's hostile name (an escape, a bidi override, a newline) is
+// sanitised to one line.
+func TestViewPlainRunJSONWarnings(t *testing.T) {
+	dir := runDirWith(t, "vulnapp-full.jsonl", "")
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(`[{"run_id":"r1"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if err := runView(context.Background(), &out, &errOut, termEnv{}, dir, fastPlain()); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.String() != "zerotrust: warning: run.json unusable: not a JSON object; verdicts come from events.jsonl only\n" {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 file")
+	}
+	hostile := filepath.Join(t.TempDir(), "run\x1b[31m‮\nX")
+	if err := os.Mkdir(hostile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostile, "events.jsonl"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostile, "run.json"), []byte(`{"run_id":"r1"}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if err := runView(context.Background(), &out, &errOut, termEnv{}, hostile, fastPlain()); err != nil {
+		t.Fatal(err)
+	}
+	w := errOut.String()
+	if !strings.HasPrefix(w, "zerotrust: warning: run.json unreadable: ") || !strings.Contains(w, "permission denied") ||
+		strings.Count(w, "\n") != 1 || strings.ContainsAny(w, "\x1b‮") || !strings.Contains(w, "␤X") {
+		t.Errorf("stderr = %q, want one sanitised line", w)
+	}
+}

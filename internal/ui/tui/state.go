@@ -113,8 +113,9 @@ func classifyVerdict(raw string) string {
 	return verdictUnknown
 }
 
-// rawVerdict is an unknown verdict as shown: always quoted, escapes visible.
-func rawVerdict(raw string) string { return cell(strconv.QuoteToASCII(raw)) }
+// rawVerdict is an unknown verdict as shown: quoted, escapes visible, as
+// every view quotes it (sanitize.Quoted).
+func rawVerdict(raw string) string { return sanitize.Quoted(raw) }
 
 type stage struct {
 	key        string // raw name, the stage's identity

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // spoofedVerdicts differ from "confirmed" only by bytes the sanitiser drops.
@@ -23,12 +24,28 @@ func TestSpoofedVerdictIsUnknown(t *testing.T) {
 		if key, word := verdictView(v); key != "unknown" || word != "UNKNOWN" {
 			t.Errorf("verdictView(%q) = %q, %q; want unknown, UNKNOWN", v, key, word)
 		}
-		lead, class, txt := describe(events.Event{Kind: events.EventOracleVerdict, Verdict: v})
+		// The trace takes run.json's verdict: here an unconfirmed entry
+		// that carries the spoofed value, for an event that confirms.
+		rj, err := json.Marshal(map[string]any{"run_id": "r", "unconfirmed_candidates": []any{map[string]any{"id": "x", "verdict": v}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		final, err := runfs.DecodeRunJSON(rj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead, class, txt := describe(events.Event{Kind: events.EventOracleVerdict, CandidateID: "x", Verdict: "confirmed"}, final)
 		if lead != "UNKNOWN" || class != "v-unknown" || !strings.Contains(txt, "verdict=") {
 			t.Errorf("trace for %q = %q %q %q; want UNKNOWN with the raw value", v, lead, class, txt)
 		}
+		// An ID run.json does not list: a faint lead, the event's value
+		// quoted.
+		lead, class, txt = describe(events.Event{Kind: events.EventOracleVerdict, CandidateID: "y", Verdict: v}, final)
+		if lead != "unlisted" || class != "lead-faint" || !strings.Contains(txt, "verdict=") {
+			t.Errorf("trace for unlisted %q = %q %q %q; want a faint unlisted lead with the raw value", v, lead, class, txt)
+		}
 	}
-	if lead, _, _ := describe(events.Event{Kind: events.EventStageEnded, Status: "\x1b[32mcomplete"}); lead == "complete" {
+	if lead, _, _ := describe(events.Event{Kind: events.EventStageEnded, Status: "\x1b[32mcomplete"}, nil); lead == "complete" {
 		t.Error("a spoofed stage status shows as complete")
 	}
 
@@ -114,7 +131,11 @@ func TestUnknownStatusAndEmptyVerdict(t *testing.T) {
 	if strings.Contains(page, "NO VERDICT") {
 		t.Error("an empty verdict shows as NO VERDICT, not UNKNOWN")
 	}
-	if lead, _, txt := describe(events.Event{Kind: events.EventOracleVerdict, Verdict: ""}); lead != "UNKNOWN" || !strings.Contains(txt, `verdict=""`) {
+	final, err := runfs.DecodeRunJSON([]byte(`{"run_id":"r","unconfirmed_candidates":[{"id":"x","verdict":""}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead, _, txt := describe(events.Event{Kind: events.EventOracleVerdict, CandidateID: "x", Verdict: ""}, final); lead != "UNKNOWN" || !strings.Contains(txt, `verdict=""`) {
 		t.Errorf("trace for an empty verdict = %q %q; want UNKNOWN with verdict=\"\"", lead, txt)
 	}
 }

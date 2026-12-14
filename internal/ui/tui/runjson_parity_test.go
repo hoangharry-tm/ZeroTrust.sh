@@ -1,0 +1,329 @@
+package tui
+
+import (
+	"bytes"
+	"errors"
+	"html"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
+	plainui "github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
+)
+
+// The tests here hold the three views (the TUI, report.html and a plain
+// replay) to one reading of run.json: one validity rule, one verdict per
+// candidate, the same shared notes in the same order, worded and quoted
+// alike.
+
+// views is what each view shows for one run directory and its events.
+type views struct {
+	m     *model // the TUI after the replay and the merge
+	page  string // report.html
+	plain string // a plain replay, no colour
+}
+
+// replayAll renders dir and evs in all three views. The TUI is checked at
+// every frame of the replay before the merge by check, which may be nil.
+func replayAll(t *testing.T, dir string, evs []events.Event, check func(m *model)) views {
+	t.Helper()
+	writeEvents(t, dir, evs)
+	m := replayModel(t, nil, 100, 34, modeNone, false)
+	m.setArts(loadArtifacts(dir, evs))
+	for _, e := range evs {
+		m.st.apply(e)
+		if check != nil {
+			check(m)
+		}
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	return views{m: m, page: reportPage(t, dir), plain: plainReplay(t, dir, evs)}
+}
+
+// plainReplay is a plain replay of evs against dir/run.json, which must be
+// valid.
+func plainReplay(t *testing.T, dir string, evs []events.Event) string {
+	t.Helper()
+	j, err := plainui.LoadRunJSON(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	r := plainui.New(&buf, false)
+	r.UseRunJSON(j)
+	for _, e := range evs {
+		r.Handle(e)
+	}
+	r.Close()
+	return buf.String()
+}
+
+var (
+	htmlNotesRe = regexp.MustCompile(`(?s)<span class="lab">Report notes</span>\s*<ul>(.*?)</ul>`)
+	htmlLiRe    = regexp.MustCompile(`(?s)<li>(.*?)</li>`)
+	plainNoteRe = regexp.MustCompile(`(?m)^ +note +(.*)$`)
+)
+
+// sharedNotes keeps, in order, the notes about run.json every view shares.
+func sharedNotes(notes []string) []string {
+	var out []string
+	for _, n := range notes {
+		if strings.HasPrefix(n, "run.json lists ") || strings.HasPrefix(n, "run.json has ") ||
+			strings.Contains(n, " in events.jsonl are not in run.json ") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// notesOf is each view's notes, as displayed (report.html's unescaped).
+func (v views) notesOf(t *testing.T) (tuiNotes, page, plain []string) {
+	t.Helper()
+	for _, n := range v.m.arts.notes {
+		tuiNotes = append(tuiNotes, n.Text)
+	}
+	if m := htmlNotesRe.FindStringSubmatch(v.page); m != nil {
+		for _, li := range htmlLiRe.FindAllStringSubmatch(m[1], -1) {
+			page = append(page, html.UnescapeString(li[1]))
+		}
+	}
+	for _, m := range plainNoteRe.FindAllStringSubmatch(v.plain, -1) {
+		plain = append(plain, m[1])
+	}
+	return tuiNotes, page, plain
+}
+
+// withoutStyle is page without its inline style sheet, which names every
+// verdict class.
+func withoutStyle(page string) string {
+	i, j := strings.Index(page, "<style"), strings.Index(page, "</style>")
+	if i < 0 || j < i {
+		return page
+	}
+	return page[:i] + page[j:]
+}
+
+// traceRows is report.html's Trace rows.
+func traceRows(t *testing.T, page string) []string {
+	t.Helper()
+	i := strings.Index(page, "<h2>Trace</h2>")
+	if i < 0 {
+		t.Fatal("report.html has no Trace section")
+	}
+	body := page[i:]
+	body = body[:strings.Index(body, "</tbody>")]
+	return strings.Split(body, "<tr")[1:]
+}
+
+// TestTraceNeverConfirmsAgainstRunJSON: the events confirm c, u, b and o.
+// run.json confirms c, lists u as unconfirmed, lists b in both lists (so
+// not confirmed) and does not list o. No Trace row in report.html is
+// styled or worded CONFIRMED except c's; u's and b's take run.json's
+// word, and o's gets a faint "unlisted" lead with the event's value
+// quoted. The TUI and a plain replay agree.
+func TestTraceNeverConfirmsAgainstRunJSON(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"confirmed":              []map[string]any{{"id": "id-c"}, {"id": "id-b"}},
+		"unconfirmed_candidates": []map[string]any{{"id": "id-u", "verdict": "unconfirmed"}, {"id": "id-b", "verdict": "error"}}})
+	var evs []events.Event
+	for _, id := range []string{"id-c", "id-u", "id-b", "id-o"} {
+		evs = append(evs, submitted(id, "/"+id, "confirmed")...)
+	}
+	v := replayAll(t, dir, evs, func(m *model) {
+		for _, c := range m.st.cands {
+			if c.ID != "id-c" && c.verdictOf() == verdictConfirmed {
+				t.Errorf("TUI confirms %s during the replay", c.ID)
+			}
+		}
+	})
+
+	verdictRows := 0
+	for _, row := range traceRows(t, v.page) {
+		if !strings.Contains(row, " · canary") {
+			continue
+		}
+		verdictRows++
+		confirmed := strings.Contains(row, "v-confirmed") || confirmedWord.MatchString(row)
+		if confirmed != strings.Contains(row, "</span>id-c · ") {
+			t.Errorf("trace row CONFIRMED = %v for an ID run.json does not confirm, or the reverse: %s", confirmed, row)
+		}
+		switch {
+		case strings.Contains(row, "</span>id-u · "):
+			if !strings.Contains(row, `<span class="lead v-unconfirmed">UNCONFIRMED</span>`) {
+				t.Errorf("u's trace row is not run.json's UNCONFIRMED: %s", row)
+			}
+		case strings.Contains(row, "</span>id-b · "):
+			if !strings.Contains(row, `<span class="lead v-error">ERROR</span>`) {
+				t.Errorf("b's trace row is not run.json's ERROR: %s", row)
+			}
+		case strings.Contains(row, "</span>id-o · "):
+			if !strings.Contains(row, `<span class="lead lead-faint">unlisted</span>`) || !strings.Contains(row, `verdict=&#34;confirmed&#34;`) {
+				t.Errorf("o's trace row is not a faint unlisted lead with the quoted event value: %s", row)
+			}
+		}
+	}
+	if verdictRows != 4 {
+		t.Errorf("%d verdict rows in the trace, want 4", verdictRows)
+	}
+
+	for _, c := range v.m.st.cands {
+		if c.ID != "id-c" && c.verdictOf() == verdictConfirmed {
+			t.Errorf("TUI confirms %s after the merge", c.ID)
+		}
+	}
+	for _, l := range strings.Split(v.plain, "\n") {
+		if confirmedWord.MatchString(l) && !strings.Contains(l, "/id-c") && !strings.Contains(l, "id-c") {
+			t.Errorf("plain line CONFIRMED for an ID run.json does not confirm: %q", l)
+		}
+	}
+	if n := len(confirmedWord.FindAllString(v.plain, -1)); n != 1 {
+		t.Errorf("plain prints CONFIRMED %d times, run.json confirms 1:\n%s", n, v.plain)
+	}
+}
+
+// TestRunJSONValidityParity: the three views share one validity rule. A
+// display field of the wrong type (settings.budget_usd "lots") leaves
+// run.json valid: x stays UNCONFIRMED although the events confirm it, and
+// each view shows the same display-field note. null, {}, [] and a run.json
+// without run_id are invalid in all three: the TUI and plain fall back to
+// the events with a warning, and report.html is not written.
+func TestRunJSONValidityParity(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "run.json"),
+		`{"run_id":"r1","settings":{"budget_usd":"lots"},"unconfirmed_candidates":[{"id":"x","verdict":"unconfirmed"}]}`)
+	evs := submitted("x", "/x", "confirmed")
+	v := replayAll(t, dir, evs, func(m *model) {
+		if c := m.st.candByID["x"]; c != nil && c.verdictOf() == verdictConfirmed {
+			t.Error("TUI confirms x during the replay")
+		}
+	})
+	if c := v.m.st.candByID["x"]; c == nil || c.verdictOf() != verdictUnconfirmed {
+		t.Errorf("TUI x: %+v, want unconfirmed", c)
+	}
+	if _, conf := findingRows(v.page); conf != 0 || strings.Contains(withoutStyle(v.page), "v-confirmed") {
+		t.Error("report.html shows a confirmed verdict for x")
+	}
+	if !strings.Contains(v.page, `<span class="v v-unconfirmed">UNCONFIRMED</span>`) {
+		t.Error("report.html does not show x as UNCONFIRMED")
+	}
+	if confirmedWord.MatchString(v.plain) || !regexp.MustCompile(`UNCONFIRMED +- +canary +x`).MatchString(v.plain) {
+		t.Errorf("plain does not show x as UNCONFIRMED:\n%s", v.plain)
+	}
+	want := "run.json has 1 field(s) of the wrong type; each is left out: settings.budget_usd"
+	tn, pn, ln := v.notesOf(t)
+	for name, notes := range map[string][]string{"TUI": tn, "report.html": pn, "plain": ln} {
+		if !reflect.DeepEqual(sharedNotes(notes), []string{want}) {
+			t.Errorf("%s shared notes = %q, want only %q", name, sharedNotes(notes), want)
+		}
+	}
+
+	for _, doc := range []string{`null`, `{}`, `[]`, `{"confirmed":[{"id":"x"}]}`, `{"run_id":""}`,
+		`{"run_id":"r1","unconfirmed_candidates":[{"id":"x","verdict":7}]}`} {
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, "run.json"), doc)
+		writeEvents(t, dir, evs)
+		a := loadArtifacts(dir, evs)
+		if a.finalOK || !strings.Contains(noteTexts(a), "run.json unusable: ") {
+			t.Errorf("TUI takes %s as valid, or says nothing: %q", doc, noteTexts(a))
+		}
+		if _, err := htmlreport.Write(dir); err == nil || !strings.Contains(err.Error(), "invalid run.json") {
+			t.Errorf("report.html for %s: %v", doc, err)
+		}
+		var bad *runfs.InvalidRunJSON
+		if _, err := plainui.LoadRunJSON(dir); !errors.As(err, &bad) {
+			t.Errorf("plain takes %s as valid: %v", doc, err)
+		}
+	}
+}
+
+// TestSharedNoteOrderParity: a run directory that makes every shared
+// run.json note. All three views show them in one order: repeat,
+// contradiction, orphan, display fields.
+func TestSharedNoteOrderParity(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "model": 5,
+		"confirmed":              []map[string]any{{"id": "c"}, {"id": "c"}, {"id": "d"}},
+		"unconfirmed_candidates": []map[string]any{{"id": "d", "verdict": "error"}}})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var evs []events.Event
+	for _, id := range []string{"c", "d", "o"} {
+		evs = append(evs, submitted(id, "/"+id, "confirmed")...)
+	}
+	v := replayAll(t, dir, evs, nil)
+	want := []string{
+		runfs.RepeatNote([]string{"c"}),
+		runfs.ContradictionNote([]string{"d"}),
+		runfs.OrphanNote([]string{"o"}),
+		"run.json has 1 field(s) of the wrong type; each is left out: model",
+	}
+	tn, pn, ln := v.notesOf(t)
+	for name, notes := range map[string][]string{"TUI": tn, "report.html": pn, "plain": ln} {
+		if got := sharedNotes(notes); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s shared notes:\n got %q\nwant %q", name, got, want)
+		}
+	}
+}
+
+// TestNoteSanitisedParity: a hostile orphan ID ("nl\nid", with an escape
+// and a bidi override) is shown on one line, the same way, in all three
+// views' notes; report.html keeps no raw newline in it.
+func TestNoteSanitisedParity(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	id := "nl\nid\x1b[31m\u202e"
+	v := replayAll(t, dir, submitted(id, "/o", "confirmed"), nil)
+	want := sanitize.LineLimit(runfs.OrphanNote([]string{id}), runfs.MaxNoteBytes)
+	if !strings.Contains(want, "nl␤id") {
+		t.Fatalf("the sanitised note is %q", want)
+	}
+	tn, pn, ln := v.notesOf(t)
+	for name, notes := range map[string][]string{"TUI": tn, "report.html": pn, "plain": ln} {
+		if !reflect.DeepEqual(sharedNotes(notes), []string{want}) {
+			t.Errorf("%s notes = %q, want %q", name, sharedNotes(notes), want)
+		}
+	}
+	if strings.Contains(v.page, "nl\nid") || strings.ContainsAny(v.page, "\x1b\u202e") {
+		t.Error("report.html keeps the raw ID")
+	}
+}
+
+// TestRawVerdictQuoteParity: an unknown run.json verdict is quoted alike
+// (sanitize.Quoted) in the TUI, report.html's finding and Trace row, and a
+// plain replay.
+func TestRawVerdictQuoteParity(t *testing.T) {
+	dir := t.TempDir()
+	raw := "conf\x1b[31m\u202eirmed\n" + strings.Repeat("é", 40)
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"unconfirmed_candidates": []map[string]any{{"id": "q", "verdict": raw}}})
+	v := replayAll(t, dir, submitted("q", "/q", "confirmed"), nil)
+	q := sanitize.Quoted(raw)
+	if c := v.m.st.candByID["q"]; c == nil || c.verdictOf() != verdictUnknown || c.rawOf() != q {
+		t.Errorf("TUI: %+v, want UNKNOWN with %s", c, q)
+	}
+	if !strings.Contains(v.page, `<dt class="lab">Raw verdict</dt><dd>`+html.EscapeString(q)+`</dd>`) {
+		t.Errorf("report.html's finding lacks the raw verdict %s", q)
+	}
+	traced := false
+	for _, row := range traceRows(t, v.page) {
+		if strings.Contains(row, "</span>q · ") {
+			traced = strings.Contains(row, "verdict="+html.EscapeString(q))
+		}
+	}
+	if !traced {
+		t.Errorf("report.html's trace row for q does not quote %s", q)
+	}
+	if !strings.Contains(v.plain, "verdict="+q) {
+		t.Errorf("plain lacks verdict=%s:\n%s", q, v.plain)
+	}
+}
