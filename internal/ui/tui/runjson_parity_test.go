@@ -219,12 +219,12 @@ func TestRunJSONValidityParity(t *testing.T) {
 		t.Error("report.html does not show x as UNCONFIRMED")
 	}
 	// The events' confirming oracle is not shown beside run.json's
-	// verdict in any view (runfs.ProvenBy).
+	// verdict in any view (runfs.ConfirmingOracle).
 	if confirmedWord.MatchString(v.plain) || !regexp.MustCompile(`UNCONFIRMED +- +- +x`).MatchString(v.plain) {
 		t.Errorf("plain does not show x as UNCONFIRMED with no oracle:\n%s", v.plain)
 	}
-	if c := v.m.st.candByID["x"]; c != nil && c.oracleOf() != "" {
-		t.Errorf("TUI names %q as proving x", c.oracleOf())
+	if c := v.m.st.candByID["x"]; c != nil && c.oracleName(&v.m.arts) != "" {
+		t.Errorf("TUI names %q as proving x", c.oracleName(&v.m.arts))
 	}
 	if !strings.Contains(v.page, `<span class="c-o empty"><span class="vh">Proven by: </span>—</span>`) {
 		t.Error("report.html names an oracle as proving x")

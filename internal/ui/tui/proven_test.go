@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // TestProvenByNamesOnlyTheConfirmingOracle: the PROVEN BY column and field
@@ -24,7 +26,7 @@ func TestProvenByNamesOnlyTheConfirmingOracle(t *testing.T) {
 		if c == nil {
 			t.Fatalf("no candidate %s", id)
 		}
-		if got := c.oracleOf(); got != w {
+		if got := c.oracleName(&m.arts); got != w {
 			t.Errorf("%s (%s): PROVEN BY %q, want %q", id, c.verdictOf(), got, w)
 		}
 	}
@@ -47,16 +49,21 @@ func TestProvenByNamesOnlyTheConfirmingOracle(t *testing.T) {
 
 // TestNotProvenSaysWhy covers the words after the field's dash.
 func TestNotProvenSaysWhy(t *testing.T) {
-	for v, want := range map[string]string{
-		"":                  "no verdict yet",
-		verdictConfirmed:    "the verdict event named no oracle",
-		verdictUnconfirmed:  "no oracle confirmed it",
-		verdictError:        "no oracle confirmed it",
-		verdictNotEvaluated: "no oracle confirmed it",
-		verdictUnknown:      "no oracle confirmed it",
+	for _, tc := range []struct {
+		v    string
+		why  runfs.NoOracle
+		want string
+	}{
+		{"", runfs.NotConfirmed, "no verdict yet"},
+		{verdictConfirmed, runfs.NoVerdictEvent, "no verdict event or pocs file names the oracle"},
+		{verdictConfirmed, runfs.EventNamedNone, "its verdict event named no oracle, nor did pocs/"},
+		{verdictUnconfirmed, runfs.NotConfirmed, "no oracle confirmed it"},
+		{verdictError, runfs.NotConfirmed, "no oracle confirmed it"},
+		{verdictNotEvaluated, runfs.NotConfirmed, "no oracle confirmed it"},
+		{verdictUnknown, runfs.NotConfirmed, "no oracle confirmed it"},
 	} {
-		if got := notProven(v); got != want {
-			t.Errorf("notProven(%q) = %q, want %q", v, got, want)
+		if got := notProven(tc.v, tc.why); got != tc.want {
+			t.Errorf("notProven(%q, %d) = %q, want %q", tc.v, tc.why, got, tc.want)
 		}
 	}
 }

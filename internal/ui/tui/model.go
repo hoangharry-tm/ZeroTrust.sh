@@ -444,7 +444,7 @@ func (m *model) visibleCands() []*candidate {
 	for _, c := range m.st.cands {
 		w, _ := verdictCell(c.verdictOf())
 		hay := strings.ToLower(strings.Join([]string{
-			strconv.Itoa(c.Num), w, c.Class, c.Method, c.Route, displayRoute(c.Method, c.Route), c.Title, c.Agent, c.oracleOf(),
+			strconv.Itoa(c.Num), w, c.Class, c.Method, c.Route, displayRoute(c.Method, c.Route), c.Title, c.Agent, c.oracleName(&m.arts),
 		}, "\x00"))
 		if strings.Contains(hay, f) {
 			out = append(out, c)

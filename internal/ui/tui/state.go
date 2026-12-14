@@ -526,18 +526,26 @@ func (c *candidate) rawOf() string {
 	return ""
 }
 
-// oracleOf is the confirming oracle: the one a confirmed verdict event
-// names, for a candidate whose shown verdict is confirmed (run.json's, once
-// decoded), else "" (runfs.ProvenBy). The engine names no oracle for any
-// other verdict, and one an event names beside another verdict is not
-// shown: it would read as the oracle that decided a refutation.
-func (c *candidate) oracleOf() string {
-	for _, v := range c.Verdicts {
-		if v.Verdict == verdictConfirmed && v.Oracle != "" {
-			return runfs.ProvenBy(c.verdictOf(), v.Oracle)
-		}
+// oracleOf is the confirming oracle shown under PROVEN BY, by the rule
+// every view shares (runfs.ConfirmingOracle): for a candidate whose shown
+// verdict is confirmed (run.json's, once decoded), the kind its pocs file
+// names, else the oracle of its last verdict event, if that event is
+// itself confirmed, as report.html reads the last. why says which case
+// left it "". The pocs kind needs no pocsShown check: it is used only for
+// a shown verdict of confirmed, which is when pocsShown allows the file.
+func (c *candidate) oracleOf(a *artifacts) (string, runfs.NoOracle) {
+	kind := a.pocKind[c.ID]
+	var ev *runfs.VerdictEvent
+	if n := len(c.Verdicts); n > 0 {
+		ev = &runfs.VerdictEvent{Verdict: c.Verdicts[n-1].Verdict, Oracle: c.Verdicts[n-1].Oracle}
 	}
-	return ""
+	return runfs.ConfirmingOracle(c.verdictOf() == verdictConfirmed, kind, ev)
+}
+
+// oracleName is oracleOf's oracle alone.
+func (c *candidate) oracleName(a *artifacts) string {
+	o, _ := c.oracleOf(a)
+	return o
 }
 
 // deciding returns the verdict event that explains the candidate's verdict.

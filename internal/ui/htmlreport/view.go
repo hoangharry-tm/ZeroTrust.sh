@@ -592,15 +592,25 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {
 			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})
 		}
+		// Proven by: the shared rule (runfs.ConfirmingOracle), for an
+		// ID run.json confirms: the pocs file's kind, else the last
+		// verdict event's oracle, if that event is confirmed.
+		kind := ""
+		var ev *runfs.VerdictEvent
+		if v, ok := ix.verdict[c.ID]; ok {
+			ev = &runfs.VerdictEvent{Verdict: v.Verdict, Oracle: v.Oracle}
+		}
 		if !havePoC {
 			fv.Callout = "pocs/" + line(c.ID) + ".json was not readable, so this finding's PoC and oracle evidence cannot be shown. See the report notes."
 			if v, ok := ix.verdict[c.ID]; ok {
-				fv.Oracle = line(runfs.ProvenBy(v.Verdict, v.Oracle))
 				fv.Why = line(v.Detail)
 			}
 		} else {
+			kind = runfs.PoCOracleKind(f.Confirmation.Evidence)
 			fillConfirmed(&fv, f, in, slug(c.ID, n))
 		}
+		o, _ := runfs.ConfirmingOracle(true, kind, ev)
+		fv.Oracle = line(o)
 		out = append(out, fv)
 	}
 	for _, c := range r.Unconfirmed {
@@ -615,7 +625,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		fv.Notes = texts(c.Notes)
 		why := strings.Join(c.Notes, "; ")
 		// No oracle is shown under "Proven by" for an unconfirmed entry
-		// (runfs.ProvenBy), whatever its verdict event names.
+		// (runfs.ConfirmingOracle), whatever its verdict event names.
 		if v, ok := ix.verdict[c.ID]; ok {
 			if why == "" {
 				why = v.Detail
@@ -664,10 +674,14 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 }
 
 func fillConfirmed(fv *findingView, f core.Finding, in *inputs, slug string) {
-	for _, e := range f.Confirmation.Evidence {
-		if e.Kind != core.OracleReplay && fv.Oracle == "" {
-			fv.Oracle = line(string(e.Kind))
-			fv.Why = line(e.Description)
+	// The description of the evidence item whose kind is shown under
+	// Proven by (runfs.PoCOracleKind).
+	if k := runfs.PoCOracleKind(f.Confirmation.Evidence); k != "" {
+		for _, e := range f.Confirmation.Evidence {
+			if string(e.Kind) == k {
+				fv.Why = line(e.Description)
+				break
+			}
 		}
 	}
 	if n := in.evCount[f.ID]; n > 0 {

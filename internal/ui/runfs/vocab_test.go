@@ -217,20 +217,3 @@ func TestEmptyNameStaysEmpty(t *testing.T) {
 		t.Error(`an empty name is shown as ""`)
 	}
 }
-
-func TestProvenBy(t *testing.T) {
-	for _, tc := range []struct{ verdict, oracle, want string }{
-		{"confirmed", "canary", "canary"},
-		{"confirmed", "", ""},
-		{"unconfirmed", "canary", ""},
-		{"error", "browser", ""},
-		{"not_evaluated", "oob", ""},
-		{"", "oob", ""},
-		{"Confirmed", "canary", ""},
-		{"confirmed ", "canary", ""},
-	} {
-		if got := ProvenBy(tc.verdict, tc.oracle); got != tc.want {
-			t.Errorf("ProvenBy(%q, %q) = %q, want %q", tc.verdict, tc.oracle, got, tc.want)
-		}
-	}
-}

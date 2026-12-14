@@ -203,7 +203,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	head, rows, fill := exchangeRows(x, iw)
 	v := c.verdictOf()
 	word, wr := verdictCell(v)
-	orc := c.oracleOf()
+	orc, why := c.oracleOf(&m.arts)
 	dv := detailView{title: "EVIDENCE  #" + strconv.Itoa(c.Num), head: head, main: rows, fill: fill}
 	// Past the evidence-item cap, the pane says so, as report.html does
 	// inside the finding: the exchange shown is from the first items only.
@@ -229,7 +229,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	}
 	o, or := dash(orc)
 	if orc == "" {
-		o = "— " + notProven(v)
+		o = "— " + notProven(v, why)
 	}
 	dt, dr := dash(detail)
 	var labels []line
@@ -267,13 +267,15 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 }
 
 // notProven follows the "—" of the PROVEN BY field: why no oracle is
-// named, from the verdict shown.
-func notProven(v string) string {
-	switch v {
-	case "":
+// named, from the verdict shown and runfs.ConfirmingOracle's reason.
+func notProven(v string, why runfs.NoOracle) string {
+	switch {
+	case v == "":
 		return "no verdict yet"
-	case verdictConfirmed:
-		return "the verdict event named no oracle"
+	case why == runfs.NoVerdictEvent:
+		return "no verdict event or pocs file names the oracle"
+	case why == runfs.EventNamedNone:
+		return "its verdict event named no oracle, nor did pocs/"
 	}
 	return "no oracle confirmed it"
 }

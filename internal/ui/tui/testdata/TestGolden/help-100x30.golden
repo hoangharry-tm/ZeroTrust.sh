@@ -15,7 +15,7 @@
 ┃ UNCONFIRMED     an applicable oracle ran; none confirmed                                         ┃
 ┃ ERROR           confirmation could not be completed                                              ┃
 ┃ NOT EVALUATED   no applicable oracle could run                                                   ┃
-┃ PROVEN BY       the oracle that confirmed the exploit; — when none did                           ┃
+┃ PROVEN BY       the oracle that confirmed the exploit, or — if none is named                     ┃
 ┃ confirmed = reproduced against a freshly reset target                                            ┃
 ┃                                                                                                  ┃
 ┃ Read-only: the only thing this screen can send the engine is cancel.                             ┃

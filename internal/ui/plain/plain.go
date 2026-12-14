@@ -187,7 +187,7 @@ func (r *Renderer) Close() {
 		// as report.html lists them.
 		for _, c := range j.j.File.Confirmed {
 			if !r.printed[c.ID] {
-				r.verdictLine(time.Time{}, "", c.ID, "confirmed", false, c.Class, "", sanitize.LineLimit(c.Title, maxTitle), "")
+				r.verdictLine(time.Time{}, "", c.ID, "confirmed", false, c.Class, j.oracle(c.ID, nil), sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
 		for _, c := range j.j.File.Unconfirmed {
@@ -290,6 +290,8 @@ func (r *Renderer) verdict(e events.Event) {
 	// as the TUI keeps it beside run.json's verdict, and its oracle shows
 	// only on a CONFIRMED line (verdictLine).
 	v, unconfirmed := e.Verdict, false
+	ev := &runfs.VerdictEvent{Verdict: e.Verdict, Oracle: e.Oracle}
+	oracle, _ := runfs.ConfirmingOracle(e.Verdict == "confirmed", "", ev)
 	if r.final != nil {
 		l, ok := r.final.lookup(e.CandidateID)
 		if !ok {
@@ -299,9 +301,10 @@ func (r *Renderer) verdict(e events.Event) {
 		if l.Confirmed {
 			v = "confirmed"
 		}
+		oracle = r.final.oracle(e.CandidateID, ev)
 		r.printed[e.CandidateID] = true
 	}
-	r.verdictLine(e.Time, e.Stage, e.CandidateID, v, unconfirmed, e.Class, e.Oracle, r.titles[e.CandidateID], e.Detail)
+	r.verdictLine(e.Time, e.Stage, e.CandidateID, v, unconfirmed, e.Class, oracle, r.titles[e.CandidateID], e.Detail)
 }
 
 // verdictLine writes one verdict line for the raw verdict v. unconfirmed
@@ -320,12 +323,9 @@ func (r *Renderer) verdictLine(t time.Time, stage, id, v string, unconfirmed boo
 		parts = append(parts, r.paint(theme.ANSI.Faint, "verdict="+sanitize.Quoted(v)))
 	}
 	// The oracle column names the confirming oracle only, as every view's
-	// "proven by" does (runfs.ProvenBy): blank on any line not CONFIRMED.
-	shown := v
-	if unconfirmed {
-		shown = ""
-	}
-	parts = append(parts, fit(class, classWidth), fit(runfs.ProvenBy(shown, oracle), oracleWidth))
+	// "proven by" does: the caller decides it (runfs.ConfirmingOracle),
+	// blank on any line not CONFIRMED.
+	parts = append(parts, fit(class, classWidth), fit(oracle, oracleWidth))
 	if title != "" {
 		parts = append(parts, title)
 	} else if s := sanitize.LineLimit(id, maxShort); s != "" {

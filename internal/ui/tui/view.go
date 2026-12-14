@@ -831,16 +831,17 @@ func displayRoute(method, route string) string {
 const confirmedLegend = "confirmed = reproduced against a freshly reset target"
 
 // provenMeaning is the help pane's gloss on provenLabel.
-const provenMeaning = "the oracle that confirmed the exploit; — when none did"
+const provenMeaning = "the oracle that confirmed the exploit, or — if none is named"
 
 // provenW is the width of the PROVEN BY column: its header; the longest
 // oracle name, browser, is shorter.
 const provenW = len(provenLabel)
 
 // provenLabel heads the column and the evidence pane's field that name the
-// confirming oracle (runfs.ProvenBy). It is "—" for every other verdict:
-// under this label that reads as nothing proven, where under ORACLE it
-// read as no oracle having run.
+// confirming oracle (runfs.ConfirmingOracle). They show "—" when none is
+// named: for any verdict but confirmed, and for a confirmed candidate whose
+// pocs file and verdict event name none. Under this label that reads as
+// nothing proven, where under ORACLE it read as no oracle having run.
 const provenLabel = "PROVEN BY"
 
 type candCols struct {
@@ -939,7 +940,7 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 	}
 	word, wr := verdictCell(v)
 	route, rr := dash(displayRoute(c.Method, c.Route))
-	orc, or := dash(c.oracleOf())
+	orc, or := dash(c.oracleName(&m.arts))
 	cls, cr := dash(c.Class)
 	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
 		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},

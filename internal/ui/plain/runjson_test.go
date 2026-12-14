@@ -98,7 +98,7 @@ func TestReplayFollowsRunJSON(t *testing.T) {
 				t.Errorf("closing count is not run.json's:\n%s", out)
 			}
 			// The events' oracle is not kept beside run.json's verdict:
-			// the column names a confirming oracle only (runfs.ProvenBy).
+			// the column names a confirming oracle only (runfs.ConfirmingOracle).
 			unconfirmedO := regexp.MustCompile(`UNCONFIRMED +injection +- +title-o`)
 			if got := unconfirmedO.MatchString(out); got != listedO {
 				t.Errorf("o's UNCONFIRMED line present = %v, want %v:\n%s", got, listedO, out)

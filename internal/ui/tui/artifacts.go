@@ -88,6 +88,7 @@ type artifacts struct {
 	displayNote string
 	evidence    map[string]*exchange // candidate ID -> oracle evidence (pocs), confirmed candidates only
 	evCount     map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
+	pocKind     map[string]string    // candidate ID -> runfs.PoCOracleKind of its pocs file, when it names one
 	// calls holds, for each HTTP tool call of the events loadArtifacts was
 	// given, the proxy.jsonl entries logged while it ran with its method
 	// and route (callMatch); matched is set once that was done.
@@ -132,7 +133,7 @@ type finalVerdict struct {
 // tells it which proxy exchanges matter, so a large proxy log is not held
 // in memory whole.
 func loadArtifacts(dir string, evs []events.Event) artifacts {
-	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, calls: map[callRef]*callMatch{}, cited: map[string]bool{}}
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, pocKind: map[string]string{}, calls: map[callRef]*callMatch{}, cited: map[string]bool{}}
 	if dir == "" {
 		return a
 	}
@@ -296,6 +297,9 @@ func (a *artifacts) loadPoCs(dir string) {
 		}
 		seen[f.ID] = file
 		ev := f.Confirmation.Evidence
+		if k := runfs.PoCOracleKind(ev); k != "" {
+			a.pocKind[key(f.ID)] = cell(k)
+		}
 		if n := len(ev); n > runfs.MaxEvidenceItems {
 			a.note(runfs.EvidenceNote(name, n))
 			a.evCount[key(f.ID)] = n
