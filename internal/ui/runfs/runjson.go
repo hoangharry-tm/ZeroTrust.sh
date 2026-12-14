@@ -340,28 +340,31 @@ var unmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 
 // decodeLenient decodes raw into v field by field: a struct key by key, a
 // slice element by element, so a value of the wrong type leaves only its
-// own field zero and is recorded in bad by its path. A map, a type with its
-// own UnmarshalJSON and a scalar are decoded whole. null leaves v zero.
-// Keys match the json tag exactly.
-func decodeLenient(raw []byte, v reflect.Value, path string, bad *badFields) {
+// own field zero, or is dropped from its list, and is recorded in bad by
+// its path. A map, a type with its own UnmarshalJSON and a scalar are
+// decoded whole. null leaves v zero. Keys match the json tag exactly. ok is
+// false when raw itself is of the wrong type for v (a field inside it of
+// the wrong type does not count).
+func decodeLenient(raw []byte, v reflect.Value, path string, bad *badFields) (ok bool) {
 	if isNull(raw) {
-		return
+		return true
 	}
 	t := v.Type()
 	if reflect.PointerTo(t).Implements(unmarshalerType) {
-		decodeWhole(raw, v, path, bad)
-		return
+		return decodeWhole(raw, v, path, bad)
 	}
 	switch t.Kind() {
 	case reflect.Pointer:
 		p := reflect.New(t.Elem())
-		decodeLenient(raw, p.Elem(), path, bad)
+		if !decodeLenient(raw, p.Elem(), path, bad) {
+			return false
+		}
 		v.Set(p)
 	case reflect.Struct:
 		var obj map[string]json.RawMessage
 		if !isObject(raw) || json.Unmarshal(raw, &obj) != nil {
 			bad.add(fieldPath(path))
-			return
+			return false
 		}
 		for i := range t.NumField() {
 			sf := t.Field(i)
@@ -383,25 +386,32 @@ func decodeLenient(raw []byte, v reflect.Value, path string, bad *badFields) {
 		var list []json.RawMessage
 		if json.Unmarshal(raw, &list) != nil {
 			bad.add(fieldPath(path))
-			return
+			return false
 		}
-		s := reflect.MakeSlice(t, len(list), len(list))
+		// An item of the wrong type is dropped, not kept as a blank one;
+		// its path keeps its index in the file.
+		s := reflect.MakeSlice(t, 0, len(list))
 		for i, r := range list {
-			decodeLenient(r, s.Index(i), fmt.Sprintf("%s[%d]", path, i), bad)
+			e := reflect.New(t.Elem()).Elem()
+			if decodeLenient(r, e, fmt.Sprintf("%s[%d]", path, i), bad) {
+				s = reflect.Append(s, e)
+			}
 		}
 		v.Set(s)
 	default:
-		decodeWhole(raw, v, path, bad)
+		return decodeWhole(raw, v, path, bad)
 	}
+	return true
 }
 
-func decodeWhole(raw []byte, v reflect.Value, path string, bad *badFields) {
+func decodeWhole(raw []byte, v reflect.Value, path string, bad *badFields) bool {
 	p := reflect.New(v.Type())
 	if err := json.Unmarshal(raw, p.Interface()); err != nil {
 		bad.add(fieldPath(path))
-		return
+		return false
 	}
 	v.Set(p.Elem())
+	return true
 }
 
 func join(path, name string) string {

@@ -68,7 +68,8 @@ func TestDecodeRunJSONDisplayFields(t *testing.T) {
 	if f.RunID != "r1" || f.Model != "m" || f.Settings.TargetDir != "/t" || f.Settings.BudgetUSD != 0 {
 		t.Errorf("top-level fields: %+v", f)
 	}
-	if !reflect.DeepEqual(f.ReconGaps, []string{"a", "", "c"}) {
+	// The item of the wrong type is dropped, not kept blank.
+	if !reflect.DeepEqual(f.ReconGaps, []string{"a", "c"}) {
 		t.Errorf("recon_gaps = %q", f.ReconGaps)
 	}
 	if f.Manifest == nil || len(f.Manifest.Stages) != 1 || f.Manifest.Stages[0].Stage != "attack" || !f.Manifest.Started.IsZero() {

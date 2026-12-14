@@ -132,3 +132,70 @@ func TestPlainLiveStageNames(t *testing.T) {
 		t.Errorf("plain:\n%s", out)
 	}
 }
+
+// TestCaseVariantListsNeverConfirm: run.json keys match exactly, so
+// "Confirmed", "CONFIRMED" and "Unconfirmed_Candidates" are not its lists:
+// no view confirms A, nor counts it, and A is an orphan.
+func TestCaseVariantListsNeverConfirm(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "run.json"), `{"run_id":"r1","Confirmed":[{"id":"A"}],"CONFIRMED":[{"id":"A"}],`+
+		`"Unconfirmed_Candidates":[{"id":"A","verdict":"error"}]}`)
+	v := replayAll(t, dir, submitted("A", "/a", "confirmed"), nil)
+	if len(v.m.st.cands) != 0 {
+		t.Errorf("TUI keeps %d candidates, want A dropped as an orphan", len(v.m.st.cands))
+	}
+	if _, conf := findingRows(v.page); conf != 0 || !strings.Contains(v.page, "0 confirmed of 0 candidates") {
+		t.Error("report.html takes a case variant as a run.json list")
+	}
+	if confirmedWord.MatchString(v.plain) || !strings.Contains(v.plain, "0 confirmed of 0 candidates") {
+		t.Errorf("plain takes a case variant as a run.json list:\n%s", v.plain)
+	}
+}
+
+// TestBlankRunIDPlaceholder: a valid run_id that sanitises to nothing (only
+// a colour code) is shown as the faint placeholder, not as an empty cell.
+func TestBlankRunIDPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "\x1b[0m"})
+	v := replayAll(t, dir, submitted("A", "/a", ""), nil)
+	for _, want := range []string{`<h1>(blank run id)</h1>`, `<dd class="faint">(blank run id)</dd>`, `<div class="rid">(blank run id)</div>`} {
+		if !strings.Contains(v.page, want) {
+			t.Errorf("report.html lacks %s", want)
+		}
+	}
+	if got := v.m.runID(); got != "(blank run id)" {
+		t.Errorf("TUI run id = %q", got)
+	}
+	if out := plain(v.m.render()); !strings.Contains(out, "run (blank run id)") {
+		t.Errorf("TUI frame lacks the placeholder:\n%s", out)
+	}
+}
+
+// TestDisplayNoteOnceAcrossMerges: merge may run more than once; the
+// display-field note is made once.
+func TestDisplayNoteOnceAcrossMerges(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "model": 5})
+	a := loadArtifacts(dir, nil)
+	s := newRunState()
+	s.merge(&a)
+	s.merge(&a)
+	if n := strings.Count(noteTexts(a), "of the wrong type"); n != 1 {
+		t.Errorf("display note made %d times:\n%s", n, noteTexts(a))
+	}
+}
+
+// TestWrongTypedItemsDropped: an item of the wrong type in a display list
+// is dropped, not shown as a blank item, and the display-field note names
+// it by its index in the file.
+func TestWrongTypedItemsDropped(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "run.json"), `{"run_id":"r1","recon_gaps":["gap-a",3,"gap-c"]}`)
+	page := reportPage(t, dir)
+	if !strings.Contains(page, `<h3>Recon gaps</h3><ul><li>gap-a</li><li>gap-c</li></ul>`) {
+		t.Error("report.html does not list exactly the two string gaps")
+	}
+	if !strings.Contains(page, "run.json has 1 field(s) of the wrong type; each is left out: recon_gaps[1]") {
+		t.Error("report.html does not name recon_gaps[1]")
+	}
+}

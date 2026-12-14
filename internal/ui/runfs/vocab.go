@@ -2,6 +2,7 @@ package runfs
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
@@ -44,4 +45,19 @@ func name(known []string, s string) string {
 		return s
 	}
 	return sanitize.QuotedName(s)
+}
+
+// BlankRunID is shown, faint, for a run_id whose sanitised form is blank (a
+// run_id of only colour codes or dropped characters is valid but would
+// show nothing).
+const BlankRunID = "(blank run id)"
+
+// RunIDText is a run_id as every view shows it: sanitised to one line of at
+// most 512 bytes, or BlankRunID when that leaves nothing visible.
+func RunIDText(raw string) string {
+	s := sanitize.LineLimit(raw, 512)
+	if strings.TrimSpace(s) == "" {
+		return BlankRunID
+	}
+	return s
 }

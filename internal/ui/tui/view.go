@@ -1026,7 +1026,11 @@ func (m *model) keybar(lay layout) line {
 	}
 	var right line
 	if id := m.runID(); id != "" {
-		right = line{{text: "run ", role: rFaint}, {text: id, role: rMuted}, {text: " "}}
+		role := rMuted
+		if id == runfs.BlankRunID {
+			role = rFaint
+		}
+		right = line{{text: "run ", role: rFaint}, {text: id, role: role}, {text: " "}}
 	}
 	avail := func(r line) int { return lay.W - left.width() - keys.width() - r.width() - 1 }
 	ks := build(hs)

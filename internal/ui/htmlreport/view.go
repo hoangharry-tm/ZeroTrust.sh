@@ -179,6 +179,14 @@ func listedView(l runfs.Listing) (key, word string) {
 	return key, word
 }
 
+// blankClass is the value class for a run_id shown as runfs.BlankRunID.
+func blankClass(runID string) string {
+	if runfs.RunIDText(runID) == runfs.BlankRunID {
+		return "faint"
+	}
+	return ""
+}
+
 // statusText is a run.json status as shown: one of the engine's words as
 // is, anything else quoted with its escapes visible and lowercased
 // (runfs.StatusName), so "complete\x1b[0m" can never read as complete, nor
@@ -367,11 +375,10 @@ func build(in *inputs) page {
 	r := in.run
 	p := page{Version: line(r.ZeroTrustVersion)}
 
-	target := r.Settings.TargetDir
-	if target == "" {
-		target = r.RunID
+	p.Heading = line(r.Settings.TargetDir)
+	if r.Settings.TargetDir == "" {
+		p.Heading = runfs.RunIDText(r.RunID)
 	}
-	p.Heading = line(target)
 	p.Subheading = fmt.Sprintf("%d confirmed of %d candidates", len(r.Confirmed), len(r.Confirmed)+len(r.Unconfirmed))
 
 	var started, ended time.Time
@@ -390,7 +397,7 @@ func build(in *inputs) page {
 		}
 	}
 	p.Summary = []kv{
-		{Label: "Run", Value: line(r.RunID)},
+		{Label: "Run", Value: runfs.RunIDText(r.RunID), Class: blankClass(r.RunID)},
 		{Label: "Overall status", Value: statusText(r.Overall), Class: statusClass(r.Overall)},
 		{Label: "Stop reason", Value: line(r.StopReason)},
 		{Label: "Context mode", Value: line(r.ContextMode)},

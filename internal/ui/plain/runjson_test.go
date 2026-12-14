@@ -244,3 +244,16 @@ func TestReplayNamesFindingsWithoutVerdictEvents(t *testing.T) {
 		t.Errorf("%d CONFIRMED lines against run.json's 2 of 3:\n%s", n, out)
 	}
 }
+
+// TestPlainNoteCap: a note is cut at 2048 bytes, the cap every view uses.
+func TestPlainNoteCap(t *testing.T) {
+	if runfs.MaxNoteBytes != 2048 {
+		t.Fatalf("runfs.MaxNoteBytes = %d, want 2048", runfs.MaxNoteBytes)
+	}
+	dir := writeRunJSON(t, map[string]any{"run_id": "r1"})
+	out := replayWith(t, dir, candidateEvents(strings.Repeat("q", 5000), "", ""), false)
+	m := regexp.MustCompile(`(?m)^ +note +(.*)$`).FindStringSubmatch(out)
+	if m == nil || len(m[1]) > 2048 || len(m[1]) < 2040 {
+		t.Errorf("note of %d bytes, want cut at 2048", len(m[1]))
+	}
+}
