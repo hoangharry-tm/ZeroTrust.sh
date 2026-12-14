@@ -36,8 +36,10 @@ import (
 //
 //   - another call on them ran, or may have been running, at the same time
 //     (overlap), or one whose route events.jsonl may have cut and that may
-//     have sent them (cutOverlap); a call with no tool_returned event runs
-//     until its bound (runState.bound), or on to the end of the run;
+//     have sent them (cutOverlap); a call with no tool_returned event, or
+//     with one that has no time or is stamped before it began
+//     (toolCall.mayEnd), runs until its bound (runState.bound), or on to
+//     the end of the run;
 //   - a call that may send requests this view cannot work out
 //     (sendsUnknown: run_tool, xss_check's login and the page's own loads, a
 //     tool not known here) ran at the same time (unknownOverlap). The windows
@@ -412,8 +414,8 @@ func (f callFrame) alone() bool {
 }
 
 // callMatchable reports whether a call may be matched to an entry: its
-// request is known (key), the view shows its route, it was begun by an
-// execute_tool at a known time, it is whole and agrees with its return,
+// request is known (key), the view shows its route, its window is known
+// at both ends (whole), it is whole and agrees with its return,
 // for http_request the tool got an HTTP status, and for xss_check the
 // tool returned no error. An http_request with no status may have sent
 // nothing, and an xss_check that failed may have made no visit: an entry
@@ -421,7 +423,7 @@ func (f callFrame) alone() bool {
 // the proxy logged the request (Go's server answers some itself, the top
 // of this file): the entry must also answer with it (statusAgrees).
 func callMatchable(k *toolCall) bool {
-	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && !k.orphan && !k.Called.IsZero() &&
+	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && whole(k) &&
 		(k.Tool != toolHTTPRequest || k.Status > 0) && (k.Tool != toolXSSCheck || !k.errored)
 }
 
@@ -463,13 +465,13 @@ func returnedBy(k *toolCall, n int) bool {
 }
 
 // endAt is when a call had finished by, as the first n events show it: its
-// tool_returned event's time, or its bound (runState.bound); ok is false
-// for a call open there with no bound, which may run on to the end of the
-// run, and for one whose tool_returned event has no time, which tells
-// nothing of when it ended (as an event with no time bounds nothing).
+// tool_returned event's time, if that can end it (toolCall.mayEnd), else
+// its bound (runState.bound), which a later return with no time or one
+// stamped before the call began leaves in place; ok is false for a call
+// with neither, which may run on to the end of the run.
 func endAt(k *toolCall, n int) (end time.Time, ok bool) {
 	switch {
-	case returnedBy(k, n) && !k.Returned.IsZero():
+	case returnedBy(k, n) && k.mayEnd(k.Returned):
 		return k.Returned, true
 	case k.bounded && k.boundN <= n:
 		return k.bound, true
@@ -477,13 +479,19 @@ func endAt(k *toolCall, n int) (end time.Time, ok bool) {
 	return time.Time{}, false
 }
 
-// certainAt reports whether the first n events show a call's window from
-// both ends: an execute_tool at a known time began it and a tool_returned
-// at a known time ended it. Of two calls whose windows overlap, it is certain both ran at
-// the same time only when both are certain; else one may only have been
-// running then.
+// certainAt reports whether the first n events show a call's whole
+// window (whole). Of two calls whose windows overlap, it is certain both
+// ran at the same time only when both are certain; else one may only have
+// been running then.
 func certainAt(k *toolCall, n int) bool {
-	return returnedBy(k, n) && !k.orphan && !k.Called.IsZero() && !k.Returned.IsZero()
+	return returnedBy(k, n) && whole(k)
+}
+
+// whole reports whether a call's own events give it a window known at
+// both ends: an execute_tool with a time began it, and a tool_returned
+// that can end it (toolCall.mayEnd) ended it.
+func whole(k *toolCall) bool {
+	return k.Done && !k.orphan && !k.Called.IsZero() && k.mayEnd(k.Returned)
 }
 
 // overlapsAt reports whether two calls may have run at the same moment, as
@@ -648,6 +656,9 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 		case k.Done && k.Returned.IsZero():
 			x.Source += "; its tool_returned event has no time, so it has no time window and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no return time, no proxy entry matched"
+		case k.Done && !k.mayEnd(k.Returned):
+			x.Source += "; its tool_returned event is stamped before it began, so it has no time window and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · return stamped before its start, no proxy entry matched"
 		case k.Tool == toolHTTPRequest && k.Status == 0:
 			x.Source += "; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no HTTP status, no proxy entry matched"

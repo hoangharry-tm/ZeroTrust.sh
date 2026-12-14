@@ -181,6 +181,17 @@ func (k *toolCall) keyFrom(tool, method, route string) {
 	}
 }
 
+// mayEnd reports whether an event at t can end k's window: it has a time
+// and is not stamped before k began (an execute_tool with no time began it
+// at no known moment, so any time will do). It is the one rule every
+// judgment of a call's window goes through: a bound must pass it
+// (runState.bound), and a return that does not leaves the call's end
+// unknown, so it may still have been running, it is not certain, and it
+// is not matchable (endAt, whole).
+func (k *toolCall) mayEnd(t time.Time) bool {
+	return !t.IsZero() && !t.Before(k.Called)
+}
+
 // begun numbers the event that began k (calledN), and, if keyFrom found
 // it may send requests this view cannot work out, unknownN.
 func (k *toolCall) begun(n int) {
@@ -396,7 +407,8 @@ const maxOpenCalls = 4 * maxAgentCalls
 //   - the end of the attack stage (boundEnd), sent once the engine has
 //     returned (internal/pipeline/run.go:228-236).
 //
-// An event with no time, or stamped before the call began, bounds nothing.
+// An event with no time, or stamped before the call began, bounds nothing
+// (toolCall.mayEnd).
 func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 	if t.IsZero() {
 		return
@@ -420,7 +432,7 @@ func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 		case e.Kind == events.EventBudgetTick:
 			by = boundTick
 		}
-		if by != 0 && !t.Before(k.Called) {
+		if by != 0 && k.mayEnd(t) {
 			k.bound, k.bounded, k.boundBy, k.boundN = t, true, by, s.n
 			continue
 		}
@@ -433,7 +445,7 @@ func (s *runState) bound(e events.Event, a *agent, t time.Time) {
 		// bounds it too.
 		for _, ag := range s.agents {
 			for _, k := range ag.Calls {
-				if !k.Done && !k.bounded && !t.Before(k.Called) {
+				if !k.Done && !k.bounded && k.mayEnd(t) {
 					k.bound, k.bounded, k.boundBy, k.boundN = t, true, boundEnd, s.n
 				}
 			}

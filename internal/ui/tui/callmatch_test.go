@@ -1717,6 +1717,15 @@ func TestUntimedReturn(t *testing.T) {
 	if want := "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) may have been running at the same time"; !strings.HasPrefix(src, want) {
 		t.Errorf("alongside a call whose return has no time: %q", src)
 	}
+	// Nor when its execute_tool has no time either.
+	evs = seqd(t0,
+		events.Event{Kind: events.EventToolCalled, Stage: "attack", Agent: "x", Tool: "run_tool"},
+		ev(t0, 1500*ms, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		untimed,
+		ev(t0, 3*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	if src := callSource(t, evs, proxyDir(t, t0, pxEntry{"px-curl", 2 * time.Second, "GET", "/a"}), "x", "/a"); !strings.HasPrefix(src, "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) may have been running at the same time") {
+		t.Errorf("alongside a call with no times: %q", src)
+	}
 	untimed.Tool, untimed.Method, untimed.Route, untimed.HTTPStatus = "http_request", "GET", "/a", 200
 	evs = seqd(t0, ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0), untimed)
 	src = callSource(t, evs, proxyDir(t, t0, pxEntry{"px-1", 2 * time.Second, "GET", "/a"}), "x", "/a")
@@ -1801,5 +1810,58 @@ func TestReplayOrderNamesNoPlace(t *testing.T) {
 		if end == 10*time.Second && !strings.Contains(got[2], "; proxy.jsonl entry px-own, logged while it ran, is not at this call's place among the entries on this method and route that this view counts: ") {
 			t.Errorf("end at %v, before it is replayed: %q", end, got[2])
 		}
+	}
+}
+
+// TestReturnBeforeStart: a tool_returned event stamped before its call's
+// execute_tool tells nothing of when the call ended (toolCall.mayEnd): the
+// call may still have been running, so it blocks a call alongside it, and
+// it has no window to match in itself.
+func TestReturnBeforeStart(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	evs := seqd(t0,
+		ev(t0, time.Second, events.EventToolCalled, "x", "run_tool", "", "", 0),
+		ev(t0, 1500*ms, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		ev(t0, 500*ms, events.EventToolReturned, "x", "run_tool", "", "", 0),
+		ev(t0, 3*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	src := callSource(t, evs, proxyDir(t, t0, pxEntry{"px-curl", 2 * time.Second, "GET", "/a"}), "x", "/a")
+	if want := "events.jsonl · the agent's tool call; another tool call that may send requests this view cannot work out (such as run_tool or xss_check) may have been running at the same time"; !strings.HasPrefix(src, want) {
+		t.Errorf("alongside a call whose return is stamped before it began: %q", src)
+	}
+	evs = seqd(t0,
+		ev(t0, 2*time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		ev(t0, time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	src = callSource(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * ms, "GET", "/a"}), "x", "/a")
+	if want := "events.jsonl · the agent's tool call; its tool_returned event is stamped before it began, so it has no time window and no proxy.jsonl entry is matched to it"; src != want {
+		t.Errorf("a call whose return is stamped before it began: %q", src)
+	}
+}
+
+// TestReturnTimeAndBound: a call bounded by its agent's tick that later
+// gets a return with no time keeps the bound as its end, so it does not
+// block a call after the bound; and a call whose return has no time gets
+// that reason even when another call on its route ran alongside it.
+func TestReturnTimeAndBound(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	untimed := events.Event{Kind: events.EventToolReturned, Stage: "attack", Agent: "x", Tool: "run_tool"}
+	evs := seqd(t0,
+		ev(t0, time.Second, events.EventToolCalled, "x", "run_tool", "", "", 0),
+		ev(t0, 1200*ms, events.EventBudgetTick, "x", "", "", "", 0),
+		ev(t0, 1500*ms, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		untimed,
+		ev(t0, 3*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200))
+	if src := callSource(t, evs, proxyDir(t, t0, pxEntry{"px-1", 2 * time.Second, "GET", "/a"}), "x", "/a"); !strings.HasPrefix(src, "proxy.jsonl px-1 ·") {
+		t.Errorf("after a bounded call with a later untimed return: %q", src)
+	}
+	untimed.Tool, untimed.Method, untimed.Route, untimed.HTTPStatus = "http_request", "GET", "/a", 200
+	evs = seqd(t0,
+		ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		ev(t0, 1200*ms, events.EventToolCalled, "y", "http_request", "GET", "/a", 0),
+		untimed,
+		ev(t0, 3*time.Second, events.EventToolReturned, "y", "http_request", "GET", "/a", 200))
+	if src := callSource(t, evs, proxyDir(t, t0, pxEntry{"px-1", 2 * time.Second, "GET", "/a"}), "x", "/a"); !strings.HasSuffix(src, "; its tool_returned event has no time, so it has no time window and no proxy.jsonl entry is matched to it") {
+		t.Errorf("an untimed return alongside another call: %q", src)
 	}
 }
