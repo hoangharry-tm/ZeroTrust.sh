@@ -49,9 +49,11 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
    with "address already in use" and that server keeps its default window.
    On macOS that is usually the Ollama app: quit it first, or set the context
    length in the app's settings and keep the app running instead of
-   `ollama serve`. On Linux the install script usually starts a systemd
-   service: stop it with `sudo systemctl stop ollama`, or run
-   `sudo systemctl edit ollama` and add these lines:
+   `ollama serve`; a server started by Homebrew stops with
+   `brew services stop ollama`. On Linux the install script usually starts a
+   systemd service: stop it with `sudo systemctl stop ollama`, or run
+   `sudo systemctl edit ollama` and add these lines between the comment
+   markers it shows (text below them is discarded):
 
    ```ini
    [Service]
