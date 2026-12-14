@@ -11,7 +11,7 @@ import (
 // A long stage or status name that the engine did not define wraps inside
 // its cell instead of widening the table, so every column of the Stages and
 // Trace tables stays in view at 1440px. The capability table reflows at
-// 820px like the others, and a short cell in the reflow is not centred by
+// 860px like the others, and a short cell in the reflow is not centred by
 // the page's .wrap margin. The layout itself was checked in real renders;
 // this pins the markup and the rules it depends on. An engine name is marked
 // known and never breaks mid-word; only a name from the run directory alone
@@ -51,6 +51,7 @@ func TestNameCellsWrap(t *testing.T) {
 		`table.grid td.name { white-space: normal; overflow-wrap: anywhere; min-width: calc(10ch + 24px); max-width: 16rem; }`,
 		`table.flow td, table.flow td.mono.brk { border: 0; margin: 0;`,
 		`table.flow td.name { max-width: none; }`,
+		`@media (max-width: 860px) {`,
 		`.lab.raw { text-transform: none; overflow-wrap: anywhere; }`,
 		`table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width: max-content; }`,
 	} {

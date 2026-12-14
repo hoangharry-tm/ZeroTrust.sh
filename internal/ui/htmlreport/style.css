@@ -108,9 +108,10 @@ table.grid td.name { white-space: normal; overflow-wrap: anywhere; min-width: ca
 table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width: max-content; }
 /* narrow screens: a table reflows into stacked rows (identifiers on the
    first line, prose below at full width), so nothing is cut off at the edge
-   of a sideways-scrolling box. The stages table needs about 820px as a
-   table, so the reflow starts there. */
-@media (max-width: 820px) {
+   of a sideways-scrolling box. As a table, the stages table needs about
+   840px of window with a classic scrollbar, so the reflow starts at 860px,
+   with room to spare. */
+@media (max-width: 860px) {
   table.flow, table.flow tbody, table.flow td { display: block; }
   table.flow thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   table.flow { border-top: 1px solid var(--zt-line-strong); }
