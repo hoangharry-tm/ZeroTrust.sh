@@ -10,7 +10,6 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // A tool call's pane shows a proxy.jsonl entry as the call's own exchange
@@ -251,8 +250,8 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		}
 	}
-	if k.Route != "" {
-		x.ReqHead = strings.TrimSpace(runfs.MethodField(k.Method) + " " + k.Route)
+	if method, route := k.shown(); route != "" {
+		x.ReqHead = strings.TrimSpace(method + " " + route)
 	} else {
 		x.ReqHead = k.Tool
 	}

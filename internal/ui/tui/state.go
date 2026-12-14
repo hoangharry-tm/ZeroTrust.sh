@@ -142,6 +142,14 @@ type note struct {
 	holdAll bool
 }
 
+// shown is the call's method and route as every view shows them:
+// runfs.MethodField and runfs.RouteField on the raw fields, as
+// report.html's trace row shows them. route is "" when the call names
+// no route a view can show.
+func (k *toolCall) shown() (method, route string) {
+	return runfs.MethodField(k.Method), runfs.RouteField(k.Route)
+}
+
 // callRef names a tool call across two states folded from the same
 // events: its agent's key and its per-agent ID.
 type callRef struct {
@@ -150,14 +158,17 @@ type callRef struct {
 }
 
 type toolCall struct {
-	ID                         int // per agent, increasing; stable across trimming
-	ref                        callRef
-	Agent, Tool, Method, Route string
-	Args                       string // execute_tool detail (agent-supplied)
-	Status                     int    // HTTP status on tool_returned, 0 if none
-	Result                     string // tool_returned detail (untrusted)
-	Called, Returned           time.Time
-	Done                       bool
+	ID          int // per agent, increasing; stable across trimming
+	ref         callRef
+	Agent, Tool string
+	// Method and Route are raw (runfs.RawRoute), as the events carry
+	// them: a view shows them through shown, the shared rule.
+	Method, Route    string
+	Args             string // execute_tool detail (agent-supplied)
+	Status           int    // HTTP status on tool_returned, 0 if none
+	Result           string // tool_returned detail (untrusted)
+	Called, Returned time.Time
+	Done             bool
 	// orphan marks a call made up from a tool_returned event that no open
 	// execute_tool matched: its Called is the return's time, not when the
 	// call began, so it has no window to match proxy.jsonl in.
@@ -406,7 +417,7 @@ func (s *runState) apply(e events.Event) {
 			a = s.agentFor("(unnamed)", t)
 		}
 		a.addCall(&toolCall{
-			Agent: a.Name, Tool: cell(e.Tool), Method: cell(e.Method), Route: cell(e.Route),
+			Agent: a.Name, Tool: cell(e.Tool), Method: runfs.RawRoute(e.Method), Route: runfs.RawRoute(e.Route),
 			Args: callText(e.Detail), Called: t,
 		})
 	case events.EventToolReturned:
@@ -418,7 +429,7 @@ func (s *runState) apply(e events.Event) {
 		// events carry no call ID: the return ends the latest open call
 		// of its tool with its method and route, if it names a route,
 		// else the latest open call of its tool.
-		method, route := cell(e.Method), cell(e.Route)
+		method, route := runfs.RawRoute(e.Method), runfs.RawRoute(e.Route)
 		var call, byTool *toolCall
 		for i := len(a.Calls) - 1; i >= 0 && call == nil; i-- {
 			c := a.Calls[i]

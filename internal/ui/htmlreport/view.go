@@ -371,17 +371,17 @@ func safeSlug(s string) string {
 	return b.String()
 }
 
-// eventRoute is an event's "METHOD route" for a trace row, the method
-// within runfs.MaxMethodBytes (runfs.MethodField) so a long one cannot
-// push the route out of the row.
+// eventRoute is an event's "METHOD route" for a trace row, as every view
+// shows a candidate's (runfs.CandidateRoute) and a tool call's: the
+// method within runfs.MaxMethodBytes (runfs.MethodField), so a long one
+// cannot push the route out of the row, and the route by
+// runfs.RouteField; "" when the event names no route a view can show.
 func eventRoute(e events.Event) string {
-	if e.Route == "" {
+	m, t, from := runfs.CandidateRoute(e.Method, e.Route, "", false, "", "")
+	if from != runfs.RouteFromEvent {
 		return ""
 	}
-	if m := runfs.MethodField(e.Method); m != "" {
-		return m + " " + e.Route
-	}
-	return e.Route
+	return strings.TrimSpace(m + " " + t)
 }
 
 // build turns the loaded inputs into the page.
@@ -945,7 +945,7 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	case events.EventAgentInvoked:
 		return "agent", "lead-faint", join(e.Agent, "invoked")
 	case events.EventToolCalled:
-		return "tool", "lead-faint", join(e.Agent+" → "+e.Tool, strings.TrimSpace(runfs.MethodField(e.Method)+" "+e.Route), e.Detail)
+		return "tool", "lead-faint", join(e.Agent+" → "+e.Tool, eventRoute(e), e.Detail)
 	case events.EventToolReturned:
 		st := ""
 		if e.HTTPStatus != 0 {
