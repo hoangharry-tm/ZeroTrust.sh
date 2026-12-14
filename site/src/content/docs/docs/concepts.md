@@ -83,7 +83,8 @@ verdict `error`.
 These lines come from `zerotrust view --ui plain --speed inf` on one
 recorded run, 20261214-034417-f78a (2026-12-14 UTC): qwen3:8b through a
 local Ollama, against `testdata/vulnapp`. Only the lines where candidates
-were submitted and judged are shown, with the run's summary line.
+were submitted and judged are shown, with the attack stage's end line
+(`55:45 attack partial`) and the run's summary line.
 
 ```text
   14:53  attack    submitted      injection   SQLi in /items route exfiltrates secrets table row  /items

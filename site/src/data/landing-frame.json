@@ -11,6 +11,7 @@
 			"verdict": "confirmed",
 			"class": "injection",
 			"route": "/items",
+			"routeFrom": "poc",
 			"oracle": "canary",
 			"agent": "injection"
 		},
@@ -19,6 +20,7 @@
 			"verdict": "confirmed",
 			"class": "ssrf",
 			"route": "/fetch",
+			"routeFrom": "poc",
 			"oracle": "oob",
 			"agent": "ssrf-1"
 		},
@@ -27,6 +29,7 @@
 			"verdict": "confirmed",
 			"class": "ssrf",
 			"route": "/fetch",
+			"routeFrom": "event",
 			"oracle": "oob",
 			"agent": "ssrf-2"
 		},
@@ -35,6 +38,7 @@
 			"verdict": "confirmed",
 			"class": "ssti",
 			"route": "/render",
+			"routeFrom": "event",
 			"oracle": "canary",
 			"agent": "ssti"
 		},
@@ -43,6 +47,7 @@
 			"verdict": "confirmed",
 			"class": "xss",
 			"route": "/reflect",
+			"routeFrom": "poc",
 			"oracle": "browser",
 			"agent": "xss"
 		},
@@ -51,6 +56,7 @@
 			"verdict": "confirmed",
 			"class": "authz",
 			"route": "/api/notes/1",
+			"routeFrom": "event",
 			"oracle": "canary",
 			"agent": "authz"
 		}

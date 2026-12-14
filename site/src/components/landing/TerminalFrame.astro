@@ -1,7 +1,7 @@
 ---
-// The candidates pane of `zerotrust view`, drawn as text at 13px, as it
-// stands at the end of the README's demo GIF: the replay of run
-// 20261214-063740-2560 with candidate 6 selected.
+// The candidates pane of `zerotrust view`, drawn as text at 13px, as the
+// README's demo GIF ends: after the replay of run 20261214-063740-2560, with
+// candidate 6 selected.
 //
 // It is rendered from src/data/landing-frame.json, which
 // scripts/landing-frame.mjs derives from the committed run directory
@@ -95,11 +95,14 @@ function row(k: Candidate): Seg[] {
 		{ t: ' ', c: plain },
 		{ t: fit(k.class, W.cls), c: plain },
 		{ t: ' ', c: plain },
-		{ t: fit(k.route, W.route), c: plain },
+		// A route taken from the PoC request is faint, as in the TUI; none is a dash.
+		k.route
+			? { t: fit(k.route, W.route), c: k.routeFrom === 'poc' ? 't-f' + s : plain }
+			: { t: fit('—', W.route), c: 't-f' + s },
 		{ t: ' ', c: plain },
 		empty(k.oracle, W.oracle),
 		{ t: ' ', c: plain },
-		{ t: fit(k.agent, W.agent), c: 't-m' + s },
+		{ t: fit(k.agent, W.agent), c: plain },
 		{ t: ' ' },
 		{ t: '│', c: 't-ln' },
 	];
@@ -142,7 +145,8 @@ const lines: { segs: Seg[] }[] = [
 
 const summary = frame.candidates.map((k) => {
 	const oracle = k.oracle ? `proven by the ${k.oracle} oracle` : 'no oracle confirmed it';
-	return `${k.id}. ${k.class} ${k.route}: ${words[k.verdict]} (${oracle}; agent ${k.agent})`;
+	const route = k.routeFrom === 'poc' ? `${k.route} (route taken from the PoC request)` : k.route || 'no route';
+	return `${k.id}. ${k.class} ${route}: ${words[k.verdict]} (${oracle}; agent ${k.agent})`;
 });
 ---
 
@@ -156,9 +160,10 @@ const summary = frame.candidates.map((k) => {
 	<p class="cue" aria-hidden="true">scroll →</p>
 	<figcaption>
 		<p>
-			The candidates pane at the end of a sped-up replay (<code>zerotrust view --speed 12</code>) of
-			one recorded run, {frame.run} ({frame.date} UTC): {frame.model} through OpenRouter
-			against testdata/vulnapp, the project's seeded test app. Before each replay, the confirm stage
+			The candidates pane after a sped-up replay (<code>zerotrust view --speed 12</code>) of one
+			recorded run, {frame.run} ({frame.date} UTC): {frame.model} through OpenRouter against
+			testdata/vulnapp, the project's seeded test app; candidate {frame.selected} is selected, as the
+			README's GIF ends. Before each replay, the confirm stage
 			reset and re-seeded the target, and each candidate was checked by its oracle. All six
 			reproduced. Two of them are the same SSRF on /fetch, submitted by two agents. No candidate
 			targeted vulnapp's stored-XSS route or any of its decoy routes. vulnapp is a correctness
