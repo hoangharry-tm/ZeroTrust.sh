@@ -21,4 +21,4 @@
 │▌  7 CONFIRMED      ssti      GET /render?name={{cycler.__init__.…  canary    │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- REPLAY   tab pane   ↑↓ scroll   / filter   ? help   q quit                     
+ REPLAY       tab pane   ↑↓ scroll   / filter   ? help   q quit                 

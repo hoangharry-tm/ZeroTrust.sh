@@ -72,3 +72,39 @@ func TestReplayShowsNoFuture(t *testing.T) {
 		}
 	}
 }
+
+// TestKeybarModeWidth: the key bar gives its mode word one width, the
+// widest an engine run can show, so the hints after it stay in place as
+// the replay moves from stage to stage and pauses.
+func TestKeybarModeWidth(t *testing.T) {
+	evs := fixture(t, "vulnapp-full")
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	col, words := -1, map[string]bool{}
+	check := func() {
+		bar := lineText(m.keybar(computeLayout(m.w, m.h)))
+		i := strings.Index(bar, "tab pane")
+		if i < 0 {
+			t.Fatalf("key bar lacks its hints: %q", bar)
+		}
+		words[m.modeWord()] = true
+		if col >= 0 && i != col {
+			t.Errorf("mode %q puts the hints at column %d, not %d: %q", m.modeWord(), i, col, bar)
+		}
+		col = i
+	}
+	for _, e := range evs {
+		m.st.apply(e)
+		check()
+	}
+	m.ctl.togglePause()
+	check()
+	if len(words) < 4 {
+		t.Errorf("the replay showed too few modes to test: %v", words)
+	}
+	for _, w := range append(append([]string{}, modeWords...), "TEARDOWN", "CANCELLING") {
+		if width(w) > modeWidth {
+			t.Errorf("%q is wider than modeWidth %d", w, modeWidth)
+		}
+	}
+}

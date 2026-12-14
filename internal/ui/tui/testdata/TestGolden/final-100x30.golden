@@ -27,4 +27,4 @@
 │▌  6 CONFIRMED      authz      GET /api/notes/1                         canary      authz         │
 │▌  7 CONFIRMED      ssti       GET /render?name={{cycler.__init__.__g…  canary      ssti          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit     run 20261212-153000-a1b2 
+ REPLAY       tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit                          

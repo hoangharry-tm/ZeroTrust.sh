@@ -1019,6 +1019,24 @@ func (m *model) modeRole() role {
 	return rEmph
 }
 
+// modeWords are the key bar's fixed mode words; with the engine's stage
+// names, uppercased, they set its width (modeWidth).
+var modeWords = []string{"HELP", "FILTER", "CANCELLING", "PAUSED", "DONE", "REPLAY", "STARTING", "RUN"}
+
+// modeWidth is the width the key bar gives modeWord: the widest word it
+// can show for the engine, so the hints after it do not move sideways
+// when it changes. A longer stage name from the events is cut to it.
+var modeWidth = func() int {
+	w := 0
+	for _, s := range modeWords {
+		w = max(w, width(s))
+	}
+	for _, s := range runfs.EngineStages {
+		w = max(w, width(strings.ToUpper(s)))
+	}
+	return w
+}()
+
 func (m *model) modeWord() string {
 	switch {
 	case m.help:
@@ -1095,7 +1113,7 @@ func (m *model) hints() []hint {
 func fmtSpeed(v float64) string { return strconv.FormatFloat(v, 'g', 4, 64) + "×" }
 
 func (m *model) keybar(lay layout) line {
-	left := line{{text: " "}, {text: m.modeWord(), role: m.modeRole()}}
+	left := line{{text: " "}, {text: fit(m.modeWord(), modeWidth), role: m.modeRole()}}
 	var keys line
 	hs := m.hints()
 	if m.filtering {
@@ -1120,7 +1138,15 @@ func (m *model) keybar(lay layout) line {
 		}
 		right = line{{text: "run ", role: rFaint}, {text: id, role: role}, {text: " "}}
 	}
-	avail := func(r line) int { return lay.W - left.width() - keys.width() - r.width() - 1 }
+	// The run id keeps three spaces from the last hint, as the hints keep
+	// from each other, so "q quit" never reads on into "run …".
+	avail := func(r line) int {
+		gap := 1
+		if len(r) > 0 {
+			gap = 3
+		}
+		return lay.W - left.width() - keys.width() - r.width() - gap
+	}
 	ks := build(hs)
 	// When the hints do not fit, the run id goes first (as on the board at
 	// 80 columns), then hints by priority: filter, then expand, then the

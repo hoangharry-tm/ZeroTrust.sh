@@ -41,4 +41,4 @@
 │                                                                                                                      │
 │   confirmed = reproduced against a freshly reset target                                                              │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit                         run 20261212-170000-c3d4 
+ REPLAY       tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit                     run 20261212-170000-c3d4 
