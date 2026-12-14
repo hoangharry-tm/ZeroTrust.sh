@@ -376,6 +376,8 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 	switch {
 	case k.Status > 0:
 		st, sr = strconv.Itoa(k.Status), rBody
+	case !k.Done && k.bounded:
+		st = "no return event" // its agent went on without one (runState.bound)
 	case !k.Done:
 		st, sr = "running", rEmph
 	}

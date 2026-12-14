@@ -914,7 +914,7 @@ func (m *model) callCells(r leftRow, tw int) line {
 	switch {
 	case k.Status > 0:
 		st, sr = strconv.Itoa(k.Status), rMuted
-	case k.Done:
+	case k.Done, k.bounded:
 		st, sr = "—", rFaint
 	}
 	return line{

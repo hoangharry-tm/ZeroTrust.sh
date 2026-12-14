@@ -34,9 +34,10 @@ import (
 // skew line up, so no call is matched while other traffic on its method
 // and route is possible:
 //
-//   - another call on them ran at the same time (overlap), or one whose
-//     route events.jsonl may have cut and that may have sent them
-//     (cutOverlap);
+//   - another call on them ran, or may have been running, at the same time
+//     (overlap), or one whose route events.jsonl may have cut and that may
+//     have sent them (cutOverlap); a call with no tool_returned event runs
+//     until its bound (runState.bound), or on to the end of the run;
 //   - a call that may send requests this view cannot work out
 //     (sendsUnknown: run_tool, xss_check's login and the page's own loads, a
 //     tool not known here) ran at the same time (unknownOverlap). The windows
@@ -54,28 +55,53 @@ import (
 // matched call's key has an entry before the stage anyway.
 //
 // For http_request the entry must also answer with the status the tool got,
-// or have no response when the tool got the proxy's 502
-// (internal/sandbox/ztproxy/serve.go:144-150, ErrorHandler inside
-// rp.ServeHTTP, :168): the proxy logs every request its handler sees
-// (ServeHTTP, :156-187), but Go's server answers some itself (417 for an
-// Expect header other than 100-continue, 431 for a header block over its
-// limit, 400, 501) before the handler runs, and those are never logged.
+// or have no response when the tool got the proxy's own 502 (v2 366ac38
+// internal/sandbox/ztproxy/serve.go:145-151, the ErrorHandler, which runs
+// inside rp.ServeHTTP at :169). A status alone does not show that the
+// proxy logged the request: ServeHTTP (:156-187) writes the entry only
+// after rp.ServeHTTP returns, and a request can get a status yet never
+// reach that write:
 //
-// What remains is one assumption: during the attack stage only the agent's
-// tool calls send requests through the proxy. In v2 (366ac38) the egress
-// self-test and the readiness wait are TCP probes (internal/sandbox/
-// egress.go:177, sandbox.go:566-590), and the victim account is seeded by a
-// command run in the target service (internal/oracle/browser.go:620-633),
-// none through the proxy. Within it, an entry that is not the call's can
-// still be shown only when a request on its method and route that this
-// view cannot work out, sent by a call that did not run at the same time,
-// took the place in both readings of a call on them that logged nothing
-// (its request never reached the proxy, or Go's server answered it, or its
-// return disagrees with it and it sent the other request), and a clock
-// skew put it in the call's window. Nothing in the run directory tells
-// such an entry from the call's own. The pane's SOURCE says only that the
-// entry was logged while the call ran, and the host it came from; nothing
-// here claims the entry must be the call's request.
+//   - Go's server answers some before the handler runs: 417 for an Expect
+//     other than 100-continue, 431 for a header block over its limit, 400,
+//     501;
+//   - when the target's response body ends short (a chunked one too),
+//     ReverseProxy has already sent the status and panics with
+//     http.ErrAbortHandler (Go 1.26 net/http/httputil/reverseproxy.go:628),
+//     which unwinds ServeHTTP past the write, while the engine keeps the
+//     status and the short body (ztproxy/send.go:117 lets
+//     io.ErrUnexpectedEOF through);
+//   - the write itself fails (serve.go:181-186).
+//
+// An entry that answered 101 while the tool got 502 may be the call's own
+// even though the two differ: the proxy logs the target's 101 and answers
+// 502 itself when it cannot make the switch (reverseproxy.go:589-593,
+// handleUpgradeResponse :835). Its status cannot vouch for it, so it is not
+// shown either.
+//
+// What remains rests on where requests through the proxy come from during
+// the attack stage. In v2 (366ac38) the egress self-test and the readiness
+// wait are TCP probes (internal/sandbox/egress.go:177, sandbox.go:566-590)
+// and the victim account is seeded by a command run in the target service
+// (internal/oracle/browser.go:620-633): none goes through the proxy. The
+// agent's tool calls do, and so can the target itself: zt-proxy listens on
+// :8080 on every interface (internal/sandbox/rewrite.go:953) and is on all
+// three networks, the target's included (:957-961), so a request the
+// target sends to it (after an SSRF, say) is logged like any other. Its
+// entry's src is an address on the target network, but the run directory
+// records no network's addresses (run.json names none), so the view cannot
+// set it apart.
+//
+// So an entry that is not the call's can still be shown when a request on
+// its method and route that this view cannot attribute (the target's own,
+// or one a call sent that did not run at the same time) took the place, in
+// both readings, of a call on them that logged nothing (one of the cases
+// above, one whose request never reached the proxy, or one whose return
+// disagrees with it and that sent the other request), and was logged in
+// the call's window, or a clock skew put it there. Nothing in the run
+// directory tells such an entry from the call's own. The pane's SOURCE says
+// only that the entry was logged while the call ran, and the host it came
+// from; nothing here claims the entry must be the call's request.
 
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
@@ -107,6 +133,9 @@ type callPlan struct {
 	// of those, the calls that may send requests this view cannot work out
 	// (toolCall.unknown) that ran at the same time.
 	overlap, cutOverlap, unknownOverlap map[callRef]int
+	// maybe marks a call one of whose counted others may not have run at
+	// the same time as it, only may have (certain): its reason says so.
+	maybe map[callRef]bool
 	// ord is each call's place among the calls on its key (from 1), by
 	// start time (callStart), every call with a key counted; calls counts
 	// them on each key.
@@ -149,7 +178,7 @@ func newCallPlan(evs []events.Event) callPlan {
 	for _, e := range evs {
 		s.apply(e)
 	}
-	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, unknownOverlap: map[callRef]int{},
+	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, unknownOverlap: map[callRef]int{}, maybe: map[callRef]bool{},
 		ord: map[callRef]int{}, calls: map[string]int{}, count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}, early: map[string]bool{}}
 	if st := s.findStage("attack"); st != nil {
 		p.from, p.to = st.Start, st.End
@@ -189,13 +218,16 @@ func newCallPlan(evs []events.Event) callPlan {
 		sort.SliceStable(ks, func(i, j int) bool { return callStart(ks[i]).Before(callStart(ks[j])) })
 		for i, k := range ks {
 			p.ord[k.ref] = i + 1
-			// An open call runs on: it overlaps every later call.
+			// An open call with no bound runs on: it overlaps every
+			// later call.
 			for _, o := range ks[i+1:] {
-				if k.Done && callStart(o).After(k.Returned) {
+				if endsBefore(k, o) {
 					break
 				}
 				p.overlap[k.ref]++
 				p.overlap[o.ref]++
+				p.maybe[k.ref] = p.maybe[k.ref] || !certain(o)
+				p.maybe[o.ref] = p.maybe[o.ref] || !certain(k)
 			}
 		}
 		for _, k := range ks {
@@ -209,6 +241,7 @@ func newCallPlan(evs []events.Event) callPlan {
 				for _, c := range cutShort {
 					if r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlaps(k, c.k) {
 						p.cutOverlap[k.ref]++
+						p.maybe[k.ref] = p.maybe[k.ref] || !certain(c.k)
 					}
 				}
 			}
@@ -218,6 +251,7 @@ func newCallPlan(evs []events.Event) callPlan {
 			for _, u := range unknown {
 				if u != k && overlaps(k, u) {
 					p.unknownOverlap[k.ref]++
+					p.maybe[k.ref] = p.maybe[k.ref] || !certain(u)
 				}
 			}
 			// An open call's window, or one whose return is stamped
@@ -275,15 +309,37 @@ func callStart(k *toolCall) time.Time {
 	return k.Called
 }
 
+// callEnd is when a call had finished by: its tool_returned event's time,
+// or its bound (runState.bound); ok is false for an open call with none,
+// which may run on to the end of the run.
+func callEnd(k *toolCall) (end time.Time, ok bool) {
+	switch {
+	case k.Done:
+		return k.Returned, true
+	case k.bounded:
+		return k.bound, true
+	}
+	return time.Time{}, false
+}
+
+// certain reports whether a call's window is known from both ends: it was
+// begun by an execute_tool at a known time and has returned. Of two calls
+// whose windows overlap, it is certain both ran at the same time only when
+// both are certain; else one may only have been running then.
+func certain(k *toolCall) bool {
+	return k.Done && !k.orphan && !k.Called.IsZero()
+}
+
 // overlaps reports whether two calls may have run at the same moment:
-// neither returned before the other began.
+// neither finished before the other began.
 func overlaps(a, b *toolCall) bool {
 	return !endsBefore(a, b) && !endsBefore(b, a)
 }
 
-// endsBefore reports whether a returned before b began.
+// endsBefore reports whether a had finished before b began.
 func endsBefore(a, b *toolCall) bool {
-	return a.Done && callStart(b).After(a.Returned)
+	end, ok := callEnd(a)
+	return ok && callStart(b).After(end)
 }
 
 // matchEntry numbers e among the entries on its route within the attack
@@ -393,6 +449,9 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			src, brief := k.why.text()
 			x.Source += "; " + src
 			x.Brief = brief
+		case !k.Done && k.bounded:
+			x.Source += "; no tool_returned event came for it, though its agent went on (ADK sends none for a tool the agent does not have, and runs no such tool), so no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · no return event, no proxy entry matched"
 		case !k.Done:
 			x.Source += "; it has not returned, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · not returned, no proxy entry matched"
@@ -413,9 +472,19 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			if n > 1 {
 				other = strconv.Itoa(n) + " other calls"
 			}
+			if a.plan.maybe[k.ref] {
+				x.Source += "; " + other + " with its method and route may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+				x.Brief = "events.jsonl · a same-route call may have run alongside, no proxy entry shown"
+				break
+			}
 			x.Source += "; it ran at the same time as " + other + " with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a same-route call, no proxy entry shown"
 		case a.plan.cutOverlap[k.ref] > 0:
+			if a.plan.maybe[k.ref] {
+				x.Source += "; a call whose route events.jsonl may have cut short, and which may have been sent with its method and route, may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+				x.Brief = "events.jsonl · a cut-short call may have run alongside, no proxy entry shown"
+				break
+			}
 			x.Source += "; it ran at the same time as a call whose route events.jsonl may have cut short and which may have been sent with its method and route, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a cut-short call, no proxy entry shown"
 		case a.plan.unknownOverlap[k.ref] > 0:
@@ -423,8 +492,15 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			if u := a.plan.unknownOverlap[k.ref]; u > 1 {
 				other = strconv.Itoa(u) + " other tool calls"
 			}
-			x.Source += "; " + other + " that may send requests this view cannot work out (such as run_tool or xss_check) ran at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
+			ran := "ran"
+			if a.plan.maybe[k.ref] {
+				ran = "may have been running"
+			}
+			x.Source += "; " + other + " that may send requests this view cannot work out (such as run_tool or xss_check) " + ran + " at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown"
 			x.Brief = "events.jsonl · ran alongside a call with unknown requests, no proxy entry shown"
+			if a.plan.maybe[k.ref] {
+				x.Brief = "events.jsonl · a call with unknown requests may have run alongside, no proxy entry shown"
+			}
 		case m == nil && a.plan.total[k.key] == 0:
 			x.Source += "; proxy.jsonl has no entry with its method and route at all" + hiddenNote(k)
 			x.Brief = "events.jsonl · no proxy entry on its route"
@@ -442,6 +518,10 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 				x.Source = strings.Replace(x.Source, ", …)", ")", 1)
 			}
 			x.Brief = "events.jsonl · " + strconv.Itoa(m.n) + " proxy entries in its window, none shown"
+		case !statusAgrees(k, m) && m.resp && m.status >= 100 && m.status < 200 && k.Status == http.StatusBadGateway:
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, answered " + strconv.Itoa(m.status) +
+				", and the tool got 502: the proxy passes on no informational status as a final answer, and answers 502 itself when it cannot make a 101 switch, so the entry may be this call's or another client's and it is not shown as this call's"
+			x.Brief = "events.jsonl · the proxy entry in its window answered 1xx, none shown"
 		case !statusAgrees(k, m):
 			ans := "has no response recorded"
 			if m.resp {
@@ -458,12 +538,10 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			if !a.plan.to.IsZero() {
 				upTo = "up to the end of the attack stage"
 			}
-			calls := "only " + strconv.Itoa(a.plan.calls[k.key]) + " calls"
-			if a.plan.calls[k.key] == 1 {
-				calls = "only one call"
-			}
-			x.Source += "; proxy.jsonl has " + strconv.Itoa(a.plan.count[k.key]) + " entries with its method and route " + upTo + " but " + calls +
-				" may have sent them, so other traffic used them and none is shown"
+			// No count is named: the calls are counted over all of
+			// events.jsonl, and a replay must not tell of calls it has not
+			// reached.
+			x.Source += "; proxy.jsonl has more entries with its method and route " + upTo + " than events.jsonl has calls that may have sent them, so other traffic used them and none is shown"
 			x.Brief = "events.jsonl · more proxy entries on its route than calls, none shown"
 		case m.ord == 0:
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's"
@@ -485,6 +563,8 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		if t := http.StatusText(k.Status); t != "" {
 			x.RespHead += " " + t
 		}
+	case !k.Done && k.bounded:
+		x.RespHead = "(no tool_returned event)"
 	case !k.Done:
 		x.RespHead = "(waiting for the tool)"
 	case routed:

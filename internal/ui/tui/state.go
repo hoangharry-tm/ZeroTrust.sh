@@ -235,6 +235,10 @@ type toolCall struct {
 	// engine's events seam sets one only when the tool returned an error
 	// (internal/agent/events.go:58-60).
 	errored bool
+	// bound, set when bounded, is the time of an event that shows a call
+	// with no tool_returned event had finished by then (runState.bound).
+	bound   time.Time
+	bounded bool
 }
 
 type agent struct {
@@ -324,6 +328,53 @@ type runState struct {
 	// final is run.json's verdicts once it has decoded (useFinal), nil
 	// before: a live run before run.json is written, or no run directory.
 	final map[string]finalVerdict
+	// open holds the calls with neither a tool_returned event nor a bound
+	// yet (bound), oldest first; Done ones are dropped as it is walked.
+	open []*toolCall
+}
+
+// maxOpenCalls bounds runState.open in a view's state: past it the oldest
+// open call is never bounded there, and its pane keeps calling it running.
+const maxOpenCalls = 4 * maxAgentCalls
+
+// bound ends the window of each open call that e shows had finished: no
+// tool_returned event came for it (ADK v2.9.2 sends none for a tool the
+// agent does not have: internal/llminternal/base_flow.go:1628-1650 runs
+// only the before-tool callbacks, which send execute_tool), so without a
+// bound it would be taken to run until the end of the run. It ends at:
+//
+//   - a budget_tick of its own agent: the events seam sends one after each
+//     model call (internal/agent/events.go:35), and ADK makes the next
+//     model call only once every tool call of the turn has returned
+//     (base_flow.go:984 and :1025; the barrier is platform.RunTasks,
+//     platform/exec.go:68-98, waited on at base_flow.go:1796);
+//   - any event of another agent: the engine runs its agents one at a time,
+//     each to its end (v2 366ac38 internal/agent/engine.go:243 the planner,
+//     then :259-287 each specialist, runAgent ranging over r.Run at :385);
+//   - the end of the attack stage, sent once the engine has returned
+//     (internal/pipeline/run.go:228-236).
+//
+// An event with no time, or stamped before the call began, bounds nothing.
+func (s *runState) bound(e events.Event, a *agent, t time.Time) {
+	if len(s.open) == 0 || t.IsZero() {
+		return
+	}
+	end := e.Kind == events.EventStageEnded && key(e.Stage) == key("attack")
+	kept := s.open[:0]
+	for _, k := range s.open {
+		if k.Done {
+			continue
+		}
+		other := a != nil && k.ref.agent != a.key
+		own := a != nil && k.ref.agent == a.key && e.Kind == events.EventBudgetTick
+		if (end || other || own) && !t.Before(k.Called) {
+			k.bound, k.bounded = t, true
+			continue
+		}
+		kept = append(kept, k)
+	}
+	clear(s.open[len(kept):])
+	s.open = kept
 }
 
 func newRunState() *runState {
@@ -457,6 +508,7 @@ func (s *runState) apply(e events.Event) {
 			a.Last = t
 		}
 	}
+	s.bound(e, a, t)
 	switch e.Kind {
 	case events.EventStageStarted:
 		st := s.stageFor(e.Stage)
@@ -484,6 +536,12 @@ func (s *runState) apply(e events.Event) {
 		}
 		k.keyFrom(e.Tool, e.Method, e.Route)
 		a.addCall(k)
+		s.open = append(s.open, k)
+		if over := len(s.open) - maxOpenCalls; over > 0 && !s.keepAllCalls {
+			// The view only words such a call; matching (keepAllCalls)
+			// keeps them all.
+			s.open = append(s.open[:0], s.open[over:]...)
+		}
 	case events.EventToolReturned:
 		if a == nil {
 			a = s.agentFor("(unnamed)", t)

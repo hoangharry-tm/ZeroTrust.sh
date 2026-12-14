@@ -457,7 +457,7 @@ func TestOrphanCallKeepsTheGuard(t *testing.T) {
 	}
 	evs = callEvents(t0, time.Minute, callSpan{"", "GET", "/items", 0, time.Second}, callSpan{"", "GET", "/items", -1, 1500 * ms})
 	src = sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 500 * ms, "GET", "/items"}))
-	if !strings.Contains(src[0], "it ran at the same time as another call with its method and route") {
+	if !strings.Contains(src[0], "another call with its method and route may have been running at the same time") {
 		t.Errorf("orphan returning after the call began: %q", src)
 	}
 	// Alone, with an entry logged at the very time of its return.
