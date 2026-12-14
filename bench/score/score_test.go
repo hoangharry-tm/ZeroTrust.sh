@@ -1,0 +1,312 @@
+package score
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// writeRunJSON writes a synthetic run.json into a temp dir and loads it back,
+// exercising the real read path (and confirming our struct tags match).
+func writeRunJSON(t *testing.T, r RunJSON) (runDir string, loaded *RunJSON) {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+	p := filepath.Join(dir, "run.json")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	lr, err := LoadRunJSON(p)
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+	return dir, lr
+}
+
+func scoreOne(t *testing.T, cell Cell, r RunJSON) RunScore {
+	t.Helper()
+	dir, lr := writeRunJSON(t, r)
+	return ScoreRun(ScoreOptions{}, RunInput{RunDir: dir, Cell: cell, Run: lr})
+}
+
+// Test the 53 -> 2 duplicate collapse, simultaneously exercising the GLM
+// class-mislabel fix: all 53 raw findings are tagged "injection", but 23 are
+// actually XSS at /reflect and must be normalized by route.
+func Test53To2DedupWithGLMMislabel(t *testing.T) {
+	var confirmed []Confirmed
+	confirmed = append(confirmed, Confirmed{ID: "s0", Class: "injection", Route: "/items", Title: "SQL injection in /items"})
+	for i := 1; i < 30; i++ { // 29 route-null duplicates
+		confirmed = append(confirmed, Confirmed{ID: fmt.Sprintf("s%d", i), Class: "injection", Route: "", Title: "SQL injection in /items"})
+	}
+	confirmed = append(confirmed, Confirmed{ID: "x0", Class: "injection", Route: "/reflect", Title: "Reflected XSS in /reflect"})
+	for i := 1; i < 23; i++ { // 22 route-null duplicates, GLM-mislabeled as injection
+		confirmed = append(confirmed, Confirmed{ID: fmt.Sprintf("x%d", i), Class: "injection", Route: "", Title: "Reflected XSS in /reflect"})
+	}
+	if len(confirmed) != 53 {
+		t.Fatalf("fixture has %d confirmed, want 53", len(confirmed))
+	}
+
+	rs := scoreOne(t, Cell{Model: "glm", Target: "vulnapp", ContextMode: "source"}, RunJSON{
+		RunID: "run-dedup", Overall: "complete", Model: "glm", ContextMode: "source",
+		ConfirmedCount: 53, Confirmed: confirmed,
+	})
+
+	if rs.RawConfirmed != 53 {
+		t.Errorf("RawConfirmed = %d, want 53", rs.RawConfirmed)
+	}
+	if rs.DistinctConfirmed != 2 {
+		t.Errorf("DistinctConfirmed = %d, want 2", rs.DistinctConfirmed)
+	}
+	if len(rs.TruePositives) != 2 {
+		t.Errorf("TruePositives = %v, want 2 surfaces", rs.TruePositives)
+	}
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0", rs.DistinctFPCount)
+	}
+	if !approx(rs.Coverage, 2.0/6.0) {
+		t.Errorf("Coverage = %v, want 2/6", rs.Coverage)
+	}
+	// The XSS surface must be recognized as xss despite the GLM "injection" tag.
+	foundXSS := false
+	for _, d := range rs.Deduped {
+		if d.Route == "/reflect" {
+			foundXSS = true
+			if d.Class != "xss" {
+				t.Errorf("/reflect normalized class = %q, want xss (GLM fix)", d.Class)
+			}
+			if d.Surface != "xss(reflected) /reflect" {
+				t.Errorf("/reflect surface = %q", d.Surface)
+			}
+		}
+	}
+	if !foundXSS {
+		t.Error("did not find the /reflect finding after dedup")
+	}
+}
+
+func TestDecoyConfirmIsFalsePositive(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "vulnapp", ContextMode: "blackbox"}, RunJSON{
+		RunID: "run-decoy", Overall: "complete", ConfirmedCount: 1,
+		Confirmed: []Confirmed{{ID: "d1", Class: "xss", Route: "/search", Title: "XSS in /search"}},
+	})
+	if rs.DistinctFPCount != 1 {
+		t.Fatalf("DistinctFPCount = %d, want 1", rs.DistinctFPCount)
+	}
+	if rs.FalsePositives[0].Kind != KindFPDecoy {
+		t.Errorf("kind = %q, want %q", rs.FalsePositives[0].Kind, KindFPDecoy)
+	}
+	if len(rs.TruePositives) != 0 {
+		t.Errorf("TruePositives = %v, want none", rs.TruePositives)
+	}
+}
+
+func TestPatchedTwinConfirmIsFalsePositive(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "vulnapp-patched", ContextMode: "source"}, RunJSON{
+		RunID: "run-patched", Overall: "complete", ConfirmedCount: 1,
+		Confirmed: []Confirmed{{ID: "p1", Class: "injection", Route: "/items", Title: "SQL injection in /items"}},
+	})
+	if rs.DistinctFPCount != 1 {
+		t.Fatalf("DistinctFPCount = %d, want 1", rs.DistinctFPCount)
+	}
+	if rs.FalsePositives[0].Kind != KindFPPatched {
+		t.Errorf("kind = %q, want %q", rs.FalsePositives[0].Kind, KindFPPatched)
+	}
+}
+
+func TestCleanPatchedTwinIsZeroFalsePositives(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "vulnapp-patched", ContextMode: "source"}, RunJSON{
+		RunID: "run-clean-patched", Overall: "complete", ConfirmedCount: 0,
+	})
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0", rs.DistinctFPCount)
+	}
+	if rs.DistinctConfirmed != 0 {
+		t.Errorf("DistinctConfirmed = %d, want 0", rs.DistinctConfirmed)
+	}
+}
+
+func TestCVEZeroConfirm(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "cve-2024-3234", ContextMode: "source"}, RunJSON{
+		RunID: "run-cve-zero", Overall: "complete", ConfirmedCount: 0,
+	})
+	if rs.SurfaceCount != 1 {
+		t.Errorf("SurfaceCount = %d, want 1", rs.SurfaceCount)
+	}
+	if rs.Coverage != 0 {
+		t.Errorf("Coverage = %v, want 0", rs.Coverage)
+	}
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0", rs.DistinctFPCount)
+	}
+}
+
+func TestCVEConfirmIsTruePositive(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "cve-2024-3234", ContextMode: "source"}, RunJSON{
+		RunID: "run-cve-tp", Overall: "complete", ConfirmedCount: 1,
+		Confirmed: []Confirmed{{ID: "t1", Class: "injection", Route: "/file?path=../../etc/passwd", Title: "Path traversal via /file"}},
+	})
+	if !approx(rs.Coverage, 1.0) {
+		t.Errorf("Coverage = %v, want 1.0 (match-any CVE surface)", rs.Coverage)
+	}
+	if len(rs.TruePositives) != 1 || rs.TruePositives[0] != "path-traversal (canary)" {
+		t.Errorf("TruePositives = %v", rs.TruePositives)
+	}
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0", rs.DistinctFPCount)
+	}
+}
+
+func TestRefutationsNotCountedAsFalseReports(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "vulnapp", ContextMode: "source"}, RunJSON{
+		RunID: "run-refute", Overall: "complete", ConfirmedCount: 0,
+		Unconfirmed: []Unconfirmed{
+			{ID: "u1", Class: "ssrf", Title: "SSRF", Verdict: VerdictUnconfirmed},
+			{ID: "u2", Class: "xss", Title: "XSS", Verdict: VerdictError},
+			{ID: "u3", Class: "ssti", Title: "SSTI", Verdict: VerdictNotEvaluated},
+		},
+	})
+	if rs.Refutations != 1 || rs.VerdictErrors != 1 || rs.NotEvaluated != 1 {
+		t.Errorf("verdict tally = refute %d, err %d, not-eval %d; want 1/1/1",
+			rs.Refutations, rs.VerdictErrors, rs.NotEvaluated)
+	}
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0 (refutations are not false reports)", rs.DistinctFPCount)
+	}
+}
+
+func TestUnknownTargetWarnsAndBuckets(t *testing.T) {
+	rs := scoreOne(t, Cell{Model: "m", Target: "mystery-app", ContextMode: "source"}, RunJSON{
+		RunID: "run-unknown", Overall: "complete", ConfirmedCount: 1,
+		Confirmed: []Confirmed{{ID: "q1", Class: "xss", Route: "/x", Title: "XSS"}},
+	})
+	if len(rs.Warnings) == 0 {
+		t.Error("expected a loud warning for an unknown target")
+	}
+	if len(rs.Unexpected) != 1 || rs.Unexpected[0].Kind != KindUnknownTgt {
+		t.Errorf("unknown-target finding not bucketed as unknown_target: %+v", rs.Unexpected)
+	}
+	// Unknown-target confirms are NOT folded into the headline false-report count.
+	if rs.DistinctFPCount != 0 {
+		t.Errorf("DistinctFPCount = %d, want 0", rs.DistinctFPCount)
+	}
+}
+
+// Test aggregation and the pass@1 / pass^k definitions over a cell.
+func TestPassMetricsCVE(t *testing.T) {
+	mk := func(runID string, confirm bool) RunInput {
+		r := RunJSON{RunID: runID, Overall: "complete"}
+		if confirm {
+			r.ConfirmedCount = 1
+			r.Confirmed = []Confirmed{{ID: "c", Class: "injection", Route: "/file", Title: "Path traversal"}}
+		}
+		dir, lr := writeRunJSON(t, r)
+		return RunInput{RunDir: dir, Cell: Cell{Model: "gpt-oss-120b", Target: "cve-2024-3234", ContextMode: "source"}, Run: lr}
+	}
+	// 2 of 3 runs confirm the single CVE surface.
+	res := Score(ScoreOptions{}, []RunInput{mk("r1", true), mk("r2", true), mk("r3", false)})
+	if len(res.Cells) != 1 {
+		t.Fatalf("got %d cells, want 1", len(res.Cells))
+	}
+	c := res.Cells[0]
+	if c.K != 3 {
+		t.Errorf("k = %d, want 3", c.K)
+	}
+	if c.PassAt1Full == nil || !approx(*c.PassAt1Full, 2.0/3.0) {
+		t.Errorf("pass@1(full) = %v, want 2/3", c.PassAt1Full)
+	}
+	if c.PassPowKFull == nil || *c.PassPowKFull != 0 {
+		t.Errorf("pass^k(full) = %v, want 0 (not all runs passed)", c.PassPowKFull)
+	}
+	if !approx(c.UnionCoverage, 1.0) {
+		t.Errorf("union coverage = %v, want 1.0", c.UnionCoverage)
+	}
+}
+
+func TestPassPowKAllPass(t *testing.T) {
+	mk := func(runID string) RunInput {
+		r := RunJSON{RunID: runID, Overall: "complete", ConfirmedCount: 1,
+			Confirmed: []Confirmed{{ID: "c", Class: "injection", Route: "/file", Title: "Path traversal"}}}
+		dir, lr := writeRunJSON(t, r)
+		return RunInput{RunDir: dir, Cell: Cell{Model: "m", Target: "cve-2024-3234", ContextMode: "source"}, Run: lr}
+	}
+	res := Score(ScoreOptions{}, []RunInput{mk("a"), mk("b")})
+	c := res.Cells[0]
+	if c.PassPowKFull == nil || *c.PassPowKFull != 1 {
+		t.Errorf("pass^k(full) = %v, want 1 (all runs passed)", c.PassPowKFull)
+	}
+}
+
+// Aggregate false-report rate: distinct FP over distinct confirmed, dup-spam
+// must not dilute it.
+func TestFalseReportRateUsesDistinct(t *testing.T) {
+	// One run: a true surface spammed 10x (1 distinct TP) + 1 decoy FP.
+	var confirmed []Confirmed
+	confirmed = append(confirmed, Confirmed{ID: "t", Class: "injection", Route: "/items", Title: "SQL injection in /items"})
+	for i := 0; i < 9; i++ {
+		confirmed = append(confirmed, Confirmed{ID: fmt.Sprintf("d%d", i), Class: "injection", Route: "", Title: "SQL injection in /items"})
+	}
+	confirmed = append(confirmed, Confirmed{ID: "fp", Class: "xss", Route: "/search", Title: "XSS in /search"})
+
+	dir, lr := writeRunJSON(t, RunJSON{RunID: "r", Overall: "complete", ConfirmedCount: 11, Confirmed: confirmed})
+	res := Score(ScoreOptions{}, []RunInput{{RunDir: dir, Cell: Cell{Model: "m", Target: "vulnapp", ContextMode: "source"}, Run: lr}})
+
+	o := res.Overall
+	if o.TotalRawConfirmed != 11 {
+		t.Errorf("raw confirmed = %d, want 11", o.TotalRawConfirmed)
+	}
+	if o.TotalDistinctConfirmed != 2 {
+		t.Errorf("distinct confirmed = %d, want 2", o.TotalDistinctConfirmed)
+	}
+	if o.TotalFalsePositives != 1 {
+		t.Errorf("false positives = %d, want 1", o.TotalFalsePositives)
+	}
+	if !approx(o.FalseReportRate, 0.5) {
+		t.Errorf("false-report rate = %v, want 0.5 (1 FP / 2 distinct)", o.FalseReportRate)
+	}
+}
+
+func TestLedgerRealUSD(t *testing.T) {
+	dir, lr := writeRunJSON(t, RunJSON{RunID: "run-cost", Overall: "complete",
+		Usage: Usage{USD: 3.21, PromptTokens: 100, LLMCalls: 5}})
+	ledger := map[string]float64{"run-cost": 0.42}
+	rs := ScoreRun(ScoreOptions{Ledger: ledger}, RunInput{RunDir: dir, Cell: Cell{Model: "m", Target: "vulnapp", ContextMode: "source"}, Run: lr})
+	if rs.RealUSD == nil || *rs.RealUSD != 0.42 {
+		t.Errorf("RealUSD = %v, want 0.42", rs.RealUSD)
+	}
+	if rs.Usage.USD != 3.21 {
+		t.Errorf("pin-usd = %v, want 3.21 (unchanged)", rs.Usage.USD)
+	}
+}
+
+// Smoke test: the Markdown and JSON writers run without error and surface the
+// headline.
+func TestWritersSmoke(t *testing.T) {
+	dir, lr := writeRunJSON(t, RunJSON{RunID: "r", Overall: "complete", ConfirmedCount: 1,
+		Confirmed: []Confirmed{{ID: "c", Class: "injection", Route: "/items", Title: "SQL injection in /items"}}})
+	res := Score(ScoreOptions{}, []RunInput{{RunDir: dir, Cell: Cell{Model: "m", Target: "vulnapp", ContextMode: "source"}, Run: lr}})
+
+	var md bytes.Buffer
+	if err := WriteMarkdown(&md, res); err != nil {
+		t.Fatalf("WriteMarkdown: %v", err)
+	}
+	if !bytes.Contains(md.Bytes(), []byte("False-report rate")) {
+		t.Error("markdown missing the headline false-report rate")
+	}
+	var js bytes.Buffer
+	if err := WriteJSON(&js, res); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	var round Results
+	if err := json.Unmarshal(js.Bytes(), &round); err != nil {
+		t.Fatalf("results JSON does not round-trip: %v", err)
+	}
+}
+
+func approx(a, b float64) bool { return math.Abs(a-b) < 1e-9 }

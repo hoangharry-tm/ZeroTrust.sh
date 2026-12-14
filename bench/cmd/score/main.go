@@ -1,0 +1,122 @@
+// Command score reads completed ZeroTrust.sh run directories and emits a
+// benchmark result: a JSON blob and a human-readable Markdown report.
+//
+// Usage:
+//
+//	score -manifest bench/manifest.json [-ledger ledger.json] [-json out.json] [-md out.md]
+//	score -scan runs/ [-ledger ledger.json] [-json out.json] [-md out.md]
+//
+// A manifest is the reliable source of each run's (model, target, context_mode,
+// round); -scan infers those from directory names instead. With neither -json
+// nor -md, the Markdown report is written to stdout.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "score:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	manifestPath := flag.String("manifest", "", "path to a manifest JSON describing the runs to score")
+	scanDir := flag.String("scan", "", "scan a directory for run.json files, inferring cell metadata from paths")
+	ledgerPath := flag.String("ledger", "", "optional JSON mapping run id/dir/cell to REAL usd spend")
+	jsonOut := flag.String("json", "", "write the JSON results blob to this path")
+	mdOut := flag.String("md", "", "write the Markdown report to this path (default: stdout)")
+	flag.Parse()
+
+	if (*manifestPath == "") == (*scanDir == "") {
+		return fmt.Errorf("provide exactly one of -manifest or -scan")
+	}
+
+	var inputs []score.RunInput
+	var ledger map[string]float64
+
+	switch {
+	case *manifestPath != "":
+		m, err := score.LoadManifest(*manifestPath)
+		if err != nil {
+			return err
+		}
+		in, err := score.InputsFromManifest(m, filepath.Dir(*manifestPath))
+		if err != nil {
+			return err
+		}
+		inputs = in
+		ledger = m.Ledger
+	case *scanDir != "":
+		in, err := score.ScanInputs(*scanDir)
+		if err != nil {
+			return err
+		}
+		inputs = in
+	}
+
+	if *ledgerPath != "" {
+		led, err := score.LoadLedger(*ledgerPath)
+		if err != nil {
+			return err
+		}
+		if ledger == nil {
+			ledger = map[string]float64{}
+		}
+		for k, v := range led {
+			ledger[k] = v // -ledger overrides manifest ledger on conflict
+		}
+	}
+
+	if len(inputs) == 0 {
+		return fmt.Errorf("no runs found to score")
+	}
+
+	res := score.Score(score.ScoreOptions{Ledger: ledger}, inputs)
+
+	if *jsonOut != "" {
+		f, err := os.Create(*jsonOut)
+		if err != nil {
+			return err
+		}
+		if err := score.WriteJSON(f, res); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "score: wrote JSON results to %s\n", *jsonOut)
+	}
+
+	if *mdOut != "" {
+		f, err := os.Create(*mdOut)
+		if err != nil {
+			return err
+		}
+		if err := score.WriteMarkdown(f, res); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "score: wrote Markdown report to %s\n", *mdOut)
+	} else if *jsonOut == "" {
+		if err := score.WriteMarkdown(os.Stdout, res); err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintf(os.Stderr, "score: %d run(s) · false-report rate %.0f%% (%d/%d distinct confirmed) · %d refutations\n",
+		res.Overall.Runs, res.Overall.FalseReportRate*100,
+		res.Overall.TotalFalsePositives, res.Overall.TotalDistinctConfirmed, res.Overall.Refutations)
+	return nil
+}
