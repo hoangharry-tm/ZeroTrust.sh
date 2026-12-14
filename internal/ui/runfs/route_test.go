@@ -3,6 +3,7 @@ package runfs
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 )
@@ -107,5 +108,45 @@ func TestRouteFieldRawCap(t *testing.T) {
 	}
 	if got := RouteField(strings.Repeat("a", 2*MaxRouteBytes)); len(got) > MaxRouteBytes {
 		t.Errorf("RouteField is %d bytes, over MaxRouteBytes", len(got))
+	}
+}
+
+// TestRouteFieldEdges: a field is judged on what is shown; marks at either
+// end are trimmed with the whitespace beside them; a cut raw field leaves
+// no half character and no open escape sequence; a method is capped short.
+func TestRouteFieldEdges(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b[1m /x":                                      "/x",
+		"/x \x1b[1m":                                      "/x",
+		strings.Repeat("\u202e", 60) + "/hidden":          "", // only marks within the cap
+		strings.Repeat("\x1b[31m", 2000) + "/x":           "", // the cut leaves "\x1b[", dropped
+		"    " + strings.Repeat("\u009b31m", 2000) + "/x": "", // the cut leaves "\u009b3", dropped
+		strings.Repeat("\u009b31m", 2000) + "/x":          "",
+		strings.Repeat("\x1b[31m", 1000) + "/x":           "/x", // within the raw cap
+	} {
+		if got := RouteField(in); got != want {
+			t.Errorf("RouteField(%.40q…) = %q, want %q", in, got, want)
+		}
+	}
+	for _, in := range []string{strings.Repeat("€", 4000), strings.Repeat("a", MaxRouteRawBytes-1) + "€"} {
+		if got := RawRoute(in); !utf8.ValidString(got) || len(got) > MaxRouteRawBytes {
+			t.Errorf("RawRoute cuts a character: %d bytes, valid %v", len(got), utf8.ValidString(got))
+		}
+	}
+	if got := RawRoute(strings.Repeat("a", MaxRouteRawBytes-2) + "\x1b[31m/x"); got != strings.Repeat("a", MaxRouteRawBytes-2) {
+		t.Errorf("RawRoute keeps an open sequence: %q", got[len(got)-4:])
+	}
+	if got := RawRoute(strings.Repeat("a", MaxRouteRawBytes-5) + "\x1b[31mxyz"); got != strings.Repeat("a", MaxRouteRawBytes-5)+"\x1b[31m" {
+		t.Errorf("RawRoute drops a closed sequence: %q", got[len(got)-8:])
+	}
+	long := strings.Repeat("M", 600)
+	if m, _, _ := CandidateRoute(long, "/x", "", false, "", ""); len(m) > MaxMethodBytes {
+		t.Errorf("event method is %d bytes, over MaxMethodBytes", len(m))
+	}
+	if m, _, _ := CandidateRoute("", "", "", true, long, "/x"); len(m) > MaxMethodBytes {
+		t.Errorf("PoC method is %d bytes, over MaxMethodBytes", len(m))
+	}
+	if m, _ := SplitRoute(long + " /x"); m != "" {
+		t.Errorf("a method word past MaxMethodBytes is taken as a method: %q", m)
 	}
 }

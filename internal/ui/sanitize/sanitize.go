@@ -89,16 +89,23 @@ func LineLimit(s string, maxBytes int) string {
 	return sanitize(s, true, maxBytes)
 }
 
-// Visible reports whether Line(s) shows anything but whitespace and the
-// marks sanitising puts in place of what it does not show as is: a stripped
-// escape sequence, a control picture (␤ ␍ ␛ …), a ⟦…⟧ marker for a format
-// character or a control string. A field made only of those names nothing
-// a reader could act on, so a caller may treat it as absent. Characters
-// that are text in s are counted as they are, a literal "␤" included.
-func Visible(s string) bool {
-	w := writer{limit: -1, probe: true}
+// LineVisible is LineLimit(s, maxBytes) and whether what it shows holds
+// anything but whitespace and the marks sanitising puts in place of what
+// it does not show as is: a stripped escape sequence, a control picture
+// (␤ ␍ ␛ …), a ⟦…⟧ marker for a format character or a control string. A
+// field made only of those names nothing a reader could act on, so a
+// caller may treat it as absent. Characters that are text in s count as
+// they are, a literal "␤" included. Only what the output keeps counts:
+// text the cap or its Ellipsis cuts off does not, so a field whose first
+// maxBytes are all marks is not visible however much text follows.
+func LineVisible(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 {
+		return "", false
+	}
+	w := writer{limit: maxBytes}
 	scan(&w, s, true)
-	return w.seen
+	visible := w.firstEnd > 0 && (!w.full || w.firstEnd <= w.cut)
+	return w.String(), visible
 }
 
 // Control characters the scanner treats specially.
@@ -133,10 +140,9 @@ func sanitize(s string, line bool, limit int) string {
 	return w.String()
 }
 
-// scan is the pass itself. A probe writer (Visible) stops at the first
-// character shown as itself that is not whitespace.
+// scan is the pass itself.
 func scan(w *writer, s string, line bool) {
-	for i := 0; i < len(s) && !w.full && (!w.probe || !w.seen); {
+	for i := 0; i < len(s) && !w.full; {
 		r, n := utf8.DecodeRuneInString(s[i:]) // invalid byte → (U+FFFD, 1)
 		switch {
 		case r == esc:
@@ -178,9 +184,12 @@ func scan(w *writer, s string, line bool) {
 		case needsMarker(r):
 			w.put(codepointMarker(r))
 		default:
+			before := w.b.Len()
 			w.putRune(r)
-			if !unicode.IsSpace(r) {
-				w.seen = true
+			if w.b.Len() > before && !unicode.IsSpace(r) {
+				if w.firstEnd == 0 {
+					w.firstEnd = w.b.Len()
+				}
 			}
 		}
 		i += n
@@ -358,8 +367,10 @@ type writer struct {
 	limit int  // < 0: unlimited
 	cut   int  // output length at the last boundary that still leaves room for Ellipsis
 	full  bool // a piece did not fit: the output is truncated
-	probe bool // Visible: stop once seen
-	seen  bool // a character shown as itself that is not whitespace was written
+	// firstEnd is the output length just after the first character shown
+	// as itself that is not whitespace, 0 if none: LineVisible counts it
+	// only if the Ellipsis cut keeps it.
+	firstEnd int
 }
 
 func (w *writer) put(p string) {

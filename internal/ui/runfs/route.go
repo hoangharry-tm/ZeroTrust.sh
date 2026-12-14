@@ -3,6 +3,7 @@ package runfs
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
@@ -67,27 +68,67 @@ const (
 // MaxRouteBytes caps a route field as every view shows it, sanitised.
 const MaxRouteBytes = 512
 
+// MaxMethodBytes caps a method as every view shows it, sanitised, so a
+// long one cannot push the words after it out of a row.
+const MaxMethodBytes = 40
+
 // MaxRouteRawBytes caps a raw route field before it is read (RawRoute),
 // so a view may keep the raw value and still get CandidateRoute's result.
 const MaxRouteRawBytes = 8 << 10
 
 // RawRoute is a raw route field cut to MaxRouteRawBytes, as CandidateRoute
 // reads it. A view that keeps raw route fields keeps them through this.
-func RawRoute(s string) string { return s[:min(len(s), MaxRouteRawBytes)] }
+// The cut falls on a character boundary, and an escape sequence it leaves
+// open (from the last introducer, ESC or an 8-bit C1 one, that sanitising
+// would show as unterminated) is dropped with it, so a cut through
+// "\x1b[31m" cannot leave "␛[", which would read as text.
+func RawRoute(s string) string {
+	if len(s) <= MaxRouteRawBytes {
+		return s
+	}
+	k := MaxRouteRawBytes
+	for k > 0 && !utf8.RuneStart(s[k]) {
+		k--
+	}
+	s = s[:k]
+	if i := lastIntroducer(s); i >= 0 {
+		if l := sanitize.Line(s[i:]); strings.HasPrefix(l, "␛") || strings.HasPrefix(l, "⟦U+009") {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// lastIntroducer is the index of the last escape-sequence introducer in
+// s, ESC or an 8-bit DCS, SOS, CSI, OSC, PM or APC, or -1.
+func lastIntroducer(s string) int {
+	i := strings.LastIndexByte(s, 0x1b)
+	for _, c1 := range []string{"\u0090", "\u0098", "\u009b", "\u009d", "\u009e", "\u009f"} {
+		i = max(i, strings.LastIndex(s, c1))
+	}
+	return i
+}
 
 // RouteField is one untrusted route field (a method, a route or a path)
 // as every view shows it: trimmed of whitespace (a line break at either
 // end included), sanitised to one line within MaxRouteBytes and trimmed
 // again. A field that shows nothing but whitespace and the marks
 // sanitising leaves for controls, line breaks, escape sequences and format
-// characters (sanitize.Visible) is "": it names nothing. So "\x1b[1m",
-// "\n", " \r\n " and "\u202e" are each no route, and no method.
-func RouteField(raw string) string {
-	raw = strings.TrimSpace(RawRoute(raw))
-	if !sanitize.Visible(raw) {
+// characters (sanitize.LineVisible) is "": it names nothing. So "\x1b[1m",
+// "\n", " \r\n " and "\u202e" are each no route, and no method. What
+// counts is what is shown: a field whose first MaxRouteBytes, sanitised,
+// are all marks names nothing, whatever follows past the cap.
+func RouteField(raw string) string { return routeField(raw, MaxRouteBytes) }
+
+// methodField is RouteField for a method, within MaxMethodBytes.
+func methodField(raw string) string { return routeField(raw, MaxMethodBytes) }
+
+func routeField(raw string, maxBytes int) string {
+	out, visible := sanitize.LineVisible(strings.TrimSpace(RawRoute(raw)), maxBytes)
+	if !visible {
 		return ""
 	}
-	return strings.TrimSpace(sanitize.LineLimit(raw, MaxRouteBytes))
+	return strings.TrimSpace(out)
 }
 
 // CandidateRoute is the route every view shows for a candidate, and its
@@ -107,13 +148,13 @@ func RouteField(raw string) string {
 // and the next source is asked. A method that is blank by that rule is "".
 func CandidateRoute(evMethod, evRoute, runRoute string, confirmed bool, pocMethod, pocPath string) (method, target string, from RouteFrom) {
 	if t := RouteField(evRoute); t != "" {
-		return RouteField(evMethod), t, RouteFromEvent
+		return methodField(evMethod), t, RouteFromEvent
 	}
 	if m, t := SplitRoute(runRoute); t != "" {
 		return m, t, RouteFromRunJSON
 	}
 	if p := RouteField(pocPath); confirmed && p != "" {
-		return RouteField(pocMethod), p, RouteFromPoC
+		return methodField(pocMethod), p, RouteFromPoC
 	}
 	return "", "", RouteNamedNone
 }
@@ -129,7 +170,7 @@ func SplitRoute(raw string) (method, target string) {
 	if i := strings.IndexFunc(r, unicode.IsSpace); i >= 0 {
 		word, rest = r[:i], r[i:]
 	}
-	if m := RouteField(word); isMethod(m) {
+	if m := methodField(word); isMethod(m) {
 		return m, RouteField(rest)
 	}
 	return "", RouteField(r)

@@ -322,7 +322,8 @@ func FuzzText(f *testing.F) {
 
 // TestVisible: a field shows something only when Line keeps a character as
 // itself that is not whitespace; escape sequences, controls, line breaks
-// and format characters, whatever marks they leave, do not count.
+// and format characters, whatever marks they leave, do not count
+// (LineVisible, with room for all of it).
 func TestVisible(t *testing.T) {
 	for s, want := range map[string]bool{
 		"":                           false,
@@ -342,8 +343,35 @@ func TestVisible(t *testing.T) {
 		"\xff":                       true, // shown as U+FFFD
 		strings.Repeat(" ", 9) + "x": true,
 	} {
-		if got := Visible(s); got != want {
-			t.Errorf("Visible(%q) = %v, want %v", s, got, want)
+		if _, got := LineVisible(s, 1<<20); got != want {
+			t.Errorf("LineVisible(%q) visible = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// TestLineVisible: LineVisible is LineLimit, and visible only when what it
+// shows keeps a character Visible counts: text past the cap, or cut for
+// the Ellipsis, does not count.
+func TestLineVisible(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		max     int
+		visible bool
+	}{
+		{"/x", 512, true},
+		{"\x1b[1m", 512, false},
+		{strings.Repeat("\u202e", 60) + "/hidden", 512, false}, // only marks, then the Ellipsis
+		{strings.Repeat("\u202e", 10) + "/shown", 512, true},
+		{"abcdef", 4, true},       // "abc…" keeps a, b, c
+		{" \n abc", 5, false},     // " ␤ …": the a does not fit
+		{" \n abc", 6, false},     // " ␤ a" fits, then " …": the a is cut for the Ellipsis
+		{" \U0001F600", 4, false}, // " …": the emoji does not fit, though the Ellipsis would
+		{"", 512, false},
+		{"/x", 0, false},
+	} {
+		out, vis := LineVisible(tc.in, tc.max)
+		if out != LineLimit(tc.in, tc.max) || vis != tc.visible {
+			t.Errorf("LineVisible(%q, %d) = %q, %v; want %q, %v", tc.in, tc.max, out, vis, LineLimit(tc.in, tc.max), tc.visible)
 		}
 	}
 }

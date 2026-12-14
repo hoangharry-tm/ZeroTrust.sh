@@ -607,6 +607,30 @@ func TestPoCRouteSanitised(t *testing.T) {
 	}
 }
 
+// TestLongPoCMethodKeepsTheSource: a PoC method is shown within
+// runfs.MaxMethodBytes, so even a long one leaves the ROUTE row room to
+// say the route was taken from the PoC request.
+func TestLongPoCMethodKeepsTheSource(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	dir := t.TempDir()
+	confirmedRun(t, dir, id)
+	f := pocFinding(id, "/reflect")
+	f.PoC.Requests[0].Method = strings.Repeat("M", 512)
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
+	v := replayAll(t, dir, []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "injection"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Verdict: "confirmed"},
+	}, nil)
+	v.m.w, v.m.h, v.m.candSel = 120, 44, id
+	if frame := plain(v.m.render()); !strings.Contains(frame, "/reflect · taken from") || !strings.Contains(frame, "the PoC request ") {
+		t.Errorf("the ROUTE row lost its source:\n%s", frame)
+	}
+	if !strings.Contains(v.page, "/reflect · taken from the PoC request") {
+		t.Error("report.html's Route row lost its source")
+	}
+}
+
 // TestRecordShownOnce: DETAIL points at the response well only when the
 // well shows the oracle's record (an oob or browser item with no
 // response) and it is DETAIL's own text, a line break included; never for
