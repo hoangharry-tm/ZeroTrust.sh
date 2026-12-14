@@ -2,8 +2,13 @@ package runfs
 
 import (
 	"bufio"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +17,10 @@ import (
 )
 
 // TestEngineVocabularyMatchesTheEngine holds the UI's lists of the engine's
-// own names to the engine: stages to core's manifest, statuses to core's
-// constants, scanners to the pinned tools.
+// own names to the engine: stages to core's manifest, in order; statuses to
+// every core.StageStatus constant core declares (read from its source, so a
+// new one fails this test); scanners to the tools tools.lock pins. The last
+// two are compared as sets.
 func TestEngineVocabularyMatchesTheEngine(t *testing.T) {
 	var stages []string
 	for _, s := range core.NewRunManifest("r", time.Time{}).Stages {
@@ -22,9 +29,8 @@ func TestEngineVocabularyMatchesTheEngine(t *testing.T) {
 	if !slices.Equal(stages, EngineStages) {
 		t.Errorf("EngineStages = %q, core has %q", EngineStages, stages)
 	}
-	statuses := []string{string(core.StatusPending), string(core.StatusComplete), string(core.StatusPartial), string(core.StatusFailed)}
-	if !slices.Equal(statuses, EngineStatuses) {
-		t.Errorf("EngineStatuses = %q, core has %q", EngineStatuses, statuses)
+	if got, want := sorted(EngineStatuses), sorted(coreStatuses(t)); !slices.Equal(got, want) {
+		t.Errorf("EngineStatuses = %q, core declares %q", got, want)
 	}
 	f, err := os.Open("../../../tools/tools.lock")
 	if err != nil {
@@ -42,9 +48,63 @@ func TestEngineVocabularyMatchesTheEngine(t *testing.T) {
 			tools = append(tools, name)
 		}
 	}
-	if !slices.Equal(tools, EngineScanners) {
-		t.Errorf("EngineScanners = %q, tools.lock pins %q", EngineScanners, tools)
+	if got, want := sorted(EngineScanners), sorted(tools); !slices.Equal(got, want) {
+		t.Errorf("EngineScanners = %q, tools.lock pins %q", got, want)
 	}
+}
+
+// coreStatuses is the value of every constant of type core.StageStatus in
+// internal/core's source.
+func coreStatuses(t *testing.T) []string {
+	t.Helper()
+	pkgs, err := filepath.Glob("../../core/*.go")
+	if err != nil || len(pkgs) == 0 {
+		t.Fatalf("no core sources: %v", err)
+	}
+	fset := token.NewFileSet()
+	var out []string
+	for _, p := range pkgs {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, p, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.CONST {
+				continue
+			}
+			for _, sp := range g.Specs {
+				vs := sp.(*ast.ValueSpec)
+				if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "StageStatus" {
+					continue
+				}
+				for _, v := range vs.Values {
+					lit, ok := v.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("%s: a StageStatus constant that is not a string literal", p)
+					}
+					s, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("found no core.StageStatus constant")
+	}
+	return out
+}
+
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
 }
 
 // TestNamesOutsideTheVocabulary: a name the engine does not have is quoted
