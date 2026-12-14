@@ -171,6 +171,13 @@ to stderr (after the tui exits, in tui mode).
 In the tui replay, `space` pauses and resumes, `<` and `>` halve and double
 the speed, and `q` or `ctrl+c` quits.
 
+When three or more confirmed candidates share a class and a route, the tui's
+candidates table shows them as one group row: `enter` or `→` opens it to list
+every member under it, `←` or `enter` closes it, and a member's row opens its
+own evidence like any other. A plain replay prints each group and every
+member ID after the confirmed count, and `report.html` shows each group as a
+row that expands. See [Candidate groups](/docs/run-output/#candidate-groups).
+
 `--html` writes the page to a temporary file in `RUN_DIR` and renames it into
 place, with mode `0600`. It fails only if `run.json` is missing or invalid or
 the page cannot be written; any other missing or unreadable input becomes a

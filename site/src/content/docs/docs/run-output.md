@@ -95,6 +95,33 @@ Nothing is fetched. Bodies are capped per pane with a visible truncation
 note. A missing or unreadable input other than `run.json` becomes a note in
 the page. The same run directory always yields the same bytes.
 
+## Candidate groups
+
+The tui, a plain replay and `report.html` group confirmed candidates the same
+way, for reading only. Three or more confirmed candidates that share a
+vulnerability class and a route form one group; two stay as two rows.
+Unconfirmed, `error` and `not_evaluated` candidates are never grouped.
+
+The route is the one each view shows for the candidate: the route its
+`candidate_submitted` event named, else the route in `run.json`, else the
+path of its PoC request. Routes are compared exactly as recorded: case,
+percent-encoding, the query string and the method all count, and a route
+taken from a PoC request never groups with one a candidate named. A
+candidate is never grouped when its class or route is missing, when
+`events.jsonl` and `run.json` name different classes for it, or when a view
+would show the value changed: cut short, or holding a control character, an
+escape sequence or a format character.
+
+A group lists every member's ID, and each member keeps its own row, verdict,
+oracle and evidence. Nothing is hidden and `run.json` is not changed. When at
+least one group forms, each view adds a line beside its confirmed count:
+`N confirmed · M distinct by class and route`. M counts each shared class and
+route once, and each candidate that cannot be grouped on its own, since
+nothing shows that it repeats another. A run with no group shows no such
+line. A tui replay forms a group only from candidates whose verdict events it
+has reached, and a plain replay prints groups only when it has `run.json`, as
+it does the confirmed count.
+
 ## `events.jsonl`
 
 The run's events in order, one JSON object per line: stage starts and ends,
