@@ -267,6 +267,11 @@ func TestFixedColumnsCannotShift(t *testing.T) {
 		}
 		if string(r[9:17]) == "—       " {
 			dashes++
+			// The word column starts at rune 19 ("   0:00  —         started"),
+			// so a dash padded one column too wide pushes a space into it.
+			if len(r) <= 19 || r[19] == ' ' {
+				t.Errorf("word column shifted after the —: %q", l)
+			}
 			continue // the documented exception
 		}
 		for _, c := range r[9:17] {
