@@ -10,7 +10,19 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildFrame, FrameError, report, runRoute, serialize, RUN, CAPS } from './landing-frame.mjs';
+import {
+	buildFrame,
+	FrameError,
+	goTrim,
+	report,
+	runRoute,
+	serialize,
+	show,
+	RUN,
+	CAPS,
+	MAX_ROUTE_RAW_BYTES,
+	SHOW_MAX,
+} from './landing-frame.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixture = join(site, '..', 'docs', 'demo', 'runs', RUN);
@@ -54,7 +66,7 @@ async function refused(dir, pattern) {
 	}
 	assert.ok(err instanceof FrameError, `expected a FrameError, got ${err?.name ?? 'success'}`);
 	const line = report(err);
-	assert.match(line, /^landing-frame: [\x20-\x7e]+$/, 'the report is one line of printable ASCII');
+	assert.match(line, /^landing-frame: [\u0020-\u007e]+$/, 'the report is one line of printable ASCII');
 	assert.ok(!line.includes(scratch) && !/\/(Users|home|private|tmp|var)\//.test(line), 'no host path');
 	if (pattern) assert.match(line, pattern);
 	return line;
@@ -71,7 +83,7 @@ const cases = [
 	['a space and a quote in a route', async (io) => io.events((es) => { io.submitted(3)(es).route = '/fetch "x"'; }), /route of/],
 	['an angle bracket in an agent name', async (io) => io.events((es) => { for (const e of es) if (e.agent === 'exploit-authz-5') e.agent = 'exploit-<authz>-5'; }), /agent/],
 	// round 2: errors stay ASCII and path-free
-	['an OSC escape and U+202E in candidate_count', async (io) => io.run((d) => { d.candidate_count = '\x1b]0;owned\x07\u202e6'; }), /candidate_count .*\\u001b/],
+	['an OSC escape and U+202E in candidate_count', async (io) => io.run((d) => { d.candidate_count = '\u001b]0;owned\u0007\u202e6'; }), /candidate_count .*\\u001b/],
 	['a malformed events line carrying U+202E', async (io) => io.events((es) => [...es, '{"kind":"candidate_submitted","x":"\u202e']), /events\.jsonl line \d+ is not valid JSON/],
 	['a malformed run.json', async (io) => writeFile(join(io.dir, 'run.json'), '{"run_id": "\u202e'), /run\.json is not valid JSON/],
 	['a non-string event route', async (io) => io.events((es) => { io.submitted(3)(es).route = { x: 1 }; }), /route of .* is not a string/],
@@ -96,6 +108,25 @@ const cases = [
 	['an agent over the cap', async (io) => io.events((es) => { for (const e of es) if (e.agent === 'exploit-ssti-3') e.agent = 'exploit-' + 's'.repeat(CAPS.agent); }), /longer than/],
 	['a class over the cap', async (io) => io.events((es) => { io.submitted(4)(es).class = 's'.repeat(CAPS.class + 1); }), /longer than/],
 	['a route led by U+FEFF', async (io) => io.events((es) => { io.submitted(3)(es).route = '\ufeff/fetch'; }), /route of .*\\ufeff/],
+	// round 3
+	['a negative candidate_count', async (io) => io.run((d) => { d.candidate_count = -1; }), /candidate_count is not a count: -1/],
+	['a negative confirmed_count', async (io) => io.run((d) => { d.confirmed_count = -6; }), /confirmed_count is not a count: -6/],
+	['a backtick in a class', async (io) => io.events((es) => { io.submitted(4)(es).class = 'ss`ti'; }), /class .* not plain printable ASCII/],
+	['February 30th', async (io) => io.run((d) => { d.manifest.started = '2026-02-30T01:37:40-05:00'; }), /not a real calendar time/],
+	['hour 24', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T24:00:00Z'; }), /not a real calendar time|not a valid time/],
+	['April 31st with a fraction', async (io) => io.run((d) => { d.manifest.started = '2026-04-31T06:37:40.859221Z'; }), /not a real calendar time/],
+	['minute 60', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:60:40Z'; }), /not a real calendar time|not a valid time/],
+	['an offset of +24:00', async (io) => io.run((d) => { d.manifest.started = '2026-12-14T01:37:40+24:00'; }), /impossible offset|not a valid time/],
+	// The NaN guard: month 13 never parses, so it must be refused as invalid,
+	// before the calendar round trip could see it.
+	['month 13', async (io) => io.run((d) => { d.manifest.started = '2026-13-01T00:00:00Z'; }), /is not a valid time/],
+	['a run.json route over the raw cap', async (io) => io.run((d) => { d.confirmed[0].route = 'GET /' + 'a'.repeat(MAX_ROUTE_RAW_BYTES); }), /longer than 8192 bytes/],
+	['a PoC url over the raw cap', async (io) => {
+		const p = join(io.dir, 'pocs', `${id(1)}.json`);
+		const poc = JSON.parse(await readFile(p, 'utf8'));
+		poc.poc.requests[0].url = '/' + 'a'.repeat(MAX_ROUTE_RAW_BYTES);
+		await writeFile(p, JSON.stringify(poc));
+	}, /url is longer than 8192 bytes/],
 ];
 
 for (const [name, plant, pattern] of cases) {
@@ -125,6 +156,35 @@ test('run.json routes split as runfs.SplitRoute splits them', () => {
 	assert.equal(runRoute('/fetch'), '/fetch');
 	assert.equal(runRoute('  POST   /api/x '), '/api/x');
 	assert.equal(runRoute('\ufeffGET /x'), '\ufeffGET /x'); // U+FEFF is not trimmed
+});
+
+test('a 1 MB whitespace route is refused in well under a second', async () => {
+	const dir = await planted((io) => io.events((es) => { io.submitted(3)(es).route = ' '.repeat(1 << 20) + '/fetch'; }));
+	const t0 = performance.now();
+	await refused(dir, /route of .* is longer than 8192 bytes/);
+	assert.ok(performance.now() - t0 < 250, `took ${Math.round(performance.now() - t0)} ms`);
+});
+
+test('goTrim and runRoute are linear on long whitespace', () => {
+	const t0 = performance.now();
+	assert.equal(goTrim(' '.repeat(1e6)), '');
+	assert.equal(goTrim('a' + ' '.repeat(1e6) + 'b'), 'a' + ' '.repeat(1e6) + 'b');
+	assert.equal(goTrim('\u3000x\u2028'), 'x');
+	assert.equal(runRoute('GET' + ' '.repeat(1e6) + '/x'), '/x');
+	assert.ok(performance.now() - t0 < 250, `took ${Math.round(performance.now() - t0)} ms`);
+});
+
+test('show caps a quoted value after escaping, never inside an escape', () => {
+	const exact = 'a'.repeat(SHOW_MAX - 2); // with its quotes, exactly SHOW_MAX
+	assert.equal(show(exact), JSON.stringify(exact));
+	for (const v of ['\u202e'.repeat(100), 'a\u202e'.repeat(100), 'a'.repeat(1000), 'ab\u0000'.repeat(50), 'x"\\'.repeat(60)]) {
+		const s = show(v);
+		assert.ok(s.length <= SHOW_MAX, `${s.length} > ${SHOW_MAX}`);
+		assert.match(s, /^[\u0020-\u007e]+$/);
+		assert.ok(s.endsWith('...'));
+		// What precedes "..." is whole characters and whole \uXXXX escapes.
+		assert.match(s.slice(0, -3), /^"(?:[^\\]|\\u[0-9a-f]{4}|\\["\\/bfnrt])*$/);
+	}
 });
 
 test('report never repeats an unexpected error message', () => {

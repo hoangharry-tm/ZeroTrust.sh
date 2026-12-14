@@ -31,10 +31,13 @@
 //     object, and every field read must have the type it is read as;
 //   - the verdict must be one of the four the pipeline writes, and a
 //     confirmed candidate's oracle one of its three oracles;
-//   - the start time must be an RFC 3339 string;
+//   - the start time must be an RFC 3339 string naming a real calendar
+//     time and offset (no 2026-02-30, no T24:00:00), as Go's time.Parse;
 //   - a candidate ID must be the run ID, "-" and digits, and no two
 //     candidates may share an ID or a number; every confirmed ID in
 //     run.json must belong to a candidate, and its counts must match;
+//   - a raw route field is refused over runfs.MaxRouteRawBytes before it
+//     is read at all;
 //   - model, candidate ID, class, agent and route must be printable ASCII
 //     with no space and none of < > " ' & `, within a length cap (a route
 //     within runfs.MaxRouteBytes).
@@ -52,19 +55,45 @@ const VERDICTS = new Set(['confirmed', 'unconfirmed', 'error', 'not_evaluated'])
 const ORACLES = new Set(['canary', 'oob', 'browser']);
 // Length caps in characters (every accepted value is ASCII, so also bytes).
 export const CAPS = { route: 512, model: 128, agent: 64, class: 32, id: 64 };
+// A raw route field (event, run.json or PoC URL) is refused over this many
+// UTF-8 bytes before anything else reads it, as runfs.MaxRouteRawBytes caps
+// it before CandidateRoute does.
+export const MAX_ROUTE_RAW_BYTES = 8 << 10;
 // Printable ASCII without space, quotes, angle brackets, ampersand or backtick.
 const PLAIN = /^[\x21\x23-\x25\x28-\x3b\x3d\x3f-\x5f\x61-\x7e]+$/;
 // RFC 3339 date-time, as Go's time.RFC3339Nano writes it.
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
-// Unicode White_Space, which Go's strings.TrimSpace removes. U+FEFF is not
-// in it (JavaScript's trim() would remove it).
-const WS = '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
-const goTrim = (s) => s.replace(new RegExp(`^${WS}+|${WS}+$`, 'g'), '');
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+// unicode.IsSpace, the set Go's strings.TrimSpace and SplitRoute use. U+FEFF
+// is not in it (JavaScript's trim() and \s would take it).
+const isGoSpace = (c) =>
+	c === 0x20 ||
+	(c >= 0x09 && c <= 0x0d) ||
+	c === 0x85 ||
+	c === 0xa0 ||
+	c === 0x1680 ||
+	(c >= 0x2000 && c <= 0x200a) ||
+	c === 0x2028 ||
+	c === 0x2029 ||
+	c === 0x202f ||
+	c === 0x205f ||
+	c === 0x3000;
+// strings.TrimSpace, as one linear pass from each end (none of the set is a
+// surrogate, so code units suffice).
+export const goTrim = (s) => {
+	let i = 0;
+	let j = s.length;
+	while (i < j && isGoSpace(s.charCodeAt(i))) i++;
+	while (j > i && isGoSpace(s.charCodeAt(j - 1))) j--;
+	return s.slice(i, j);
+};
 
 export class FrameError extends Error {}
 
 // A value quoted in an error message: JSON, with everything outside
-// printable ASCII escaped, cut to a readable length.
+// printable ASCII escaped, then cut to at most SHOW_MAX characters. The cut
+// falls between escaped characters, never inside a \\uXXXX sequence.
+export const SHOW_MAX = 80;
 export const show = (v) => {
 	let j;
 	try {
@@ -73,8 +102,21 @@ export const show = (v) => {
 		j = undefined;
 	}
 	if (j === undefined) j = `<${typeof v}>`;
-	if (j.length > 80) j = j.slice(0, 77) + '...';
-	return j.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+	// One piece per character of the value: a JSON escape stays whole, and a
+	// character outside printable ASCII becomes its own \\uXXXX.
+	const token = /\\u[0-9a-fA-F]{4}|\\[\s\S]|[\s\S]/g;
+	const pieces = [];
+	let len = 0;
+	let m;
+	while (len <= SHOW_MAX && (m = token.exec(j))) {
+		const c = m[0].charCodeAt(0);
+		const piece = m[0].length > 1 || (c >= 0x20 && c <= 0x7e) ? m[0] : `\\u${c.toString(16).padStart(4, '0')}`;
+		pieces.push(piece);
+		len += piece.length;
+	}
+	if (len <= SHOW_MAX && token.lastIndex === 0) return pieces.join('');
+	while (len > SHOW_MAX - 3) len -= pieces.pop().length;
+	return pieces.join('') + '...';
 };
 
 const fail = (msg) => {
@@ -101,6 +143,14 @@ const optString = (what, v) => {
 	if (typeof v !== 'string') fail(`${what} is not a string: ${show(v)}`);
 	return v;
 };
+// A raw route field: a string or nothing, within MAX_ROUTE_RAW_BYTES.
+const rawRoute = (what, v) => {
+	const s = optString(what, v);
+	if (Buffer.byteLength(s, 'utf8') > MAX_ROUTE_RAW_BYTES) {
+		fail(`${what} is longer than ${MAX_ROUTE_RAW_BYTES} bytes`);
+	}
+	return s;
+};
 const count = (what, v) => {
 	if (!Number.isInteger(v) || v < 0) fail(`${what} is not a count: ${show(v)}`);
 	return v;
@@ -114,9 +164,10 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 export const runRoute = (raw) => {
 	const r = goTrim(raw);
 	if (!r) return '';
-	const m = new RegExp(`^(\\S+)${WS}+(.*)$`, 's').exec(r);
-	const word = m ? m[1] : r;
-	if (/^[A-Z_-]+$/.test(word) && /[A-Z]/.test(word)) return m ? goTrim(m[2]) : '';
+	let k = 0;
+	while (k < r.length && !isGoSpace(r.charCodeAt(k))) k++;
+	const word = r.slice(0, k);
+	if (/^[A-Z_-]+$/.test(word) && /[A-Z]/.test(word)) return goTrim(r.slice(k));
 	return r;
 };
 
@@ -128,7 +179,7 @@ const pocPath = (poc, rel) => {
 	if (!Array.isArray(reqs)) fail(`${rel}: poc.requests is not a list`);
 	if (reqs.length === 0) return '';
 	if (!isObject(reqs[0])) fail(`${rel}: the first PoC request is not an object`);
-	let p = goTrim(optString(`${rel}: the first PoC request's url`, reqs[0].url));
+	let p = goTrim(rawRoute(`${rel}: the first PoC request's url`, reqs[0].url));
 	const l = p.toLowerCase();
 	for (const pre of ['http://', 'https://', '//']) {
 		if (l.startsWith(pre)) {
@@ -167,11 +218,22 @@ export async function buildFrame(runDir, { run: runId = RUN, selected = SELECTED
 	const model = plain('run.json model', run.model, CAPS.model);
 	if (!isObject(run.manifest)) fail('run.json has no manifest');
 	const startedRaw = run.manifest.started;
-	if (typeof startedRaw !== 'string' || !RFC3339.test(startedRaw)) {
-		fail(`run.json manifest.started is not an RFC 3339 time: ${show(startedRaw)}`);
-	}
+	const t = typeof startedRaw === 'string' ? RFC3339.exec(startedRaw) : null;
+	if (!t) fail(`run.json manifest.started is not an RFC 3339 time: ${show(startedRaw)}`);
 	const started = new Date(startedRaw);
 	if (Number.isNaN(started.getTime())) fail(`run.json manifest.started is not a valid time: ${show(startedRaw)}`);
+	// Date rolls an impossible time over (2026-02-30 becomes March 2,
+	// T24:00 the next day); Go's time.Parse refuses it. Shift the instant back
+	// to the written offset and require the same fields to come out.
+	const offset = t[8] === 'Z' ? 0 : (t[9] === '-' ? -1 : 1) * (Number(t[10]) * 60 + Number(t[11]));
+	const local = new Date(started.getTime() + offset * 60000);
+	const fields = [local.getUTCFullYear(), local.getUTCMonth() + 1, local.getUTCDate(), local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds()];
+	if (t[8] !== 'Z' && (Number(t[10]) > 23 || Number(t[11]) > 59)) {
+		fail(`run.json manifest.started has an impossible offset: ${show(startedRaw)}`);
+	}
+	if (fields.some((f, i) => f !== Number(t[i + 1]))) {
+		fail(`run.json manifest.started is not a real calendar time: ${show(startedRaw)}`);
+	}
 	const date = started.toISOString().slice(0, 10); // UTC
 	const candidateCount = count('run.json candidate_count', run.candidate_count);
 	const confirmedCount = count('run.json confirmed_count', run.confirmed_count);
@@ -185,7 +247,7 @@ export async function buildFrame(runDir, { run: runId = RUN, selected = SELECTED
 		if (!isObject(c)) fail(`run.json confirmed[${i}] is not an object`);
 		const id = plain(`run.json confirmed[${i}].id`, c.id, CAPS.id);
 		if (finals.has(id)) fail(`run.json lists ${id} as confirmed twice`);
-		finals.set(id, optString(`run.json route of ${id}`, c.route));
+		finals.set(id, rawRoute(`run.json route of ${id}`, c.route));
 	}
 
 	const events = [];
@@ -240,7 +302,7 @@ export async function buildFrame(runDir, { run: runId = RUN, selected = SELECTED
 		if (finals.has(id) !== (v.verdict === 'confirmed')) fail(`run.json and events disagree on ${id}`);
 		const verdict = v.verdict;
 
-		let route = goTrim(optString(`route of ${id}`, e.route));
+		let route = goTrim(rawRoute(`route of ${id}`, e.route));
 		let routeFrom = 'event';
 		if (!route) {
 			route = runRoute(finals.get(id) ?? '');
