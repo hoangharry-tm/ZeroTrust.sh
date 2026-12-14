@@ -159,8 +159,9 @@ func TestNoExchangeParity(t *testing.T) {
 
 // TestConfirmedRouteLabel: report.html labels a confirmed finding's route
 // as an unconfirmed one's, "Submitted route", when it is the
-// candidate_submitted event's route; without that event it shows the
-// PoC's first request, labelled as a request.
+// candidate_submitted event's route; with no route from the event or
+// run.json, one Route row says it is the PoC request's, and the PoC
+// request is not repeated in a row of its own (it is in the PoC panes).
 func TestConfirmedRouteLabel(t *testing.T) {
 	const id = "20261212-120000-cafe-001"
 	for _, withEvent := range []bool{true, false} {
@@ -175,10 +176,10 @@ func TestConfirmedRouteLabel(t *testing.T) {
 		page := reportPage(t, dir)
 		want := `<dt class="lab">Submitted route</dt><dd>GET /items</dd>`
 		if !withEvent {
-			want = `<dt class="lab">PoC request</dt><dd>GET http://zt-target/items?id=1</dd>`
+			want = `<dt class="lab">Route</dt><dd>GET /items · from the PoC request (the candidate named none)</dd>`
 		}
-		if !strings.Contains(page, want) || strings.Contains(page, "Submitted request") {
-			t.Errorf("event %v: report.html lacks %q, or still says Submitted request", withEvent, want)
+		if !strings.Contains(page, want) || strings.Contains(page, "Submitted request") || strings.Contains(page, `<dt class="lab">PoC request</dt>`) {
+			t.Errorf("event %v: report.html lacks %q, or still says Submitted request, or repeats the PoC request", withEvent, want)
 		}
 	}
 }

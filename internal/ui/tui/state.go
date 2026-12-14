@@ -182,18 +182,21 @@ type verdict struct {
 }
 
 type candidate struct {
-	ID        string // key of the raw candidate ID; never displayed as is
-	Num       int
-	Class     string
-	Title     string
-	Method    string
-	Route     string
-	Agent     string
-	Submitted time.Time
-	Verdicts  []verdict
-	Final     string   // classified final verdict from run.json, "" to derive from Verdicts
-	FinalRaw  string   // rawVerdict of run.json's value when Final is unknown
-	Notes     []string // run.json notes for an unconfirmed candidate
+	ID     string // key of the raw candidate ID; never displayed as is
+	Num    int
+	Class  string
+	Title  string
+	Method string // the candidate_submitted event's
+	Route  string // the candidate_submitted event's
+	// finalRoute is run.json's route for a confirmed candidate, which
+	// carries its own method; route decides which one is shown.
+	finalRoute string
+	Agent      string
+	Submitted  time.Time
+	Verdicts   []verdict
+	Final      string   // classified final verdict from run.json, "" to derive from Verdicts
+	FinalRaw   string   // rawVerdict of run.json's value when Final is unknown
+	Notes      []string // run.json notes for an unconfirmed candidate
 	// submitted is set by the first candidate_submitted event, with rawID
 	// its raw ID, cut to maxNoteText bytes: a note names it if run.json
 	// does not list it (merge). Never displayed otherwise.
@@ -565,25 +568,32 @@ func (c *candidate) detailOf(a *artifacts) string {
 	return ""
 }
 
-// routeFromPoC is the route taken from the PoC request for a candidate
-// that names none (no route in its candidate_submitted event or run.json):
-// the method and path of its pocs file's first PoC request
-// (runfs.PoCRoute), as report.html takes it, for a candidate whose pocs
-// file the pane may use (pocsShown), which only a confirmed one's is. The
-// table shows the path, faint; the evidence pane both. path is ""
-// otherwise.
-func (c *candidate) routeFromPoC(a *artifacts) (method, path string) {
-	if displayRoute(c.Method, c.Route) != "" || !a.pocsShown(c) {
-		return "", ""
-	}
-	r := a.pocRoute[c.ID]
-	return r[0], r[1]
+// route is the candidate's route and its source, by the order report.html
+// shares (runfs.CandidateRoute): its candidate_submitted event's, else
+// run.json's, else, for a candidate whose pocs file the pane may use
+// (pocsShown, which only a confirmed one's is), its PoC request's. The
+// table shows one from the PoC as its path alone, faint; the evidence pane
+// gives its method and says where it came from.
+func (c *candidate) route(a *artifacts) (method, target string, from runfs.RouteFrom) {
+	p := a.pocRoute[c.ID]
+	return runfs.CandidateRoute(c.Method, c.Route, c.finalRoute, a.pocsShown(c), p[0], p[1])
 }
 
-// pocRouteWords is routeFromPoC as the filter matches it: method and path.
-func pocRouteWords(c *candidate, a *artifacts) string {
-	m, p := c.routeFromPoC(a)
-	return strings.TrimSpace(m + " " + p)
+// routeShown is the method and target the table lays out (displayRoute):
+// a route from the PoC request without its method.
+func (c *candidate) routeShown(a *artifacts) (method, target string) {
+	m, t, from := c.route(a)
+	if from == runfs.RouteFromPoC {
+		m = ""
+	}
+	return m, t
+}
+
+// routeWords is the route as the filter matches it: method and target,
+// whatever its source.
+func routeWords(c *candidate, a *artifacts) string {
+	m, t, _ := c.route(a)
+	return strings.TrimSpace(m + " " + t)
 }
 
 // oracleName is oracleOf's oracle alone.

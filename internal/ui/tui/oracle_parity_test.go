@@ -423,6 +423,85 @@ func TestPoCRouteParity(t *testing.T) {
 	}
 }
 
+// TestCandidateRouteParity: both views take a candidate's route by the
+// one order (runfs.CandidateRoute): the event's route, else run.json's,
+// else, confirmed only, the PoC request's. A method alone, or a route of
+// spaces, is no route. Each case checks the table's route, whether it is
+// marked as the PoC's, and the detail rows that name its source.
+func TestCandidateRouteParity(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">Route[^<]*</span>([^<]*)</span>`)
+	for _, tc := range []struct {
+		name               string
+		evMethod, evRoute  string // the candidate_submitted event's
+		runRoute           string // run.json's
+		tuiWant, pageWant  string // the table's route in each view
+		poc                bool   // marked as the PoC's
+		submitted, request bool   // report.html's Submitted route / PoC request rows
+	}{
+		{"no event route, run.json /fetch", "", "", "GET /fetch", "GET /fetch", "GET /fetch", false, false, true},
+		{"no event route, run.json another route", "", "", "POST /api/notes/1", "POST /api/notes/1", "POST /api/notes/1", false, false, true},
+		{"an event method, no route", "GET", "", "", "/reflect", "/reflect", true, false, false},
+		{"an event route of spaces, run.json /fetch", "GET", "   ", "GET /fetch", "GET /fetch", "GET /fetch", false, false, true},
+		{"an event route beats run.json's", "GET", " /items ", "GET /fetch", "GET /items", "GET /items", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			entry := map[string]any{"id": id, "class": "xss"}
+			if tc.runRoute != "" {
+				entry["route"] = tc.runRoute
+			}
+			writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "confirmed": []map[string]any{entry}})
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f := pocFinding(id, "/reflect?q=1", core.Evidence{Kind: core.OracleBrowser})
+			f.PoC.Requests[0].URL = "http://zt-target:8080/reflect?q=1"
+			writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
+			v := replayAll(t, dir, []events.Event{
+				{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "xss", Method: tc.evMethod, Route: tc.evRoute},
+				{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "xss", Verdict: "confirmed"},
+			}, nil)
+			c := v.m.st.candByID[id]
+			row := v.m.candRow(c, candColumns(116, 1), 116, false)
+			var cell seg
+			for _, s := range row {
+				if strings.TrimSpace(s.text) == tc.tuiWant {
+					cell = s
+				}
+			}
+			if cell.text == "" {
+				t.Fatalf("TUI row lacks %q: %q", tc.tuiWant, lineText(row))
+			}
+			if faint := cell.role == rFaint; faint != tc.poc {
+				t.Errorf("TUI route %q faint: %v, want %v", tc.tuiWant, faint, tc.poc)
+			}
+			v.m.w, v.m.h, v.m.candSel = 120, 44, id
+			frame := plain(v.m.render())
+			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
+				t.Errorf("TUI ROUTE row shown: %v, want %v", got, tc.poc)
+			}
+			if got := strings.Contains(frame, "from the PoC request"); got != tc.poc {
+				t.Errorf("TUI names the PoC as the route's source: %v, want %v", got, tc.poc)
+			}
+			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
+			if len(pm) != 1 || pm[0][2] != tc.pageWant || (pm[0][1] == " poc") != tc.poc {
+				t.Errorf("report.html route cell %q, want %q (from the PoC: %v)", pm, tc.pageWant, tc.poc)
+			}
+			if got := strings.Contains(v.page, `<dt class="lab">Route</dt><dd>GET /reflect · from the PoC request (the candidate named none)</dd>`); got != tc.poc {
+				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
+			}
+			if got := strings.Contains(v.page, `<dt class="lab">Submitted route</dt>`); got != tc.submitted {
+				t.Errorf("report.html Submitted route row shown: %v, want %v", got, tc.submitted)
+			}
+			if got := strings.Contains(v.page, `<dt class="lab">PoC request</dt><dd>GET http://zt-target:8080/reflect?q=1</dd>`); got != tc.request {
+				t.Errorf("report.html PoC request row shown: %v, want %v", got, tc.request)
+			}
+		})
+	}
+}
+
 // TestPoCRouteSanitised: the PoC request's path is agent-written, so the
 // route taken from it is sanitised before the table shows it.
 func TestPoCRouteSanitised(t *testing.T) {

@@ -335,16 +335,6 @@ func (ix eventIndex) add(e events.Event) {
 	}
 }
 
-// splitRoute splits "GET /items" into its method and target. A target
-// without a leading method returns method "".
-func splitRoute(r string) (method, target string) {
-	r = strings.TrimSpace(r)
-	if m, t, ok := strings.Cut(r, " "); ok && m != "" && strings.ToUpper(m) == m && !strings.ContainsAny(m, "/:") {
-		return m, strings.TrimSpace(t)
-	}
-	return "", r
-}
-
 // pathOnly reduces a route target or URL to its path: no scheme, host,
 // query or fragment.
 func pathOnly(target string) string {
@@ -566,15 +556,22 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 	for n, c := range r.Confirmed {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(c.Class)}
 		fv.Verdict, fv.Word = verdictView(string(core.VerdictConfirmed))
-		// The table's route has one source for every row: the submitted
-		// request in events.jsonl. Without events, run.json's route.
-		sub, haveSub := ix.submitted[c.ID]
-		full := ""
-		if haveSub {
-			fv.Route = line(methodPath(sub.Method, sub.Route))
-			full = eventRoute(sub)
+		f, havePoC := in.pocs[c.ID]
+		// The route, by the order every view shares
+		// (runfs.CandidateRoute): the candidate_submitted event's, else
+		// run.json's, else the PoC request's. One from the PoC is its
+		// path alone in the table, marked; its detail row gives the
+		// method.
+		sub := ix.submitted[c.ID]
+		pocM, pocP := "", ""
+		if havePoC {
+			pocM, pocP = runfs.PoCRoute(f)
+		}
+		rm, rt, from := runfs.CandidateRoute(sub.Method, sub.Route, c.Route, true, pocM, pocP)
+		if from == runfs.RouteFromPoC {
+			fv.Route, fv.RouteFromPoC = line(rt), true
 		} else {
-			fv.Route = line(methodPath(splitRoute(c.Route)))
+			fv.Route = line(methodPath(rm, rt))
 		}
 		fv.Title = text(c.Title)
 		loc := c.File
@@ -589,26 +586,22 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			{Label: "Specialist", Value: line(c.Specialist)},
 			{Label: "PoC file", Value: line(c.PoCPath)},
 		}
-		f, havePoC := in.pocs[c.ID]
-		// The candidate_submitted event's route is the finding's
-		// location, as for an unconfirmed entry: "Submitted route".
-		// Without that event, the PoC's first request, which is a
-		// request, under its own label.
-		if full != "" {
-			fv.Meta = append(fv.Meta, kv{Label: "Submitted route", Value: line(full)})
-		} else if havePoC && len(f.PoC.Requests) > 0 {
-			fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
-		}
-		// No source named a route: the PoC request's path in the table,
-		// marked as such, and its method and path in the detail
-		// (runfs.PoCRoute), as the TUI shows them.
-		if fv.Route == "" && havePoC {
-			if meth, p := runfs.PoCRoute(f); p != "" {
-				fv.Route, fv.RouteFromPoC = line(p), true
-				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(runfs.PoCRouteText(meth, p))})
+		// The event's route is the finding's location, as for an
+		// unconfirmed entry: "Submitted route". run.json's: the PoC's
+		// first request beside it, a request, under its own label. The
+		// PoC's: one Route row, which says so; the request itself is in
+		// the PoC panes below.
+		switch from {
+		case runfs.RouteFromEvent:
+			fv.Meta = append(fv.Meta, kv{Label: "Submitted route", Value: line(strings.TrimSpace(rm + " " + rt))})
+		case runfs.RouteFromPoC:
+			fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(runfs.PoCRouteText(rm, rt))})
+		default:
+			if havePoC && len(f.PoC.Requests) > 0 {
+				fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
 			}
 		}
-		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {
+		if strings.TrimSpace(c.Route) != "" && line(methodPath(runfs.SplitRoute(c.Route))) != fv.Route {
 			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})
 		}
 		// Proven by: the shared rule (runfs.ConfirmingOracle), for an
@@ -643,10 +636,14 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		fv := findingView{Short: line(shortID(r.RunID, c.ID)), Class: line(string(c.Class)), Title: text(c.Title)}
 		// An entry in the unconfirmed list never shows as confirmed.
 		fv.Verdict, fv.Word = listedView(runfs.Listing{Verdict: c.Verdict})
+		// The route by the shared order (runfs.CandidateRoute): run.json
+		// records none for an unconfirmed entry, and only a confirmed one
+		// has a PoC.
+		sub := ix.submitted[c.ID]
 		full := ""
-		if sub, ok := ix.submitted[c.ID]; ok {
-			fv.Route = line(methodPath(sub.Method, sub.Route))
-			full = eventRoute(sub)
+		if rm, rt, from := runfs.CandidateRoute(sub.Method, sub.Route, "", false, "", ""); from == runfs.RouteFromEvent {
+			fv.Route = line(methodPath(rm, rt))
+			full = strings.TrimSpace(rm + " " + rt)
 		}
 		fv.Notes = texts(c.Notes)
 		why := strings.Join(c.Notes, "; ")

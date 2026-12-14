@@ -39,3 +39,43 @@ func TestPoCRouteText(t *testing.T) {
 		t.Errorf("no method: %q", got)
 	}
 }
+
+func TestCandidateRoute(t *testing.T) {
+	type out struct {
+		m, t string
+		from RouteFrom
+	}
+	for _, tc := range []struct {
+		name          string
+		evM, evR, run string
+		confirmed     bool
+		pocM, pocP    string
+		want          out
+	}{
+		{"the event's", " GET ", " /fetch ", "POST /other", true, "GET", "/poc", out{"GET", "/fetch", RouteFromEvent}},
+		{"event empty, run.json's", "", "", "GET /fetch", true, "GET", "/poc", out{"GET", "/fetch", RouteFromRunJSON}},
+		{"a method alone names none", "GET", "", "POST /submit", true, "", "", out{"POST", "/submit", RouteFromRunJSON}},
+		{"spaces alone name none", "GET", "   ", "/fetch", false, "", "", out{"", "/fetch", RouteFromRunJSON}},
+		{"run.json spaces", "", "", "  ", true, "GET", "/poc", out{"GET", "/poc", RouteFromPoC}},
+		{"the PoC's, confirmed only", "", "", "", false, "GET", "/poc", out{"", "", RouteNamedNone}},
+		{"no PoC path", "", "", "", true, "GET", " ", out{"", "", RouteNamedNone}},
+	} {
+		m, tg, from := CandidateRoute(tc.evM, tc.evR, tc.run, tc.confirmed, tc.pocM, tc.pocP)
+		if got := (out{m, tg, from}); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	for in, want := range map[string][2]string{
+		"GET /items":   {"GET", "/items"},
+		"  POST  /a  ": {"POST", "/a"},
+		"/items":       {"", "/items"},
+		"get /items":   {"", "get /items"},
+		"GET":          {"", "GET"},
+		"HTTP://x /a":  {"", "HTTP://x /a"},
+		"A/B /c":       {"", "A/B /c"},
+	} {
+		if m, tg := SplitRoute(in); [2]string{m, tg} != want {
+			t.Errorf("SplitRoute(%q) = %q %q, want %q", in, m, tg, want)
+		}
+	}
+}

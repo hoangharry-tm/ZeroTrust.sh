@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden report")
@@ -574,7 +576,7 @@ func TestRouteHelpers(t *testing.T) {
 		"/api/notes/{id}":                   "/api/notes/{id}",
 		"POST /submit#frag":                 "POST /submit",
 	} {
-		if got := methodPath(splitRoute(in)); got != want {
+		if got := methodPath(runfs.SplitRoute(in)); got != want {
 			t.Errorf("methodPath(%q) = %q, want %q", in, got, want)
 		}
 	}

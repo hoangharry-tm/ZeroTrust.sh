@@ -954,11 +954,11 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 		marker = seg{text: theme.SelectionMarker, role: rAccent}
 	}
 	word, wr := verdictCell(v)
-	route, rr := dash(displayRoute(c.Method, c.Route))
 	// Taken from the PoC request: the path alone, the column's shape for
 	// every row, faint; the evidence pane gives the method and says so.
-	if _, p := c.routeFromPoC(&m.arts); p != "" {
-		route, rr = p, rFaint
+	route, rr := dash(displayRoute(c.routeShown(&m.arts)))
+	if _, _, from := c.route(&m.arts); from == runfs.RouteFromPoC {
+		rr = rFaint
 	}
 	orc, or := dash(c.oracleName(&m.arts))
 	cls, cr := dash(c.Class)

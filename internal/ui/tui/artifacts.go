@@ -607,9 +607,7 @@ func (s *runState) merge(a *artifacts) {
 		if c.Title == "" {
 			c.Title = f.Title
 		}
-		if c.Route == "" {
-			c.Route = f.Route
-		}
+		c.finalRoute = f.Route
 		if c.Agent == "" {
 			c.Agent = f.Agent
 		}

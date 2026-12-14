@@ -301,7 +301,7 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		labels = append(labels, labelRows(iw, "EVIDENCE", evCap, rAccent, 1)...)
 	}
 	if ih >= 22 {
-		if meth, p := c.routeFromPoC(&m.arts); p != "" {
+		if meth, p, from := c.route(&m.arts); from == runfs.RouteFromPoC {
 			labels = append(labels, labelRows(iw, "ROUTE", wordWrap(runfs.PoCRouteText(meth, p), vw), rMuted, 2)...)
 		}
 		t, tr := dash(c.Title)
