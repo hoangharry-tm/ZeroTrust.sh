@@ -73,12 +73,13 @@ import (
 //
 //   - surplus counts the calls over all of events.jsonl, as its entries
 //     are counted up to the end of the attack stage, so whether a frame
-//     shows a call its entry (not only the reason it gives) can depend on
-//     calls replayed later;
+//     shows a call its entry, and which true reason it gives when it does
+//     not, can depend on calls replayed later;
 //   - the entries are counted (count, ord) up to the attack stage's end as
 //     the whole log leaves it: the last stage_ended, or none if the stage
-//     started again after it, so whether an entry is at the call's place
-//     can depend on an end replayed later.
+//     started again after it, so whether an entry is at the call's place,
+//     and which true reason a frame gives, can depend on an end replayed
+//     later.
 //
 // The reasons name neither: no count of calls or entries, no entry's place
 // before the frame has replayed that end, no end the frame has not
@@ -433,7 +434,7 @@ func (f callFrame) alone() bool {
 
 // callMatchable reports whether a call may be matched to an entry: its
 // request is known (key), the view shows its route, its window is known
-// at both ends (whole), it is whole and agrees with its return,
+// at both ends (whole), it is not cut and agrees with its return,
 // for http_request the tool got an HTTP status, and for xss_check the
 // tool returned no error. An http_request with no status may have sent
 // nothing, and an xss_check that failed may have made no visit: an entry
@@ -605,14 +606,14 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // (see the top of this file), else what the call's own events carry, with
 // a source that says why no entry is shown. A replay plans the matches
 // from all its events at load, so the frame judges the call's others from
-// the events it has applied (callPlan.at). Whether it shows the entry can
-// still depend on later events in the two ways the top of this file lists
-// (surplus's count of calls over all of events.jsonl, and the end of the
-// attack stage the entries are counted up to); everything else it
-// decides from the events it has applied. Its reason names neither: no
-// count of calls or entries, no entry's place before that end is
-// replayed, and no start, end or second start of the attack stage it has
-// not replayed.
+// the events it has applied (callPlan.at). Whether it shows the entry,
+// and which true reason it gives when it does not, can still depend on
+// later events in the two ways the top of this file lists (surplus's
+// count of calls over all of events.jsonl, and the end of the attack
+// stage the entries are counted up to); everything else it decides from
+// the events it has applied. Its reason names neither: no count of calls
+// or entries, no entry's place before that end is replayed, and no
+// start, end or second start of the attack stage it has not replayed.
 // Only a call that has returned there is shown its entry: an open call's
 // entry is the future.
 func callExchange(k *toolCall, a artifacts, n int) *exchange {
@@ -789,16 +790,14 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 			}
 			x.Source += "; proxy.jsonl has more entries with its method and route" + upTo + " than events.jsonl has calls that may have sent them, so other traffic used them and none is shown"
 			x.Brief = "events.jsonl · more proxy entries on its route than calls, none shown"
-		case m.ord == 0 && !ended:
-			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is not among the entries on this method and route that this view counts, so it has no place in their order and is not shown as this call's"
+		case !ended:
+			// The entry's place is counted up to an end the frame has not
+			// replayed, which may leave the entry out of the count, so
+			// neither its place nor that end is named.
+			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is not, so far, at this call's place among the entries on this method and route that this view counts: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		case m.ord == 0:
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is stamped after the attack stage ended, so it has no place among the entries counted up to that end and is not shown as this call's"
-			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
-		case !complete && !endSeen:
-			// The entry's place is counted up to an end the frame has not
-			// replayed, so it is not named.
-			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, is not, so far, at this call's place among the entries on this method and route that this view counts: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window is out of order, none shown"
 		default:
 			// The entries are counted up to the end of the attack stage,
