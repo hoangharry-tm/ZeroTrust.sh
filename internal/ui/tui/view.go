@@ -927,7 +927,9 @@ func (m *model) callCells(r leftRow, tw int) line {
 // cannot show "METHOD route" whole: the route, which tells one call from
 // another, keeps the rest of the row. Every standard method (at most
 // seven letters) fits, so only a long, odd method is cut further, to
-// seven columns and "…"; the call's REQUEST head shows it whole.
+// seven columns and "…"; the call's REQUEST head shows it whole. A mark
+// (⟦…⟧) the cut would fall inside is dropped whole, as runfs's caps drop
+// it, so the method may show shorter, as "…" alone at the least.
 const callMethodCols = 8
 
 // callRoute is a call row's "METHOD route" within w columns, by the rule
@@ -937,15 +939,23 @@ func callRoute(method, route string, w int) string {
 	if width(full) <= w || width(method) <= callMethodCols {
 		return full
 	}
-	return displayRoute(ansi.Truncate(method, callMethodCols, "…"), route)
+	short := strings.TrimSuffix(ansi.Truncate(method, callMethodCols, "…"), "…")
+	if i := strings.LastIndex(short, "⟦"); i >= 0 && !strings.Contains(short[i:], "⟧") {
+		short = short[:i]
+	}
+	return displayRoute(short+"…", route)
 }
 
 // displayRoute is "METHOD route", both as every view shows them (a
 // candidate's routeShown, a call's shown), with the route percent-decoded
-// for reading, then sanitised again: decoding can produce control bytes.
+// for reading when that shows it whole: the decoded form is used only
+// when it reads the same sanitised and trimmed (no control, line break,
+// escape or format character, no whitespace at either end), else the
+// route is shown as it came, so decoding never hides a character or
+// leaves the route blank.
 func displayRoute(method, route string) string {
 	r := route
-	if d, err := url.PathUnescape(route); err == nil {
+	if d, err := url.PathUnescape(route); err == nil && d == strings.TrimSpace(d) && sanitize.Line(d) == d {
 		r = d
 	}
 	return cell(strings.TrimSpace(method + " " + r))

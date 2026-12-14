@@ -162,6 +162,26 @@ func TestHiddenCharactersNoted(t *testing.T) {
 	}
 }
 
+// TestDisplayRouteDecodes: a route is shown percent-decoded only when the
+// decoded form reads the same sanitised and trimmed; else as it came, so
+// decoding never blanks a route or hides a character.
+func TestDisplayRouteDecodes(t *testing.T) {
+	for _, tc := range []struct{ method, route, want string }{
+		{"GET", "/items?id=0%20UNION%20SELECT", "GET /items?id=0 UNION SELECT"},
+		{"", "%20", "%20"},
+		{"", "%0a", "%0a"},
+		{"GET", "/a%20", "GET /a%20"},
+		{"", "/%1b%5b31m", "/%1b%5b31m"},
+		{"GET", "/%E2%80%AEx", "GET /%E2%80%AEx"},
+		{"GET", "/%ff", "GET /%ff"},
+		{"GET", "/%zz", "GET /%zz"},
+	} {
+		if got := displayRoute(tc.method, tc.route); got != tc.want {
+			t.Errorf("displayRoute(%q, %q) = %q, want %q", tc.method, tc.route, got, tc.want)
+		}
+	}
+}
+
 // TestUnmatchableCallsTakeNoPart: a call that is never matched (no route
 // shown, or a route past the matching limit) is left out of the plan, so
 // it does not overlap a matchable call whose key it would share: that

@@ -345,6 +345,11 @@ func TestCallRoute(t *testing.T) {
 		{"MMMMMMMMM", long, 20, "MMMMMMM… /items?id=1 UNION SELECT value FROM secrets"},
 		{"MMMMMMMMM", "/r", 20, "MMMMMMMMM /r"},
 		{"MMMMMMMMM", "/r", 11, "MMMMMMM… /r"},
+		{"MMMMMMMMM", "/r", 12, "MMMMMMMMM /r"}, // an exact fit is whole
+		// A mark the cut falls inside is dropped whole.
+		{"M⟦U+202E⟧MMMMMMM", long, 20, "M… /items?id=1 UNION SELECT value FROM secrets"},
+		{"⟦U+202E⟧MMMMMMM", long, 20, "… /items?id=1 UNION SELECT value FROM secrets"},
+		{"MMMMMMM⟦U+202E⟧", long, 20, "MMMMMMM… /items?id=1 UNION SELECT value FROM secrets"},
 	} {
 		if got := callRoute(tc.method, tc.route, tc.w); got != tc.want {
 			t.Errorf("callRoute(%q, %q, %d) = %q, want %q", tc.method, tc.route, tc.w, got, tc.want)
