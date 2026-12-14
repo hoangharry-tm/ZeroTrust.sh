@@ -292,7 +292,7 @@ func TestViewPlainRunJSONWarnings(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a mode-000 file")
 	}
-	hostile := filepath.Join(t.TempDir(), "run\x1b[31m‮\nX")
+	hostile := filepath.Join(t.TempDir(), "run\x1b[31m\u202e\nX")
 	if err := os.Mkdir(hostile, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestViewPlainRunJSONWarnings(t *testing.T) {
 	}
 	w := errOut.String()
 	if !strings.HasPrefix(w, "zerotrust: warning: run.json unreadable: ") || !strings.Contains(w, "permission denied") ||
-		strings.Count(w, "\n") != 1 || strings.ContainsAny(w, "\x1b‮") || !strings.Contains(w, "␤X") {
+		strings.Count(w, "\n") != 1 || strings.ContainsAny(w, "\x1b\u202e") || !strings.Contains(w, "␤X") {
 		t.Errorf("stderr = %q, want one sanitised line", w)
 	}
 }
