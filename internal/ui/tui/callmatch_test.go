@@ -2042,3 +2042,41 @@ func TestReplayUntimedEndScope(t *testing.T) {
 		t.Errorf("after an untimed end: %q", got[5])
 	}
 }
+
+// TestCallTimeIsWhole: the CALL pane gives a duration only for a call
+// whose window is known at both ends (whole); a return stamped before
+// the call began, an orphan return and an execute_tool with no time
+// give "—".
+func TestCallTimeIsWhole(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	untimed := ev(t0, 0, events.EventToolCalled, "x", "http_request", "GET", "/a", 0)
+	untimed.Time = time.Time{}
+	for name, c := range map[string]struct {
+		evs  []events.Event
+		want string
+	}{
+		"whole": {[]events.Event{
+			ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+			ev(t0, 1250*ms, events.EventToolReturned, "x", "http_request", "GET", "/a", 200)}, "250ms"},
+		"a return stamped before its start": {[]events.Event{
+			ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+			ev(t0, 0, events.EventToolReturned, "x", "http_request", "GET", "/a", 200)}, "—"},
+		"an orphan return": {[]events.Event{
+			ev(t0, time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200)}, "—"},
+		"an execute_tool with no time": {[]events.Event{
+			untimed,
+			ev(t0, 2*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200)}, "—"},
+	} {
+		m := replayModel(t, seqd(t0, c.evs...), 120, 44, modeNone, true)
+		got := ""
+		for _, l := range m.callDetail(m.st.agentByName["x"].Calls[0], 100, 40, false).foot {
+			if txt := lineText(l); strings.HasPrefix(txt, " TIME") {
+				got = strings.TrimSpace(strings.TrimPrefix(txt, " TIME"))
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: TIME %q, want %q", name, got, c.want)
+		}
+	}
+}

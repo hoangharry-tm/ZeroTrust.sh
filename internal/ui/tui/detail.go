@@ -409,8 +409,10 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 		}
 		return dv
 	}
+	// A duration only for a call whose window is whole (toolCall.mayEnd):
+	// an untimed or back-stamped end, or an orphan return, has none.
 	dur := "—"
-	if k.Done && !k.Returned.IsZero() {
+	if whole(k) {
 		dur = fmtCall(k.Returned.Sub(k.Called))
 	}
 	var labels []line
