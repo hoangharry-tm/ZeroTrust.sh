@@ -154,11 +154,14 @@ const rows = [...frame.candidates].sort(
 	.v-unconfirmed { color: var(--zt-text-muted); }
 	.v-not_evaluated { color: var(--zt-text-faint); }
 
-	/* Narrower than the table's columns need (735px with these fonts), the
-	   rows stack instead of scrolling out of sight: verdict, number, class
-	   and oracle on one line, the route and the reason below at full width.
-	   The header row stays for screen readers only. */
-	@container excerpt (max-width: 734px) {
+	/* Narrower than the table's columns need (735px with these fonts, and
+	   a container can be a fraction of a pixel wide), the rows stack
+	   instead of scrolling out of sight: verdict, number, class and oracle
+	   on one line, the route and the reason below at full width. The
+	   breakpoint keeps 25px of headroom over the measured need, for a
+	   fallback font or a rounding the measure did not see. The header row
+	   stays for screen readers only. */
+	@container excerpt (width < 760px) {
 		tbody,
 		td {
 			display: block;
