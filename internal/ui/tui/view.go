@@ -952,12 +952,9 @@ func callRoute(method, route string, w int) string {
 // for reading when that hides nothing: the decoded form is used only when
 // it reads the same sanitised and trimmed (no control, line break, escape
 // or format character, Hangul filler such as U+3164 or U+115F, or
-// whitespace at either end: sanitising marks or drops those), holds no
-// U+2800 (a braille pattern that prints blank), and shows at least one
-// character that is neither whitespace nor a combining mark (a lone
-// U+0301 prints nothing of its own). Else the route is shown as it came,
-// so decoding never leaves a route visually blank or hides a character in
-// it.
+// whitespace at either end: sanitising marks or drops those) and reads as
+// text (readsAsText). Else the route is shown as it came, so decoding
+// never leaves a route visually blank or hides a character in it.
 //
 // Two routes may still read alike, one decoded and one as it came
 // ("/a%2520" decodes to the "/a%20" another route shows undecoded): that
@@ -970,19 +967,26 @@ func displayRoute(method, route string) string {
 	return cell(strings.TrimSpace(method + " " + r))
 }
 
-// readsAsText reports whether s holds no U+2800 and at least one
-// character that prints something of its own: not whitespace and not a
-// combining mark.
+// readsAsText reports whether every character of s is assigned a
+// category a terminal prints as such, and at least one prints something
+// of its own. It refuses a private-use character (U+E000), a noncharacter
+// (U+FDD0, U+FFFF) or any unassigned code point (U+0378, U+2065, U+E0080):
+// none is in the categories named below (Go's unicode.C would let them in,
+// as it covers unassigned code points too). It refuses U+2800, a braille
+// pattern that prints blank. sanitize.Line passes all of these as they
+// are. Of the rest, one must be graphic and neither whitespace nor a
+// combining mark (a lone U+0301 prints nothing of its own).
 func readsAsText(s string) bool {
-	if strings.ContainsRune(s, '\u2800') {
-		return false
-	}
+	text := false
 	for _, r := range s {
-		if !unicode.IsSpace(r) && !unicode.In(r, unicode.Mn, unicode.Me) {
-			return true
+		switch {
+		case r == '\u2800', !unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Cs):
+			return false
+		case unicode.IsGraphic(r) && !unicode.IsSpace(r) && !unicode.In(r, unicode.Mn, unicode.Me):
+			text = true
 		}
 	}
-	return false
+	return text
 }
 
 // ---- candidates table ---------------------------------------------------

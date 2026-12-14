@@ -188,15 +188,21 @@ func TestDisplayRouteDecodes(t *testing.T) {
 		{"GET", "/%E2%80%AEx", "GET /%E2%80%AEx"},
 		{"GET", "/%ff", "GET /%ff"},
 		{"GET", "/%zz", "GET /%zz"},
-		{"GET", "%E2%A0%80", "GET %E2%A0%80"},       // U+2800 alone
-		{"GET", "/a%E2%A0%80", "GET /a%E2%A0%80"},   // U+2800 anywhere
-		{"GET", "%CC%81", "GET %CC%81"},             // a lone combining mark
-		{"GET", "%CC%81%CC%81", "GET %CC%81%CC%81"}, //
-		{"GET", "%E3%85%A4", "GET %E3%85%A4"},       // U+3164
-		{"GET", "%E1%85%9F", "GET %E1%85%9F"},       // U+115F
-		{"GET", "/a%2520", "GET /a%20"},             // reads like "/a%20" undecoded: the REQUEST line tells them apart
-		{"GET", "/caf%C3%A9", "GET /caf\u00e9"},     //
-		{"GET", "/e%CC%81", "GET /e\u0301"},         // a mark on a letter
+		{"GET", "%E2%A0%80", "GET %E2%A0%80"},           // U+2800 alone
+		{"GET", "/a%E2%A0%80", "GET /a%E2%A0%80"},       // U+2800 anywhere
+		{"GET", "%CC%81", "GET %CC%81"},                 // a lone combining mark
+		{"GET", "%CC%81%CC%81", "GET %CC%81%CC%81"},     //
+		{"GET", "%E3%85%A4", "GET %E3%85%A4"},           // U+3164
+		{"GET", "%E1%85%9F", "GET %E1%85%9F"},           // U+115F
+		{"GET", "/a%2520", "GET /a%20"},                 // reads like "/a%20" undecoded: the REQUEST line tells them apart
+		{"GET", "/caf%C3%A9", "GET /caf\u00e9"},         //
+		{"GET", "/e%CC%81", "GET /e\u0301"},             // a mark on a letter
+		{"GET", "%E2%81%A5", "GET %E2%81%A5"},           // U+2065, unassigned
+		{"GET", "/a%F3%A0%82%80", "GET /a%F3%A0%82%80"}, // U+E0080, unassigned
+		{"GET", "%CD%B8", "GET %CD%B8"},                 // U+0378, unassigned
+		{"GET", "/a%EE%80%80", "GET /a%EE%80%80"},       // U+E000, private use
+		{"GET", "%EF%BF%BF", "GET %EF%BF%BF"},           // U+FFFF, a noncharacter
+		{"GET", "/%EF%B7%90", "GET /%EF%B7%90"},         // U+FDD0, a noncharacter
 	} {
 		if got := displayRoute(tc.method, tc.route); got != tc.want {
 			t.Errorf("displayRoute(%q, %q) = %q, want %q", tc.method, tc.route, got, tc.want)
