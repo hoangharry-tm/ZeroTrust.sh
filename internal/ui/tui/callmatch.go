@@ -21,9 +21,17 @@ import (
 //
 //   - time: it is the one entry with the call's method and route logged
 //     between the call's execute_tool and tool_returned events;
-//   - order: it is the k-th entry with that method and route logged within
-//     the attack stage, and the call is the k-th call on that method and
-//     route.
+//   - order: it is the k-th entry with that method and route in
+//     proxy.jsonl up to the end of the attack stage, and the call is the
+//     k-th call on that method and route.
+//
+// The order counts from the start of proxy.jsonl, not from the start of
+// the attack stage: a proxy clock behind the events' could stamp the
+// first call's entry before the stage began, and leaving it out would
+// shift every later count onto the wrong entry. An entry on the route
+// really logged before the attack (by another stage) is counted too; it
+// can only put the order out, so the call is shown no entry and says the
+// order disagrees.
 //
 // The time reading alone would take the wrong entry if the proxy's clock
 // (the container's) ran ahead of or behind the events' (the host's) by
@@ -50,7 +58,8 @@ import (
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
 // first two, and, while there is only one, its exchange and its place
-// among the route's entries in the attack stage (0 if outside it).
+// among the route's entries up to the end of the attack stage (0 if
+// logged after it).
 type callMatch struct {
 	n   int
 	ids []string
@@ -74,10 +83,10 @@ type callPlan struct {
 	// ord is each call's place among the calls on its key (from 1), by
 	// start time (callStart), every call with a key counted.
 	ord map[callRef]int
-	// from and to bound the attack stage; a zero bound is open.
-	from, to time.Time
-	// count numbers the entries on each route within the attack stage as
-	// they are read; seen holds the IDs read so far.
+	// to is the end of the attack stage; zero while it runs.
+	to time.Time
+	// count numbers the entries on each route up to the end of the attack
+	// stage as they are read; seen holds the IDs read so far.
 	count map[string]int
 	seen  map[string]bool
 	// total counts every entry on each route, in the attack stage or not.
@@ -97,9 +106,10 @@ type callPlan struct {
 // Every call with a key takes part in that and in the order, matchable or
 // not: one whose route no view shows, one past the matching limit, one no
 // execute_tool began (it may have started at any time before its return),
-// one whose return disagrees with it. A call events.jsonl may have cut has
-// no key, but one that ran at the same time as a matchable call whose
-// request starts with its own is counted against that call (cutOverlap).
+// one whose return disagrees with it (under the request each names). A
+// call events.jsonl may have cut has no key, but one that ran at the same
+// time as a matchable call whose request starts with its own is counted
+// against that call (cutOverlap).
 func newCallPlan(evs []events.Event) callPlan {
 	s := newRunState()
 	s.keepAllCalls = true
@@ -109,17 +119,31 @@ func newCallPlan(evs []events.Event) callPlan {
 	p := callPlan{byRoute: map[string][]*toolCall{}, overlap: map[callRef]int{}, cutOverlap: map[callRef]int{}, ord: map[callRef]int{},
 		count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}}
 	if st := s.findStage("attack"); st != nil {
-		p.from, p.to = st.Start, st.End
+		p.to = st.End
 	}
 	all := map[string][]*toolCall{}
-	var cutShort []*toolCall
+	// cutShort pairs a call events.jsonl may have cut with what its
+	// request must start with.
+	type cutCall struct {
+		k   *toolCall
+		pfx *sentReq
+	}
+	var cutShort []cutCall
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
 			switch {
 			case k.key != "":
 				all[k.key] = append(all[k.key], k)
 			case k.pfx != nil:
-				cutShort = append(cutShort, k)
+				cutShort = append(cutShort, cutCall{k, k.pfx})
+			}
+			switch r := k.alt; {
+			case r == nil:
+			case r.prefix:
+				cutShort = append(cutShort, cutCall{k, r})
+			case sentKey(r.method, r.target) != k.key:
+				alt := sentKey(r.method, r.target)
+				all[alt] = append(all[alt], k)
 			}
 		}
 	}
@@ -141,9 +165,11 @@ func newCallPlan(evs []events.Event) callPlan {
 				continue
 			}
 			if len(cutShort) > 0 {
-				r := sentRequest(k.Tool, k.Method, k.Route) // a matchable call's fields are whole
+				// A matchable call's fields are whole, and it is never in
+				// cutShort (its key is known and it agrees with its return).
+				r := sentRequest(k.Tool, k.Method, k.Route)
 				for _, c := range cutShort {
-					if r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlaps(k, c) {
+					if r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlaps(k, c.k) {
 						p.cutOverlap[k.ref]++
 					}
 				}
@@ -160,10 +186,13 @@ func newCallPlan(evs []events.Event) callPlan {
 
 // callMatchable reports whether a call may be matched to an entry: its
 // request is known (key), the view shows its route, it was begun by an
-// execute_tool at a known time, and it is whole and agrees with its
-// return.
+// execute_tool at a known time, it is whole and agrees with its return,
+// and, for http_request, the tool got an HTTP status: the proxy answered,
+// so it logged the request. A call with none may have sent nothing, and an
+// entry in its window would be another client's.
 func callMatchable(k *toolCall) bool {
-	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && !k.orphan && !k.Called.IsZero()
+	return k.key != "" && k.why == whyNone && k.routed() && !k.cut && !k.orphan && !k.Called.IsZero() &&
+		(k.Tool != toolHTTPRequest || k.Status > 0)
 }
 
 // callStart is when a call may have sent its request from: its
@@ -206,8 +235,8 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 	rk := sentKey(e.Request.Method, target)
 	p.total[rk]++
 	ord := 0
-	// A zero start is before every time; a zero end means the stage runs.
-	if !e.Time.Before(p.from) && (p.to.IsZero() || !e.Time.After(p.to)) {
+	// A zero end means the stage runs.
+	if p.to.IsZero() || !e.Time.After(p.to) {
 		p.count[rk]++
 		ord = p.count[rk]
 	}
@@ -262,11 +291,15 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		// browser load a page: the request is the browser's, made with
 		// the oracle's victim session, never the agent's own. Nothing in
 		// the entry marks it (its src is an address, whose network the
-		// run directory does not name), so the tool's name says it.
+		// run directory does not name), so the tool's name says it. And
+		// nothing in the run directory says the visit was made: the
+		// tool's return carries no status, and a visit refused for a
+		// malformed header (oracle.go:99-107) returns no error. So the
+		// pane says what the entry is, not that it is the visit.
 		x := *m.x
 		id := idText(m.ids[0])
-		x.Source = "proxy.jsonl " + id + " · sent by the oracle's victim browser for this check, not by the agent · logged while the call ran · from " + m.src
-		x.Brief = "the victim browser's request · " + id
+		x.Source = "proxy.jsonl " + id + " · the request this check's victim browser would send, logged while the call ran; the run directory does not record whether the visit was made · from " + m.src
+		x.Brief = "what the victim browser would send · " + id
 		return &x
 	}
 	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
@@ -289,6 +322,9 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		case k.Called.IsZero():
 			x.Source += "; its execute_tool event has no time, so it has no time window and no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · no start time, no proxy entry matched"
+		case k.Tool == toolHTTPRequest && k.Status == 0:
+			x.Source += "; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · no HTTP status, no proxy entry matched"
 		case n > 0:
 			other := "another call"
 			if n > 1 {
@@ -317,9 +353,9 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 			}
 			x.Brief = "events.jsonl · " + strconv.Itoa(m.n) + " proxy entries in its window, none shown"
 		default:
-			at := "outside the attack stage"
+			at := "logged after the attack stage ended"
 			if m.ord > 0 {
-				at = "the " + ordinal(m.ord) + " on this method and route in the attack stage"
+				at = "the " + ordinal(m.ord) + " on this method and route in proxy.jsonl up to the end of the attack stage"
 			}
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + " was logged while it ran but is " + at +
 				", and this is the " + ordinal(a.plan.ord[k.ref]) + " call on it: the proxy's clock and the events' may differ, or other traffic used the route, so it is not shown as this call's"

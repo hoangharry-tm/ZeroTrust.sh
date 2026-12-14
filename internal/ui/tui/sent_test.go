@@ -311,7 +311,7 @@ func TestHostileCallsPairOrSayWhy(t *testing.T) {
 						outcomes["paired"]++
 						want := "proxy.jsonl px-exact · logged while the call ran"
 						if tool == "xss_check" {
-							want = "proxy.jsonl px-exact · sent by the oracle's victim browser"
+							want = "proxy.jsonl px-exact · the request this check's victim browser would send, logged while the call ran"
 						}
 						if !strings.HasPrefix(src, want) {
 							t.Errorf("%s: source %q, want it paired with px-exact", name, src)
@@ -381,7 +381,7 @@ func TestCutCallsKeepTheGuards(t *testing.T) {
 			"it ran at the same time as another call with its method and route"},
 		{"one request, cut then uncut, the proxy's clock ahead", "/" + strings.Repeat("%3C", 3000), "/" + strings.Repeat("<", 3000),
 			[]pxEntry{{"px-1", 1050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}, {"px-2", 2050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}},
-			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in the attack stage, and this is the 2nd call on it"},
+			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it"},
 		{"one request, cut then uncut, in step", "/" + strings.Repeat("%3C", 3000), "/" + strings.Repeat("<", 3000),
 			[]pxEntry{{"px-1", 50 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}, {"px-2", 1050 * ms, "GET", "/" + strings.Repeat("%3C", 3000)}},
 			0, 100 * ms, time.Second, 1100 * ms, "proxy.jsonl px-2 ·"},
@@ -406,7 +406,7 @@ func TestCutCallsKeepTheGuards(t *testing.T) {
 		want string
 	}{
 		{0, "proxy.jsonl px-3 ·"},
-		{500 * ms, "proxy.jsonl entry px-2 was logged while it ran but is the 2nd on this method and route in the attack stage, and this is the 3rd call on it"},
+		{500 * ms, "proxy.jsonl entry px-2 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 3rd call on it"},
 	} {
 		src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 50*ms + tc.skew, "GET", one}, pxEntry{"px-2", 550*ms + tc.skew, "GET", one}, pxEntry{"px-3", 1050*ms + tc.skew, "GET", one}))
 		if !strings.Contains(src[0], limit) || !strings.Contains(src[1], limit) || !strings.Contains(src[2], tc.want) {
@@ -513,5 +513,94 @@ func TestDisagreeingReturnIsNotMatched(t *testing.T) {
 	why, _ := whyMismatch.text()
 	if len(src) != 1 || !strings.HasSuffix(src[0], why) {
 		t.Errorf("sources %q", src)
+	}
+}
+
+// TestNoStatusCallIsNotMatched: an http_request whose tool got no HTTP
+// status may have sent nothing (net/http refused a header, say), so a
+// request another client sent on the same route while it ran (curl from
+// run_tool) is not taken for its own; the pane says why. With a status
+// the same entry is matched.
+func TestNoStatusCallIsNotMatched(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	for _, status := range []int{0, 200} {
+		evs := callEvents(t0, time.Minute, callSpan{"", "GET", "/items", 0, time.Second}, callSpan{"run_tool", "", "", 100 * time.Millisecond, 900 * time.Millisecond})
+		for i := range evs {
+			if evs[i].Tool == "http_request" && evs[i].Kind == events.EventToolReturned {
+				evs[i].HTTPStatus = status
+			}
+		}
+		src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-curl", 500 * time.Millisecond, "GET", "/items"}))
+		want := "events.jsonl · the agent's tool call; the tool got no HTTP status, so its request may never have been sent and no proxy.jsonl entry is matched to it"
+		if status > 0 {
+			want = "proxy.jsonl px-curl ·"
+		}
+		if !strings.HasPrefix(src[0], want) {
+			t.Errorf("status %d: source %q, want %q", status, src[0], want)
+		}
+	}
+}
+
+// TestClockBehindTheStageStart: three GET /items calls at 0-1s, 2-3s and
+// 4-5s, the attack stage from t0-1s, the proxy's clock 1.6s behind. The
+// first call's entry is stamped before the stage began; counted from the
+// start of proxy.jsonl, the order still sees it, so no call is shown the
+// one before it.
+func TestClockBehindTheStageStart(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	evs := callEvents(t0, time.Minute,
+		callSpan{"", "GET", "/items", 0, time.Second},
+		callSpan{"", "GET", "/items", 2 * time.Second, 3 * time.Second},
+		callSpan{"", "GET", "/items", 4 * time.Second, 5 * time.Second})
+	skew := -1600 * ms
+	src := sources(t, evs, proxyDir(t, t0,
+		pxEntry{"px-1", 500*ms + skew, "GET", "/items"},
+		pxEntry{"px-2", 2500*ms + skew, "GET", "/items"},
+		pxEntry{"px-3", 4500*ms + skew, "GET", "/items"}))
+	for i, want := range []string{
+		"proxy.jsonl entry px-2 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 1st call on it",
+		"proxy.jsonl entry px-3 was logged while it ran but is the 3rd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it",
+		"none of the 3 proxy.jsonl entries with its method and route was logged while it ran",
+	} {
+		if !strings.Contains(src[i], want) {
+			t.Errorf("call %d: %q, want %q", i+1, src[i], want)
+		}
+	}
+}
+
+// TestDisagreeingReturnCountsUnderBoth: a call whose return names another
+// request than its call may have sent either, so it overlaps a matchable
+// call on the return's request (another agent's, here), which is then
+// not shown the entry logged while both ran.
+func TestDisagreeingReturnCountsUnderBoth(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	evs := []events.Event{
+		{Seq: 1, Time: t0.Add(-time.Second), Kind: events.EventStageStarted, Stage: "attack"},
+		{Seq: 2, Time: t0, Kind: events.EventToolCalled, Stage: "attack", Agent: "x", Tool: "http_request", Method: "GET", Route: "/a"},
+		{Seq: 3, Time: t0.Add(500 * ms), Kind: events.EventToolCalled, Stage: "attack", Agent: "y", Tool: "http_request", Method: "GET", Route: "/b"},
+		{Seq: 4, Time: t0.Add(900 * ms), Kind: events.EventToolReturned, Stage: "attack", Agent: "y", Tool: "http_request", Method: "GET", Route: "/b", HTTPStatus: 200},
+		{Seq: 5, Time: t0.Add(time.Second), Kind: events.EventToolReturned, Stage: "attack", Agent: "x", Tool: "http_request", Method: "GET", Route: "/b", HTTPStatus: 200},
+	}
+	a := loadArtifacts(proxyDir(t, t0, pxEntry{"px-1", 700 * ms, "GET", "/b"}), evs)
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	if x := callExchange(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "it ran at the same time as another call with its method and route") {
+		t.Errorf("the call on the return's request: %q", x.Source)
+	}
+	// An event-cut return's request blocks as a cut call's does.
+	cut := "/" + strings.Repeat("a", core.MaxEventDetail-2)
+	evs[4].Route = cut
+	evs[2].Route, evs[3].Route = cut+strings.Repeat("b", 10), cut+strings.Repeat("b", 10)
+	a = loadArtifacts(proxyDir(t, t0, pxEntry{"px-1", 700 * ms, "GET", cut + strings.Repeat("b", 10)}), evs)
+	s = newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	if x := callExchange(agentNamed(t, s, "y").Calls[0], a); !strings.Contains(x.Source, "a call whose route events.jsonl may have cut short") {
+		t.Errorf("the call under an event-cut return's request: %q", x.Source)
 	}
 }

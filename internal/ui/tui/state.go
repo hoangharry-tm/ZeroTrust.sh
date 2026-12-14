@@ -223,6 +223,10 @@ type toolCall struct {
 	// (sentReq.prefix): the method and the start of the target it was
 	// sent with.
 	pfx *sentReq
+	// alt is the request a return that disagrees with the call names
+	// (sentRequest's, whole or a prefix), which the call may have sent
+	// instead.
+	alt *sentReq
 }
 
 type agent struct {
@@ -504,8 +508,15 @@ func (s *runState) apply(e events.Event) {
 			call.keyFrom(e.Tool, e.Method, e.Route)
 			a.addCall(call)
 		}
-		if call.raw != raw && call.why == whyNone {
-			call.why = whyMismatch
+		if call.raw != raw {
+			if call.why == whyNone {
+				call.why = whyMismatch
+			}
+			// Either event may name the request that was sent: the plan
+			// counts the call under the return's too.
+			if r := sentRequest(e.Tool, e.Method, e.Route); r.why == whyNone || r.prefix {
+				call.alt = &r
+			}
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
 		if call.Route == "" {

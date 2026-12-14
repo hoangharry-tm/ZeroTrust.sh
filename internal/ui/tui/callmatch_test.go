@@ -122,7 +122,12 @@ func TestCallMatchWindow(t *testing.T) {
 		want  string // prefix of the source
 		wants string // also in the source
 	}{
-		{"one inside", false, []time.Duration{-time.Hour, 500 * time.Millisecond, time.Hour}, "proxy.jsonl px-1 · logged while the call ran · from 192.0.2.1", ""},
+		{"one inside", false, []time.Duration{500 * time.Millisecond, time.Hour}, "proxy.jsonl px-0 · logged while the call ran · from 192.0.2.1", ""},
+		// An entry on the route before the attack (another stage's, or
+		// the call's own under a slow proxy clock) is counted in the
+		// order, which then disagrees: none is shown.
+		{"one before the attack", false, []time.Duration{-time.Hour, 500 * time.Millisecond}, "events.jsonl",
+			"proxy.jsonl entry px-1 was logged while it ran but is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 1st call on it"},
 		{"at the start", false, []time.Duration{0}, "proxy.jsonl px-0 ·", ""},
 		{"at the end", false, []time.Duration{time.Second}, "proxy.jsonl px-0 ·", ""},
 		{"just before", false, []time.Duration{-time.Millisecond}, "events.jsonl", "the one proxy.jsonl entry with its method and route was not logged while it ran"},
@@ -395,7 +400,7 @@ func TestCallMatchClockSkew(t *testing.T) {
 	if !strings.Contains(skewed[0], "none of the 2 proxy.jsonl entries with its method and route was logged while it ran") {
 		t.Errorf("first call: %q", skewed[0])
 	}
-	if !strings.Contains(skewed[1], "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in the attack stage, and this is the 2nd call on it") ||
+	if !strings.Contains(skewed[1], "proxy.jsonl entry px-1 was logged while it ran but is the 1st on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it") ||
 		strings.HasPrefix(skewed[1], "proxy.jsonl") {
 		t.Errorf("second call, shown the first call's entry or not saying why: %q", skewed[1])
 	}
@@ -432,7 +437,7 @@ func TestCallMatchOtherTraffic(t *testing.T) {
 	if !strings.HasPrefix(src[0], "proxy.jsonl px-1 ·") {
 		t.Errorf("first call: %q", src[0])
 	}
-	if strings.HasPrefix(src[1], "proxy.jsonl") || !strings.Contains(src[1], "px-2 was logged while it ran but is the 3rd on this method and route in the attack stage, and this is the 2nd call on it") {
+	if strings.HasPrefix(src[1], "proxy.jsonl") || !strings.Contains(src[1], "px-2 was logged while it ran but is the 3rd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 2nd call on it") {
 		t.Errorf("second call, after other traffic on its route: %q", src[1])
 	}
 	if !strings.HasPrefix(src[2], "proxy.jsonl px-3 ·") {
@@ -519,7 +524,7 @@ func TestCallMatchAfterTheAttack(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	evs := callEvents(t0, time.Second, callSpan{"", "GET", "/items", 500 * time.Millisecond, 2 * time.Second})
 	src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * time.Millisecond, "GET", "/items"}))
-	if !strings.Contains(src[0], "proxy.jsonl entry px-1 was logged while it ran but is outside the attack stage, and this is the 1st call on it") {
+	if !strings.Contains(src[0], "proxy.jsonl entry px-1 was logged while it ran but is logged after the attack stage ended, and this is the 1st call on it") {
 		t.Errorf("source %q", src[0])
 	}
 }
@@ -573,7 +578,7 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/items"},
 		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/moved"})
 	src := sources(t, evs, dir)
-	if want := "proxy.jsonl px-1 · sent by the oracle's victim browser for this check, not by the agent · logged while the call ran · from 192.0.2.1"; src[0] != want {
+	if want := "proxy.jsonl px-1 · the request this check's victim browser would send, logged while the call ran; the run directory does not record whether the visit was made · from 192.0.2.1"; src[0] != want {
 		t.Errorf("xss_check source %q, want %q", src[0], want)
 	}
 	if want := "proxy.jsonl px-2 · logged while the call ran · from 192.0.2.1"; src[1] != want {
@@ -602,7 +607,7 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 	// The one-line foot, compact or in a short pane.
 	for _, compact := range []bool{true, false} {
 		foot := m.callDetail(calls[0], 100, 8, compact).foot
-		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  the victim browser's request · px-1") {
+		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  what the victim browser would send · px-1") {
 			t.Errorf("one-line foot (compact %v): %q", compact, lineText(foot[0]))
 		}
 	}
