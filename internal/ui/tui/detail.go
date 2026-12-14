@@ -343,6 +343,17 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 	case !k.Done:
 		st, sr = "running", rEmph
 	}
+	// The pane shows a proxy entry's response; when its status is not
+	// the one the tool reported (xss_check reports none), STATUS names
+	// the source of each, so the two never read as one disagreeing value.
+	// (Only a returned call is matched an entry.)
+	if x.EntryStatus > 0 && x.EntryStatus != k.Status {
+		tool := "none"
+		if k.Status > 0 {
+			tool = strconv.Itoa(k.Status)
+		}
+		st, sr = tool+" from the tool · "+strconv.Itoa(x.EntryStatus)+" in the proxy entry", rBody
+	}
 	ag := k.Agent
 	if a := m.st.agentByName[k.Agent]; a != nil {
 		ag = a.Short

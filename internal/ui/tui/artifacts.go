@@ -55,6 +55,10 @@ type exchange struct {
 	// not a response (runfs.NoResponseText): the response side shows it,
 	// faint, above RespBody, which is then the oracle's description.
 	RespNote string
+	// EntryStatus is the status of the proxy.jsonl entry's response, when
+	// the exchange is one with a response; the call pane's STATUS says
+	// where each status comes from when the tool's differs.
+	EntryStatus int
 	// Brief is Source for a one-line foot, with what matters most first (a
 	// proxy log entry's ID), so a narrow pane cuts the least useful words.
 	// Empty means Source.

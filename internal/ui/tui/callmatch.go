@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -45,6 +46,7 @@ import (
 type callMatch struct {
 	n   int
 	ids []string
+	src string // the one entry's src, its host only (srcHost), sanitised
 	ord int
 	x   *exchange
 }
@@ -163,12 +165,16 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 			continue
 		}
 		m.ord = ord
-		x := &exchange{Source: "proxy.jsonl " + idText(e.ID) + " · the one entry with this method and route logged while the call ran, and the " +
-			ordinal(ord) + " on it in the attack stage, as the call is; from " + cell(e.Src),
+		// One plain line: the agreement of both readings is the rule
+		// (the top of this file), and only a call without an entry needs
+		// the long reason.
+		m.src = cell(srcHost(e.Src))
+		x := &exchange{Source: "proxy.jsonl " + idText(e.ID) + " · logged while the call ran · from " + m.src,
 			Brief: idText(e.ID) + " · proxy.jsonl, logged while the call ran"}
 		x.ReqHead, x.ReqBody = formatRequest(e.Request)
 		if e.Response != nil {
 			x.RespHead, x.RespBody = formatResponse(*e.Response)
+			x.EntryStatus = e.Response.Status
 		} else {
 			x.RespHead = "(no response recorded)"
 		}
@@ -182,7 +188,19 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 func callExchange(k *toolCall, a artifacts) *exchange {
 	m := a.calls[k.ref]
 	if k.Route != "" && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
-		return m.x
+		if k.Tool != toolXSSCheck {
+			return m.x
+		}
+		// xss_check is the engine's tool that has the oracle's victim
+		// browser load a page: the request is the browser's, made with
+		// the oracle's victim session, never the agent's own. Nothing in
+		// the entry marks it (its src is an address, whose network the
+		// run directory does not name), so the tool's name says it.
+		x := *m.x
+		id := idText(m.ids[0])
+		x.Source = "proxy.jsonl " + id + " · sent by the oracle's victim browser for this check, not by the agent · logged while the call ran · from " + m.src
+		x.Brief = id + " · the victim browser's request, proxy.jsonl"
+		return &x
 	}
 	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
 	if k.Route != "" && a.matched && a.refsOK {
@@ -345,6 +363,19 @@ func canonPart(s string, path bool) string {
 		}
 	}
 	return b.String()
+}
+
+// toolXSSCheck is the engine's tool that has the oracle's victim browser
+// visit a page for the agent (core.VictimBrowser).
+const toolXSSCheck = "xss_check"
+
+// srcHost is a proxy entry's src without its port: the port is the
+// client's ephemeral one and tells the reader nothing.
+func srcHost(src string) string {
+	if h, _, err := net.SplitHostPort(src); err == nil {
+		return h
+	}
+	return src
 }
 
 // authorityPrefix is the length of an "http://", "https://" (either in any

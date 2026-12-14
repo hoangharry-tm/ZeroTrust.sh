@@ -40,8 +40,8 @@ func TestCallDetailSource(t *testing.T) {
 	selectCall(t, m, "injection", "/items")
 	frame := plain(m.render())
 	for _, want := range []string{
-		"SOURCE     proxy.jsonl px-c3d4-000001 · the one entry with this",
-		"192.0.2.10:40001",
+		"SOURCE     proxy.jsonl px-c3d4-000001 · logged while the call ran · from",
+		"           192.0.2.10   ",
 		"search=1' UNION SELECT 1--",
 	} {
 		if !strings.Contains(frame, want) {
@@ -122,7 +122,7 @@ func TestCallMatchWindow(t *testing.T) {
 		want  string // prefix of the source
 		wants string // also in the source
 	}{
-		{"one inside", false, []time.Duration{-time.Hour, 500 * time.Millisecond, time.Hour}, "proxy.jsonl px-1 · the one entry", "from 192.0.2.1:1"},
+		{"one inside", false, []time.Duration{-time.Hour, 500 * time.Millisecond, time.Hour}, "proxy.jsonl px-1 · logged while the call ran · from 192.0.2.1", ""},
 		{"at the start", false, []time.Duration{0}, "proxy.jsonl px-0 ·", ""},
 		{"at the end", false, []time.Duration{time.Second}, "proxy.jsonl px-0 ·", ""},
 		{"just before", false, []time.Duration{-time.Millisecond}, "events.jsonl", "the one proxy.jsonl entry with its method and route was not logged while it ran"},
@@ -392,7 +392,7 @@ func TestCallMatchEncoding(t *testing.T) {
 		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/reflect?query=%3Cscript%3Ealert(1)%3C/script%3E"},
 		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/safe-reflect?input=%3Cscript%3Ealert(1)%3C/script%3E"})
 	for i, src := range sources(t, evs, dir) {
-		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · the one entry"; !strings.HasPrefix(src, want) {
+		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · logged while the call ran · from 192.0.2.1"; src != want {
 			t.Errorf("call %d: source %q, want %q", i+1, src, want)
 		}
 	}
@@ -437,7 +437,7 @@ func TestCallMatchClockSkew(t *testing.T) {
 		pxEntry{"px-1", 50 * time.Millisecond, "GET", "/items"},
 		pxEntry{"px-2", 1050 * time.Millisecond, "GET", "/items"}))
 	for i, src := range inStep {
-		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · the one entry with this method and route logged while the call ran, and the " + ordinal(i+1) + " on it"; !strings.HasPrefix(src, want) {
+		if want := "proxy.jsonl px-" + strconv.Itoa(i+1) + " · logged while the call ran"; !strings.HasPrefix(src, want) {
 			t.Errorf("in step, call %d: %q, want %q", i+1, src, want)
 		}
 	}
@@ -485,7 +485,7 @@ func TestCallMatchEntryIDs(t *testing.T) {
 		es   []pxEntry
 		want string
 	}{
-		{"one with no id", []pxEntry{{"", 500 * time.Millisecond, "GET", "/items"}}, "proxy.jsonl (no id) · the one entry"},
+		{"one with no id", []pxEntry{{"", 500 * time.Millisecond, "GET", "/items"}}, "proxy.jsonl (no id) · logged while the call ran"},
 		{"two with no id", []pxEntry{{"", 400 * time.Millisecond, "GET", "/items"}, {"", 500 * time.Millisecond, "GET", "/items"}},
 			"proxy.jsonl has 2 entries with its method and route logged while it ran ((no id), (no id)), so none is shown"},
 		{"copies counted once", []pxEntry{{"px-0", 100 * time.Millisecond, "GET", "/items"}, {"px-0", 100 * time.Millisecond, "GET", "/items"},
@@ -598,5 +598,60 @@ func TestCallMatchOrdersCallsByTime(t *testing.T) {
 		if src := callExchange(ag.Calls[0], a).Source; !strings.HasPrefix(src, want) {
 			t.Errorf("%s: %q, want %q", ag.Name, src, want)
 		}
+	}
+}
+
+// TestXSSCheckCallIsTheVictimBrowsers: an xss_check call's entry is the
+// oracle's victim browser's request, and SOURCE says so, not the agent's;
+// the tool reports no status, so STATUS names where each comes from. An
+// http_request call keeps the plain line and its one status.
+func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	evs := callEvents(t0, time.Minute,
+		callSpan{"xss_check", "GET", "/reflect?q=x", 0, time.Second},
+		callSpan{"", "GET", "/items", 2 * time.Second, 3 * time.Second},
+		callSpan{"", "GET", "/moved", 4 * time.Second, 5 * time.Second})
+	for i := range evs {
+		switch {
+		case evs[i].Tool == "xss_check":
+			evs[i].HTTPStatus = 0 // the engine reports none for it
+		case evs[i].Route == "/moved" && evs[i].Kind == events.EventToolReturned:
+			evs[i].HTTPStatus = 302 // the tool's own status, not the entry's
+		}
+	}
+	dir := proxyDir(t, t0,
+		pxEntry{"px-1", 500 * time.Millisecond, "GET", "/reflect?q=x"},
+		pxEntry{"px-2", 2500 * time.Millisecond, "GET", "/items"},
+		pxEntry{"px-3", 4500 * time.Millisecond, "GET", "/moved"})
+	src := sources(t, evs, dir)
+	if want := "proxy.jsonl px-1 · sent by the oracle's victim browser for this check, not by the agent · logged while the call ran · from 192.0.2.1"; src[0] != want {
+		t.Errorf("xss_check source %q, want %q", src[0], want)
+	}
+	if want := "proxy.jsonl px-2 · logged while the call ran · from 192.0.2.1"; src[1] != want {
+		t.Errorf("http_request source %q, want %q", src[1], want)
+	}
+	m := replayModel(t, evs, 120, 44, modeNone, true)
+	m.setArts(loadArtifacts(dir, evs))
+	status := func(k *toolCall) string {
+		for _, l := range m.callDetail(k, 100, 40, false).foot {
+			if txt := lineText(l); strings.HasPrefix(txt, " STATUS") {
+				return strings.TrimSpace(strings.TrimPrefix(txt, " STATUS"))
+			}
+		}
+		return ""
+	}
+	calls := m.st.agents[0].Calls
+	if got := status(calls[0]); got != "none from the tool · 200 in the proxy entry" {
+		t.Errorf("xss_check STATUS %q", got)
+	}
+	if got := status(calls[1]); got != "200" {
+		t.Errorf("http_request STATUS %q", got)
+	}
+	if got := status(calls[2]); got != "302 from the tool · 200 in the proxy entry" {
+		t.Errorf("http_request STATUS, the two differing: %q", got)
+	}
+	foot := m.callDetail(calls[0], 100, 8, true).foot
+	if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "px-1 · the victim browser's request") {
+		t.Errorf("compact foot: %q", lineText(foot[0]))
 	}
 }

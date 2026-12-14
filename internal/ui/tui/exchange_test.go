@@ -69,7 +69,7 @@ func TestUnconfirmedCandidateMatchesNoExchange(t *testing.T) {
 		t.Fatal("the injection agent has no GET /items call")
 	}
 	x := callExchange(call, m.arts)
-	if x == nil || !strings.HasPrefix(x.Source, "proxy.jsonl px-c3d4-000001 · the one entry") || !strings.Contains(x.ReqBody, "SELECT 1--") {
+	if x == nil || !strings.HasPrefix(x.Source, "proxy.jsonl px-c3d4-000001 · logged while the call ran") || !strings.Contains(x.ReqBody, "SELECT 1--") {
 		t.Errorf("the tool call's exchange is not the entry logged while it ran: %+v", x)
 	}
 	if strings.Contains(x.Source+x.ReqBody, "000002") || strings.Contains(x.ReqBody, "SELECT 2--") {
