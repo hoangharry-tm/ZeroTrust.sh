@@ -10,8 +10,8 @@
 ┃ notes       1 gap, 1 warning       ┃│                               s://docs.example/fix⟦OSC⟧    │
 ┃                                    ┃│                               ⟦OSC⟧⟦DCS⟧⟦APC⟧⟦PM⟧⟦SOS⟧bell │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:25   2 ┃│ ORACLE     browser                                         │
-┃ └ xss         ━━━━╸────   0:13   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
+┃ planner       ━━━━━━━━━   0:26   2 ┃│ ORACLE     browser                                         │
+┃ └ xss         ━━━━━────   0:14   3 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
 ┃                                    ┃│ VERDICT    UNCONFIRMED                                     │
 ┃                                    ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃                                    ┃│                                                            │

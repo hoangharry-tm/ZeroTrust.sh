@@ -1,0 +1,50 @@
+{
+  "run_id": "20261212-170000-c3d4",
+  "zerotrust_version": "(devel)",
+  "overall": "partial",
+  "manifest": {
+    "run_id": "20261212-170000-c3d4",
+    "started": "2026-12-12T17:00:00Z",
+    "ended": "2026-12-12T18:00:46Z",
+    "context_mode": "source+static",
+    "model": "local-model",
+    "provider": "ollama",
+    "stages": [
+      {"stage": "sandbox", "status": "complete", "started": "2026-12-12T17:00:00Z", "ended": "2026-12-12T17:00:08.5Z"},
+      {"stage": "recon", "status": "complete", "started": "2026-12-12T17:00:08.5Z", "ended": "2026-12-12T17:00:12Z"},
+      {"stage": "oracle", "status": "complete", "started": "2026-12-12T17:00:12Z", "ended": "2026-12-12T17:00:12.2Z"},
+      {"stage": "attack", "status": "partial", "detail": "attack wall-clock timeout", "started": "2026-12-12T17:00:12.2Z", "ended": "2026-12-12T18:00:12.2Z"},
+      {"stage": "confirm", "status": "complete", "started": "2026-12-12T18:00:12.2Z", "ended": "2026-12-12T18:00:38Z"},
+      {"stage": "teardown", "status": "complete", "started": "2026-12-12T18:00:38Z", "ended": "2026-12-12T18:00:46Z"},
+      {"stage": "report", "status": "complete", "started": "2026-12-12T18:00:46Z", "ended": "2026-12-12T18:00:46Z"}
+    ]
+  },
+  "provider": "ollama",
+  "model": "local-model",
+  "context_mode": "source+static",
+  "settings": {
+    "target_dir": "testdata/vulnapp",
+    "budget_usd": 0,
+    "attack_timeout": "1h0m0s"
+  },
+  "usage": {"prompt_tokens": 28000, "output_tokens": 10600, "total_tokens": 38600, "usd": 0, "llm_calls": 8},
+  "stop_reason": "attack_timeout",
+  "candidate_count": 2,
+  "confirmed_count": 0,
+  "unconfirmed_candidates": [
+    {
+      "id": "20261212-170000-c3d4-001",
+      "class": "injection",
+      "title": "SQLi in /items returns the secrets table",
+      "verdict": "unconfirmed",
+      "notes": ["canary oracle: unconfirmed", "oob oracle: unconfirmed"]
+    },
+    {
+      "id": "20261212-170000-c3d4-002",
+      "class": "ssrf",
+      "title": "SSRF via the fetch endpoint",
+      "verdict": "unconfirmed",
+      "notes": ["oob oracle: unconfirmed"]
+    }
+  ]
+}

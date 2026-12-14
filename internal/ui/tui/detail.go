@@ -342,13 +342,32 @@ func (m *model) notesDetail(iw int) detailView {
 	return detailView{title: "NOTES  " + strconv.Itoa(len(ns)), main: main}
 }
 
+// The agent detail's notes for the agent invoked last, once it has gone a
+// second or more past its last event: why its time runs on.
+const (
+	heldEndedNote   = "This agent sent no event after LAST EVENT. The engine runs one agent at a time and sends no event when one finishes, so its time runs to the end of the attack stage."
+	heldRunningNote = "This agent has sent no event since LAST EVENT. The engine runs one agent at a time and sends no event when one finishes, so its time runs on while the attack stage does."
+)
+
 func (m *model) agentDetail(a *agent, iw int) detailView {
 	var main []line
 	main = append(main, labelRows(iw, "AGENT", a.Name, rBody, 1)...)
 	main = append(main, labelRows(iw, "CALLS", strconv.Itoa(a.callCount()), rMuted, 1)...)
-	main = append(main, labelRows(iw, "ACTIVE", fmtClock(a.span()), rMuted, 1)...)
+	now := m.clock()
+	main = append(main, labelRows(iw, "ACTIVE", fmtClock(m.st.span(a, now)), rMuted, 1)...)
 	main = append(main, labelRows(iw, "FIRST", fmtTime(a.First), rMuted, 1)...)
-	main = append(main, labelRows(iw, "LAST", fmtTime(a.Last), rMuted, 1)...)
+	main = append(main, labelRows(iw, "LAST EVENT", fmtTime(a.Last), rMuted, 1)...)
+	// The agent invoked last runs on past its last event (heldUntil); a
+	// second or more of that is said, not left for the reader to work out
+	// from FIRST, LAST EVENT and ACTIVE.
+	if h := m.st.heldUntil(now); a == m.st.lastInvoked && h.Sub(a.Last) >= time.Second {
+		if st := m.st.findStage("attack"); st != nil && !st.End.IsZero() {
+			main = append(main, labelRows(iw, "UNTIL", fmtTime(h)+", the end of the attack stage", rMuted, 1)...)
+			main = append(main, labelRows(iw, "NOTE", wordWrap(heldEndedNote, iw-1-labelW-1), rBody, 0)...)
+		} else {
+			main = append(main, labelRows(iw, "NOTE", wordWrap(heldRunningNote, iw-1-labelW-1), rBody, 0)...)
+		}
+	}
 	cands := 0
 	for _, c := range m.st.cands {
 		if c.Agent == a.Name {

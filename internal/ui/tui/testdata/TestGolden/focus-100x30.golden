@@ -10,12 +10,12 @@
 │ notes       1 warning              ││                                                            │
 │                                    ││                                                            │
 │ AGENT         TIME           CALLS ││                                                            │
-│ planner       ━━━━━━━━━   1:31   2 ││ ORACLE     browser                                         │
+│ planner       ━━━━━━━━━   1:33   2 ││ ORACLE     browser                                         │
 │ ├ injection   ━━╸──────   0:24   6 ││ DETAIL     victim Chrome ran injected script; per-visit z… │
 │ ├ xss         ━━───────   0:21   5 ││ VERDICT    CONFIRMED                                       │
 │ ├ ssrf        ━────────   0:11   4 ││ SOURCE     events.jsonl · the agent's tool call            │
 │ ├ authz       ━────────   0:10   3 ││                                                            │
-│ └ ssti        ━────────   0:10   4 ││ the response is shown as inert text, never rendered        │
+│ └ ssti        ━╸───────   0:13   4 ││ the response is shown as inert text, never rendered        │
 └────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
 ┏━ CANDIDATES  7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃   # VERDICT        CLASS      ROUTE                                      ORACLE    AGENT         ┃

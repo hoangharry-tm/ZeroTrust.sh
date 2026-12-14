@@ -208,6 +208,9 @@ type runState struct {
 	runID       string
 	unknown     int
 	nextNum     int
+	// lastInvoked is the agent of the latest invoke_agent event: the one
+	// the engine is running, or was when the attack stage ended (heldUntil).
+	lastInvoked *agent
 	// final is run.json's verdicts once it has decoded (useFinal), nil
 	// before: a live run before run.json is written, or no run directory.
 	final map[string]finalVerdict
@@ -233,6 +236,18 @@ func (s *runState) stageFor(name string) *stage {
 	st := &stage{key: k, Name: runfs.StageName(name)}
 	s.stages = append(s.stages, st)
 	return st
+}
+
+// findStage returns the stage with the raw name name, or nil; unlike
+// stageFor it never adds one.
+func (s *runState) findStage(name string) *stage {
+	k := key(name)
+	for _, st := range s.stages {
+		if st.key == k {
+			return st
+		}
+	}
+	return nil
 }
 
 // running returns the stage currently running, or nil.
@@ -352,6 +367,9 @@ func (s *runState) apply(e events.Event) {
 		st.Detail = body(e.Detail)
 	case events.EventAgentInvoked:
 		// agentFor above registered it.
+		if a != nil {
+			s.lastInvoked = a
+		}
 	case events.EventToolCalled:
 		if a == nil {
 			a = s.agentFor("(unnamed)", t)
@@ -537,12 +555,41 @@ func (a *agent) addCall(k *toolCall) {
 // callCount is every call the agent made, including trimmed ones.
 func (a *agent) callCount() int { return a.Trimmed + len(a.Calls) }
 
-// span is how long an agent was active. The planner is the root of the agent
-// tree, so its span runs to the last event of any agent.
-func (a *agent) span() time.Duration {
+// heldUntil is when the agent invoked last stopped working, or the zero
+// time if no attack stage is on record. The engine runs its agents one
+// at a time and sends no event when one finishes, so the agent it invoked
+// last was at work until the attack stage ended or, while that stage runs,
+// still is (now). An agent waiting on its first model reply sends nothing
+// at all: without this its span would read 0:00 however long it ran.
+func (s *runState) heldUntil(now time.Time) time.Time {
+	a := s.lastInvoked
+	st := s.findStage("attack")
+	if a == nil || st == nil || st.Start.IsZero() {
+		return time.Time{}
+	}
+	end := st.End
+	if end.IsZero() {
+		if st.Status != statusRunning {
+			return time.Time{}
+		}
+		end = now
+	}
+	return end
+}
+
+// span is how long an agent was active: from its first event to its last.
+// The planner is the root of the agent tree, so its span runs to the last
+// event of any agent. The span of the agent invoked last, and so the
+// planner's, runs on to heldUntil.
+func (s *runState) span(a *agent, now time.Time) time.Duration {
 	end := a.Last
 	if a.isPlanner {
 		end = a.lastActive
+	}
+	if a == s.lastInvoked || a.isPlanner {
+		if h := s.heldUntil(now); h.After(end) {
+			end = h
+		}
 	}
 	if a.First.IsZero() || end.Before(a.First) {
 		return 0

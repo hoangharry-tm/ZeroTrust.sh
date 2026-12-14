@@ -10,7 +10,7 @@
 ┃ notes       1 warning              ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:31   2 ┃│ AGENT      injection                                       │
+┃ planner       ━━━━━━━━━   1:33   2 ┃│ AGENT      injection                                       │
 ┃ ├ injection   ━━╸──────   0:24   6 ┃│ TOOL       http_request                                    │
 ┃ │ ├ read_code                    — ┃│ STATUS     200                                             │
 ┃ │ ├ GET /items?id=1            200 ┃│ TIME       44ms                                            │

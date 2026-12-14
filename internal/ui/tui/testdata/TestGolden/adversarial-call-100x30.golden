@@ -10,8 +10,8 @@
 ┃ notes       1 gap, 1 warning       ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           CALLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:25   2 ┃│ AGENT      xss                                             │
-┃ └ xss         ━━━━╸────   0:13   3 ┃│ TOOL       submit_finding                                  │
+┃ planner       ━━━━━━━━━   0:26   2 ┃│ AGENT      xss                                             │
+┃ └ xss         ━━━━━────   0:14   3 ┃│ TOOL       submit_finding                                  │
 ┃   ├ GET /profile?name=<img s…  200 ┃│ STATUS     —                                               │
 ┃   ├ http_request hidden          — ┃│ TIME       0ms                                             │
 ┃›  └ submit_finding               — ┃│                                                            │

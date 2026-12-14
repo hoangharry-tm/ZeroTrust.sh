@@ -753,8 +753,9 @@ func agentNameW(tw int) int {
 
 func (m *model) attackSpan() time.Duration {
 	var longest time.Duration
+	now := m.clock()
 	for _, a := range m.st.agents {
-		longest = max(longest, a.span())
+		longest = max(longest, m.st.span(a, now))
 	}
 	return longest
 }
@@ -774,11 +775,12 @@ func (m *model) agentCells(r leftRow, tw int) line {
 		gap = 1
 	}
 	barW := max(2, tw-nameW-gap-timeW-1-callsW)
-	f, t := gauge(float64(a.span())/math.Max(1, float64(m.attackSpan())), barW)
+	span := m.st.span(a, m.clock())
+	f, t := gauge(float64(span)/math.Max(1, float64(m.attackSpan())), barW)
 	return line{
 		{text: fit(prefix+a.Short, nameW-1) + " "},
 		{text: f, role: rMuted}, {text: t, role: rFaint}, {text: strings.Repeat(" ", gap)},
-		{text: fitRight(fmtClock(a.span()), timeW), role: rMuted}, {text: " "},
+		{text: fitRight(fmtClock(span), timeW), role: rMuted}, {text: " "},
 		{text: fitRight(strconv.Itoa(a.callCount()), callsW), role: rMuted},
 	}
 }

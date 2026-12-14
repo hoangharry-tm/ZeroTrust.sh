@@ -1,0 +1,44 @@
+ ZeroTrust.sh   testdata/vulnapp  local-model                                     elapsed 1:00:46    budget $0.00 spent 
+┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #2 ─────────────────────────────────────────────────────────────┐
+┃ sandbox     done                  8.5s ┃│ REQUEST                               RESPONSE                   UNTRUSTED │
+┃ recon       done                  3.5s ┃│ —                                     —                                    │
+┃ oracle      done                  0.2s ┃│                                                                            │
+┃ attack      partial            60:00.0 ┃│                                                                            │
+┃ confirm     done                 25.8s ┃│                                                                            │
+┃ teardown    done                  8.0s ┃│                                                                            │
+┃ report      done                  0.0s ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃ AGENT         TIME               CALLS ┃│                                                                            │
+┃ planner       ━━━━━━━━━━━━━  59:59   1 ┃│                                                                            │
+┃ ├ injection   ━────────────   5:39   2 ┃│                                                                            │
+┃ ├ ssrf-1      ━╸───────────   6:09   3 ┃│                                                                            │
+┃ └ ssrf-2      ━━━━━━━━━━───  46:42   0 ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃                                        ┃│                                                                            │
+┃                                        ┃│ ORACLE     —                                                               │
+┃                                        ┃│ DETAIL     oob oracle: unconfirmed                                         │
+┃                                        ┃│ VERDICT    UNCONFIRMED                                                     │
+┃                                        ┃│ CLAIM      SSRF via the fetch endpoint                                     │
+┃                                        ┃│ NOTE       oob oracle: unconfirmed                                         │
+┃                                        ┃│                                                                            │
+┃                                        ┃│ the response is shown as inert text, never rendered                        │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────────────────────┘
+┌─ CANDIDATES  2 ──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   # VERDICT        CLASS      ROUTE                                                          ORACLE    AGENT         │
+│   1 UNCONFIRMED    injection  /items                                                         —         injection     │
+│ › 2 UNCONFIRMED    ssrf       —                                                              —         ssrf-1        │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│   confirmed = reproduced against a freshly reset target                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ REPLAY   tab pane   ↑↓ select   ⏎ expand   / filter   ? help   q quit                         run 20261212-170000-c3d4 
