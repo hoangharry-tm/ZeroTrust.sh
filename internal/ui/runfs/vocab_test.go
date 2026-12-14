@@ -73,3 +73,24 @@ func TestNamesOutsideTheVocabulary(t *testing.T) {
 		t.Error("an engine status or scanner is quoted")
 	}
 }
+
+// TestCapGrants parses the engine's wording (the sandbox rewriter's grant)
+// and keeps any other entry as recorded only.
+func TestCapGrants(t *testing.T) {
+	got := CapGrants([]string{
+		"service db: granted cap_add [CHOWN SETGID SETUID] and relaxed no-new-privileges via the harness-spec opt-in (network, port, mount and resource isolation unchanged)",
+		"job migrate: granted cap_add [CHOWN] and relaxed no-new-privileges via the harness-spec opt-in (network, port, mount and resource isolation unchanged)",
+		"something else",
+	})
+	want := []CapGrant{
+		{Kind: "service", Name: "db", Caps: "CHOWN SETGID SETUID"},
+		{Kind: "job", Name: "migrate", Caps: "CHOWN"},
+		{Text: "something else"},
+	}
+	for i := range want {
+		g := got[i]
+		if g.Kind != want[i].Kind || g.Name != want[i].Name || g.Caps != want[i].Caps || (want[i].Text != "" && g.Text != want[i].Text) || g.Text == "" {
+			t.Errorf("CapGrants[%d] = %+v, want %+v", i, g, want[i])
+		}
+	}
+}

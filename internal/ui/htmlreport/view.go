@@ -39,6 +39,7 @@ type page struct {
 	Findings     []findingView
 	AnyConfirmed bool
 	Stages       []stageView
+	Hardening    []capView // run.json's capability_opt_ins
 	Env          []kv
 	HasTrace     bool
 	Trace        []traceView
@@ -119,6 +120,14 @@ type stageView struct {
 	Ended    string
 	Duration string
 	Detail   string
+}
+
+// capView is one capability grant that relaxed a service's default
+// hardening, sanitised.
+type capView struct {
+	Service string // "service db"; empty when the entry is not in the engine's wording
+	Caps    string // the capabilities added, as recorded
+	Text    string // the entry as recorded
 }
 
 type traceView struct {
@@ -446,6 +455,13 @@ func build(in *inputs) page {
 	p.AnyConfirmed = len(r.Confirmed) > 0
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
+	for _, g := range runfs.CapGrants(r.CapabilityOptIns) {
+		cv := capView{Caps: line(g.Caps), Text: text(g.Text)}
+		if g.Kind != "" {
+			cv.Service = line(g.Kind + " " + g.Name)
+		}
+		p.Hardening = append(p.Hardening, cv)
+	}
 	p.HasTrace = in.hasEvents
 	if in.hasEvents {
 		p.Trace, p.TraceNote = buildTrace(in.events, in.evTotal, in.final)

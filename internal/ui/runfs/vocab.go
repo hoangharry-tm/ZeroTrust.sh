@@ -1,6 +1,7 @@
 package runfs
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -60,4 +61,30 @@ func RunIDText(raw string) string {
 		return BlankRunID
 	}
 	return s
+}
+
+// CapGrant is one entry of run.json's capability_opt_ins: a per-service
+// capability grant from the harness spec, which relaxes the default
+// hardening (cap_drop: ALL, no-new-privileges) for that service. Every
+// view shows each one. Kind, Name and Caps are parsed from the engine's
+// wording and are empty when Text does not follow it; Text is the entry as
+// recorded. All are raw.
+type CapGrant struct {
+	Kind, Name, Caps, Text string
+}
+
+// capGrantRe is the engine's wording (the sandbox rewriter's grant).
+var capGrantRe = regexp.MustCompile(`^(service|job) (.+?): granted cap_add \[([^\]]*)\]`)
+
+// CapGrants parses run.json's capability_opt_ins.
+func CapGrants(entries []string) []CapGrant {
+	out := make([]CapGrant, 0, len(entries))
+	for _, e := range entries {
+		g := CapGrant{Text: e}
+		if m := capGrantRe.FindStringSubmatch(e); m != nil {
+			g.Kind, g.Name, g.Caps = m[1], m[2], m[3]
+		}
+		out = append(out, g)
+	}
+	return out
 }

@@ -54,6 +54,7 @@ type RunFile struct {
 	OracleNotes      []string          `json:"oracle_notes"`
 	AttackGaps       []string          `json:"attack_gaps"`
 	SafetyChanges    []string          `json:"safety_rewrite_changes"`
+	CapabilityOptIns []string          `json:"capability_opt_ins"`
 	CandidateCount   int               `json:"candidate_count"`
 	ConfirmedCount   int               `json:"confirmed_count"`
 	Confirmed        []RunConfirmed    `json:"confirmed"`

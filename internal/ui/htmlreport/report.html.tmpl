@@ -105,6 +105,14 @@
   {{- else}}
   <p class="muted">run.json has no manifest.</p>
   {{- end}}
+  {{- if .Hardening}}
+  <h3 class="lab sub-h hard">Hardening relaxed</h3>
+  <p class="small muted">Capability grants from the harness spec, as run.json records them. Each relaxes the default hardening (cap_drop: ALL and no-new-privileges) for that one service; network, port, mount and resource isolation are not part of a grant.</p>
+  <div class="scroll"><table class="grid caps">
+    <thead><tr><th class="lab">Service</th><th class="lab">Capabilities added</th><th class="lab">As recorded</th></tr></thead>
+    <tbody>{{range .Hardening}}<tr><td class="mono brk">{{or .Service "—"}}</td><td class="mono brk">{{or .Caps "—"}}</td><td class="wrap small faint">{{.Text}}</td></tr>{{end}}</tbody>
+  </table></div>
+  {{- end}}
   <h3 class="lab sub-h">Environment</h3>
   <dl class="sum compact">{{range .Env}}<div><dt class="lab{{if .Raw}} raw{{end}}">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
 </section>

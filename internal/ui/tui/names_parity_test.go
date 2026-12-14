@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"html"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	plainui "github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
 // The tests here hold every view to one rule for names a run directory
@@ -199,3 +202,69 @@ func TestWrongTypedItemsDropped(t *testing.T) {
 		t.Error("report.html does not name recon_gaps[1]")
 	}
 }
+
+// TestCapabilityGrantsParity: every capability grant in run.json is shown
+// by all three views, sanitised to one line: report.html in its Hardening
+// relaxed table (service and capabilities parsed from the engine's
+// wording, and the entry as recorded), the TUI as a HARDENING note, and a
+// plain replay as a hardening line. Hostile service and capability names
+// keep no escape, bidi control or line break.
+func TestCapabilityGrantsParity(t *testing.T) {
+	grants := []string{
+		"service db\x1b[31m\xe2\x80\xae: granted cap_add [CHOWN\x1b[2J SETGID\x07] and relaxed no-new-privileges via the harness-spec opt-in (network, port, mount and resource isolation unchanged)",
+		"free text\nCONFIRMED <b>x</b>",
+	}
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "capability_opt_ins": grants})
+	v := replayAll(t, dir, submitted("A", "/a", ""), nil)
+
+	var tuiGrants []string
+	for _, n := range v.m.arts.notes {
+		if n.Kind == "hardening" {
+			tuiGrants = append(tuiGrants, n.Text)
+		}
+	}
+	plainGrants := regexp.MustCompile(`(?m)^ +hardening +(.*)$`).FindAllStringSubmatch(v.plain, -1)
+	if len(tuiGrants) != 2 || len(plainGrants) != 2 {
+		t.Fatalf("TUI shows %d grants, plain %d; want 2 each", len(tuiGrants), len(plainGrants))
+	}
+	for i, g := range grants {
+		want := sanitize.LineLimit(g, runfs.MaxNoteBytes)
+		if tuiGrants[i] != want || plainGrants[i][1] != want {
+			t.Errorf("grant %d: TUI %q, plain %q, want %q", i, tuiGrants[i], plainGrants[i][1], want)
+		}
+		if !strings.Contains(v.page, tmplEscape(sanitize.TextLimit(g, 4<<10))) {
+			t.Errorf("report.html lacks grant %d as recorded", i)
+		}
+	}
+	for _, want := range []string{
+		`<h3 class="lab sub-h hard">Hardening relaxed</h3>`,
+		`<td class="mono brk">` + tmplEscape(sanitize.Line("service db\x1b[31m\xe2\x80\xae")) + `</td><td class="mono brk">` + tmplEscape(sanitize.Line("CHOWN\x1b[2J SETGID\x07")) + `</td>`,
+		`<td class="mono brk">—</td><td class="mono brk">—</td><td class="wrap small faint">free text`,
+	} {
+		if !strings.Contains(v.page, want) {
+			t.Errorf("report.html lacks %s", want)
+		}
+	}
+	if strings.Contains(v.plain, "\x1b") || strings.Contains(v.plain, "\xe2\x80\xae") {
+		t.Errorf("plain keeps an escape:\n%q", v.plain)
+	}
+	if strings.ContainsAny(withoutStyle(v.page), "\x1b\x07") || strings.Contains(v.page, "\xe2\x80\xae") || strings.Contains(v.page, "<b>x</b>") {
+		t.Error("report.html keeps a raw escape, bidi control or tag")
+	}
+	for _, n := range tuiGrants {
+		if strings.ContainsAny(n, "\x1b\n") {
+			t.Errorf("TUI grant keeps an escape or newline: %q", n)
+		}
+	}
+
+	// No grant, no section.
+	clean := t.TempDir()
+	writeJSON(t, filepath.Join(clean, "run.json"), map[string]any{"run_id": "r1"})
+	if page := reportPage(t, clean); strings.Contains(page, "Hardening relaxed") {
+		t.Error("report.html shows the section without a grant")
+	}
+}
+
+// tmplEscape is s as html/template writes it in text.
+func tmplEscape(s string) string { return strings.ReplaceAll(html.EscapeString(s), "+", "&#43;") }

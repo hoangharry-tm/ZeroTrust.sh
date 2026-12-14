@@ -180,6 +180,11 @@ func (r *Renderer) Close() {
 				r.verdictLine(time.Time{}, "", c.ID, c.Verdict, true, c.Class, "", sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
+		// Every capability grant that relaxed a service's default
+		// hardening, as the TUI and report.html show it.
+		for _, g := range runfs.CapGrants(j.j.File.CapabilityOptIns) {
+			r.line(time.Time{}, "", r.paint(theme.ANSI.Accent, pad("hardening", theme.VerdictWidth)), sanitize.LineLimit(g.Text, runfs.MaxNoteBytes))
+		}
 		// The shared notes, in every view's order: repeat, contradiction,
 		// orphan, display fields.
 		notes := append([]string(nil), j.j.Notes...)

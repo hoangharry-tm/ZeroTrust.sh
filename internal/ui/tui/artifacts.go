@@ -147,9 +147,13 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 // name, a proxy_log_ref) is untrusted and must not start a line of its own.
 // Past maxNotes it is only counted, on one closing note kept last, so a
 // note made later (when the state merges the artifacts) is counted too.
-func (a *artifacts) note(text string) {
+func (a *artifacts) note(text string) { a.noteKind("display", text) }
+
+// noteKind is note with its kind: "display" for a run-directory note, or
+// "hardening" for a capability grant that relaxed a service's hardening.
+func (a *artifacts) noteKind(kind, text string) {
 	if len(a.notes) < maxNotes {
-		a.notes = append(a.notes, note{Kind: "display", Text: sanitize.LineLimit(text, maxNoteText)})
+		a.notes = append(a.notes, note{Kind: kind, Text: sanitize.LineLimit(text, maxNoteText)})
 		return
 	}
 	a.notesOver++
@@ -211,6 +215,11 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	a.runID, a.model, a.target, a.budget = runfs.RunIDText(r.RunID), cell(r.Model), cell(r.Settings.TargetDir), r.Settings.BudgetUSD
 	for _, n := range j.Notes {
 		a.note(n)
+	}
+	// Every capability grant that relaxed a service's default hardening is
+	// shown, as report.html and a plain replay show it.
+	for _, g := range runfs.CapGrants(r.CapabilityOptIns) {
+		a.noteKind("hardening", g.Text)
 	}
 	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {
