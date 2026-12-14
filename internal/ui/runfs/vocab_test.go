@@ -77,11 +77,14 @@ func TestNamesOutsideTheVocabulary(t *testing.T) {
 // TestCapGrants parses the engine's wording (the sandbox rewriter's grant)
 // and keeps any other entry as recorded only.
 func TestCapGrants(t *testing.T) {
-	got := CapGrants([]string{
+	got, more := CapGrants([]string{
 		"service db: granted cap_add [CHOWN SETGID SETUID] and relaxed no-new-privileges via the harness-spec opt-in (network, port, mount and resource isolation unchanged)",
 		"job migrate: granted cap_add [CHOWN] and relaxed no-new-privileges via the harness-spec opt-in (network, port, mount and resource isolation unchanged)",
 		"something else",
 	})
+	if more != 0 {
+		t.Errorf("more = %d for three grants", more)
+	}
 	want := []CapGrant{
 		{Kind: "service", Name: "db", Caps: "CHOWN SETGID SETUID"},
 		{Kind: "job", Name: "migrate", Caps: "CHOWN"},
@@ -92,6 +95,52 @@ func TestCapGrants(t *testing.T) {
 		if g.Kind != want[i].Kind || g.Name != want[i].Name || g.Caps != want[i].Caps || (want[i].Text != "" && g.Text != want[i].Text) || g.Text == "" {
 			t.Errorf("CapGrants[%d] = %+v, want %+v", i, g, want[i])
 		}
+	}
+}
+
+// TestCapGrantsParsing: only an entry that starts in the engine's wording
+// parses, and its name ends at the first ": granted cap_add [" (a greedy
+// match would take a later one).
+func TestCapGrantsParsing(t *testing.T) {
+	got, _ := CapGrants([]string{
+		"x service db: granted cap_add [X]",
+		"service db: granted cap_add [CHOWN] note: granted cap_add [SETUID]",
+	})
+	if g := got[0]; g.Kind != "" || g.Name != "" || g.Caps != "" {
+		t.Errorf("a prefixed entry parsed: %+v", g)
+	}
+	if g := got[1]; g.Kind != "service" || g.Name != "db" || g.Caps != "CHOWN" {
+		t.Errorf("the name runs past the first grant: %+v", g)
+	}
+}
+
+// TestCapGrantsCap: at most MaxGrants are parsed and shown, the rest
+// counted; each Text is one line of at most MaxGrantBytes.
+func TestCapGrantsCap(t *testing.T) {
+	if MaxGrants != 100 || MaxGrantBytes != 2048 {
+		t.Fatalf("MaxGrants = %d, MaxGrantBytes = %d", MaxGrants, MaxGrantBytes)
+	}
+	entries := make([]string, 10000)
+	for i := range entries {
+		entries[i] = "free\ntext " + strings.Repeat("y", 3000)
+	}
+	shown, more := CapGrants(entries)
+	if len(shown) != MaxGrants || more != 10000-MaxGrants {
+		t.Fatalf("shown %d, more %d", len(shown), more)
+	}
+	for _, g := range shown {
+		if strings.Contains(g.Text, "\n") || len(g.Text) > MaxGrantBytes || len(g.Text) < MaxGrantBytes-8 {
+			t.Fatalf("grant text is %d bytes or not one line: %.40q", len(g.Text), g.Text)
+		}
+	}
+	if shown, more := CapGrants(entries[:MaxGrants]); len(shown) != MaxGrants || more != 0 {
+		t.Errorf("exactly MaxGrants: shown %d, more %d", len(shown), more)
+	}
+	if n := MoreGrantsNote(9900); n != "+9900 more capability grant(s) not shown" {
+		t.Errorf("MoreGrantsNote = %q", n)
+	}
+	if n := UnknownKindsNote(3); n != "3 event(s) of an unknown kind not shown" {
+		t.Errorf("UnknownKindsNote = %q", n)
 	}
 }
 

@@ -286,6 +286,9 @@ func (m *model) eachNote(fn func(note)) {
 	for _, n := range m.arts.notes {
 		fn(n)
 	}
+	for _, n := range m.arts.grants {
+		fn(n)
+	}
 	if m.dropped > 0 {
 		fn(note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
 	}
@@ -300,7 +303,7 @@ func (m *model) eachNote(fn func(note)) {
 		}
 	}
 	if m.st.unknown > 0 {
-		fn(note{Kind: "display", Text: strconv.Itoa(m.st.unknown) + " event(s) of an unknown kind not shown"})
+		fn(note{Kind: "display", Text: runfs.UnknownKindsNote(m.st.unknown)})
 	}
 }
 
@@ -314,7 +317,7 @@ func (m *model) notes() []note {
 
 // hasNotes reports whether there is any note, without building them.
 func (m *model) hasNotes() bool {
-	if len(m.st.notes) > 0 || len(m.arts.notes) > 0 || m.dropped > 0 || m.st.unknown > 0 {
+	if len(m.st.notes) > 0 || len(m.arts.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
 		return true
 	}
 	for _, a := range m.st.agents {

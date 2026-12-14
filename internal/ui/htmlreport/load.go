@@ -41,6 +41,7 @@ type inputs struct {
 	evTotal   int                     // every event read, kept or not
 	ix        eventIndex              // what events.jsonl says about each candidate
 	hasEvents bool
+	unknown   int                           // events of a kind the contract does not define
 	proxy     map[string]core.ProxyLogEntry // only the entries evidence refers to
 	hasProxy  bool
 	notes     []string
@@ -141,6 +142,9 @@ func (in *inputs) loadEvents(runDir string) {
 			return
 		}
 		in.evTotal++
+		if !events.KnownKind(e.Kind) {
+			in.unknown++
+		}
 		in.ix.add(e)
 		if len(in.events) < maxTraceRows {
 			in.events = append(in.events, e)

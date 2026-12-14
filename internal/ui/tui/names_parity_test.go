@@ -237,7 +237,7 @@ func TestCapabilityGrantsParity(t *testing.T) {
 	v := replayAll(t, dir, submitted("A", "/a", ""), nil)
 
 	var tuiGrants []string
-	for _, n := range v.m.arts.notes {
+	for _, n := range v.m.arts.grants {
 		if n.Kind == "hardening" {
 			tuiGrants = append(tuiGrants, n.Text)
 		}
@@ -247,11 +247,11 @@ func TestCapabilityGrantsParity(t *testing.T) {
 		t.Fatalf("TUI shows %d grants, plain %d; want 2 each", len(tuiGrants), len(plainGrants))
 	}
 	for i, g := range grants {
-		want := sanitize.LineLimit(g, runfs.MaxNoteBytes)
+		want := sanitize.LineLimit(g, runfs.MaxGrantBytes)
 		if tuiGrants[i] != want || plainGrants[i][1] != want {
 			t.Errorf("grant %d: TUI %q, plain %q, want %q", i, tuiGrants[i], plainGrants[i][1], want)
 		}
-		if !strings.Contains(v.page, tmplEscape(sanitize.TextLimit(g, 4<<10))) {
+		if !strings.Contains(v.page, tmplEscape(sanitize.LineLimit(g, runfs.MaxGrantBytes))) {
 			t.Errorf("report.html lacks grant %d as recorded", i)
 		}
 	}

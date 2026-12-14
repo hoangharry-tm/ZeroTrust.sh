@@ -70,8 +70,9 @@ type Renderer struct {
 	stageStart time.Time // its event time
 	budgetDone bool      // this stage already printed its budget line
 
-	usage  *events.Usage     // latest budget tick
-	titles map[string]string // candidate ID -> sanitised title
+	usage   *events.Usage     // latest budget tick
+	titles  map[string]string // candidate ID -> sanitised title
+	unknown int               // events of a kind the contract does not define
 
 	// final is a valid run.json (UseRunJSON), nil for a live run or a
 	// replay without one; orphans is every candidate_submitted ID it does
@@ -132,7 +133,21 @@ func (r *Renderer) Handle(e events.Event) {
 		r.line(e.Time, e.Stage, r.paint(theme.ANSI.Accent, pad("warning", theme.VerdictWidth)), sanitize.LineLimit(e.Detail, maxDetail))
 	case events.EventBudgetTick:
 		r.budgetTick(e)
+	default:
+		if !events.KnownKind(e.Kind) {
+			r.unknown++ // counted on a note at Close, as the TUI and report.html count them
+		}
 	}
+}
+
+// note writes a shared note at Close, on one line.
+func (r *Renderer) note(text string) {
+	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("note", theme.VerdictWidth)), sanitize.LineLimit(text, runfs.MaxNoteBytes))
+}
+
+// hardening writes a capability grant at Close; text is already one line.
+func (r *Renderer) hardening(text string) {
+	r.line(time.Time{}, "", r.paint(theme.ANSI.Accent, pad("hardening", theme.VerdictWidth)), sanitize.LineLimit(text, runfs.MaxGrantBytes))
 }
 
 // Notice writes one line from the caller itself, not from the run: word in
@@ -180,11 +195,6 @@ func (r *Renderer) Close() {
 				r.verdictLine(time.Time{}, "", c.ID, c.Verdict, true, c.Class, "", sanitize.LineLimit(c.Title, maxTitle), "")
 			}
 		}
-		// Every capability grant that relaxed a service's default
-		// hardening, as the TUI and report.html show it.
-		for _, g := range runfs.CapGrants(j.j.File.CapabilityOptIns) {
-			r.line(time.Time{}, "", r.paint(theme.ANSI.Accent, pad("hardening", theme.VerdictWidth)), sanitize.LineLimit(g.Text, runfs.MaxNoteBytes))
-		}
 		// The shared notes, in every view's order: repeat, contradiction,
 		// orphan, display fields.
 		notes := append([]string(nil), j.j.Notes...)
@@ -199,8 +209,23 @@ func (r *Renderer) Close() {
 			notes = append(notes, n)
 		}
 		for _, n := range notes {
-			r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("note", theme.VerdictWidth)), sanitize.LineLimit(n, runfs.MaxNoteBytes))
+			r.note(n)
 		}
+		// Every capability grant that relaxed a service's default
+		// hardening, up to runfs.MaxGrants, as the TUI and report.html
+		// show it.
+		grants, more := runfs.CapGrants(j.j.File.CapabilityOptIns)
+		for _, g := range grants {
+			r.hardening(g.Text)
+		}
+		if more > 0 {
+			r.hardening(runfs.MoreGrantsNote(more))
+		}
+	}
+	if r.unknown > 0 {
+		r.note(runfs.UnknownKindsNote(r.unknown))
+	}
+	if j := r.final; j != nil {
 		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("run.json", theme.VerdictWidth)),
 			fmt.Sprintf("%d confirmed of %d candidates", j.j.ConfirmedCount(), j.j.CandidateCount()))
 	}

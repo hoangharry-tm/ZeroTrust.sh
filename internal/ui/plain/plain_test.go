@@ -197,8 +197,10 @@ func TestUnknownKindsAndVerdicts(t *testing.T) {
 		{Kind: "future_kind", Detail: "x"},
 		{Kind: events.EventToolCalled, Tool: "read_code"},
 	}, false)
-	if out != "" {
-		t.Errorf("unknown and tool kinds must be skipped, got %q", out)
+	// A tool call is not shown; an unknown kind is not shown either, but
+	// counted on the shared note at Close, as the TUI and report.html count it.
+	if want := "                   note           1 event(s) of an unknown kind not shown\n"; out != want {
+		t.Errorf("got %q, want only the unknown-kind note", out)
 	}
 
 	// Only the four exact lowercase values are known. Near misses must not

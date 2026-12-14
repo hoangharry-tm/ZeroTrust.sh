@@ -3,6 +3,7 @@ package runfs
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
@@ -64,12 +65,20 @@ func RunIDText(raw string) string {
 	return s
 }
 
+// MaxGrants caps the capability grants a view shows; the rest are counted
+// on one MoreGrantsNote. Grants have their own list in every view, so they
+// never take the place of a shared note.
+const MaxGrants = 100
+
+// MaxGrantBytes caps one grant's Text, which every view shows on one line.
+const MaxGrantBytes = MaxNoteBytes
+
 // CapGrant is one entry of run.json's capability_opt_ins: a per-service
 // capability grant from the harness spec, which relaxes the default
-// hardening (cap_drop: ALL, no-new-privileges) for that service. Every
-// view shows each one. Kind, Name and Caps are parsed from the engine's
-// wording and are empty when Text does not follow it; Text is the entry as
-// recorded. All are raw.
+// hardening (cap_drop: ALL, no-new-privileges) for that service. Kind, Name
+// and Caps are parsed from the engine's wording and are empty when the
+// entry does not follow it; they are raw. Text is the entry as recorded,
+// sanitised to one line of at most MaxGrantBytes.
 type CapGrant struct {
 	Kind, Name, Caps, Text string
 }
@@ -77,15 +86,31 @@ type CapGrant struct {
 // capGrantRe is the engine's wording (the sandbox rewriter's grant).
 var capGrantRe = regexp.MustCompile(`^(service|job) (.+?): granted cap_add \[([^\]]*)\]`)
 
-// CapGrants parses run.json's capability_opt_ins.
-func CapGrants(entries []string) []CapGrant {
-	out := make([]CapGrant, 0, len(entries))
+// CapGrants parses the first MaxGrants entries of run.json's
+// capability_opt_ins and counts the rest.
+func CapGrants(entries []string) (shown []CapGrant, more int) {
+	if len(entries) > MaxGrants {
+		entries, more = entries[:MaxGrants], len(entries)-MaxGrants
+	}
+	shown = make([]CapGrant, 0, len(entries))
 	for _, e := range entries {
-		g := CapGrant{Text: e}
+		g := CapGrant{Text: sanitize.LineLimit(e, MaxGrantBytes)}
 		if m := capGrantRe.FindStringSubmatch(e); m != nil {
 			g.Kind, g.Name, g.Caps = m[1], m[2], m[3]
 		}
-		out = append(out, g)
+		shown = append(shown, g)
 	}
-	return out
+	return shown, more
+}
+
+// MoreGrantsNote is the note every view shows after the first MaxGrants
+// capability grants.
+func MoreGrantsNote(more int) string {
+	return "+" + strconv.Itoa(more) + " more capability grant(s) not shown"
+}
+
+// UnknownKindsNote is the note every view shows for events of a kind the
+// contract does not define (a newer engine may add some): their count.
+func UnknownKindsNote(n int) string {
+	return strconv.Itoa(n) + " event(s) of an unknown kind not shown"
 }

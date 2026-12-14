@@ -67,12 +67,16 @@ func (x *exchange) brief() string {
 type artifacts struct {
 	notes     []note
 	notesOver int // notes past maxNotes, counted on the last note
-	runID     string
-	model     string
-	target    string
-	budget    float64
-	final     map[string]finalVerdict
-	finalOK   bool // run.json was valid: final holds every final verdict
+	// grants are run.json's capability grants, as HARDENING notes: their
+	// own list (runfs.MaxGrants and one note for the rest), so they never
+	// take the place of a run-directory note.
+	grants  []note
+	runID   string
+	model   string
+	target  string
+	budget  float64
+	final   map[string]finalVerdict
+	finalOK bool // run.json was valid: final holds every final verdict
 	// displayNote is runfs's note on run.json's display fields of the
 	// wrong type, made by merge after the orphan note, in every view's
 	// order of the shared notes.
@@ -147,13 +151,9 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 // name, a proxy_log_ref) is untrusted and must not start a line of its own.
 // Past maxNotes it is only counted, on one closing note kept last, so a
 // note made later (when the state merges the artifacts) is counted too.
-func (a *artifacts) note(text string) { a.noteKind("display", text) }
-
-// noteKind is note with its kind: "display" for a run-directory note, or
-// "hardening" for a capability grant that relaxed a service's hardening.
-func (a *artifacts) noteKind(kind, text string) {
+func (a *artifacts) note(text string) {
 	if len(a.notes) < maxNotes {
-		a.notes = append(a.notes, note{Kind: kind, Text: sanitize.LineLimit(text, maxNoteText)})
+		a.notes = append(a.notes, note{Kind: "display", Text: sanitize.LineLimit(text, maxNoteText)})
 		return
 	}
 	a.notesOver++
@@ -217,9 +217,14 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		a.note(n)
 	}
 	// Every capability grant that relaxed a service's default hardening is
-	// shown, as report.html and a plain replay show it.
-	for _, g := range runfs.CapGrants(r.CapabilityOptIns) {
-		a.noteKind("hardening", g.Text)
+	// shown, up to runfs.MaxGrants, as report.html and a plain replay show
+	// it.
+	grants, more := runfs.CapGrants(r.CapabilityOptIns)
+	for _, g := range grants {
+		a.grants = append(a.grants, note{Kind: "hardening", Text: g.Text})
+	}
+	if more > 0 {
+		a.grants = append(a.grants, note{Kind: "hardening", Text: runfs.MoreGrantsNote(more)})
 	}
 	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {

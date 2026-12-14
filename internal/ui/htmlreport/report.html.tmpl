@@ -112,6 +112,9 @@
     <thead><tr><th class="lab">Service</th><th class="lab">Capabilities added</th><th class="lab">As recorded</th></tr></thead>
     <tbody>{{range .Hardening}}<tr><td class="mono brk">{{or .Service "—"}}</td><td class="mono brk">{{or .Caps "—"}}</td><td class="wrap small faint">{{.Text}}</td></tr>{{end}}</tbody>
   </table></div>
+  {{- with .HardeningMore}}
+  <p class="small muted">{{.}}</p>
+  {{- end}}
   {{- end}}
   <h3 class="lab sub-h">Environment</h3>
   <dl class="sum compact">{{range .Env}}<div><dt class="lab{{if .Raw}} raw{{end}}">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>

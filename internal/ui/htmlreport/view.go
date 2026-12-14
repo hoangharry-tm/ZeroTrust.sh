@@ -31,21 +31,22 @@ const (
 // HTML.
 
 type page struct {
-	Heading      string
-	Subheading   string
-	Summary      []kv
-	Usage        []kv
-	Notes        []string
-	Findings     []findingView
-	AnyConfirmed bool
-	Stages       []stageView
-	Hardening    []capView // run.json's capability_opt_ins
-	Env          []kv
-	HasTrace     bool
-	Trace        []traceView
-	TraceNote    string
-	Gaps         []gapGroup
-	Version      string
+	Heading       string
+	Subheading    string
+	Summary       []kv
+	Usage         []kv
+	Notes         []string
+	Findings      []findingView
+	AnyConfirmed  bool
+	Stages        []stageView
+	Hardening     []capView // run.json's capability_opt_ins, up to runfs.MaxGrants
+	HardeningMore string    // runfs.MoreGrantsNote for the rest, or ""
+	Env           []kv
+	HasTrace      bool
+	Trace         []traceView
+	TraceNote     string
+	Gaps          []gapGroup
+	Version       string
 }
 
 // kv is one labelled value. An empty Value renders as a faint em dash.
@@ -127,7 +128,7 @@ type stageView struct {
 type capView struct {
 	Service string // "service db"; empty when the entry is not in the engine's wording
 	Caps    string // the capabilities added, as recorded
-	Text    string // the entry as recorded
+	Text    string // the entry as recorded, on one line (runfs.CapGrant.Text)
 }
 
 type traceView struct {
@@ -455,12 +456,16 @@ func build(in *inputs) page {
 	p.AnyConfirmed = len(r.Confirmed) > 0
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
-	for _, g := range runfs.CapGrants(r.CapabilityOptIns) {
-		cv := capView{Caps: line(g.Caps), Text: text(g.Text)}
+	grants, more := runfs.CapGrants(r.CapabilityOptIns)
+	for _, g := range grants {
+		cv := capView{Caps: line(g.Caps), Text: g.Text}
 		if g.Kind != "" {
 			cv.Service = line(g.Kind + " " + g.Name)
 		}
 		p.Hardening = append(p.Hardening, cv)
+	}
+	if more > 0 {
+		p.HardeningMore = runfs.MoreGrantsNote(more)
 	}
 	p.HasTrace = in.hasEvents
 	if in.hasEvents {
@@ -494,6 +499,12 @@ func build(in *inputs) page {
 	}
 	if n := in.final.DisplayNote(); n != "" {
 		in.notes = append(in.notes, n)
+	}
+	// Each event of an unknown kind has its own Trace row (when it is
+	// among the rows kept); the count is a note, as in the TUI and a plain
+	// replay.
+	if in.unknown > 0 {
+		in.notes = append(in.notes, runfs.UnknownKindsNote(in.unknown))
 	}
 	var extra []string
 	for id := range in.pocs {
