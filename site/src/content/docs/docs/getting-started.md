@@ -19,9 +19,9 @@ key or paid account is needed.
   `make tools` installs them (below). They are needed only in the static
   context modes, which include the default.
 - **An LLM.** Local [Ollama](https://ollama.com) with a model that supports
-  tool calling needs no key and costs nothing. Start it with a larger
-  context window ([below](#run-it-with-a-local-model)). Hosted providers
-  are covered in the [CLI reference](/docs/cli/#providers-and-spend).
+  tool calling needs no key and costs nothing. On a smaller machine it needs
+  a larger context window ([below](#run-it-with-a-local-model)). Hosted
+  providers are covered in the [CLI reference](/docs/cli/#providers-and-spend).
 
 `make tools` uses `bash`, `curl`, `unzip`, `tar` and `sha256sum` or `shasum`.
 
@@ -70,7 +70,9 @@ ZT_REQUIRE_INTEGRATION=1 go test -tags integration -timeout 45m -run TestE2E -v 
 
 ## Run it with a local model
 
-In a second terminal, start Ollama with a larger context window:
+In a second terminal, start Ollama with a 16384-token context window (a
+machine whose default window is already larger, see below, can run plain
+`ollama serve`):
 
 ```sh
 OLLAMA_CONTEXT_LENGTH=16384 ollama serve
@@ -91,16 +93,20 @@ Environment="OLLAMA_CONTEXT_LENGTH=16384"
 
 Then run `sudo systemctl restart ollama` instead of `ollama serve`.
 
-Ollama's default context window is 4096 tokens on the Ollama 0.30.10 install
-this was checked on; the default can differ by release and machine. The
-agents' prompts (system prompt, tool definitions and history) can grow
-larger than that. Ollama drops the part of a prompt that does not fit,
-without an error, and the agents can lose their instructions and tool
-definitions. zerotrust talks to Ollama's OpenAI-compatible endpoint, which
-cannot set the window per request, so it has to be set on the server. A
-custom model whose Modelfile sets `PARAMETER num_ctx` is the alternative: it
-carries its own window. A larger window uses more memory. Once a model is
-loaded, the CONTEXT column of `ollama ps` shows the window it is using.
+Ollama's default context window depends on the machine's VRAM: Ollama's
+[context length docs](https://docs.ollama.com/context-length) give 4k
+tokens below 24 GiB, 32k at 24-48 GiB and 256k at 48 GiB or more. On a
+smaller machine, such as the Ollama 0.30.10 install this was checked on
+(4096 tokens), the agents' prompts (system prompt, tool definitions and
+history) can grow larger than the default. Ollama drops the part of a prompt
+that does not fit, without an error, and the agents can lose their
+instructions and tool definitions. Once a model is loaded, the CONTEXT
+column of `ollama ps` shows the window it is using: set 16384 if it shows
+less; a machine whose default is already larger does not need it. zerotrust
+talks to Ollama's OpenAI-compatible endpoint, which cannot set the window
+per request, so it has to be set on the server. A custom model whose
+Modelfile sets `PARAMETER num_ctx` is the alternative: it carries its own
+window. A larger window uses more memory.
 
 Then:
 

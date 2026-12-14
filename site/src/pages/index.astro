@@ -32,8 +32,9 @@ const logo = logoRaw
 // Verified against the Makefile (tools, build) and cmd/zerotrust (doctor,
 // run --model; --provider defaults to ollama) on this branch.
 // The serve comment matches the getting-started page: Ollama's default
-// window (4096 tokens on the 0.30.10 install checked; it can differ by release
-// and machine) is smaller than the agents' prompts can grow.
+// window depends on VRAM (https://docs.ollama.com/context-length); on a
+// smaller machine (4096 tokens on the 0.30.10 install checked) it is smaller
+// than the agents' prompts can grow.
 const commands = [
 	'make tools && make build',
 	'./build/zerotrust doctor',

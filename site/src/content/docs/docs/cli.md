@@ -47,8 +47,9 @@ Exactly one argument, the target's source directory, is required.
 - **`ollama`** runs locally and costs nothing. It needs no key, and
   zerotrust refuses `--price-input-per-mtok` or `--price-output-per-mtok`
   for it, since a price would put an invented cost in `run.json`. Its usage
-  is not metered. Start the server with a context window larger than its
-  default (`OLLAMA_CONTEXT_LENGTH`, below); zerotrust cannot set it.
+  is not metered. If the server's default context window is smaller than
+  16384 tokens, start it with a larger one (`OLLAMA_CONTEXT_LENGTH`, below);
+  zerotrust cannot set it.
 - **`gemini`, `anthropic`, `openai`** need an API key (`ZT_LLM_API_KEY`, or
   the provider SDK's own variable when that is unset) and an explicit spend
   cap: `--budget-usd` together with both `--price-*` flags, all greater than
@@ -71,7 +72,7 @@ makes the attack stage partial.
 | --- | --- |
 | `ZT_LLM_API_KEY` | API key for a hosted provider. Read on the host only; never passed into the sandbox. If it is unset, the provider SDK's own variable (for example <code>OPENAI_<wbr>API_<wbr>KEY</code>, <code>ANTHROPIC_<wbr>API_<wbr>KEY</code>, or <code>GOOGLE_<wbr>API_<wbr>KEY</code>/<wbr><code>GEMINI_<wbr>API_<wbr>KEY</code>) is used; for a hosted provider, a custom `ZT_LLM_BASE_URL` requires `ZT_LLM_API_KEY` (Ollama needs no key). |
 | `ZT_LLM_BASE_URL` | Overrides the provider endpoint. Defaults to <code>http://<wbr>localhost:11434/<wbr>v1</code> for `ollama`. Not supported for `gemini`. |
-| <code>OLLAMA_<wbr>CONTEXT_<wbr>LENGTH</code> | Not read by zerotrust: an Ollama server setting, the context window in tokens. Set it where the server starts, for example <code>OLLAMA_<wbr>CONTEXT_<wbr>LENGTH=16384 ollama serve</code>. The default (4096 tokens on the Ollama 0.30.10 install this was checked on; it can differ by release and machine) is smaller than the agents' prompts can grow, and Ollama drops the overflow without an error. The CONTEXT column of `ollama ps` shows the window a loaded model is using. |
+| <code>OLLAMA_<wbr>CONTEXT_<wbr>LENGTH</code> | Not read by zerotrust: an Ollama server setting, the context window in tokens. Set it where the server starts, for example <code>OLLAMA_<wbr>CONTEXT_<wbr>LENGTH=16384 ollama serve</code>. The default depends on the machine's VRAM ([Ollama docs](https://docs.ollama.com/context-length)). Where it is small (4096 tokens on the Ollama 0.30.10 install this was checked on), it is smaller than the agents' prompts can grow, and Ollama drops the overflow without an error. Set 16384 if the CONTEXT column of `ollama ps` shows less for a loaded model; a larger default needs no change. |
 | `ZT_OPENGREP`, `ZT_ASTGREP`, `ZT_OSV`, `ZT_GITLEAKS` | Absolute paths to the scanners, consulted after the pinned tools directory and before `PATH`. A relative path is refused. |
 
 ### Display

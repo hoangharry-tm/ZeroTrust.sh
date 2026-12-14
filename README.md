@@ -37,8 +37,9 @@ many vulnerabilities it finds or how often it is wrong.
 You need Docker Engine with the compose v2 plugin, Go 1.26, and
 [Ollama](https://ollama.com) with a model that supports tool calling.
 
-1. In a second terminal, start Ollama with a larger context window and leave
-   it running:
+1. In a second terminal, start Ollama with a 16384-token context window and
+   leave it running (a machine whose default window is already larger, see
+   below, can run plain `ollama serve`):
 
    ```sh
    OLLAMA_CONTEXT_LENGTH=16384 ollama serve
@@ -73,10 +74,14 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
    ./build/zerotrust run testdata/vulnapp --provider ollama --model qwen3:8b
    ```
 
-Ollama's default window (4096 tokens on the Ollama 0.30.10 install this was
-checked on; it can differ by release and machine) is smaller than the agents'
-prompts can grow, and Ollama drops the overflow without an error. The CONTEXT
-column of `ollama ps` shows the window a loaded model is using.
+Ollama's default context window depends on the machine's VRAM: its
+[context length docs](https://docs.ollama.com/context-length) give 4k
+tokens below 24 GiB, 32k at 24-48 GiB and 256k at 48 GiB or more. On a
+smaller machine, such as the Ollama 0.30.10 install this was checked on
+(4096 tokens), the default is smaller than the agents' prompts can grow,
+and Ollama drops the overflow without an error. Set 16384 if the CONTEXT
+column of `ollama ps` shows less for a loaded model; a machine whose
+default is already larger does not need it.
 
 `make tools` downloads the pinned, checksum-verified scanners into
 `.tools/bin`; [`tools/tools.lock`](tools/tools.lock) pins them for those two
@@ -279,11 +284,13 @@ Known gaps:
   attacker stop and every reset, but within one phase a page that
   compromised Chrome can disturb the in-container supervisor loop.
 - zerotrust cannot set Ollama's context window, because it uses Ollama's
-  OpenAI-compatible endpoint, and `doctor` does not check it. A server left
-  at its default (4096 tokens on the Ollama 0.30.10 install this was
-  checked on; it can differ by release and machine) silently truncates any
-  agent prompt that grows past it. The CONTEXT column of `ollama ps` shows
-  the window a loaded model is using.
+  OpenAI-compatible endpoint, and `doctor` does not check it. The default
+  depends on the machine's VRAM
+  ([Ollama docs](https://docs.ollama.com/context-length)); where it is
+  small (4096 tokens on the Ollama 0.30.10 install this was checked on), a
+  server left at it silently truncates any agent prompt that grows past it.
+  The CONTEXT column of `ollama ps` shows the window a loaded model is
+  using.
 - On a long run an agent's history can outgrow even a 16384-token window;
   when that happened the model returned an empty response and the attack
   failed.
