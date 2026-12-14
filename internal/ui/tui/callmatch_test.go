@@ -760,7 +760,10 @@ func TestUnknownSenderBlocks(t *testing.T) {
 		{"run_tool around it", []callSpan{{"run_tool", "", "", 1500 * ms, 4 * time.Second}}, blocked},
 		{"run_tool after it", []callSpan{{"run_tool", "", "", 3100 * ms, 4 * time.Second}}, "proxy.jsonl px-1 ·"},
 		{"run_tool before it", []callSpan{{"run_tool", "", "", time.Second, 1900 * ms}}, "proxy.jsonl px-1 ·"},
-		{"run_tool returned as it began", []callSpan{{"run_tool", "", "", time.Second, 2 * time.Second}}, blocked},
+		// Windows that only touch: the calls may not have run at the same
+		// time.
+		{"run_tool returned as it began", []callSpan{{"run_tool", "", "", time.Second, 2 * time.Second}}, maybe},
+		{"run_tool began as it returned", []callSpan{{"run_tool", "", "", 3 * time.Second, 4 * time.Second}}, maybe},
 		{"run_tool with no start event, returned during it", []callSpan{{"run_tool", "", "", -1, 2500 * ms}}, maybe},
 		{"run_tool never returned, begun before", []callSpan{{"run_tool", "", "", time.Second, -1}}, maybe},
 		{"run_tool never returned, begun after", []callSpan{{"run_tool", "", "", 3100 * ms, -1}}, "proxy.jsonl px-1 ·"},
@@ -1631,5 +1634,31 @@ func TestReplayBackStampedOthers(t *testing.T) {
 	}
 	if !strings.Contains(got[4], "; it ran at the same time as a call whose route events.jsonl may have cut short") {
 		t.Errorf("after the return naming a cut route: %q", got[4])
+	}
+}
+
+// TestTouchingWindows: two calls on a route whose windows share only an
+// instant (one returned as the other began) may not have run at the same
+// time, and the reason says only that the other may have been running.
+func TestTouchingWindows(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	evs := callEvents(t0, time.Minute,
+		callSpan{"", "GET", "/a", time.Second, 2 * time.Second},
+		callSpan{"", "GET", "/a", 2 * time.Second, 3 * time.Second})
+	src := sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * time.Millisecond, "GET", "/a"}))
+	for i, s := range src {
+		if !strings.HasSuffix(s, "; another call with its method and route may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown") {
+			t.Errorf("call %d: %q", i+1, s)
+		}
+	}
+	// A call whose route events.jsonl may have cut, begun as the other
+	// returned.
+	cut := "/" + strings.Repeat("a", core.MaxEventDetail-2)
+	evs = callEvents(t0, time.Minute,
+		callSpan{"", "GET", cut + "bbbbbbbbbb", time.Second, 2 * time.Second},
+		callSpan{"", "GET", cut, 2 * time.Second, 3 * time.Second})
+	src = sources(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * time.Millisecond, "GET", cut + "bbbbbbbbbb"}))
+	if !strings.HasSuffix(src[0], "; a call whose route events.jsonl may have cut short, and which may have been sent with its method and route, may have been running at the same time, so a proxy.jsonl entry cannot be told to be its own and none is shown") {
+		t.Errorf("a cut call begun as it returned: %q", src[0])
 	}
 }

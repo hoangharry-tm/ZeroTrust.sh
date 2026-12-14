@@ -369,7 +369,7 @@ func (p *callPlan) at(k *toolCall, n int) callFrame {
 		}
 		if !endsBeforeAt(first, last, n) {
 			f.overlap++
-			f.maybe = f.maybe || !certainAt(c.k, n)
+			f.maybe = f.maybe || !certainAt(c.k, n) || touchesAt(first, last, n)
 		}
 	}
 	if f.overlap > 0 || !callMatchable(k) {
@@ -381,7 +381,7 @@ func (p *callPlan) at(k *toolCall, n int) callFrame {
 	for _, c := range p.cutShort {
 		if c.in(n) && r.method == c.pfx.method && strings.HasPrefix(r.target, c.pfx.target) && overlapsAt(k, c.k, n) {
 			f.cutOverlap++
-			f.maybe = f.maybe || !certainAt(c.k, n)
+			f.maybe = f.maybe || !certainAt(c.k, n) || touchesAt(k, c.k, n) || touchesAt(c.k, k, n)
 		}
 	}
 	if f.cutOverlap > 0 {
@@ -390,7 +390,7 @@ func (p *callPlan) at(k *toolCall, n int) callFrame {
 	for _, u := range p.unknown {
 		if u != k && u.unknownN <= n && overlapsAt(k, u, n) {
 			f.unknownOverlap++
-			f.maybe = f.maybe || !certainAt(u, n)
+			f.maybe = f.maybe || !certainAt(u, n) || touchesAt(k, u, n) || touchesAt(u, k, n)
 		}
 	}
 	return f
@@ -480,6 +480,14 @@ func certainAt(k *toolCall, n int) bool {
 // the first n events show them: neither finished before the other began.
 func overlapsAt(a, b *toolCall, n int) bool {
 	return !endsBeforeAt(a, b, n) && !endsBeforeAt(b, a, n)
+}
+
+// touchesAt reports whether the first n events show a finished at the
+// very moment b began: the two windows share only that instant, so the
+// calls may not have run at the same time.
+func touchesAt(a, b *toolCall, n int) bool {
+	end, ok := endAt(a, n)
+	return ok && callStart(b).Equal(end)
 }
 
 // endsBeforeAt reports whether the first n events show a had finished
