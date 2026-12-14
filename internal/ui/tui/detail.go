@@ -277,6 +277,9 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 		labels = append(labels, labelRows(iw, "EVIDENCE", evCap, rAccent, 1)...)
 	}
 	if ih >= 22 {
+		if p := c.routeFromPoC(&m.arts); p != "" {
+			labels = append(labels, labelRows(iw, "ROUTE", wordWrap(p+" · from the PoC request; the candidate named no route", vw), rMuted, 2)...)
+		}
 		t, tr := dash(c.Title)
 		labels = append(labels, labelRows(iw, "CLAIM", wordWrap(t, vw), tr, 2)...)
 		for i, n := range c.Notes {

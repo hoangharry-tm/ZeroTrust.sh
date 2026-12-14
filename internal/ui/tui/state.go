@@ -565,6 +565,18 @@ func (c *candidate) detailOf(a *artifacts) string {
 	return ""
 }
 
+// routeFromPoC is the route the table shows, faint, for a candidate that
+// names none (no route in its candidate_submitted event or run.json): the
+// method and path of its pocs file's first PoC request (runfs.PoCRoute),
+// as report.html shows it, for a candidate whose pocs file the pane may
+// use (pocsShown), which only a confirmed one's is. "" otherwise.
+func (c *candidate) routeFromPoC(a *artifacts) string {
+	if displayRoute(c.Method, c.Route) != "" || !a.pocsShown(c) {
+		return ""
+	}
+	return a.pocRoute[c.ID]
+}
+
 // oracleName is oracleOf's oracle alone.
 func (c *candidate) oracleName(a *artifacts) string {
 	o, _ := c.oracleOf(a)

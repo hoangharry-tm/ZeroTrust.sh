@@ -65,8 +65,11 @@ type findingView struct {
 	Short   string // the candidate number within the run
 	Class   string
 	Route   string // method and path only, from one source for every row
-	Oracle  string // the confirming oracle, shown under "Proven by"; "" for any other verdict
-	Why     string
+	// RouteFromPoC marks a confirmed finding's Route as taken from its
+	// PoC request (runfs.PoCRoute), shown faint, as no source named one.
+	RouteFromPoC bool
+	Oracle       string // the confirming oracle, shown under "Proven by"; "" for any other verdict
+	Why          string
 
 	Title    string
 	Callout  string
@@ -595,6 +598,14 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			fv.Meta = append(fv.Meta, kv{Label: "Submitted route", Value: line(full)})
 		} else if havePoC && len(f.PoC.Requests) > 0 {
 			fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
+		}
+		// No source named a route: the PoC request's method and path,
+		// marked as such (runfs.PoCRoute), as the TUI shows it.
+		if fv.Route == "" && havePoC {
+			if p := runfs.PoCRoute(f); p != "" {
+				fv.Route, fv.RouteFromPoC = line(p), true
+				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(p) + " · from the PoC request; the candidate named no route"})
+			}
 		}
 		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {
 			fv.Meta = append(fv.Meta, kv{Label: "Route template", Value: line(c.Route)})

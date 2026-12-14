@@ -955,6 +955,9 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 	}
 	word, wr := verdictCell(v)
 	route, rr := dash(displayRoute(c.Method, c.Route))
+	if p := c.routeFromPoC(&m.arts); p != "" {
+		route, rr = p, rFaint // taken from the PoC request: the evidence pane says so
+	}
 	orc, or := dash(c.oracleName(&m.arts))
 	cls, cr := dash(c.Class)
 	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},

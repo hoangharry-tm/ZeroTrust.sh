@@ -173,6 +173,7 @@ table.grid td.name.known { white-space: nowrap; overflow-wrap: normal; min-width
 .ft .c-n { text-align: right; font-family: var(--zt-font-mono); font-variant-numeric: tabular-nums; }
 .ft .c-n { color: var(--zt-text-muted); }
 .ft .c-route, .ft .c-o { font-family: var(--zt-font-mono); }
+.ft .c-route.poc { color: var(--zt-text-faint); }
 .ft .c-why { color: var(--zt-text-muted); }
 .ft .head > span { font-family: var(--zt-font-mono); font-size: 12px; line-height: 1; letter-spacing: 0.04em; font-weight: 500; text-transform: uppercase; }
 @media (max-width: 1000px) {

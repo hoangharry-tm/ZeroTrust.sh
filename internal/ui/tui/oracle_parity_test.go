@@ -338,3 +338,92 @@ func TestEventDetailLineBreakParity(t *testing.T) {
 		t.Error("report.html's Why differs")
 	}
 }
+
+// TestPoCRouteParity: a confirmed finding no source names a route for
+// shows its PoC request's method and path (runfs.PoCRoute), marked as
+// such: faint in the TUI's table with a ROUTE row saying where it came
+// from, and in report.html's table with its own class and a Route row. A
+// confirmed finding with a route keeps it; an unconfirmed one keeps "—",
+// even with a stray pocs file.
+func TestPoCRouteParity(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	pageRouteRe := regexp.MustCompile(`<span class="c-route( poc| empty)?"><span class="vh">Route[^<]*</span>([^<]*)</span>`)
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+		route     string // the candidate_submitted event's
+		want      string // the table's route
+		poc       bool
+	}{
+		{"confirmed, no route", true, "", "GET /reflect", true},
+		{"confirmed, a route", true, "/search", "/search", false},
+		{"unconfirmed, no route", false, "", "—", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			verdict := "unconfirmed"
+			if tc.confirmed {
+				verdict = "confirmed"
+				writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+					"confirmed": []map[string]any{{"id": id, "class": "xss"}}})
+			} else {
+				writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+					"unconfirmed_candidates": []map[string]any{{"id": id, "class": "xss", "verdict": "unconfirmed"}}})
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f := pocFinding(id, "/reflect?q=%3Cscript%3E", core.Evidence{Kind: core.OracleBrowser})
+			f.PoC.Requests[0].URL = "http://zt-target:8080/reflect?q=%3Cscript%3E"
+			writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
+			v := replayAll(t, dir, []events.Event{
+				{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "xss", Route: tc.route},
+				{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "xss", Verdict: verdict},
+			}, nil)
+			c := v.m.st.candByID[id]
+			row := v.m.candRow(c, candColumns(116, 1), 116, false)
+			var cell seg
+			for _, s := range row {
+				if strings.TrimSpace(s.text) == tc.want {
+					cell = s
+				}
+			}
+			if cell.text == "" {
+				t.Fatalf("TUI row lacks %q: %q", tc.want, lineText(row))
+			}
+			if faint := cell.role == rFaint; faint != (tc.poc || tc.want == "—") {
+				t.Errorf("TUI route %q is role %v", tc.want, cell.role)
+			}
+			v.m.w, v.m.h, v.m.candSel = 120, 44, id
+			frame := plain(v.m.render())
+			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
+				t.Errorf("TUI ROUTE row shown: %v, want %v", got, tc.poc)
+			}
+			pm := pageRouteRe.FindAllStringSubmatch(v.page, -1)
+			if len(pm) != 1 || pm[0][2] != tc.want || (pm[0][1] == " poc") != tc.poc {
+				t.Errorf("report.html route cell %q, want %q (from the PoC: %v)", pm, tc.want, tc.poc)
+			}
+			if got := strings.Contains(v.page, "GET /reflect · from the PoC request; the candidate named no route"); got != tc.poc {
+				t.Errorf("report.html Route row shown: %v, want %v", got, tc.poc)
+			}
+		})
+	}
+}
+
+// TestPoCRouteSanitised: the PoC request's path is agent-written, so the
+// route taken from it is sanitised before the table shows it.
+func TestPoCRouteSanitised(t *testing.T) {
+	const id = "20261212-120000-cafe-001"
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1",
+		"confirmed": []map[string]any{{"id": id, "class": "xss"}}})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/re\x1b[2Jflect\u202e"))
+	a := loadArtifacts(dir, nil)
+	if got := a.pocRoute[id]; got != "GET /reflect⟦U+202E⟧" {
+		t.Errorf("route %q", got)
+	}
+}
