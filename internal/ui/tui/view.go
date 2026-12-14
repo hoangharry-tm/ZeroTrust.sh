@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
@@ -349,17 +350,33 @@ func (m *model) eachRunDirNote(fn func(note)) {
 			more += c
 		}
 	} else {
-		var idx []int
+		// Each key's indices are in order: merge the released keys' lists
+		// for the first maxNotes notes, and count the rest without
+		// visiting them.
+		var lists [][]int
+		total := 0
 		for _, k := range m.releasedKeys() {
-			idx = append(idx, a.keyIdx[k]...)
+			if l := a.keyIdx[k]; len(l) > 0 {
+				lists = append(lists, l)
+				total += len(l)
+			}
 			more += a.notesOver[k]
 		}
-		sort.Ints(idx)
-		shown := min(len(idx), maxNotes)
-		for _, i := range idx[:shown] {
-			fn(a.notes[i])
+		shown := 0
+		for ; shown < maxNotes; shown++ {
+			next := -1
+			for j, l := range lists {
+				if len(l) > 0 && (next < 0 || l[0] < lists[next][0]) {
+					next = j
+				}
+			}
+			if next < 0 {
+				break
+			}
+			fn(a.notes[lists[next][0]])
+			lists[next] = lists[next][1:]
 		}
-		more += len(idx) - shown
+		more += total - shown
 	}
 	if more > 0 {
 		fn(note{Kind: "display", Text: "+" + strconv.Itoa(more) + " more run-directory notes not shown"})
@@ -888,9 +905,9 @@ func (m *model) callCells(r leftRow, tw int) line {
 	if r.lastCall {
 		branch = "└ "
 	}
-	what := k.Tool
+	what, w := k.Tool, tw-width(stem+branch)-5
 	if method, route := k.shown(); route != "" {
-		what = displayRoute(method, route)
+		what = callRoute(method, route, w)
 	}
 	st, sr := "…", rFaint
 	switch {
@@ -901,9 +918,26 @@ func (m *model) callCells(r leftRow, tw int) line {
 	}
 	return line{
 		{text: stem + branch, role: rFaint},
-		{text: fit(what, tw-width(stem+branch)-5)},
+		{text: fit(what, w)},
 		{text: fitRight(st, 5), role: sr},
 	}
+}
+
+// callMethodCols is the most columns a call row gives the method when it
+// cannot show "METHOD route" whole: the route, which tells one call from
+// another, keeps the rest of the row. Every standard method (at most
+// seven letters) fits, so only a long, odd method is cut further, to
+// seven columns and "…"; the call's REQUEST head shows it whole.
+const callMethodCols = 8
+
+// callRoute is a call row's "METHOD route" within w columns, by the rule
+// of callMethodCols.
+func callRoute(method, route string, w int) string {
+	full := displayRoute(method, route)
+	if width(full) <= w || width(method) <= callMethodCols {
+		return full
+	}
+	return displayRoute(ansi.Truncate(method, callMethodCols, "…"), route)
 }
 
 // displayRoute is "METHOD route", both as every view shows them (a

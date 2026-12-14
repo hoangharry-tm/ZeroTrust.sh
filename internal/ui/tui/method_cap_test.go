@@ -53,12 +53,19 @@ func TestLongMethodKeepsTheRoute(t *testing.T) {
 		t.Error("report.html's trace shows a method past runfs.MaxMethodBytes")
 	}
 
-	// TUI: the call row and the call's REQUEST head.
+	// TUI: the call row, at 120x44 too, where the left pane is narrow:
+	// the method gives way to the route (callMethodCols), and the call's
+	// REQUEST head shows the method as every view caps it.
 	k := v.m.st.agents[0].Calls[0]
 	if row := lineText(v.m.callCells(leftRow{call: k}, 80)); !strings.Contains(row, "/tool-route") {
 		t.Errorf("the call row lost its route: %q", row)
 	}
-	if x := callExchange(k, v.m.arts); !strings.HasSuffix(x.ReqHead, " /tool-route") || strings.Contains(x.ReqHead, tooLong) {
+	v.m.w, v.m.h, v.m.focus = 120, 44, paneLeft
+	v.m.st.agents[0].Expanded = true
+	if frame := plain(v.m.render()); !strings.Contains(frame, "├ MMMMMMM… /tool-route") && !strings.Contains(frame, "└ MMMMMMM… /tool-route") {
+		t.Errorf("at 120x44 the call row lost its route:\n%s", frame)
+	}
+	if x := callExchange(k, v.m.arts); x.ReqHead != runfs.MethodField(long)+" /tool-route" {
 		t.Errorf("the call's REQUEST head = %q", x.ReqHead)
 	}
 
@@ -225,7 +232,8 @@ func TestReplayNotesKeepTheirOrder(t *testing.T) {
 func TestOneMethodCap(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	const id = "20261212-120000-cafe-001"
-	for _, n := range []int{runfs.MaxMethodBytes, runfs.MaxMethodBytes + 1} {
+	// The cap is pinned as a number, not only as runfs.MaxMethodBytes.
+	for _, n := range []int{40, 41} {
 		method := strings.Repeat("M", n)
 		dir := t.TempDir()
 		confirmedRun(t, dir, id)
@@ -235,7 +243,7 @@ func TestOneMethodCap(t *testing.T) {
 			{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "injection"},
 			{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Verdict: "confirmed"},
 		}, nil)
-		whole := n <= runfs.MaxMethodBytes
+		whole := n <= 40
 		if strings.Contains(v.page, method+" http://zt-target/evidence-url") != whole {
 			t.Errorf("%d-byte method: report.html shows it whole: %v, want %v", n, !whole, whole)
 		}
@@ -245,6 +253,101 @@ func TestOneMethodCap(t *testing.T) {
 		}
 		if strings.HasPrefix(x.ReqHead, method+" /evidence-url") != whole {
 			t.Errorf("%d-byte method: the TUI shows it whole: %v, want %v", n, !whole, whole)
+		}
+	}
+}
+
+// TestReplayCapsReleasedNotes: before the merge, more than maxNotes notes
+// not held show as maxNotes and one closing note that counts the rest.
+func TestReplayCapsReleasedNotes(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var evs []events.Event
+	for _, id := range []string{"a", "b"} {
+		for i := range 61 { // the first file is kept, 60 repeat it
+			writeJSON(t, filepath.Join(dir, "pocs", fmt.Sprintf("%s-%03d.json", id, i)), pocFinding(id, "/"+id))
+		}
+		evs = append(evs,
+			events.Event{Seq: uint64(len(evs) + 1), Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "xss"},
+			events.Event{Seq: uint64(len(evs) + 2), Kind: events.EventOracleVerdict, Time: t0, Stage: "confirm", CandidateID: id, Verdict: "unconfirmed"})
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(dir, evs))
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	ns := m.notes()
+	if len(ns) != maxNotes+1 {
+		t.Fatalf("before the merge: %d notes, want %d", len(ns), maxNotes+1)
+	}
+	if last := ns[maxNotes].Text; last != "+20 more run-directory notes not shown" {
+		t.Errorf("before the merge the closing note = %q", last)
+	}
+	// a's 60 notes were made first, then b's: 40 of b's are shown.
+	for i, n := range ns[:maxNotes] {
+		want := "repeats finding id a"
+		if i >= 60 {
+			want = "repeats finding id b"
+		}
+		if !strings.Contains(n.Text, want) {
+			t.Fatalf("note %d is %q, want one that %s", i, n.Text, want)
+		}
+	}
+}
+
+// BenchmarkReplayFrameManyReleased: a replay frame before the merge with
+// many notes released, across many candidates, shows only the first
+// maxNotes of them.
+func BenchmarkReplayFrameManyReleased(b *testing.B) {
+	const cands = 150
+	m := newModel(Options{}, false, nil)
+	var a artifacts
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	for i := range maxNotes {
+		for c := range cands {
+			a.noteFor(key(fmt.Sprint("c", c)), fmt.Sprint("note ", i))
+		}
+	}
+	m.setArts(a)
+	m.ctl = newReplayCtl(1)
+	for c := range cands {
+		id := fmt.Sprint("c", c)
+		m.st.apply(events.Event{Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id})
+		m.st.apply(events.Event{Kind: events.EventOracleVerdict, Time: t0, Stage: "confirm", CandidateID: id, Verdict: "unconfirmed"})
+	}
+	want := fmt.Sprintf("+%d more run-directory notes not shown", cands*maxNotes-maxNotes)
+	for b.Loop() {
+		ns := m.notes()
+		if !m.hasNotes() || len(ns) != maxNotes+1 || ns[maxNotes].Text != want {
+			b.Fatal("want maxNotes notes and the closing note")
+		}
+	}
+}
+
+// TestCallRoute: a call row that cannot show "METHOD route" whole cuts a
+// method wider than callMethodCols (8) to 7 columns and "…"; a method of
+// 8 columns or fewer, every standard one included, is never cut.
+func TestCallRoute(t *testing.T) {
+	long := "/items?id=1%20UNION%20SELECT%20value%20FROM%20secrets"
+	for _, tc := range []struct {
+		method, route string
+		w             int
+		want          string
+	}{
+		{"GET", "/r", 30, "GET /r"},
+		{"OPTIONS", long, 20, "OPTIONS " + "/items?id=1 UNION SELECT value FROM secrets"},
+		{"MMMMMMMM", long, 20, "MMMMMMMM /items?id=1 UNION SELECT value FROM secrets"},
+		{"MMMMMMMMM", long, 20, "MMMMMMM… /items?id=1 UNION SELECT value FROM secrets"},
+		{"MMMMMMMMM", "/r", 20, "MMMMMMMMM /r"},
+		{"MMMMMMMMM", "/r", 11, "MMMMMMM… /r"},
+	} {
+		if got := callRoute(tc.method, tc.route, tc.w); got != tc.want {
+			t.Errorf("callRoute(%q, %q, %d) = %q, want %q", tc.method, tc.route, tc.w, got, tc.want)
 		}
 	}
 }
