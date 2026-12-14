@@ -302,34 +302,13 @@ func (r leftRow) key() string {
 // The shared notes, the unknown-kinds note and the grants come in this
 // order in every view (a plain replay prints them so at Close; report.html
 // lists the notes in this order above its Hardening table, which is the
-// grants' place). It copies nothing, so a frame can count or filter the
+// grants' place). It copies no note, so a frame can count or filter the
 // notes without building a list.
 func (m *model) eachNote(fn func(note)) {
 	for _, n := range m.st.notes {
 		fn(n)
 	}
-	// The run directory's notes: those not held, at most maxNotes of them,
-	// then one closing note that counts the rest not held. A held note is
-	// neither shown nor counted, so it tells nothing before its time.
-	shown, more := 0, 0
-	for _, n := range m.arts.notes {
-		switch {
-		case m.held(n):
-		case shown < maxNotes:
-			shown++
-			fn(n)
-		default:
-			more++
-		}
-	}
-	for k, c := range m.arts.notesOver {
-		if !m.held(k.note()) {
-			more += c
-		}
-	}
-	if more > 0 {
-		fn(note{Kind: "display", Text: "+" + strconv.Itoa(more) + " more run-directory notes not shown"})
-	}
+	m.eachRunDirNote(fn)
 	if m.dropped > 0 {
 		fn(note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
 	}
@@ -349,6 +328,55 @@ func (m *model) eachNote(fn func(note)) {
 	for _, n := range m.arts.grants {
 		fn(n)
 	}
+}
+
+// eachRunDirNote visits the run directory's notes not held, at most
+// maxNotes of them in order, then one closing note that counts the rest
+// not held. A held note is neither shown nor counted, so it tells nothing
+// before its time. It visits only notes that are not held, through their
+// keys, so a frame does not scan the held ones.
+func (m *model) eachRunDirNote(fn func(note)) {
+	a := &m.arts
+	more := 0
+	if m.st.settled {
+		// Nothing is held: the first maxNotes kept notes, then the rest.
+		shown := min(len(a.notes), maxNotes)
+		for _, n := range a.notes[:shown] {
+			fn(n)
+		}
+		more = len(a.notes) - shown
+		for _, c := range a.notesOver {
+			more += c
+		}
+	} else {
+		var idx []int
+		for _, k := range m.releasedKeys() {
+			idx = append(idx, a.keyIdx[k]...)
+			more += a.notesOver[k]
+		}
+		sort.Ints(idx)
+		shown := min(len(idx), maxNotes)
+		for _, i := range idx[:shown] {
+			fn(a.notes[i])
+		}
+		more += len(idx) - shown
+	}
+	if more > 0 {
+		fn(note{Kind: "display", Text: "+" + strconv.Itoa(more) + " more run-directory notes not shown"})
+	}
+}
+
+// releasedKeys lists the hold keys whose notes are not held before the
+// merge: the zero key and each candidate's whose verdict event has been
+// replayed (model.held). Once the run is over no key holds a note.
+func (m *model) releasedKeys() []noteKey {
+	ks := []noteKey{{}}
+	for id := range m.st.candByID {
+		if k := (noteKey{id: id}); !m.held(k.note()) {
+			ks = append(ks, k)
+		}
+	}
+	return ks
 }
 
 // held reports whether a run-directory note is held back: it tells of a
@@ -382,11 +410,17 @@ func (m *model) hasNotes() bool {
 	if len(m.st.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
 		return true
 	}
-	// A note only counted past maxNotes has maxNotes kept notes of its
-	// key before it, held or shown with it: the kept notes decide.
-	for _, n := range m.arts.notes {
-		if !m.held(n) {
+	// A note only counted has kept notes before it, shown whenever it
+	// would be (artifacts.countNote): the kept notes decide.
+	if m.st.settled {
+		if len(m.arts.notes) > 0 {
 			return true
+		}
+	} else {
+		for _, k := range m.releasedKeys() {
+			if len(m.arts.keyIdx[k]) > 0 {
+				return true
+			}
 		}
 	}
 	for _, a := range m.st.agents {

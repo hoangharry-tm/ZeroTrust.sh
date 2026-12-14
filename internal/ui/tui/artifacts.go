@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,10 +85,17 @@ func (x *exchange) brief() string {
 type artifacts struct {
 	// notes are the run-directory notes kept, in order: at most maxNotes
 	// per hold key, since a frame shows at most maxNotes and a key's notes
-	// are held or shown together. keyNotes counts them per key; notesOver
-	// counts, per key, the notes past that, which are only counted.
+	// are held or shown together. keyIdx indexes them by key, so a frame
+	// visits only the notes it may show (model.eachNote); notesOver
+	// counts, per key, the notes only counted (addNote, loadRunJSON).
+	//
+	// The bound: maxNotes notes for each key. The keys are the zero key,
+	// the merge's, and one per candidate: a pocs file's (runfs caps how
+	// many are read), a candidate an event names, and the first maxNotes
+	// confirmed IDs with no pocs file (loadRunJSON counts the rest, as
+	// run.json's confirmed list may be long).
 	notes     []note
-	keyNotes  map[noteKey]int
+	keyIdx    map[noteKey][]int
 	notesOver map[noteKey]int
 	// grants are run.json's capability grants, as HARDENING notes: their
 	// own list (runfs.MaxGrants and one note for the rest), so they never
@@ -158,7 +167,13 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 	}
 	a.dirRead = true
 	pocs := a.pocsDir(dir)
-	a.loadRunJSON(filepath.Join(dir, "run.json"), pocs)
+	named := map[string]bool{} // the key of every candidate an event names
+	for _, e := range evs {
+		if e.CandidateID != "" {
+			named[key(e.CandidateID)] = true
+		}
+	}
+	a.loadRunJSON(filepath.Join(dir, "run.json"), pocs, named)
 	if pocs != "" {
 		a.loadPoCs(pocs)
 	}
@@ -213,19 +228,39 @@ func (k noteKey) note() note { return note{holdID: k.id, holdAll: k.all} }
 // shown note's place, and is not counted while it is held.
 func (a *artifacts) addNote(n note) {
 	k := noteKey{id: n.holdID, all: n.holdAll}
-	if a.keyNotes[k] >= maxNotes {
-		if a.notesOver == nil {
-			a.notesOver = map[noteKey]int{}
-		}
-		a.notesOver[k]++
+	if len(a.keyIdx[k]) >= maxNotes {
+		a.countNote(k)
 		return
 	}
-	if a.keyNotes == nil {
-		a.keyNotes = map[noteKey]int{}
+	if a.keyIdx == nil {
+		a.keyIdx = map[noteKey][]int{}
 	}
-	a.keyNotes[k]++
+	a.keyIdx[k] = append(a.keyIdx[k], len(a.notes))
 	n.Text = sanitize.LineLimit(n.Text, maxNoteText)
 	a.notes = append(a.notes, n)
+}
+
+// ownNotes gives a its own copy of the notes and their index: the merge
+// adds notes, and a copy of the artifacts (one load shown by two models)
+// must not add them to the other's.
+func (a *artifacts) ownNotes() {
+	a.notes = slices.Clone(a.notes)
+	idx := make(map[noteKey][]int, len(a.keyIdx))
+	for k, v := range a.keyIdx {
+		idx[k] = slices.Clone(v)
+	}
+	a.keyIdx = idx
+	a.notesOver = maps.Clone(a.notesOver)
+}
+
+// countNote counts a note under key k without keeping it. It must follow
+// maxNotes kept notes that are shown whenever it would be: then a frame
+// that would show it has shown maxNotes already, and only counts it.
+func (a *artifacts) countNote(k noteKey) {
+	if a.notesOver == nil {
+		a.notesOver = map[noteKey]int{}
+	}
+	a.notesOver[k]++
 }
 
 // pocsDir returns dir/pocs if it may be looked into: a real directory, or
@@ -258,8 +293,9 @@ func (a *artifacts) pocsDir(dir string) string {
 // ID in both lists is shown once, as not confirmed (the unconfirmed
 // entry), with no oracle evidence, no cap line and no missing-evidence
 // note. pocs is the evidence directory as pocsDir returned it; "" skips
-// the per-candidate evidence check.
-func (a *artifacts) loadRunJSON(path, pocs string) {
+// the per-candidate evidence check. named holds the key of every
+// candidate an event names.
+func (a *artifacts) loadRunJSON(path, pocs string, named map[string]bool) {
 	j, err := runfs.ReadRunJSON(path)
 	var bad *runfs.InvalidRunJSON
 	switch {
@@ -311,6 +347,7 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 	// A pocs file that is there but not a regular file is noted when pocs/
 	// is read, as report.html notes it.
 	checked := map[string]bool{}
+	kept := 0 // missing-evidence notes kept
 	for _, c := range r.Confirmed {
 		id := c.ID
 		if pocs == "" || checked[id] || a.final[key(id)].Verdict != verdictConfirmed || id == "" || strings.ContainsAny(id, `/\.`) {
@@ -324,7 +361,18 @@ func (a *artifacts) loadRunJSON(path, pocs string) {
 		if _, err := os.Lstat(filepath.Join(pocs, id+".json")); err != nil && !errors.Is(err, fs.ErrPermission) {
 			// The untrusted ID goes last, so the note's cap cuts it, not
 			// the words that say what is wrong.
-			a.noteFor(key(id), "no oracle evidence for a confirmed candidate: pocs/"+id+".json is missing")
+			//
+			// A replay shows such a note at its candidate's verdict event
+			// or at the merge. Past maxNotes of them, one for an ID no
+			// event names has no verdict event: it is held until the
+			// merge, which shows the maxNotes before it first, so it is
+			// only ever counted, and is counted under the merge's key.
+			if kept < maxNotes || named[key(id)] {
+				a.noteFor(key(id), "no oracle evidence for a confirmed candidate: pocs/"+id+".json is missing")
+				kept++
+			} else {
+				a.countNote(noteKey{all: true})
+			}
 		}
 	}
 }

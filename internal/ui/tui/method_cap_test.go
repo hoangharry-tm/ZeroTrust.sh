@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +69,153 @@ func TestLongMethodKeepsTheRoute(t *testing.T) {
 	}
 	if first, _, _ := strings.Cut(x.ReqHead, "\n"); !strings.HasSuffix(first, " /evidence-url") || strings.Contains(first, tooLong) {
 		t.Errorf("the evidence REQUEST head starts %q", first)
+	}
+}
+
+// missingRun is a run directory whose run.json confirms n IDs, m0000 on,
+// with no pocs file for any of them, and the events that submit and
+// confirm one of them, m<named>.
+func missingRun(t testing.TB, n, named int) (string, []events.Event) {
+	dir := t.TempDir()
+	conf := make([]map[string]any, n)
+	for i := range conf {
+		conf[i] = map[string]any{"id": fmt.Sprintf("m%04d", i), "class": "xss"}
+	}
+	b, err := json.Marshal(map[string]any{"run_id": "r1", "confirmed": conf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	cid := fmt.Sprintf("m%04d", named)
+	return dir, []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: cid, Class: "xss"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: cid, Verdict: "confirmed"},
+	}
+}
+
+// TestMissingPoCNotesBounded: run.json may confirm many IDs with no pocs
+// file. Only the first maxNotes missing-evidence notes, and those of
+// candidates an event names, are kept; the rest are counted. A replay
+// shows a named candidate's note at its verdict event, and the merge
+// shows maxNotes notes and counts the rest, as when every note was kept.
+func TestMissingPoCNotesBounded(t *testing.T) {
+	const n, named = 5000, 4000
+	dir, evs := missingRun(t, n, named)
+	a := loadArtifacts(dir, evs)
+	if len(a.notes) != maxNotes+1 {
+		t.Fatalf("%d notes kept, want %d", len(a.notes), maxNotes+1)
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(a)
+	noNotes(t, m, "before any event")
+	m.st.apply(evs[0])
+	noNotes(t, m, "submitted")
+	m.st.apply(evs[1])
+	want := "no oracle evidence for a confirmed candidate: pocs/m4000.json is missing"
+	if ns := m.notes(); len(ns) != 1 || ns[0].Text != want {
+		t.Fatalf("after the verdict: %d notes, want only %q", len(ns), want)
+	}
+	m.done = true
+	m.st.merge(&m.arts)
+	ns := m.notes()
+	if len(ns) != maxNotes+1 || ns[0].Text != "no oracle evidence for a confirmed candidate: pocs/m0000.json is missing" {
+		t.Fatalf("after the merge: %d notes, the first %q", len(ns), ns[0].Text)
+	}
+	if last := ns[maxNotes].Text; last != fmt.Sprintf("+%d more run-directory notes not shown", n-maxNotes) {
+		t.Errorf("after the merge the closing note = %q", last)
+	}
+}
+
+// TestModelsOwnTheirNotes: two models shown one load each keep their own
+// notes and index (as a replay frame reads them, before the merge): a note
+// added to one, as the merge adds them, is not added to the other.
+func TestModelsOwnTheirNotes(t *testing.T) {
+	dir, evs := missingRun(t, 3, 0)
+	a := loadArtifacts(dir, evs)
+	for i := range 3 { // never held: a list of 3 with room for one more
+		a.note(fmt.Sprint("file note ", i))
+	}
+	for range maxNotes + 1 { // held, and one past the cap: counted at load
+		a.noteFor("full", "a held note")
+	}
+	m1 := replayModel(t, nil, 120, 44, modeNone, false)
+	m1.setArts(a)
+	m2 := replayModel(t, nil, 120, 44, modeNone, false)
+	m2.setArts(a)
+	for _, e := range evs {
+		m1.st.apply(e)
+		m2.st.apply(e)
+	}
+	m1.arts.note("one's own note")
+	m2.arts.noteFor("zz", "two's held note")
+	m2.arts.note("two's own note")
+	for range maxNotes { // one model's notes past the cap are its own too
+		m1.arts.note("one's filler note")
+	}
+	for _, tc := range []struct {
+		m          *model
+		own, other string
+	}{{m1, "one's own note", "two's own note"}, {m2, "two's own note", "one's own note"}} {
+		var got strings.Builder
+		tc.m.eachNote(func(n note) { got.WriteString(n.Text + "\n") })
+		if !strings.Contains(got.String(), tc.own) || strings.Contains(got.String(), tc.other) || (tc.m == m2) == strings.Contains(got.String(), "more run-directory notes") {
+			t.Errorf("a model shows another's notes:\n%s", got.String())
+		}
+	}
+}
+
+// BenchmarkReplayFrameNotes: a replay frame before the merge, with every
+// missing-evidence note but one held, visits only the notes not held.
+func BenchmarkReplayFrameNotes(b *testing.B) {
+	dir, evs := missingRun(b, 20000, 15000)
+	m := newModel(Options{}, false, nil)
+	m.setArts(loadArtifacts(dir, evs))
+	m.ctl = newReplayCtl(1)
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	for b.Loop() {
+		if !m.hasNotes() || len(m.notes()) != 1 {
+			b.Fatal("want the one released note")
+		}
+	}
+}
+
+// TestReplayNotesKeepTheirOrder: before the merge, the notes not held
+// keep the order they were made in, whatever their hold keys: the missing
+// evidence for a and b (run.json is read first), then proxy.jsonl's.
+func TestReplayNotesKeepTheirOrder(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	confirmedRun(t, dir, "a", "b")
+	if err := os.WriteFile(filepath.Join(dir, "proxy.jsonl"), []byte("not json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var evs []events.Event
+	for i, id := range []string{"b", "a"} {
+		evs = append(evs,
+			events.Event{Seq: uint64(2*i + 1), Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "xss"},
+			events.Event{Seq: uint64(2*i + 2), Kind: events.EventOracleVerdict, Time: t0, Stage: "confirm", CandidateID: id, Verdict: "confirmed"})
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(dir, evs))
+	for _, e := range evs {
+		m.st.apply(e)
+	}
+	var got []string
+	for _, n := range m.notes() {
+		got = append(got, n.Text)
+	}
+	if len(got) != 3 || !strings.Contains(got[0], "pocs/a.json is missing") || !strings.Contains(got[1], "pocs/b.json is missing") || !strings.HasPrefix(got[2], "proxy.jsonl") {
+		t.Errorf("notes before the merge, out of order: %q", got)
 	}
 }
 

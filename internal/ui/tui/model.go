@@ -505,5 +505,6 @@ func (m *model) clock() time.Time {
 // decides every verdict shown, from the next frame on (runState.useFinal).
 func (m *model) setArts(a artifacts) {
 	m.arts = a
+	m.arts.ownNotes()
 	m.st.useFinal(&m.arts)
 }
