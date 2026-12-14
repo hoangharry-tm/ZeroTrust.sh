@@ -49,9 +49,12 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
    On macOS that is the Ollama app: quit it first, or set the context length
    in the app's settings. On Linux the install script usually starts a
    systemd service: stop it with `sudo systemctl stop ollama`, or run
-   `sudo systemctl edit ollama`, add
-   `Environment="OLLAMA_CONTEXT_LENGTH=16384"` under `[Service]`, and
-   restart it.
+   `sudo systemctl edit ollama`, add these lines, and restart it:
+
+   ```ini
+   [Service]
+   Environment="OLLAMA_CONTEXT_LENGTH=16384"
+   ```
 
 2. In the first terminal, from a clone, on the v2 branch:
 
