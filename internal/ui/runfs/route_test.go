@@ -1,6 +1,7 @@
 package runfs
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
@@ -23,8 +24,18 @@ func TestPoCRoute(t *testing.T) {
 		{f("GET", "/fetch?url=http://zt-oob:8081/T"), "GET /fetch"},
 		{f("", "/fetch"), "/fetch"},
 	} {
-		if got := PoCRoute(tc.f); got != tc.want {
+		m, p := PoCRoute(tc.f)
+		if got := strings.TrimSpace(m + " " + p); got != tc.want {
 			t.Errorf("PoCRoute(%v) = %q, want %q", tc.f.PoC.Requests, got, tc.want)
 		}
+	}
+}
+
+func TestPoCRouteText(t *testing.T) {
+	if got := PoCRouteText("GET", "/fetch"); got != "GET /fetch · from the PoC request (the candidate named none)" {
+		t.Errorf("%q", got)
+	}
+	if got := PoCRouteText("", "/fetch"); got != "/fetch · from the PoC request (the candidate named none)" {
+		t.Errorf("no method: %q", got)
 	}
 }

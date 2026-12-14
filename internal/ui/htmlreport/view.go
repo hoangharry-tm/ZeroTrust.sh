@@ -599,12 +599,13 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 		} else if havePoC && len(f.PoC.Requests) > 0 {
 			fv.Meta = append(fv.Meta, kv{Label: "PoC request", Value: line(f.PoC.Requests[0].Method + " " + f.PoC.Requests[0].URL)})
 		}
-		// No source named a route: the PoC request's method and path,
-		// marked as such (runfs.PoCRoute), as the TUI shows it.
+		// No source named a route: the PoC request's path in the table,
+		// marked as such, and its method and path in the detail
+		// (runfs.PoCRoute), as the TUI shows them.
 		if fv.Route == "" && havePoC {
-			if p := runfs.PoCRoute(f); p != "" {
+			if meth, p := runfs.PoCRoute(f); p != "" {
 				fv.Route, fv.RouteFromPoC = line(p), true
-				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(p) + " · from the PoC request (the candidate named none)"})
+				fv.Meta = append(fv.Meta, kv{Label: "Route", Value: line(runfs.PoCRouteText(meth, p))})
 			}
 		}
 		if c.Route != "" && line(methodPath(splitRoute(c.Route))) != fv.Route {

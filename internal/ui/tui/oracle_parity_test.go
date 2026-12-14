@@ -344,9 +344,11 @@ func TestEventDetailLineBreakParity(t *testing.T) {
 }
 
 // TestPoCRouteParity: a confirmed finding no source names a route for
-// shows its PoC request's method and path (runfs.PoCRoute), marked as
-// such: faint in the TUI's table with a ROUTE row saying where it came
-// from, and in report.html's table with its own class and a Route row. A
+// shows its PoC request's path in the table (runfs.PoCRoute), the
+// column's shape for every row, marked as taken from the PoC: faint in
+// the TUI's table, with a ROUTE row giving the method and saying where it
+// came from, and in report.html's table with its own class, with a Route
+// row that gives the method. A
 // confirmed finding with a route keeps it; an unconfirmed one keeps "—",
 // even with a stray pocs file.
 func TestPoCRouteParity(t *testing.T) {
@@ -360,7 +362,7 @@ func TestPoCRouteParity(t *testing.T) {
 		want      string // the table's route
 		poc       bool
 	}{
-		{"confirmed, no route", true, "", "GET /reflect", true},
+		{"confirmed, no route", true, "", "/reflect", true},
 		{"confirmed, a route", true, "/search", "/search", false},
 		{"unconfirmed, no route", false, "", "—", false},
 	} {
@@ -399,6 +401,12 @@ func TestPoCRouteParity(t *testing.T) {
 			if faint := cell.role == rFaint; faint != (tc.poc || tc.want == "—") {
 				t.Errorf("TUI route %q is role %v", tc.want, cell.role)
 			}
+			// The filter matches the route taken from the PoC, method too.
+			v.m.filter = "get /reflect"
+			if got := len(v.m.visibleCands()) == 1; got != tc.poc {
+				t.Errorf("filter on the PoC route matched: %v, want %v", got, tc.poc)
+			}
+			v.m.filter = ""
 			v.m.w, v.m.h, v.m.candSel = 120, 44, id
 			frame := plain(v.m.render())
 			if got := strings.Contains(frame, "ROUTE      GET /reflect · from the PoC request"); got != tc.poc {
@@ -425,9 +433,11 @@ func TestPoCRouteSanitised(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), pocFinding(id, "/re\x1b[2Jflect\u202e"))
+	f := pocFinding(id, "/re\x1b[2Jflect\u202e")
+	f.PoC.Requests[0].Method = "G\x1b[1mET"
+	writeJSON(t, filepath.Join(dir, "pocs", id+".json"), f)
 	a := loadArtifacts(dir, nil)
-	if got := a.pocRoute[id]; got != "GET /reflect⟦U+202E⟧" {
+	if got := a.pocRoute[id]; got != [2]string{"GET", "/reflect⟦U+202E⟧"} { // the method's colour code dropped too
 		t.Errorf("route %q", got)
 	}
 }

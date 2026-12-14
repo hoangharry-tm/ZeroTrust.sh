@@ -565,16 +565,25 @@ func (c *candidate) detailOf(a *artifacts) string {
 	return ""
 }
 
-// routeFromPoC is the route the table shows, faint, for a candidate that
-// names none (no route in its candidate_submitted event or run.json): the
-// method and path of its pocs file's first PoC request (runfs.PoCRoute),
-// as report.html shows it, for a candidate whose pocs file the pane may
-// use (pocsShown), which only a confirmed one's is. "" otherwise.
-func (c *candidate) routeFromPoC(a *artifacts) string {
+// routeFromPoC is the route taken from the PoC request for a candidate
+// that names none (no route in its candidate_submitted event or run.json):
+// the method and path of its pocs file's first PoC request
+// (runfs.PoCRoute), as report.html takes it, for a candidate whose pocs
+// file the pane may use (pocsShown), which only a confirmed one's is. The
+// table shows the path, faint; the evidence pane both. path is ""
+// otherwise.
+func (c *candidate) routeFromPoC(a *artifacts) (method, path string) {
 	if displayRoute(c.Method, c.Route) != "" || !a.pocsShown(c) {
-		return ""
+		return "", ""
 	}
-	return a.pocRoute[c.ID]
+	r := a.pocRoute[c.ID]
+	return r[0], r[1]
+}
+
+// pocRouteWords is routeFromPoC as the filter matches it: method and path.
+func pocRouteWords(c *candidate, a *artifacts) string {
+	m, p := c.routeFromPoC(a)
+	return strings.TrimSpace(m + " " + p)
 }
 
 // oracleName is oracleOf's oracle alone.

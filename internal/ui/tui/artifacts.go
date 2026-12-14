@@ -97,7 +97,7 @@ type artifacts struct {
 	evCount     map[string]int       // candidate ID -> evidence items in its pocs file, when over the cap
 	pocKind     map[string]string    // candidate ID -> runfs.PoCOracleKind of its pocs file, when it names one
 	pocDetail   map[string]string    // candidate ID -> runfs.ConfirmingDetail of its pocs file, sanitised, when it has one
-	pocRoute    map[string]string    // candidate ID -> runfs.PoCRoute of its pocs file, sanitised, when it has one
+	pocRoute    map[string][2]string // candidate ID -> runfs.PoCRoute (method, path) of its pocs file, sanitised, when it has one
 	// calls holds, for each HTTP tool call of the events loadArtifacts was
 	// given, the proxy.jsonl entries logged while it ran with its method
 	// and route (callMatch); matched is set once that was done, by plan
@@ -140,7 +140,7 @@ type finalVerdict struct {
 // tells it which proxy exchanges matter, so a large proxy log is not held
 // in memory whole.
 func loadArtifacts(dir string, evs []events.Event) artifacts {
-	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, pocKind: map[string]string{}, pocDetail: map[string]string{}, pocRoute: map[string]string{}, calls: map[callRef]*callMatch{}, cited: map[string]bool{}}
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, pocKind: map[string]string{}, pocDetail: map[string]string{}, pocRoute: map[string][2]string{}, calls: map[callRef]*callMatch{}, cited: map[string]bool{}}
 	if dir == "" {
 		return a
 	}
@@ -310,8 +310,8 @@ func (a *artifacts) loadPoCs(dir string) {
 		if d := runfs.ConfirmingDetail(ev, ""); d != "" {
 			a.pocDetail[key(f.ID)] = body(d)
 		}
-		if r := runfs.PoCRoute(f); r != "" {
-			a.pocRoute[key(f.ID)] = cell(r)
+		if m, p := runfs.PoCRoute(f); p != "" {
+			a.pocRoute[key(f.ID)] = [2]string{cell(m), cell(p)}
 		}
 		if n := len(ev); n > runfs.MaxEvidenceItems {
 			a.note(runfs.EvidenceNote(name, n))
