@@ -527,9 +527,9 @@ func printSummary(out io.Writer, res pipeline.Result) {
 	_, _ = io.WriteString(out, b.String())
 }
 
-// runTitle is the live TUI's header: the target, shown as every view shows
-// a path (runfs.DisplayPath, so no absolute path reaches a screenshot),
+// runTitle is the live TUI's header: the source tree's final element
+// alone (runfs.RunDirName, so no folder above it reaches a screenshot),
 // then the provider and model.
 func runTitle(sourceRoot, provider, model string) string {
-	return fmt.Sprintf("%s / %s %s", runfs.DisplayPath(sourceRoot), provider, model)
+	return fmt.Sprintf("%s / %s %s", runfs.RunDirName(sourceRoot), provider, model)
 }

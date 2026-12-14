@@ -6,56 +6,78 @@ import (
 	"testing"
 )
 
-func TestDisplayPath(t *testing.T) {
-	wd := "/home/someone/work/zt"
-	for _, tc := range []struct{ in, want string }{
-		{"", ""},
-		{"  ", ""},
-		{"runs/20261214-063740-2560", "runs/20261214-063740-2560"},
-		{"./runs/x/", "runs/x"},
-		{".", "."},
-		{"../elsewhere/runs/x", "x"},
-		{"..", "work"},
-		{"/home/someone/work/zt/runs/x", "runs/x"},
-		{"/home/someone/work/zt", "."},
-		{"/home/someone/work", "work"},
-		{"/home/someone/work/ztx/runs/x", "x"},
-		{"/home/someone/private/demo-runs/run-b", "run-b"},
-		{"/home/someone/private/demo-runs/run-b/", "run-b"},
-		{"/", "/"},
-	} {
-		if got := displayPath(tc.in, wd); got != tc.want {
-			t.Errorf("displayPath(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+// The working directories every display rule is checked from: the root,
+// an ancestor of the run, the run directory itself, and a symlink to it.
+// No result may depend on which.
+func displayWDs(t *testing.T) (run string, wds []string) {
+	t.Helper()
+	base := t.TempDir()
+	run = filepath.Join(base, "private", "demo-runs", "20261214-063740-2560")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if got := displayPath("/a/b/c", ""); got != "c" {
-		t.Errorf("no working directory: %q, want the final element", got)
+	wds = []string{"/", base, filepath.Join(base, "private"), run}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(run, link); err == nil {
+		wds = append(wds, link)
 	}
-	if got := displayPath("../x", ""); got != "x" {
-		t.Errorf("no working directory, relative outside: %q", got)
+	return run, wds
+}
+
+func TestRunDirName(t *testing.T) {
+	run, wds := displayWDs(t)
+	for _, wd := range wds {
+		t.Run(wd, func(t *testing.T) {
+			t.Chdir(wd)
+			for _, tc := range []struct{ in, want string }{
+				{"", ""},
+				{"  ", ""},
+				{run, "20261214-063740-2560"},
+				{run + "/", "20261214-063740-2560"},
+				{"runs/20261214-063740-2560", "20261214-063740-2560"},
+				{"../elsewhere/runs/x", "x"},
+				{"/home/someone/private/demo-runs/run-b", "run-b"},
+				{"/", "/"},
+			} {
+				if got := RunDirName(tc.in); got != tc.want {
+					t.Errorf("RunDirName(%q) = %q, want %q", tc.in, got, tc.want)
+				}
+			}
+		})
+	}
+	// "." is the working directory: only its final element is shown.
+	t.Chdir(run)
+	if got := RunDirName("."); got != "20261214-063740-2560" {
+		t.Errorf(`RunDirName(".") in the run directory = %q`, got)
+	}
+	if got := RunDirName(".."); got != "demo-runs" {
+		t.Errorf(`RunDirName("..") = %q`, got)
 	}
 }
 
-// TestDisplayPathSymlinkedWD: a working directory reached through a
-// symlink still contains the run directory named by its real path.
-func TestDisplayPathSymlinkedWD(t *testing.T) {
-	real := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(real, "runs", "r1"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Skip(err)
-	}
-	realRun, err := filepath.EvalSymlinks(filepath.Join(real, "runs", "r1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := displayPath(realRun, link); got != filepath.Join("runs", "r1") {
-		t.Errorf("got %q, want runs/r1", got)
-	}
-	t.Chdir(real)
-	if got := DisplayPath(filepath.Join(real, "runs", "r1")); got != filepath.Join("runs", "r1") {
-		t.Errorf("DisplayPath from the working directory: %q", got)
+func TestSettingsPath(t *testing.T) {
+	_, wds := displayWDs(t)
+	for _, wd := range wds {
+		t.Run(wd, func(t *testing.T) {
+			t.Chdir(wd)
+			for _, tc := range []struct{ in, want string }{
+				{"", ""},
+				{"testdata/vulnapp", "testdata/vulnapp"},
+				{"./testdata/vulnapp/", "testdata/vulnapp"},
+				{"testdata/vulnapp/compose.yaml", "testdata/vulnapp/compose.yaml"},
+				{"a/../b", "b"},
+				{".", "."},
+				{"../private/app", "app"},
+				{"../..", "../.."},
+				{"/home/someone/private/app", "app"},
+				{"/home/someone/private/app/compose.yaml", "compose.yaml"},
+				{"/home/someone/private/app/zerotrust.yaml", "zerotrust.yaml"},
+				{"/", "/"},
+			} {
+				if got := SettingsPath(tc.in); got != tc.want {
+					t.Errorf("SettingsPath(%q) = %q, want %q", tc.in, got, tc.want)
+				}
+			}
+		})
 	}
 }

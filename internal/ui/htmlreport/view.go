@@ -393,10 +393,11 @@ func build(in *inputs) page {
 	r := in.run
 	p := page{Version: line(r.ZeroTrustVersion)}
 
-	// Shown as every view shows a path (runfs.DisplayPath): the heading
-	// and title end up in screenshots, and an absolute path names the
+	// Shown as every view shows a settings path (runfs.SettingsPath),
+	// never relative to the working directory: the heading and title end
+	// up in screenshots and shared files, and an absolute path names the
 	// folders of the machine the run was on.
-	p.Heading = line(runfs.DisplayPath(r.Settings.TargetDir))
+	p.Heading = line(runfs.SettingsPath(r.Settings.TargetDir))
 	if r.Settings.TargetDir == "" {
 		p.Heading = runfs.RunIDText(r.RunID)
 	}
@@ -426,9 +427,9 @@ func build(in *inputs) page {
 		{Label: "Model", Value: line(r.Model)},
 		{Label: "Started", Value: startedStr},
 		{Label: "Duration", Value: duration(started, ended)},
-		{Label: "Target", Value: line(runfs.DisplayPath(r.Settings.TargetDir))},
-		{Label: "Compose file", Value: line(runfs.DisplayPath(r.Settings.ComposeFile))},
-		{Label: "Harness spec", Value: line(runfs.DisplayPath(r.Settings.HarnessSpec))},
+		{Label: "Target", Value: line(runfs.SettingsPath(r.Settings.TargetDir))},
+		{Label: "Compose file", Value: line(runfs.SettingsPath(r.Settings.ComposeFile))},
+		{Label: "Harness spec", Value: line(runfs.SettingsPath(r.Settings.HarnessSpec))},
 		{Label: "Entry", Value: line(entry)},
 	}
 
