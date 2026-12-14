@@ -276,17 +276,20 @@ func (r leftRow) key() string {
 	return ""
 }
 
-// eachNote visits every note in order: the run's gaps and warnings, the
-// run directory's notes, then the display's own. It copies nothing, so a
-// frame can count or filter the notes without building a list.
+// eachNote visits every note in order: the run's gaps and warnings; the
+// run directory's notes, which hold the shared notes (repeat,
+// contradiction, orphan, display fields); the display's own; the
+// unknown-kinds note; then the capability grants and their "+N more" note.
+// The shared notes, the unknown-kinds note and the grants come in this
+// order in every view (a plain replay prints them so at Close; report.html
+// lists the notes in this order above its Hardening table, which is the
+// grants' place). It copies nothing, so a frame can count or filter the
+// notes without building a list.
 func (m *model) eachNote(fn func(note)) {
 	for _, n := range m.st.notes {
 		fn(n)
 	}
 	for _, n := range m.arts.notes {
-		fn(n)
-	}
-	for _, n := range m.arts.grants {
 		fn(n)
 	}
 	if m.dropped > 0 {
@@ -304,6 +307,9 @@ func (m *model) eachNote(fn func(note)) {
 	}
 	if m.st.unknown > 0 {
 		fn(note{Kind: "display", Text: runfs.UnknownKindsNote(m.st.unknown)})
+	}
+	for _, n := range m.arts.grants {
+		fn(n)
 	}
 }
 

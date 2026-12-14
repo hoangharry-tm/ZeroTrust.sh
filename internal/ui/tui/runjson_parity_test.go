@@ -3,13 +3,16 @@ package tui
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"html"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/htmlreport"
@@ -246,13 +249,23 @@ func TestRunJSONValidityParity(t *testing.T) {
 }
 
 // TestSharedNoteOrderParity: a run directory that makes every shared
-// run.json note. All three views show them in one order: repeat,
-// contradiction, orphan, display fields.
+// run.json note, an event of an unknown kind and more capability grants
+// than runfs.MaxGrants. All three views use one order: the shared notes
+// (repeat, contradiction, orphan, display fields), then the unknown-kinds
+// note, then the grants and their "+N more" note. The TUI lists them all
+// as notes and a plain replay prints them at Close; report.html lists the
+// notes in that order, and its Hardening table, after them in the page,
+// is the grants' place.
 func TestSharedNoteOrderParity(t *testing.T) {
 	dir := t.TempDir()
+	grants := make([]string, runfs.MaxGrants+2)
+	for i := range grants {
+		grants[i] = fmt.Sprintf("service s%d: granted cap_add [CHOWN]", i)
+	}
 	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1", "model": 5,
 		"confirmed":              []map[string]any{{"id": "c"}, {"id": "c"}, {"id": "d"}},
-		"unconfirmed_candidates": []map[string]any{{"id": "d", "verdict": "error"}}})
+		"unconfirmed_candidates": []map[string]any{{"id": "d", "verdict": "error"}},
+		"capability_opt_ins":     grants})
 	if err := os.MkdirAll(filepath.Join(dir, "pocs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -260,18 +273,61 @@ func TestSharedNoteOrderParity(t *testing.T) {
 	for _, id := range []string{"c", "d", "o"} {
 		evs = append(evs, submitted(id, "/"+id, "confirmed")...)
 	}
+	evs = append(evs, events.Event{Kind: "future_kind", Time: time.Date(2026, 12, 12, 12, 0, 3, 0, time.UTC), Stage: "attack"})
 	v := replayAll(t, dir, evs, nil)
-	want := []string{
+	shared := []string{
 		runfs.RepeatNote([]string{"c"}),
 		runfs.ContradictionNote([]string{"d"}),
 		runfs.OrphanNote([]string{"o"}),
 		"run.json has 1 field(s) of the wrong type; each is left out: model",
 	}
-	tn, pn, ln := v.notesOf(t)
-	for name, notes := range map[string][]string{"TUI": tn, "report.html": pn, "plain": ln} {
-		if got := sharedNotes(notes); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s shared notes:\n got %q\nwant %q", name, got, want)
+	unknown := runfs.UnknownKindsNote(1)
+	want := append(append(slices.Clone(shared), unknown), grants[:runfs.MaxGrants]...)
+	want = append(want, runfs.MoreGrantsNote(2))
+	// ordered keeps the shared notes, the unknown-kinds note and the grants.
+	ordered := func(notes []string) []string {
+		var out []string
+		for _, n := range notes {
+			if slices.Contains(shared, n) || n == unknown || strings.HasPrefix(n, "service s") || strings.HasPrefix(n, "+") {
+				out = append(out, n)
+			}
 		}
+		return out
+	}
+
+	var tn []string
+	for _, n := range v.m.notes() {
+		tn = append(tn, n.Text)
+	}
+	if got := ordered(tn); !slices.Equal(got, want) {
+		t.Errorf("TUI notes:\n got %.300q\nwant %.300q", got, want)
+	}
+	var ln []string
+	for _, m := range regexp.MustCompile(`(?m)^ +(?:note|hardening) +(.*)$`).FindAllStringSubmatch(v.plain, -1) {
+		ln = append(ln, m[1])
+	}
+	if got := ordered(ln); !slices.Equal(got, want) {
+		t.Errorf("plain notes:\n got %.300q\nwant %.300q", got, want)
+	}
+	_, pn, _ := v.notesOf(t)
+	if got, w := ordered(pn), append(slices.Clone(shared), unknown); !slices.Equal(got, w) {
+		t.Errorf("report.html notes:\n got %q\nwant %q", got, w)
+	}
+	notesAt, capsAt := strings.Index(v.page, `<span class="lab">Report notes</span>`), strings.Index(v.page, `<table class="grid flow caps">`)
+	if notesAt < 0 || capsAt < notesAt {
+		t.Fatalf("report.html: notes at %d, Hardening table at %d; want the notes first", notesAt, capsAt)
+	}
+	caps := v.page[capsAt:]
+	caps = caps[:strings.Index(caps, "</table>")]
+	var rows []string
+	for _, m := range regexp.MustCompile(`<td class="wrap small faint">(.*?)</td>`).FindAllStringSubmatch(caps, -1) {
+		rows = append(rows, html.UnescapeString(m[1]))
+	}
+	if !slices.Equal(rows, grants[:runfs.MaxGrants]) {
+		t.Errorf("report.html Hardening rows: %d, not the first %d grants in order", len(rows), runfs.MaxGrants)
+	}
+	if !strings.Contains(v.page[capsAt:], `<p class="small muted">`+tmplEscape(runfs.MoreGrantsNote(2))+`</p>`) {
+		t.Error("report.html lacks the +N more note under its Hardening table")
 	}
 }
 

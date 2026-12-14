@@ -211,9 +211,17 @@ func (r *Renderer) Close() {
 		for _, n := range notes {
 			r.note(n)
 		}
+	}
+	// Then the unknown-kinds note, then the capability grants: the order
+	// of every view (the TUI's notes; report.html's notes, above its
+	// Hardening table).
+	if r.unknown > 0 {
+		r.note(runfs.UnknownKindsNote(r.unknown))
+	}
+	if j := r.final; j != nil {
 		// Every capability grant that relaxed a service's default
-		// hardening, up to runfs.MaxGrants, as the TUI and report.html
-		// show it.
+		// hardening, up to runfs.MaxGrants, then one "+N more" line, as
+		// the TUI and report.html show them.
 		grants, more := runfs.CapGrants(j.j.File.CapabilityOptIns)
 		for _, g := range grants {
 			r.hardening(g.Text)
@@ -221,9 +229,6 @@ func (r *Renderer) Close() {
 		if more > 0 {
 			r.hardening(runfs.MoreGrantsNote(more))
 		}
-	}
-	if r.unknown > 0 {
-		r.note(runfs.UnknownKindsNote(r.unknown))
 	}
 	if j := r.final; j != nil {
 		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("run.json", theme.VerdictWidth)),

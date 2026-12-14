@@ -506,7 +506,10 @@ func build(in *inputs) page {
 	}
 	// Each event of an unknown kind has its own Trace row (when it is
 	// among the rows kept); the count is a note, as in the TUI and a plain
-	// replay.
+	// replay. Every view orders them so: the shared notes, the
+	// unknown-kinds note, then the capability grants. Here the grants'
+	// place is the Hardening table (p.Hardening, p.HardeningMore), which
+	// comes after these notes in the page.
 	if in.unknown > 0 {
 		in.notes = append(in.notes, runfs.UnknownKindsNote(in.unknown))
 	}
