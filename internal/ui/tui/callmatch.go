@@ -187,9 +187,12 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // callExchange is a tool call's request and response: the proxy.jsonl
 // entry both readings agree on (see the top of this file), else what the
 // call's own events carry, with a source that says why no entry is shown.
+// Only a call that has returned, as far as the events applied so far go,
+// is shown its entry: a replay plans the matches from all its events at
+// load, and an open call's entry is the future there.
 func callExchange(k *toolCall, a artifacts) *exchange {
 	m := a.calls[k.ref]
-	if k.Route != "" && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
+	if k.Done && k.Route != "" && m != nil && m.x != nil && m.ord == a.plan.ord[k.ref] { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}

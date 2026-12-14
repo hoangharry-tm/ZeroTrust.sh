@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +162,35 @@ func TestReplayGapEndsAtEvent(t *testing.T) {
 	})
 	if err != nil || n != len(evs) {
 		t.Fatalf("replay: %v, %d events", err, n)
+	}
+}
+
+// TestReplayOpenCallShowsNoEntry: a replay matches tool calls to proxy.jsonl
+// entries from all its events at load, but a call shows its entry only
+// once the replay has reached the call's tool_returned event. Stepped to
+// between execute_tool and tool_returned, the call pane shows the call as
+// running, with no entry's status, body or ID.
+func TestReplayOpenCallShowsNoEntry(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	evs := matchEvents(t0, false)
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(matchDir(t, t0, 500*time.Millisecond), evs))
+	for _, e := range evs[:2] { // up to execute_tool
+		m.st.apply(e)
+	}
+	k := m.st.agents[0].Calls[0]
+	x := callExchange(k, m.arts)
+	if strings.Contains(x.Source, "px-0") || x.EntryStatus != 0 || x.RespHead != "(waiting for the tool)" {
+		t.Errorf("an open call shows its entry: source %q, status %d, response %q", x.Source, x.EntryStatus, x.RespHead)
+	}
+	m.focus, m.leftActive, m.leftSel, m.detailSrc = paneLeft, true, "c:"+k.Agent+":"+strconv.Itoa(k.ID), paneLeft
+	m.st.agents[0].Expanded = true
+	if f := plain(m.render()); strings.Contains(f, "px-0") || strings.Contains(f, "200") || !strings.Contains(f, "running") {
+		t.Errorf("the frame shows the open call's entry:\n%s", f)
+	}
+	m.st.apply(evs[2]) // tool_returned
+	if x := callExchange(k, m.arts); !strings.HasPrefix(x.Source, "proxy.jsonl px-0 ·") || x.EntryStatus != 200 {
+		t.Errorf("a returned call lacks its entry: %q", x.Source)
 	}
 }
