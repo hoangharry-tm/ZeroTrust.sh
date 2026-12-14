@@ -949,12 +949,15 @@ func callRoute(method, route string, w int) string {
 
 // displayRoute is "METHOD route", both as every view shows them (a
 // candidate's routeShown, a call's shown), with the route percent-decoded
-// for reading when that hides nothing: the decoded form is used only when
-// it reads the same sanitised and trimmed (no control, line break, escape
-// or format character, Hangul filler such as U+3164 or U+115F, or
-// whitespace at either end: sanitising marks or drops those) and reads as
-// text (readsAsText). Else the route is shown as it came, so decoding
-// never leaves a route visually blank or hides a character in it.
+// for reading when that hides nothing Unicode marks as invisible: the
+// decoded form is used only when it reads the same sanitised and trimmed
+// (no control, line break, escape or format character, Hangul filler such
+// as U+3164 or U+115F, or whitespace at either end: sanitising marks or
+// drops those) and reads as text (readsAsText). Else the route is shown as
+// it came. So decoding never adds a character Unicode marks as invisible
+// (a control, a default-ignorable, unassigned or private-use code point)
+// and never leaves a route with only whitespace and combining marks; a
+// symbol a font draws blank (readsAsText) is not ruled out.
 //
 // Two routes may still read alike, one decoded and one as it came
 // ("/a%2520" decodes to the "/a%20" another route shows undecoded): that
@@ -967,22 +970,32 @@ func displayRoute(method, route string) string {
 	return cell(strings.TrimSpace(method + " " + r))
 }
 
-// readsAsText reports whether every character of s is assigned a
-// category a terminal prints as such, and at least one prints something
-// of its own. It refuses a private-use character (U+E000), a noncharacter
-// (U+FDD0, U+FFFF) or any unassigned code point (U+0378, U+2065, U+E0080):
-// none is in the categories named below (Go's unicode.C would let them in,
-// as it covers unassigned code points too). It refuses U+2800, a braille
-// pattern that prints blank. sanitize.Line passes all of these as they
-// are. Of the rest, one must be graphic and neither whitespace nor a
-// combining mark (a lone U+0301 prints nothing of its own).
+// readsAsText reports whether every character of s is a letter, mark,
+// number, punctuation, symbol or separator and is not default-ignorable,
+// and at least one is neither whitespace nor a combining mark (a lone
+// U+0301 prints nothing of its own). So it refuses:
+//
+//   - a control, a format character or a surrogate (sanitize.Line marks
+//     the first two anyway);
+//   - a private-use character (U+E000), a noncharacter (U+FDD0, U+FFFF) or
+//     any unassigned code point (U+0378, U+2065, U+E0080): none is in those
+//     categories;
+//   - every Default_Ignorable_Code_Point (UAX #44): besides format
+//     characters, that is Other_Default_Ignorable_Code_Point (U+034F,
+//     U+115F, U+17B4, U+17B5, U+3164) and Variation_Selector
+//     (U+180B-U+180F, U+FE00-U+FE0F, U+E0100-U+E01EF);
+//   - U+2800, a braille pattern that prints blank.
+//
+// No Unicode property names the other symbols some fonts draw blank (U+1D159
+// MUSICAL SYMBOL NULL NOTEHEAD, say), so those are let through.
 func readsAsText(s string) bool {
 	text := false
 	for _, r := range s {
 		switch {
-		case r == '\u2800', !unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Cs):
+		case r == '\u2800', unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector),
+			!unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z):
 			return false
-		case unicode.IsGraphic(r) && !unicode.IsSpace(r) && !unicode.In(r, unicode.Mn, unicode.Me):
+		case !unicode.IsSpace(r) && !unicode.In(r, unicode.Mn, unicode.Me):
 			text = true
 		}
 	}

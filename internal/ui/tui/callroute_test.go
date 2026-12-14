@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 )
@@ -203,9 +204,53 @@ func TestDisplayRouteDecodes(t *testing.T) {
 		{"GET", "/a%EE%80%80", "GET /a%EE%80%80"},       // U+E000, private use
 		{"GET", "%EF%BF%BF", "GET %EF%BF%BF"},           // U+FFFF, a noncharacter
 		{"GET", "/%EF%B7%90", "GET /%EF%B7%90"},         // U+FDD0, a noncharacter
+		{"GET", "/a%CD%8Fb", "GET /a%CD%8Fb"},           // U+034F, default-ignorable
+		{"GET", "/a%E1%9E%B4", "GET /a%E1%9E%B4"},       // U+17B4, default-ignorable
+		{"GET", "/a%E1%A0%8B", "GET /a%E1%A0%8B"},       // U+180B, a variation selector
+		{"GET", "/a%EF%B8%80", "GET /a%EF%B8%80"},       // U+FE00, a variation selector
+		{"GET", "/a%F3%A0%84%80", "GET /a%F3%A0%84%80"}, // U+E0100, a variation selector
 	} {
 		if got := displayRoute(tc.method, tc.route); got != tc.want {
 			t.Errorf("displayRoute(%q, %q) = %q, want %q", tc.method, tc.route, got, tc.want)
+		}
+	}
+}
+
+// TestReadsAsText: every default-ignorable code point is refused, and so
+// is a control or a format character on its own (readsAsText does not
+// lean on sanitize.Line for them); a symbol some fonts draw blank but no
+// Unicode property marks is let through, as its doc says.
+func TestReadsAsText(t *testing.T) {
+	for _, r := range []rune{0x034f, 0x115f, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xe0100, 0xe01ef, 0x2800,
+		0x01, 0x7f, 0x85, 0x200b, 0x2060, 0x202e, 0xfeff, 0xe0001, 0x2065, 0xe000, 0xffff, 0x0378} {
+		if readsAsText("a" + string(r)) {
+			t.Errorf("readsAsText(%q) = true, want false", "a"+string(r))
+		}
+	}
+	for s, want := range map[string]bool{
+		"a": true, "\u00e9": true, "e\u0301": true, "\U0001d159": true, // U+1D159: no property marks it
+		"\u0301": false, "\u20dd": false, " ": false, "\u3000": false, "\u2028": false, "": false,
+	} {
+		if got := readsAsText(s); got != want {
+			t.Errorf("readsAsText(%q) = %v, want %v", s, got, want)
+		}
+	}
+	// Every code point the property names (unicode.Other_Default_Ignorable_
+	// Code_Point and unicode.Variation_Selector) is refused.
+	for _, tab := range []*unicode.RangeTable{unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector} {
+		for _, rg := range tab.R16 {
+			for r := rune(rg.Lo); r <= rune(rg.Hi); r += rune(rg.Stride) {
+				if readsAsText("a" + string(r)) {
+					t.Errorf("U+%04X let through", r)
+				}
+			}
+		}
+		for _, rg := range tab.R32 {
+			for r := rune(rg.Lo); r <= rune(rg.Hi); r += rune(rg.Stride) {
+				if readsAsText("a" + string(r)) {
+					t.Errorf("U+%04X let through", r)
+				}
+			}
 		}
 	}
 }
