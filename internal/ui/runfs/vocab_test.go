@@ -3,12 +3,14 @@ package runfs
 import (
 	"bufio"
 	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,52 +55,56 @@ func TestEngineVocabularyMatchesTheEngine(t *testing.T) {
 	}
 }
 
-// coreStatuses is the value of every constant of type core.StageStatus in
-// internal/core's source.
+// coreStatuses is the value of every package-level constant of type
+// core.StageStatus in internal/core, found by type-checking its source: a
+// literal (StatusX StageStatus = "x"), a conversion (StageStatus("x")), a
+// constant of an alias of the type, or one whose type is inferred from
+// another all count.
 func coreStatuses(t *testing.T) []string {
 	t.Helper()
-	pkgs, err := filepath.Glob("../../core/*.go")
-	if err != nil || len(pkgs) == 0 {
+	paths, err := filepath.Glob("../../core/*.go")
+	if err != nil || len(paths) == 0 {
 		t.Fatalf("no core sources: %v", err)
 	}
 	fset := token.NewFileSet()
-	var out []string
-	for _, p := range pkgs {
+	var files []*ast.File
+	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, p, nil, 0)
+		f, err := parser.ParseFile(fset, p, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, d := range file.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok || g.Tok != token.CONST {
-				continue
-			}
-			for _, sp := range g.Specs {
-				vs := sp.(*ast.ValueSpec)
-				if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "StageStatus" {
-					continue
-				}
-				for _, v := range vs.Values {
-					lit, ok := v.(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
-						t.Fatalf("%s: a StageStatus constant that is not a string literal", p)
-					}
-					s, err := strconv.Unquote(lit.Value)
-					if err != nil {
-						t.Fatal(err)
-					}
-					out = append(out, s)
-				}
-			}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("github.com/hoangharry-tm/ZeroTrust.sh/internal/core", fset, files, nil)
+	if err != nil {
+		t.Fatalf("type-checking internal/core: %v", err)
+	}
+	status := pkg.Scope().Lookup("StageStatus")
+	if status == nil {
+		t.Fatal("internal/core declares no StageStatus")
+	}
+	var out []string
+	for _, name := range pkg.Scope().Names() {
+		c, ok := pkg.Scope().Lookup(name).(*types.Const)
+		if !ok || !types.Identical(types.Unalias(c.Type()), status.Type()) {
+			continue
 		}
+		if c.Val().Kind() != constant.String {
+			t.Fatalf("%s: a StageStatus constant that is not a string", name)
+		}
+		out = append(out, constant.StringVal(c.Val()))
 	}
 	if len(out) == 0 {
 		t.Fatal("found no core.StageStatus constant")
 	}
-	return out
+	// A second name for a value (StatusDone = StatusComplete) adds no
+	// value.
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func sorted(s []string) []string {
