@@ -1298,7 +1298,7 @@ func TestReplayReasonsTellNoFuture(t *testing.T) {
 		{"out of order, before the stage ends", []pxEntry{{"px-0", 500 * ms, "GET", "/a"}, {"px-1", 1500 * ms, "GET", "/a"}}, true, 3,
 			"; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl among those this view counts, and this is the 1st call on it so far: "},
 		{"out of order, no stage end", []pxEntry{{"px-0", 500 * ms, "GET", "/a"}, {"px-1", 1500 * ms, "GET", "/a"}}, false, 3,
-			"; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl, and this is the 1st call on it so far: "},
+			"; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl among those this view counts, and this is the 1st call on it so far: "},
 		{"out of order, after the stage ends", []pxEntry{{"px-0", 500 * ms, "GET", "/a"}, {"px-1", 1500 * ms, "GET", "/a"}}, true, 6,
 			"; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl up to the end of the attack stage, and this is the 1st call on it so far: "},
 		{"out of order, all replayed", []pxEntry{{"px-0", 500 * ms, "GET", "/a"}, {"px-1", 1500 * ms, "GET", "/a"}}, true, 0,
@@ -1416,7 +1416,7 @@ func TestReplayStageEdges(t *testing.T) {
 		ev(t0, 21*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200),
 		ev(t0, 22*time.Second, events.EventBudgetTick, "x", "", "", "", 0))
 	got = stepped(t, evs, proxyDir(t, t0, pxEntry{"px-0", 700 * ms, "GET", "/a"}, pxEntry{"px-1", 1500 * ms, "GET", "/a"}), "x", "/a")
-	if !strings.Contains(got[4], "; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl, and this is the 1st call on it so far: ") {
+	if !strings.Contains(got[4], "; proxy.jsonl entry px-1, logged while it ran, is the 2nd on this method and route in proxy.jsonl among those this view counts, and this is the 1st call on it so far: ") {
 		t.Errorf("after the stage started again: %q", got[4])
 	}
 }
@@ -1533,5 +1533,103 @@ func TestTrimmedCallsKeepTheirEntries(t *testing.T) {
 	src := callSource(t, evs, dir, "x", "/e")
 	if !strings.Contains(src, "; its agent has more tool calls than this view keeps") {
 		t.Errorf("the call the view paired the late return with: %q", src)
+	}
+}
+
+// TestReplayAttackStart: the stage's start is the first stage_started
+// event of the attack stage, and a frame names it only once it has
+// replayed it: before (here a start placed after the call), or with no
+// start at all (an end with none), the call is shown no entry for a
+// reason that names no start; a later stage_started does not move it.
+func TestReplayAttackStart(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	dir := proxyDir(t, t0, pxEntry{"px-1", 1500 * ms, "GET", "/a"})
+	call := []events.Event{
+		ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0),
+		ev(t0, 2*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200),
+	}
+	stage := func(kind events.EventKind, at time.Duration) events.Event {
+		return events.Event{Time: t0.Add(at), Kind: kind, Stage: "attack", Status: "complete"}
+	}
+	number := func(evs ...events.Event) []events.Event {
+		for i := range evs {
+			evs[i].Seq = uint64(i + 1)
+		}
+		return evs
+	}
+	none := "events.jsonl · the agent's tool call; the events replayed so far hold no start of the attack stage with a time, so the entries on its method and route cannot be told from another stage's traffic and none is shown"
+	// E1: the start comes after the call.
+	got := stepped(t, number(append(slices.Clone(call), stage(events.EventStageStarted, 5*time.Second))...), dir, "x", "/a")
+	if !strings.HasPrefix(got[1], none) {
+		t.Errorf("start not yet replayed: %q", got[1])
+	}
+	if !strings.HasPrefix(got[2], "events.jsonl · the agent's tool call; a proxy.jsonl entry with its method and route is stamped before the attack began") {
+		t.Errorf("start replayed: %q", got[2])
+	}
+	// E2: an end with no start.
+	got = stepped(t, number(append(slices.Clone(call), stage(events.EventStageEnded, 5*time.Second), events.Event{Time: t0.Add(6 * time.Second), Kind: events.EventStageStarted, Stage: "confirm"})...), dir, "x", "/a")
+	for i, g := range got {
+		if strings.Contains(g, "before the attack began") || strings.HasPrefix(g, "proxy.jsonl") {
+			t.Errorf("no start, after event %d: %q", i+1, g)
+		}
+	}
+	if want := strings.Replace(none, "the events replayed so far hold", "events.jsonl holds", 1); !strings.HasPrefix(got[3], want) {
+		t.Errorf("no start, all replayed: %q, want %q", got[3], want)
+	}
+	// E3: started again after the call.
+	got = stepped(t, number(append(append([]events.Event{stage(events.EventStageStarted, -time.Second)}, call...), stage(events.EventStageStarted, 8*time.Second))...), dir, "x", "/a")
+	for i, g := range got[2:] {
+		if !strings.HasPrefix(g, "proxy.jsonl px-1 ·") {
+			t.Errorf("started again, after event %d: %q", i+3, g)
+		}
+	}
+}
+
+// TestReplayBackStampedOthers: a call that may send requests this view
+// cannot work out, or one whose route events.jsonl may have cut, began
+// before an http_request and returned before it began, but its return is
+// placed after the http_request's. Until that return is replayed it may
+// have been running; after, the http_request gets its entry. And a call
+// whose return names a request that events.jsonl may have cut counts
+// against a call on a route starting so only once that return is
+// replayed.
+func TestReplayBackStampedOthers(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	cut := "/" + strings.Repeat("a", core.MaxEventDetail-2)
+	long := cut + "bbbbbbbbbb"
+	for _, tc := range []struct {
+		name, method, route string
+		tool, other         string // the other call's tool and route
+		maybe               string
+	}{
+		{"unknown", "GET", "/a", "run_tool", "", "another tool call that may send requests this view cannot work out (such as run_tool or xss_check) may have been running at the same time"},
+		{"cut", "GET", long, "http_request", cut, "a call whose route events.jsonl may have cut short, and which may have been sent with its method and route, may have been running at the same time"},
+	} {
+		evs := seqd(t0,
+			ev(t0, 500*ms, events.EventToolCalled, "x", tc.tool, "GET", tc.other, 0),
+			ev(t0, time.Second, events.EventToolCalled, "x", "http_request", tc.method, tc.route, 0),
+			ev(t0, 2*time.Second, events.EventToolReturned, "x", "http_request", tc.method, tc.route, 200),
+			ev(t0, 800*ms, events.EventToolReturned, "x", tc.tool, "GET", tc.other, 200))
+		got := stepped(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1500 * ms, tc.method, tc.route}), "x", tc.route)
+		if !strings.HasPrefix(got[3], "events.jsonl · the agent's tool call; "+tc.maybe) {
+			t.Errorf("%s, its return not yet replayed: %q", tc.name, got[3])
+		}
+		if !strings.HasPrefix(got[4], "proxy.jsonl px-1 ·") {
+			t.Errorf("%s, its return replayed: %q", tc.name, got[4])
+		}
+	}
+	evs := seqd(t0,
+		ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", long, 0),
+		ev(t0, 1500*ms, events.EventToolCalled, "x", "http_request", "GET", "/b", 0),
+		ev(t0, 2*time.Second, events.EventToolReturned, "x", "http_request", "GET", long, 200),
+		ev(t0, 3*time.Second, events.EventToolReturned, "x", "http_request", "GET", cut, 200))
+	got := stepped(t, evs, proxyDir(t, t0, pxEntry{"px-1", 1200 * ms, "GET", long}), "x", long)
+	if !strings.HasPrefix(got[3], "proxy.jsonl px-1 ·") {
+		t.Errorf("before the return naming a cut route: %q", got[3])
+	}
+	if !strings.Contains(got[4], "; it ran at the same time as a call whose route events.jsonl may have cut short") {
+		t.Errorf("after the return naming a cut route: %q", got[4])
 	}
 }

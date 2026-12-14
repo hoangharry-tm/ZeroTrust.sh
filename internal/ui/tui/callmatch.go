@@ -52,18 +52,28 @@ import (
 //
 // The order counts from the start of proxy.jsonl, so a proxy clock behind
 // the events' cannot drop the first call's entry from it; with early, no
-// matched call's key has an entry before the stage anyway.
+// matched call's key has an entry before the stage anyway. The stage's
+// start is the first stage_started event of the attack stage (a later one
+// does not move it); until a frame has replayed that event, it shows no
+// call an entry, and names no start.
 //
 // A replay plans from all its events at load, but a frame judges a call's
 // others from the events it has replayed (callPlan.at): a call none of
 // them began or returned is not counted, and one whose return or bound
-// none of them holds is open there and may have been running. So no frame
-// shows a call its entry because of an event placed after it, even when
-// an event's time steps back, and a reason says a call ran at the same
-// time only once both returns are replayed. Only surplus counts calls over
-// all of events.jsonl, as its entries are counted up to the end of the
-// attack stage; no reason a frame shows names a count, or says how many
-// calls the rest of events.jsonl holds.
+// none of them holds is open there and may have been running; a reason
+// says a call ran at the same time only once both returns are replayed.
+// Two things a frame decides still use events after it:
+//
+//   - surplus counts the calls over all of events.jsonl, as its entries
+//     are counted up to the end of the attack stage, so whether a frame
+//     shows a call its entry (not only the reason it gives) can depend on
+//     calls replayed later;
+//   - the entries are counted (count, ord) up to the attack stage's end as
+//     the whole log leaves it: the last stage_ended, or none if the stage
+//     started again after it.
+//
+// The reasons name neither: no count of calls or entries, no end the frame
+// has not replayed, and no start it has not replayed.
 //
 // For http_request the entry must also answer with the status the tool got,
 // or have no response when the tool got the proxy's own 502 (v2 366ac38
@@ -149,15 +159,16 @@ type callPlan struct {
 	cutShort []cutCall
 	unknown  []*toolCall
 	// byCalled holds every call by the event that began it (calledN: its
-	// return, for an orphan); events counts the events planned from, and
-	// endN numbers the one that ended the attack stage (0: none).
-	byCalled map[int]*toolCall
-	events   int
-	endN     int
+	// return, for an orphan); events counts the events planned from; endN
+	// numbers the one that ended the attack stage (0: none, or the stage
+	// started again after it), and fromN the stage_started that began it
+	// (0: none with a time).
+	byCalled            map[int]*toolCall
+	events, endN, fromN int
 	// calls counts the calls on each key over all of events.jsonl.
 	calls map[string]int
-	// from and to are the start and the end of the attack stage; to is
-	// zero while it runs.
+	// from is the time of the attack stage's first stage_started event;
+	// to its end, zero while it runs or once it started again.
 	from, to time.Time
 	// count numbers the entries on each route up to the end of the attack
 	// stage as they are read; seen holds the IDs read so far.
@@ -232,6 +243,9 @@ func newCallPlan(evs []events.Event) callPlan {
 			switch e.Kind {
 			case events.EventStageStarted:
 				p.endN = 0
+				if p.fromN == 0 && !e.Time.IsZero() {
+					p.from, p.fromN = e.Time, s.n
+				}
 			case events.EventStageEnded:
 				p.endN = s.n
 			}
@@ -239,7 +253,7 @@ func newCallPlan(evs []events.Event) callPlan {
 	}
 	p.events = s.n
 	if st := s.findStage("attack"); st != nil {
-		p.from, p.to = st.Start, st.End
+		p.to = st.End
 	}
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
@@ -288,7 +302,7 @@ type callFrame struct {
 	// reason says so.
 	maybe bool
 	// ord is the call's place among the calls on its key (from 1), by
-	// start time (callStart), every call with a key counted.
+	// start time (callStart), counting the calls the frame holds.
 	ord int
 }
 
@@ -547,20 +561,22 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // (see the top of this file), else what the call's own events carry, with
 // a source that says why no entry is shown. A replay plans the matches
 // from all its events at load, so the frame judges the call's others from
-// the events it has applied (callPlan.at), and its reason tells nothing
-// that only a later event shows: no count of calls or entries that a
-// later event could change, and no end of the attack stage it has not
-// reached. Only a call that has returned there is shown its entry: an
-// open call's entry is the future.
+// the events it has applied (callPlan.at). Whether it shows the entry can
+// still depend on later events through surplus and the stage's end (the
+// top of this file), but its reason names neither: no count of calls or
+// entries, and no start or end of the attack stage it has not replayed.
+// Only a call that has returned there is shown its entry: an open call's
+// entry is the future.
 func callExchange(k *toolCall, a artifacts, n int) *exchange {
 	pk := a.plan.callFor(k, n)
 	m := a.calls[pk]
 	f := a.plan.at(pk, n)
-	// complete: the frame has applied every event; ended: the end of the
-	// attack stage is among them.
+	// complete: the frame has applied every event; started and ended: the
+	// start and the end of the attack stage are among them.
 	complete := n >= a.plan.events
+	started := a.plan.fromN > 0 && a.plan.fromN <= n
 	ended := complete || a.plan.endN > 0 && a.plan.endN <= n
-	if pk != nil && k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
+	if pk != nil && started && k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -682,6 +698,13 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 			x.Source += "; proxy.jsonl entry " + idText(m.ids[0]) + ", logged while it ran, " + ans + ", but the tool got " + strconv.Itoa(k.Status) +
 				", so the entry may be another client's (the proxy never logs a request Go's server answers itself) and it is not shown as this call's"
 			x.Brief = "events.jsonl · the proxy entry in its window answered otherwise, none shown"
+		case !started:
+			held := "the events replayed so far hold"
+			if complete {
+				held = "events.jsonl holds"
+			}
+			x.Source += "; " + held + " no start of the attack stage with a time, so the entries on its method and route cannot be told from another stage's traffic and none is shown"
+			x.Brief = "events.jsonl · no attack start yet, none shown"
 		case a.plan.early[k.key]:
 			x.Source += "; a proxy.jsonl entry with its method and route is stamped before the attack began: other traffic, or the proxy's clock is behind the events', so the entries on it cannot be counted and none is shown"
 			x.Brief = "events.jsonl · a same-route proxy entry predates the attack, none shown"
@@ -710,11 +733,8 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 			scope, so := " up to the end of the attack stage", ""
 			if !complete {
 				so = " so far"
-				switch {
-				case ended:
-				case a.plan.to.IsZero():
-					scope = "" // every entry is counted
-				default:
+				if !ended {
+					// Whether an end comes later is not the frame's to say.
 					scope = " among those this view counts"
 				}
 			}

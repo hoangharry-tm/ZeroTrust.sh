@@ -87,6 +87,7 @@ func TestNoRouteMatchedExchange(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	ag := "exploit-injection-0"
 	evs := []events.Event{
+		{Kind: events.EventStageStarted, Time: t0, Stage: "attack"},
 		{Kind: events.EventAgentInvoked, Time: t0, Stage: "attack", Agent: ag},
 		{Kind: events.EventToolCalled, Time: t0, Stage: "attack", Agent: ag, Tool: "http_request", Method: "GET", Route: "/r"},
 		{Kind: events.EventToolReturned, Time: t0, Stage: "attack", Agent: ag, Tool: "http_request", Method: "GET", Route: "/r", HTTPStatus: 200},
