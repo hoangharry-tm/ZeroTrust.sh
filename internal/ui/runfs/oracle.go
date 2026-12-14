@@ -10,11 +10,12 @@ import (
 // as its own field allows; the zero value means one was named.
 type NoOracle int
 
+// The cases of NoOracle.
 const (
-	OracleNamed    NoOracle = iota
-	NotConfirmed            // the verdict shown is not confirmed
-	NoVerdictEvent          // confirmed, with no pocs kind and no verdict event
-	EventNamedNone          // confirmed, with no pocs kind, and the verdict event named no confirming oracle
+	OracleNamed    NoOracle = iota // an oracle was named
+	NotConfirmed                   // the verdict shown is not confirmed
+	NoVerdictEvent                 // confirmed, with no pocs kind and no verdict event
+	EventNamedNone                 // confirmed, with no pocs kind, and the verdict event named no confirming oracle
 )
 
 // VerdictEvent is what ConfirmingOracle needs of a candidate's verdict
