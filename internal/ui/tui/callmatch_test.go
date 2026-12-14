@@ -650,8 +650,11 @@ func TestXSSCheckCallIsTheVictimBrowsers(t *testing.T) {
 	if got := status(calls[2]); got != "302 from the tool · 200 in the proxy entry" {
 		t.Errorf("http_request STATUS, the two differing: %q", got)
 	}
-	foot := m.callDetail(calls[0], 100, 8, true).foot
-	if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "px-1 · the victim browser's request") {
-		t.Errorf("compact foot: %q", lineText(foot[0]))
+	// The one-line foot, compact or in a short pane.
+	for _, compact := range []bool{true, false} {
+		foot := m.callDetail(calls[0], 100, 8, compact).foot
+		if len(foot) != 1 || !strings.Contains(lineText(foot[0]), "xss_check  200 in proxy  the victim browser's request · px-1") {
+			t.Errorf("one-line foot (compact %v): %q", compact, lineText(foot[0]))
+		}
 	}
 }

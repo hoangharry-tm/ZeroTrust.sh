@@ -199,7 +199,7 @@ func callExchange(k *toolCall, a artifacts) *exchange {
 		x := *m.x
 		id := idText(m.ids[0])
 		x.Source = "proxy.jsonl " + id + " · sent by the oracle's victim browser for this check, not by the agent · logged while the call ran · from " + m.src
-		x.Brief = id + " · the victim browser's request, proxy.jsonl"
+		x.Brief = "the victim browser's request · " + id
 		return &x
 	}
 	x := &exchange{Source: "events.jsonl · the agent's tool call", ReqBody: k.Args, RespBody: k.Result}
