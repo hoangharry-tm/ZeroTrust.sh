@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
-// stageOrder is the engine's canonical stage order (core's stageOrder). A
-// stage the engine reports that is not listed here is appended after it.
-var stageOrder = []string{"sandbox", "recon", "oracle", "attack", "confirm", "teardown", "report"}
+// stageOrder is the engine's canonical stage order (runfs.EngineStages,
+// held to core's). A stage the engine reports that is not listed here is
+// appended after it.
+var stageOrder = runfs.EngineStages
 
 // Byte caps for sanitised text kept in the state. Every string an event or a
 // run-directory file supplies is sanitised once, on ingest, through one of
@@ -79,7 +81,8 @@ const (
 
 // stageStatus classifies a stage_ended status on its raw value. An empty
 // status means complete; anything but the exact three words is statusOther,
-// shown as word(raw) and never styled as a known status.
+// shown as runfs.StatusName shows it (quoted, lowercased) and never styled
+// as a known status.
 func stageStatus(raw string) (status, text string) {
 	switch raw {
 	case "":
@@ -87,7 +90,7 @@ func stageStatus(raw string) (status, text string) {
 	case statusComplete, statusPartial, statusFailed:
 		return raw, ""
 	}
-	return statusOther, word(raw)
+	return statusOther, runfs.StatusName(raw)
 }
 
 // Verdicts as written by the engine.
@@ -225,7 +228,9 @@ func (s *runState) stageFor(name string) *stage {
 			return st
 		}
 	}
-	st := &stage{key: k, Name: word(name)}
+	// A stage the engine does not have is shown as runfs.StageName shows
+	// it, quoted and lowercased, so "CONFIRMED" cannot pass for a verdict.
+	st := &stage{key: k, Name: runfs.StageName(name)}
 	s.stages = append(s.stages, st)
 	return st
 }
@@ -410,7 +415,7 @@ func (s *runState) apply(e events.Event) {
 			s.usage = &u
 		}
 	case events.EventGap, events.EventWarning:
-		s.notes = append(s.notes, note{Stage: cell(e.Stage), Kind: string(e.Kind), Text: body(e.Detail)})
+		s.notes = append(s.notes, note{Stage: runfs.StageName(e.Stage), Kind: string(e.Kind), Text: body(e.Detail)})
 	default:
 		s.unknown++
 	}

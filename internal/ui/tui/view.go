@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
 )
@@ -945,7 +946,13 @@ func (m *model) modeWord() string {
 		}
 	}
 	if st := m.st.running(); st != nil {
-		return strings.ToUpper(st.Name)
+		// Only the engine's own stage names are uppercased; any other is
+		// shown quoted and lowercased (runfs.StageName), so a stage named
+		// "confirmed" cannot put CONFIRMED in the key bar.
+		if runfs.IsEngineStage(st.Name) {
+			return strings.ToUpper(st.Name)
+		}
+		return st.Name
 	}
 	switch {
 	case m.done && m.live:

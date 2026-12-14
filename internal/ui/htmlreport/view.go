@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,9 @@ type kv struct {
 	Label string
 	Value string
 	Class string // extra class on the value, e.g. a status colour
+	// Raw marks a label taken from the run directory: it is shown as it
+	// is, never uppercased by the label style.
+	Raw bool
 }
 
 type findingView struct {
@@ -176,15 +180,10 @@ func listedView(l runfs.Listing) (key, word string) {
 }
 
 // statusText is a run.json status as shown: one of the engine's words as
-// is, anything else quoted with its escapes visible (as the trace does), so
-// "complete\x1b[0m" can never read as complete.
-func statusText(s string) string {
-	switch s {
-	case string(core.StatusPending), string(core.StatusComplete), string(core.StatusPartial), string(core.StatusFailed):
-		return s
-	}
-	return line(strconv.QuoteToASCII(s))
-}
+// is, anything else quoted with its escapes visible and lowercased
+// (runfs.StatusName), so "complete\x1b[0m" can never read as complete, nor
+// "CONFIRMED" as a verdict.
+func statusText(s string) string { return runfs.StatusName(s) }
 
 func statusClass(s string) string {
 	switch s {
@@ -765,7 +764,7 @@ func buildStages(r runfs.RunFile) []stageView {
 	out := make([]stageView, 0, len(r.Manifest.Stages))
 	for _, s := range r.Manifest.Stages {
 		out = append(out, stageView{
-			Stage:    line(string(s.Stage)),
+			Stage:    runfs.StageName(string(s.Stage)),
 			Status:   statusText(string(s.Status)),
 			StatusCl: statusClass(string(s.Status)),
 			Started:  clock(s.Started),
@@ -788,7 +787,9 @@ func buildEnv(r runfs.RunFile) []kv {
 	}
 	sort.Strings(names)
 	for _, k := range names {
-		env = append(env, kv{Label: line(k), Value: line(r.Environment.Scanners[k].Version)})
+		// A scanner the engine does not pin is quoted and lowercased, and
+		// its label is not uppercased (Raw), so it cannot spell CONFIRMED.
+		env = append(env, kv{Label: runfs.ScannerName(k), Value: line(r.Environment.Scanners[k].Version), Raw: !slices.Contains(runfs.EngineScanners, k)})
 	}
 	return env
 }
@@ -806,7 +807,7 @@ func buildTrace(evs []events.Event, total int, final *runfs.RunJSON) ([]traceVie
 	out := make([]traceView, 0, len(evs))
 	prev := "\x00"
 	for _, e := range evs {
-		tv := traceView{Time: clock(e.Time), Stage: line(e.Stage)}
+		tv := traceView{Time: clock(e.Time), Stage: runfs.StageName(e.Stage)}
 		tv.NewStage = e.Stage != prev
 		prev = e.Stage
 		tv.Lead, tv.LeadClass, tv.Text = describe(e, final)
@@ -838,16 +839,15 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	case events.EventStageStarted:
 		return "started", "lead-faint", "stage started"
 	case events.EventStageEnded:
-		cl := "lead-faint"
-		lead := e.Status
 		switch e.Status {
 		case string(core.StatusPartial), string(core.StatusFailed):
-			cl = "lead-warn"
+			return e.Status, "lead-warn", join("stage ended", e.Detail)
 		case string(core.StatusComplete), "":
-		default:
-			lead = strconv.QuoteToASCII(e.Status) // not a known status: show it quoted
+			return e.Status, "lead-faint", join("stage ended", e.Detail)
 		}
-		return lead, cl, join("stage ended", e.Detail)
+		// Not a known status: a fixed lead, since the lead is uppercased,
+		// and the status quoted and lowercased in the text.
+		return "ended", "lead-warn", join("stage ended", "status="+runfs.StatusName(e.Status), e.Detail)
 	case events.EventAgentInvoked:
 		return "agent", "lead-faint", join(e.Agent, "invoked")
 	case events.EventToolCalled:
@@ -886,5 +886,8 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 	case events.EventWarning:
 		return "warning", "lead-warn", e.Detail
 	}
-	return string(e.Kind), "lead-faint", join(e.Agent, e.Tool, e.Detail)
+	// A kind this view does not know (the TUI and a plain replay skip it):
+	// a fixed lead, since the lead is uppercased, and the kind quoted and
+	// lowercased in the text, so a kind "confirmed" cannot read CONFIRMED.
+	return "event", "lead-faint", join("kind="+sanitize.QuotedName(string(e.Kind)), e.Agent, e.Tool, e.Detail)
 }

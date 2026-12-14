@@ -377,12 +377,14 @@ func TestNotice(t *testing.T) {
 	}
 }
 
-// A stage status other than the engine's three words is shown quoted in the
-// column, so one that imitates a known word cannot pass for it.
+// A stage status other than the engine's three words is shown quoted and
+// lowercased in the column, so one that imitates a known word cannot pass
+// for it, nor one that spells a verdict for that verdict.
 func TestUnknownStageStatusIsQuoted(t *testing.T) {
 	for status, want := range map[string]string{
 		"complete": "complete\n", "partial": "partial\n", "failed": "failed\n",
-		"complete\x1b[0m": `"complete\x1~`, "complete ": `"complete "`, "Complete": `"Complete"`, "": `""`,
+		"complete\x1b[0m": `"complete\x1~`, "complete ": `"complete "`, "Complete": `"complete"`, "": `""`,
+		"CONFIRMED": `"confirmed"`,
 	} {
 		var buf bytes.Buffer
 		r := New(&buf, false)

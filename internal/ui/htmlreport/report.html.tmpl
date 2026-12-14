@@ -106,7 +106,7 @@
   <p class="muted">run.json has no manifest.</p>
   {{- end}}
   <h3 class="lab sub-h">Environment</h3>
-  <dl class="sum compact">{{range .Env}}<div><dt class="lab">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
+  <dl class="sum compact">{{range .Env}}<div><dt class="lab{{if .Raw}} raw{{end}}">{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="empty">—</span>{{end}}</dd></div>{{end}}</dl>
 </section>
 
 <section class="s" id="trace">

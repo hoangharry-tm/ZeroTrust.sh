@@ -94,7 +94,8 @@ func TestSpoofedVerdictIsUnknown(t *testing.T) {
 func TestStatusText(t *testing.T) {
 	for in, want := range map[string]string{
 		"pending": "pending", "complete": "complete", "partial": "partial", "failed": "failed",
-		"complete\x1b[0m": `"complete\x1b[0m"`, "complete ": `"complete "`, "Complete": `"Complete"`, "": `""`,
+		"complete\x1b[0m": `"complete\x1b[0m"`, "complete ": `"complete "`, "Complete": `"complete"`, "": `""`,
+		"CONFIRMED": `"confirmed"`,
 	} {
 		if got := statusText(in); got != want {
 			t.Errorf("statusText(%q) = %q, want %q", in, got, want)
@@ -123,7 +124,7 @@ func TestUnknownStatusAndEmptyVerdict(t *testing.T) {
 	unconf[0].(map[string]any)["verdict"] = ""
 	writeJSON(t, path, r)
 	page := writeReport(t, dir)
-	for _, want := range []string{`&#34;complete\x1b[0m&#34;`, `&#34;Complete&#34;`, `Raw verdict`, `&#34;&#34;`} {
+	for _, want := range []string{`&#34;complete\x1b[0m&#34;`, `&#34;complete&#34;`, `Raw verdict`, `&#34;&#34;`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %s", want)
 		}

@@ -1,6 +1,9 @@
 package sanitize
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // MaxQuoted caps a Quoted value, in bytes of output.
 const MaxQuoted = 64
@@ -14,4 +17,16 @@ func Quoted(s string) string {
 		s = s[:4*MaxQuoted]
 	}
 	return LineLimit(strconv.QuoteToASCII(s), MaxQuoted)
+}
+
+// QuotedName is how a view shows a name it does not know where it would show
+// one of the engine's own (a stage, a status, a scanner): lowercased, then
+// Quoted. Lowercasing first means no such name can spell a verdict word in
+// upper case, such as CONFIRMED, wherever a view uppercases or styles a
+// known name.
+func QuotedName(s string) string {
+	if len(s) > 4*MaxQuoted {
+		s = s[:4*MaxQuoted]
+	}
+	return Quoted(strings.ToLower(s))
 }

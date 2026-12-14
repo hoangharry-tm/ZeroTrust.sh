@@ -314,14 +314,15 @@ func (r *Renderer) budgetTick(e events.Event) {
 }
 
 // statusText is a stage_ended status as shown: one of the engine's three
-// words as is, anything else quoted with its escapes visible, so
-// "complete\x1b[0m" or "complete " can never read as complete.
+// words as is, anything else quoted with its escapes visible and
+// lowercased (sanitize.QuotedName), so "complete\x1b[0m" or "complete " can
+// never read as complete, nor "CONFIRMED" as a verdict.
 func statusText(s string) string {
 	switch s {
 	case "complete", "partial", "failed":
 		return s
 	}
-	return strconv.QuoteToASCII(s)
+	return sanitize.QuotedName(s)
 }
 
 // verdictWord maps a run.json verdict to its word and style. Only the four
@@ -372,7 +373,9 @@ func (r *Renderer) line(t time.Time, stage, word, rest string) {
 	b.WriteString("  ")
 	stageCol := strings.Repeat(" ", stageWidth)
 	if stage != "" {
-		stageCol = fit(stage, stageWidth)
+		// A stage the engine does not have is quoted and lowercased
+		// (runfs.StageName), as in the TUI and report.html.
+		stageCol = fit(runfs.StageName(stage), stageWidth)
 	}
 	b.WriteString(r.paint(theme.ANSI.Muted, stageCol))
 	b.WriteString("  ")
