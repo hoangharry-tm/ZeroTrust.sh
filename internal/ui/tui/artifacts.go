@@ -121,7 +121,7 @@ type artifacts struct {
 	// given, the proxy.jsonl entries logged while it ran with its method
 	// and route (callMatch); matched is set once that was done, by plan
 	// (callmatch.go).
-	calls   map[callRef]*callMatch
+	calls   map[*toolCall]*callMatch // by the plan's call
 	matched bool
 	plan    callPlan
 
@@ -161,7 +161,7 @@ type finalVerdict struct {
 // tells it which proxy exchanges matter, so a large proxy log is not held
 // in memory whole.
 func loadArtifacts(dir string, evs []events.Event) artifacts {
-	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, pocKind: map[string]string{}, pocDetail: map[string]string{}, pocRoute: map[string][2]string{}, calls: map[callRef]*callMatch{}, cited: map[string]bool{}}
+	a := artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, evCount: map[string]int{}, pocKind: map[string]string{}, pocDetail: map[string]string{}, pocRoute: map[string][2]string{}, calls: map[*toolCall]*callMatch{}, cited: map[string]bool{}}
 	if dir == "" {
 		return a
 	}

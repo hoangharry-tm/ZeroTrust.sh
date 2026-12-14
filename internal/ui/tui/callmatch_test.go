@@ -1481,3 +1481,57 @@ func TestTrimmedOpenCallEndsWithTheStage(t *testing.T) {
 		t.Errorf("a call bounded by a tick, after the stage's end: by %d at %v", k.boundBy, k.bound)
 	}
 }
+
+// TestTrimmedCallsKeepTheirEntries: the view keeps only the last
+// maxAgentCalls calls of an agent, so a late return for a call it dropped
+// is an orphan there and the calls after it are numbered one past the
+// plan's. Each call is still matched as the plan's own (by the events that
+// began and returned it): GET /c shows no entry and GET /d its own, and
+// the late return says its call is not certain.
+func TestTrimmedCallsKeepTheirEntries(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	ms := time.Millisecond
+	evs := []events.Event{ev(t0, time.Second, events.EventToolCalled, "x", "http_request", "GET", "/a", 0)}
+	for i := range maxAgentCalls {
+		at := 2*time.Second + time.Duration(i)*10*ms
+		evs = append(evs, ev(t0, at, events.EventToolCalled, "x", "http_request", "GET", "/b", 0),
+			ev(t0, at+5*ms, events.EventToolReturned, "x", "http_request", "GET", "/b", 200))
+	}
+	evs = seqd(t0, append(evs,
+		ev(t0, 10*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/a", 200),
+		ev(t0, 11*time.Second, events.EventToolCalled, "x", "http_request", "GET", "/c", 0),
+		ev(t0, 12*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/c", 200),
+		ev(t0, 13*time.Second, events.EventToolCalled, "x", "http_request", "GET", "/d", 0),
+		ev(t0, 14*time.Second, events.EventToolReturned, "x", "http_request", "GET", "/d", 200))...)
+	dir := proxyDir(t, t0, pxEntry{"px-d", 13500 * ms, "GET", "/d"})
+	got := map[string]*exchange{}
+	a := loadArtifacts(dir, evs)
+	s := newRunState()
+	for _, e := range evs {
+		s.apply(e)
+	}
+	for _, k := range s.agentByName["x"].Calls {
+		if k.Route != "/b" {
+			got[k.Route] = exchangeOf(k, a)
+		}
+	}
+	if x := got["/c"]; strings.Contains(x.Source, "px-d") || x.Source != "events.jsonl · the agent's tool call; proxy.jsonl has no entry with its method and route at all" {
+		t.Errorf("GET /c: %q", x.Source)
+	}
+	if x := got["/d"]; !strings.HasPrefix(x.Source, "proxy.jsonl px-d ·") || !strings.HasPrefix(x.ReqHead, "GET /d\n") {
+		t.Errorf("GET /d: %q, request %q", x.Source, x.ReqHead)
+	}
+	if x := got["/a"]; !strings.Contains(x.Source, "; its agent has more tool calls than this view keeps (the last 200), and a tool_returned event may end one it dropped") {
+		t.Errorf("the late return: %q", x.Source)
+	}
+	// With another call of the tool open, the view pairs the late return
+	// with that call instead, which the plan leaves open: it is not said
+	// to disagree with its return.
+	i := slices.IndexFunc(evs, func(e events.Event) bool { return e.Kind == events.EventToolReturned && e.Route == "/a" })
+	evs = slices.Insert(slices.Clone(evs), i, ev(t0, 9*time.Second, events.EventToolCalled, "x", "http_request", "GET", "/e", 0))
+	evs = seqd(t0, evs[1:]...)
+	src := callSource(t, evs, dir, "x", "/e")
+	if !strings.Contains(src, "; its agent has more tool calls than this view keeps") {
+		t.Errorf("the call the view paired the late return with: %q", src)
+	}
+}

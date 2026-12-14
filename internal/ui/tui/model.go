@@ -163,7 +163,7 @@ func newModel(opts Options, live bool, in *inbox) *model {
 		title: sanitize.LineLimit(opts.Title, maxCell),
 		mode:  modeANSI, dark: true, now: time.Now,
 		focus: paneLeft, detailSrc: paneCands,
-		arts: artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, calls: map[callRef]*callMatch{}},
+		arts: artifacts{final: map[string]finalVerdict{}, evidence: map[string]*exchange{}, calls: map[*toolCall]*callMatch{}},
 	}
 	m.paint = newPainter(m.mode, m.dark)
 	return m

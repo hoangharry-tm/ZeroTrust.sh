@@ -483,7 +483,7 @@ func TestProxyCallMatchEdges(t *testing.T) {
 				`{"id":"px-cited","time":"`+at(500*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
 				`{"id":"px-later","time":"`+at(time.Hour)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":500}}`+"\n")
 		a := loadArtifacts(dir, evs)
-		if m := a.calls[ref]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-cited") {
+		if m := a.calls[planned(a, ref)]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-cited") {
 			t.Errorf("call: %+v, want the cited entry px-cited alone", m)
 		}
 	})
@@ -497,7 +497,7 @@ func TestProxyCallMatchEdges(t *testing.T) {
 			`{"id":"px-good","time":"`+at(100*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
 				`{"id":"px-bad","time":"`+at(200*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":5}`+"\n")
 		a := loadArtifacts(dir, evs)
-		if m := a.calls[ref]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-good") {
+		if m := a.calls[planned(a, ref)]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-good") {
 			t.Errorf("call: %+v, want the good entry px-good alone", m)
 		}
 		if notes := noteTexts(a); strings.Contains(notes, "proxy.jsonl") {

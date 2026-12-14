@@ -81,7 +81,7 @@ func TestLoadArtifacts(t *testing.T) {
 	}
 	// The injection agent's second call, GET /items?id=1, ran while p1 was
 	// logged.
-	if m := a.calls[callRef{"exploit-injection-0", 2}]; m == nil || m.n != 1 || m.x == nil || m.x.RespBody != "widget from proxy" {
+	if m := a.calls[planned(a, callRef{"exploit-injection-0", 2})]; m == nil || m.n != 1 || m.x == nil || m.x.RespBody != "widget from proxy" {
 		t.Fatalf("proxy exchange: %+v", m)
 	}
 	joined := ""

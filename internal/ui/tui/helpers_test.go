@@ -55,3 +55,13 @@ func lines(s string) []string { return strings.Split(s, "\n") }
 func exchangeOf(k *toolCall, a artifacts) *exchange {
 	return callExchange(k, a, a.plan.events)
 }
+
+// planned is the plan's call named ref, or nil.
+func planned(a artifacts, ref callRef) *toolCall {
+	for _, k := range a.plan.byCalled {
+		if k.ref == ref {
+			return k
+		}
+	}
+	return nil
+}

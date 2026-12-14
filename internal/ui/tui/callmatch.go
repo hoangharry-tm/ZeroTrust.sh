@@ -148,12 +148,12 @@ type callPlan struct {
 	// this view cannot work out (toolCall.unknown).
 	cutShort []cutCall
 	unknown  []*toolCall
-	// refs holds every call by its callRef; events counts the events
-	// planned from, and endN numbers the one that ended the attack stage
-	// (0: none).
-	refs   map[callRef]*toolCall
-	events int
-	endN   int
+	// byCalled holds every call by the event that began it (calledN: its
+	// return, for an orphan); events counts the events planned from, and
+	// endN numbers the one that ended the attack stage (0: none).
+	byCalled map[int]*toolCall
+	events   int
+	endN     int
 	// calls counts the calls on each key over all of events.jsonl.
 	calls map[string]int
 	// from and to are the start and the end of the attack stage; to is
@@ -224,7 +224,7 @@ func (c cutCall) in(n int) bool {
 func newCallPlan(evs []events.Event) callPlan {
 	s := newRunState()
 	s.keepAllCalls = true
-	p := callPlan{byRoute: map[string][]*toolCall{}, onKey: map[string][]planCall{}, refs: map[callRef]*toolCall{},
+	p := callPlan{byRoute: map[string][]*toolCall{}, onKey: map[string][]planCall{}, byCalled: map[int]*toolCall{},
 		calls: map[string]int{}, count: map[string]int{}, seen: map[string]bool{}, total: map[string]int{}, early: map[string]bool{}}
 	for _, e := range evs {
 		s.apply(e)
@@ -243,7 +243,7 @@ func newCallPlan(evs []events.Event) callPlan {
 	}
 	for _, ag := range s.agents {
 		for _, k := range ag.Calls {
-			p.refs[k.ref] = k
+			p.byCalled[k.calledN] = k
 			if k.unknown {
 				p.unknown = append(p.unknown, k)
 			}
@@ -292,7 +292,29 @@ type callFrame struct {
 	ord int
 }
 
-// at is the plan for the call ref as the first n events show it: a call no
+// callFor is the plan's call for the view's call k in a frame that has
+// applied the first n events, or nil when the two may not be one call.
+// The plan keeps every call; the view keeps only the last maxAgentCalls
+// of an agent, so a tool_returned event whose call it dropped is paired
+// there with another call, or made an orphan. So a call is the plan's
+// only when the same event began it and, as far as the frame goes, the
+// same event returned it.
+func (p *callPlan) callFor(k *toolCall, n int) *toolCall {
+	pk := p.byCalled[k.calledN]
+	if pk == nil {
+		return nil
+	}
+	ret := 0
+	if returnedBy(pk, n) {
+		ret = pk.returnedN
+	}
+	if ret != k.returnedN {
+		return nil
+	}
+	return pk
+}
+
+// at is the plan for its call k as the first n events show it: a call no
 // event of them began or returned (an orphan's only event is its return)
 // is not counted, an open one's window runs on unless one of them bounds
 // it, only one they show to have returned is certain, and a call counts as
@@ -301,9 +323,8 @@ type callFrame struct {
 // event, even when an event's time steps back: a call whose return or
 // bound is placed after the frame is open there, and may have been
 // running.
-func (p *callPlan) at(ref callRef, n int) callFrame {
+func (p *callPlan) at(k *toolCall, n int) callFrame {
 	var f callFrame
-	k := p.refs[ref]
 	if k == nil || k.key == "" {
 		return f
 	}
@@ -485,10 +506,10 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 		if e.Time.Before(k.Called) || e.Time.After(k.Returned) {
 			continue
 		}
-		m := a.calls[k.ref]
+		m := a.calls[k]
 		if m == nil {
 			m = &callMatch{}
-			a.calls[k.ref] = m
+			a.calls[k] = m
 		}
 		m.n++
 		if len(m.ids) < 2 {
@@ -532,13 +553,14 @@ func (a *artifacts) matchEntry(e *core.ProxyLogEntry) {
 // reached. Only a call that has returned there is shown its entry: an
 // open call's entry is the future.
 func callExchange(k *toolCall, a artifacts, n int) *exchange {
-	m := a.calls[k.ref]
-	f := a.plan.at(k.ref, n)
+	pk := a.plan.callFor(k, n)
+	m := a.calls[pk]
+	f := a.plan.at(pk, n)
 	// complete: the frame has applied every event; ended: the end of the
 	// attack stage is among them.
 	complete := n >= a.plan.events
 	ended := complete || a.plan.endN > 0 && a.plan.endN <= n
-	if k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
+	if pk != nil && k.Done && callMatchable(k) && m != nil && m.x != nil && f.alone() && m.ord == f.ord && statusAgrees(k, m) && keyClear(k, &a.plan) { // x is nil once a second entry is counted
 		if k.Tool != toolXSSCheck {
 			return m.x
 		}
@@ -566,6 +588,10 @@ func callExchange(k *toolCall, a artifacts, n int) *exchange {
 		case k.cut:
 			x.Source += "; its method or route is longer than the matching limit, so no proxy.jsonl entry is matched to it"
 			x.Brief = "events.jsonl · route longer than the matching limit, not matched"
+		case pk == nil:
+			x.Source += "; its agent has more tool calls than this view keeps (the last " + strconv.Itoa(maxAgentCalls) +
+				"), and a tool_returned event may end one it dropped, so which call each return ends is not certain here and no proxy.jsonl entry is matched to it"
+			x.Brief = "events.jsonl · earlier calls dropped, return not certain, not matched"
 		case k.why != whyNone:
 			src, brief := k.why.text()
 			x.Source += "; " + src
