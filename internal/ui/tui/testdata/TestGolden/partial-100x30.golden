@@ -10,8 +10,8 @@
 ┃ notes       2 gaps, 2 warnings     ┃│   ↓ 3 more                                                 │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
-┃ planner       ━━━━━━━━━   1:48   1 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
-┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│ VERDICT    ERROR                                           │
+┃ planner       ━────────   0:09   1 ┃│ DETAIL     not confirmed: stop attacker failed: sandbox: … │
+┃ ├ injection   ━━━━━━━━━   1:32   4 ┃│ VERDICT    ERROR                                           │
 ┃ └ ssrf        ╸────────   0:06   0 ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
 ┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │

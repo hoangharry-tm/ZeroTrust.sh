@@ -9,10 +9,10 @@
 ┃ report      done                  0.0s ┃│ NOTE       This agent sent no event after LAST EVENT. The engine runs one  │
 ┃                                        ┃│            agent at a time and sends no event when one finishes, so its    │
 ┃ AGENT         TIME               TOOLS ┃│            time runs to the end of the attack stage.                       │
-┃ planner       ━━━━━━━━━━━━━  59:59   1 ┃│ SUBMITTED  0 candidates                                                    │
-┃ ├ injection   ━────────────   5:39   2 ┃│                                                                            │
+┃ planner       ╸────────────   1:27   1 ┃│ SUBMITTED  0 candidates                                                    │
+┃ ├ injection   ━╸───────────   5:39   2 ┃│                                                                            │
 ┃ ├ ssrf-1      ━╸───────────   6:09   3 ┃│ ⏎ shows its tool calls                                                     │
-┃›└ ssrf-2      ━━━━━━━━━━───  46:42   0 ┃│                                                                            │
+┃›└ ssrf-2      ━━━━━━━━━━━━━  46:42   0 ┃│                                                                            │
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │

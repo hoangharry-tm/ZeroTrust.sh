@@ -10,8 +10,8 @@
 ┃ notes       1 gap, 1 warning       ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ AGENT      xss                                             │
-┃ planner       ━━━━━━━━━   0:26   2 ┃│ TOOL       submit_finding                                  │
-┃ └ xss         ━━━━━────   0:14   3 ┃│ STATUS     —                                               │
+┃ planner       ━━━━━━━╸─   0:11   2 ┃│ TOOL       submit_finding                                  │
+┃ └ xss         ━━━━━━━━━   0:14   3 ┃│ STATUS     —                                               │
 ┃   ├ GET /profile?name=<img s…  200 ┃│ TIME       0ms                                             │
 ┃   ├ http_request hidden          — ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃›  └ submit_finding               — ┃│                                                            │

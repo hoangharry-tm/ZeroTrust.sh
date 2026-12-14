@@ -10,8 +10,8 @@
 ┃ notes       1 gap, 1 warning       ┃│   ↓ 3 more                                                 │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ PROVEN BY  — no oracle confirmed it                        │
-┃ planner       ━━━━━━━━━   0:26   2 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
-┃ └ xss         ━━━━━────   0:14   3 ┃│ VERDICT    UNCONFIRMED                                     │
+┃ planner       ━━━━━━━╸─   0:11   2 ┃│ DETAIL     victim Chrome loaded the PoC; no script ran. R… │
+┃ └ xss         ━━━━━━━━━   0:14   3 ┃│ VERDICT    UNCONFIRMED                                     │
 ┃                                    ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
 ┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │

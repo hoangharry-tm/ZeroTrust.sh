@@ -160,18 +160,17 @@ type toolCall struct {
 }
 
 type agent struct {
-	key        string // key of the raw name, as agentByName holds it
-	Name       string // display name; agentByName is keyed by the raw name
-	Short      string
-	First      time.Time
-	Last       time.Time
-	Calls      []*toolCall
-	Trimmed    int // earlier calls dropped to stay under maxAgentCalls
-	nextCall   int
-	Expanded   bool
-	isPlanner  bool
-	lastActive time.Time // latest event of this agent or, for the planner, of any agent
-	keepAll    bool      // never trim Calls (runState.keepAllCalls)
+	key       string // key of the raw name, as agentByName holds it
+	Name      string // display name; agentByName is keyed by the raw name
+	Short     string
+	First     time.Time
+	Last      time.Time
+	Calls     []*toolCall
+	Trimmed   int // earlier calls dropped to stay under maxAgentCalls
+	nextCall  int
+	Expanded  bool
+	isPlanner bool
+	keepAll   bool // never trim Calls (runState.keepAllCalls)
 }
 
 type verdict struct {
@@ -283,7 +282,7 @@ func (s *runState) agentFor(name string, t time.Time) *agent {
 	if a, ok := s.agentByName[k]; ok {
 		return a
 	}
-	a := &agent{key: k, Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner", keepAll: s.keepAllCalls}
+	a := &agent{key: k, Name: word(name), First: t, Last: t, isPlanner: name == "planner", keepAll: s.keepAllCalls}
 	s.agentByName[k] = a
 	if a.isPlanner {
 		s.agents = append([]*agent{a}, s.agents...)
@@ -362,12 +361,6 @@ func (s *runState) apply(e events.Event) {
 		a = s.agentFor(e.Agent, t)
 		if t.After(a.Last) {
 			a.Last = t
-		}
-		if t.After(a.lastActive) {
-			a.lastActive = t
-		}
-		if p := s.agentByName["planner"]; p != nil && t.After(p.lastActive) {
-			p.lastActive = t // the planner's span covers its specialists
 		}
 	}
 	switch e.Kind {
@@ -630,16 +623,16 @@ func (s *runState) heldUntil(now time.Time) time.Time {
 	return end
 }
 
-// span is how long an agent was active: from its first event to its last.
-// The planner is the root of the agent tree, so its span runs to the last
-// event of any agent. The span of the agent invoked last, and so the
-// planner's, runs on to heldUntil.
+// span is how long an agent was active: from its first event to its last,
+// and for the agent invoked last on to heldUntil. The planner's is its own
+// events' alone, though it heads the agent tree: the engine runs the
+// planner once, to write the plan, and then runs each specialist itself,
+// one per plan item, with the planner no longer at work (the design's
+// serial dispatch), so a span stretched over its specialists would claim
+// time it did not run.
 func (s *runState) span(a *agent, now time.Time) time.Duration {
 	end := a.Last
-	if a.isPlanner {
-		end = a.lastActive
-	}
-	if a == s.lastInvoked || a.isPlanner {
+	if a == s.lastInvoked {
 		if h := s.heldUntil(now); h.After(end) {
 			end = h
 		}

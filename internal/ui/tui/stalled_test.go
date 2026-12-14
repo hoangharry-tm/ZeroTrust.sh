@@ -72,8 +72,9 @@ func agentNamed(t *testing.T, s *runState, short string) *agent {
 }
 
 // TestStalledAgentRunsToTheAttackEnd: the agent invoked last, which sent no
-// event after its invocation, is active until the attack stage ended, and
-// the planner with it; the agents before it keep their last-event spans.
+// event after its invocation, is active until the attack stage ended; the
+// agents before it keep their last-event spans, the planner too: the engine
+// runs it once, before its specialists, so its span is its own events'.
 func TestStalledAgentRunsToTheAttackEnd(t *testing.T) {
 	m := stalledModel(t, 120, 44)
 	now := m.clock()
@@ -81,7 +82,7 @@ func TestStalledAgentRunsToTheAttackEnd(t *testing.T) {
 		short string
 		want  time.Duration
 	}{
-		{"planner", stalledAt("1h0m12.2s").Sub(stalledAt("12.3s"))},
+		{"planner", stalledAt("1m40.2s").Sub(stalledAt("12.3s"))},
 		{"injection", stalledAt("7m20s").Sub(stalledAt("1m40.3s"))},
 		{"ssrf-1", stalledAt("13m30s").Sub(stalledAt("7m20.1s"))},
 		{"ssrf-2", stalledAt("1h0m12.2s").Sub(stalledAt("13m30.1s"))},
@@ -91,7 +92,7 @@ func TestStalledAgentRunsToTheAttackEnd(t *testing.T) {
 		}
 	}
 	frame := plain(m.render())
-	if !strings.Contains(frame, "└ ssrf-2      ━━━━━━━━━━───  46:42   0") {
+	if !strings.Contains(frame, "└ ssrf-2      ━━━━━━━━━━━━━  46:42   0") {
 		t.Errorf("the ssrf-2 row does not show 46:42 active:\n%s", frame)
 	}
 }
@@ -200,7 +201,7 @@ func TestGoldenStalledRun(t *testing.T) {
 func TestToolsColumnCountsToolCalls(t *testing.T) {
 	m := stalledModel(t, 120, 44)
 	frame := plain(m.render())
-	for _, want := range []string{"AGENT         TIME               TOOLS", "├ injection   ━────────────   5:39   2"} {
+	for _, want := range []string{"AGENT         TIME               TOOLS", "├ injection   ━╸───────────   5:39   2"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("frame lacks %q:\n%s", want, frame)
 		}

@@ -9,10 +9,10 @@
 ┃ report      queued               — ┃│ confirmed findings only, and                               │
 ┃                                    ┃│   ↓ 3 more                                                 │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:05   2 ┃│ PROVEN BY  — no verdict yet                                │
-┃ ├ injection   ━━━╸─────   0:24   6 ┃│ DETAIL     —                                               │
-┃ ├ xss         ━━━──────   0:21   5 ┃│ VERDICT    pending                                         │
-┃ └ ssrf        ━────────   0:07   2 ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
+┃ planner       ━━━━╸────   0:12   2 ┃│ PROVEN BY  — no verdict yet                                │
+┃ ├ injection   ━━━━━━━━━   0:24   6 ┃│ DETAIL     —                                               │
+┃ ├ xss         ━━━━━━━╸─   0:21   5 ┃│ VERDICT    pending                                         │
+┃ └ ssrf        ━━╸──────   0:07   2 ┃│ SOURCE     none · pocs/ is written for confirmed findings  │
 ┃                                    ┃│            only                                            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│ the response is shown as inert text, never rendered        │

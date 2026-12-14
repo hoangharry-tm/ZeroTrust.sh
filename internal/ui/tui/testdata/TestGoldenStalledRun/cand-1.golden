@@ -9,10 +9,10 @@
 ┃ report      done                  0.0s ┃│ proxy.jsonl does not say which                                             │
 ┃                                        ┃│ candidate an exchange belongs to.                                          │
 ┃ AGENT         TIME               TOOLS ┃│                                                                            │
-┃ planner       ━━━━━━━━━━━━━  59:59   1 ┃│                                                                            │
-┃ ├ injection   ━────────────   5:39   2 ┃│                                                                            │
+┃ planner       ╸────────────   1:27   1 ┃│                                                                            │
+┃ ├ injection   ━╸───────────   5:39   2 ┃│                                                                            │
 ┃ ├ ssrf-1      ━╸───────────   6:09   3 ┃│                                                                            │
-┃ └ ssrf-2      ━━━━━━━━━━───  46:42   0 ┃│                                                                            │
+┃ └ ssrf-2      ━━━━━━━━━━━━━  46:42   0 ┃│                                                                            │
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │
 ┃                                        ┃│                                                                            │

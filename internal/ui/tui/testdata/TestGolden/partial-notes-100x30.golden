@@ -10,8 +10,8 @@
 ┃›notes       2 gaps, 2 warnings     ┃│ WARNING    attack: budget exceeded: USD 0.050318 of 0.05;  │
 ┃                                    ┃│            stopping the agent team                         │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   1:48   1 ┃│                                                            │
-┃ ├ injection   ━━━━━━━╸─   1:32   4 ┃│                                                            │
+┃ planner       ━────────   0:09   1 ┃│                                                            │
+┃ ├ injection   ━━━━━━━━━   1:32   4 ┃│                                                            │
 ┃ └ ssrf        ╸────────   0:06   0 ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃                                    ┃│                                                            │

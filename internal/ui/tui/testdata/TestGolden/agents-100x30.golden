@@ -10,8 +10,8 @@
 ┃ notes       1 warning              ┃│                                                            │
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│ AGENT      injection                                       │
-┃ planner       ━━━━━━━━━   1:33   2 ┃│ TOOL       http_request                                    │
-┃ ├ injection   ━━╸──────   0:24   6 ┃│ STATUS     200                                             │
+┃ planner       ━━━━╸────   0:12   2 ┃│ TOOL       http_request                                    │
+┃ ├ injection   ━━━━━━━━━   0:24   6 ┃│ STATUS     200                                             │
 ┃ │ ├ read_code                    — ┃│ TIME       44ms                                            │
 ┃ │ ├ GET /items?id=1            200 ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃›│ ├ GET /items?id=0 UNION SE…  200 ┃│                                                            │
