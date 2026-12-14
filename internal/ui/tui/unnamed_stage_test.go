@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,23 +59,43 @@ func TestEmptyStageNameShownAsDash(t *testing.T) {
 	if bar := m.keybar(lay); !hasFaintDash(bar) {
 		t.Errorf("the key bar's — is not faint: %+v", bar)
 	}
+	// A named stage's title has no faint part.
+	m.leftSel = "s:recon"
+	top = m.detailPane(lay)[0]
+	if got := lineText(top); !strings.Contains(got, " STAGE  recon ") {
+		t.Errorf("detail title row = %q, want STAGE  recon", got)
+	}
+	for _, c := range top {
+		if c.role == rFaint {
+			t.Errorf("a named stage's detail title has a faint part: %+v", top)
+		}
+	}
 	if !strings.Contains(v.page, `<tr><td class="mono name empty">—</td>`) {
 		t.Error("report.html's Stages table does not show the unnamed stage as —")
 	}
-	// plain: "—" in the stage column, painted like the faint elapsed
-	// time beside it in a colour replay.
-	if !regexp.MustCompile(`(?m)^ +0:00  — +started$`).MatchString(v.plain) {
-		t.Errorf("plain does not show the unnamed stage as —:\n%s", v.plain)
+	// plain: "—" in the stage column of both stage lines, the column as
+	// wide as any other stage's; the ended line is replayed here, as the
+	// TUI checks above need the stage still running.
+	plainEvs := append(slices.Clone(evs), events.Event{Kind: events.EventStageEnded, Time: t0.Add(time.Second), Status: "failed"})
+	out := plainReplay(t, dir, plainEvs)
+	lines := strings.Split(out, "\n")
+	if len(lines) < 2 || lines[0] != "   0:00  —         started" || lines[1] != "   0:01  —         failed         1.0s" {
+		t.Errorf("plain stage lines:\n%s\nwant\n   0:00  —         started\n   0:01  —         failed         1.0s", out)
 	}
 	var buf bytes.Buffer
 	r := plainui.New(&buf, true)
-	for _, e := range evs {
+	for _, e := range plainEvs {
 		r.Handle(e)
 	}
 	r.Close()
-	m2 := regexp.MustCompile("\x1b\\[([0-9;]+)m +0:00\x1b\\[0m  \x1b\\[([0-9;]+)m— +\x1b\\[0m").FindStringSubmatch(buf.String())
-	if m2 == nil || m2[1] != m2[2] {
-		t.Errorf("a colour plain replay does not paint the — faint: %q", buf.String())
+	faint := regexp.MustCompile("\x1b\\[([0-9;]+)m +0:0([01])\x1b\\[0m  \x1b\\[([0-9;]+)m— {7}\x1b\\[0m  ").FindAllStringSubmatch(buf.String(), -1)
+	if len(faint) != 2 {
+		t.Fatalf("a colour plain replay: %d stage lines with a painted —, want 2: %q", len(faint), buf.String())
+	}
+	for _, f := range faint {
+		if f[1] != f[3] {
+			t.Errorf("0:0%s: the — is painted %q, not faint like the time (%q)", f[2], f[3], f[1])
+		}
 	}
 }
 
