@@ -524,6 +524,21 @@ func TestCandidateRouteParity(t *testing.T) {
 			if tc.submitted && !strings.Contains(v.page, `<dt class="lab">Submitted route</dt><dd>`+tc.pageWant+`</dd>`) {
 				t.Errorf("report.html Submitted route row is not %q", tc.pageWant)
 			}
+			// The plain replay's submitted line names the event's route by
+			// the same rule, and none when the event gave none.
+			var sub string
+			for _, l := range strings.Split(v.plain, "\n") {
+				if strings.Contains(l, "submitted") {
+					sub = strings.TrimSpace(l)
+				}
+			}
+			if want := "xss"; tc.submitted {
+				if !strings.HasSuffix(sub, "  "+tc.pageWant) {
+					t.Errorf("plain submitted line %q does not end with the event's route %q", sub, tc.pageWant)
+				}
+			} else if !strings.HasSuffix(sub, " "+want) {
+				t.Errorf("plain submitted line %q names a route; the event gave none", sub)
+			}
 			// run.json's route is a template row only when it names one
 			// the table does not show: here, under the event's route.
 			wantTpl := tc.submitted && tc.runRoute != ""

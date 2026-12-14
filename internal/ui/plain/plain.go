@@ -294,9 +294,13 @@ func (r *Renderer) candidate(e events.Event) {
 	if title != "" {
 		parts = append(parts, title)
 	}
-	if route := sanitize.LineLimit(e.Route, maxRoute); route != "" {
-		if m := sanitize.LineLimit(e.Method, maxShort); m != "" {
-			route = m + " " + route
+	// The event's route by the rule every view shares (runfs.CandidateRoute
+	// on the raw fields): a route or method of whitespace, controls,
+	// escapes or format characters alone is none.
+	if m, t, from := runfs.CandidateRoute(e.Method, e.Route, "", false, "", ""); from == runfs.RouteFromEvent {
+		route := sanitize.LineLimit(t, maxRoute)
+		if m != "" {
+			route = sanitize.LineLimit(m, maxShort) + " " + route
 		}
 		parts = append(parts, r.paint(theme.ANSI.Muted, route))
 	}
