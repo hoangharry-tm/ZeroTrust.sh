@@ -26,9 +26,17 @@ import (
 // would take the wrong entry if other traffic on the route (a tool the
 // agent ran, the victim browser) came between. When they disagree, or
 // either finds none or several, the pane shows the call's own events and
-// says why. Both can still agree on the wrong entry, if a clock skew and
-// other traffic on the route happened to cancel out; nothing in the run
-// directory rules that out, so nothing here claims it cannot happen.
+// says why.
+//
+// Both can still agree on an entry that is not the call's, with or without
+// any clock skew. When the call's own request never reached the proxy (a
+// connection error, a request the tool did not send) and other traffic on
+// the route was logged while the call ran, in the place among the route's
+// entries that the call's own would have had, both readings point at that
+// traffic. A skew and other traffic can also cancel out. Nothing in the
+// run directory tells such an entry from the call's own, so the pane says
+// why it chose the entry (logged while the call ran, in the call's place
+// on the route) and nothing here claims it must be the call's request.
 
 // callMatch is what proxy.jsonl holds for one tool call: how many entries
 // with its method and route were logged while it ran, the IDs of the
