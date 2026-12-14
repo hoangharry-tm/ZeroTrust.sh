@@ -175,8 +175,9 @@ func TestHiddenCharactersNoted(t *testing.T) {
 }
 
 // TestDisplayRouteDecodes: a route is shown percent-decoded only when the
-// decoded form reads the same sanitised and trimmed; else as it came, so
-// decoding never blanks a route or hides a character.
+// decoded form reads the same sanitised and trimmed and shows a character
+// of its own; else as it came, so decoding never leaves a route visually
+// blank or hides a character.
 func TestDisplayRouteDecodes(t *testing.T) {
 	for _, tc := range []struct{ method, route, want string }{
 		{"GET", "/items?id=0%20UNION%20SELECT", "GET /items?id=0 UNION SELECT"},
@@ -187,6 +188,15 @@ func TestDisplayRouteDecodes(t *testing.T) {
 		{"GET", "/%E2%80%AEx", "GET /%E2%80%AEx"},
 		{"GET", "/%ff", "GET /%ff"},
 		{"GET", "/%zz", "GET /%zz"},
+		{"GET", "%E2%A0%80", "GET %E2%A0%80"},       // U+2800 alone
+		{"GET", "/a%E2%A0%80", "GET /a%E2%A0%80"},   // U+2800 anywhere
+		{"GET", "%CC%81", "GET %CC%81"},             // a lone combining mark
+		{"GET", "%CC%81%CC%81", "GET %CC%81%CC%81"}, //
+		{"GET", "%E3%85%A4", "GET %E3%85%A4"},       // U+3164
+		{"GET", "%E1%85%9F", "GET %E1%85%9F"},       // U+115F
+		{"GET", "/a%2520", "GET /a%20"},             // reads like "/a%20" undecoded: the REQUEST line tells them apart
+		{"GET", "/caf%C3%A9", "GET /caf\u00e9"},     //
+		{"GET", "/e%CC%81", "GET /e\u0301"},         // a mark on a letter
 	} {
 		if got := displayRoute(tc.method, tc.route); got != tc.want {
 			t.Errorf("displayRoute(%q, %q) = %q, want %q", tc.method, tc.route, got, tc.want)
