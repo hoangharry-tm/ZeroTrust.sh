@@ -112,7 +112,9 @@ type sentReq struct {
 //     escapes, quotes). Only a route both leave as it is is worked out: one
 //     starting with a single "/", with no "%" or "'" or dot segment in its
 //     path, and no "'" in its query and no "?" with an empty query; any
-//     other is not.
+//     other is not, absolute and "//" routes included: those two compare
+//     only scheme, host and port (browser.go:525, oracle.go:116-125), so a
+//     route with userinfo may load, and none is said to be refused.
 //
 // The events seam on this branch (internal/agent/events.go:50-63 copies
 // the raw arguments) passes through core.Emitter.Emit, which cuts a route
@@ -195,6 +197,27 @@ func sentRequest(tool, method, route string) sentReq {
 			e += "?" + enc(query, true)
 		}
 	}
+	if tool == toolXSSCheck {
+		// resolveVictimURL and checkRequest (browser.go:509, oracle.go:95)
+		// compare only scheme, host and port, so an absolute or "//"
+		// route (with userinfo, say) may load: such a route, like any
+		// outside the subset, is one the browser may rewrite, and none is
+		// said to be refused. A cut route keeps no prefix: a dot segment
+		// in the cut tail could rewrite the part that was kept.
+		if cut {
+			return sentReq{why: whyEventCut}
+		}
+		path, query, hasQuery := strings.Cut(e, "?")
+		dots := false
+		for _, seg := range strings.Split(path, "/") {
+			dots = dots || seg == "." || seg == ".."
+		}
+		if !strings.HasPrefix(e, "/") || strings.HasPrefix(e, "//") || dots || strings.ContainsAny(path, "%'") ||
+			strings.Contains(query, "'") || (hasQuery && query == "") {
+			return sentReq{why: whyBrowser}
+		}
+		return sentReq{method: method, target: e}
+	}
 	// targetURL (sandbox.go:731) and the RequestURI Go sends.
 	var target string
 	lower := strings.ToLower(e)
@@ -222,22 +245,7 @@ func sentRequest(tool, method, route string) sentReq {
 		target = "/" + e
 	}
 	if cut {
-		r := sentReq{why: whyEventCut}
-		if tool == toolHTTPRequest {
-			r.method, r.target, r.prefix = method, target, true
-		}
-		return r
-	}
-	if tool == toolXSSCheck {
-		path, query, hasQuery := strings.Cut(e, "?")
-		dots := false
-		for _, seg := range strings.Split(path, "/") {
-			dots = dots || seg == "." || seg == ".."
-		}
-		if !strings.HasPrefix(e, "/") || strings.HasPrefix(e, "//") || dots || strings.ContainsAny(path, "%'") ||
-			strings.Contains(query, "'") || (hasQuery && query == "") {
-			return sentReq{why: whyBrowser}
-		}
+		return sentReq{method: method, target: target, prefix: true, why: whyEventCut}
 	}
 	return sentReq{method: method, target: target}
 }

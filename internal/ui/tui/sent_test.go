@@ -141,6 +141,15 @@ var sentVectors = []sentVector{
 	{"xss_check", "GET", "//zt-target:8080/x", "", "", whyBrowser},
 	{"xss_check", "GET", "http://zt-target:8080/x", "", "", whyBrowser},
 	{"xss_check", "GET", "", "", "", whyBrowser},
+	// Absolute and "//" routes, userinfo included: resolveVictimURL and
+	// checkRequest compare only scheme, host and port (browser.go:525,
+	// oracle.go:116-125), and Chrome loads them (it sent GET /x for the
+	// first); none is said to be refused, even one off the target.
+	{"xss_check", "GET", "http://u@zt-target:8080/x", "", "", whyBrowser},
+	{"xss_check", "GET", "//u@zt-target:8080/x?q=1", "", "", whyBrowser},
+	{"xss_check", "GET", "http://zt-target:8080@zt-target:8080/y", "", "", whyBrowser},
+	{"xss_check", "GET", "HTTP://u:p@ZT-TARGET:8080/z?q=1", "", "", whyBrowser},
+	{"xss_check", "GET", "http://evil.example/x", "", "", whyBrowser},
 	// Other tools, and names that only read like these.
 	{"run_tool", "GET", "/x", "", "", whyTool},
 	{"http_request ", "GET", "/x", "", "", whyTool},
