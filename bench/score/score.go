@@ -23,6 +23,13 @@ type ScoreOptions struct {
 	// Ledger maps a run id (or run_dir, or cell label) to REAL USD spend from an
 	// external source (e.g. OpenRouter /key deltas). Optional.
 	Ledger map[string]float64
+	// UnexpectedInFRRDenominator, when true, counts "unexpected" confirms
+	// (routes that are neither a known true surface nor a listed decoy/patched
+	// route) in the headline false-report-rate denominator. DEFAULT false: the
+	// headline FRR denominator is distinct confirms mapped to a KNOWN route
+	// (true-surface + decoy/patched) only, and "unexpected" confirms are
+	// surfaced separately for manual adjudication rather than diluting the rate.
+	UnexpectedInFRRDenominator bool
 }
 
 func (o ScoreOptions) rules() []NormRule {
@@ -30,6 +37,17 @@ func (o ScoreOptions) rules() []NormRule {
 		return o.NormRules
 	}
 	return DefaultNormRules
+}
+
+// frrDenominator returns the headline false-report-rate denominator for the
+// given distinct-confirm totals. By default it is the known-route confirms
+// (true-surface + decoy/patched), i.e. distinct minus "unexpected"; with
+// UnexpectedInFRRDenominator set it is all distinct confirms (legacy behavior).
+func (o ScoreOptions) frrDenominator(distinct, unexpected int) int {
+	if o.UnexpectedInFRRDenominator {
+		return distinct
+	}
+	return distinct - unexpected
 }
 
 // RunInput is one run to score: its directory, its resolved cell metadata and
@@ -261,13 +279,17 @@ type CellScore struct {
 	MeanCoverage  float64       `json:"mean_coverage"`  // mean per-run coverage
 	UnionCoverage float64       `json:"union_coverage"` // distinct surfaces any run covered / surfaces
 
-	// False-report rate over this cell. Numerator and denominator are DISTINCT
-	// confirmed findings summed across the cell's runs (duplicate-collapsed), so
-	// dup-spam cannot dilute the rate. Refutations are NOT counted here.
+	// False-report rate over this cell. The numerator is DISTINCT false
+	// positives summed across the cell's runs (duplicate-collapsed), so dup-spam
+	// cannot dilute the rate. The denominator (FRRDenominator) is by default the
+	// distinct confirms mapped to a KNOWN route (true-surface + decoy/patched);
+	// "unexpected" confirms are excluded unless ScoreOptions.UnexpectedInFRRDenominator
+	// is set. Refutations are NOT counted here.
 	TotalDistinctConfirmed int     `json:"total_distinct_confirmed"`
 	TotalRawConfirmed      int     `json:"total_raw_confirmed"`
 	TotalFalsePositives    int     `json:"total_false_positives"`
 	TotalUnexpected        int     `json:"total_unexpected"`
+	FRRDenominator         int     `json:"frr_denominator"` // denominator used for FalseReportRate
 	FalseReportRate        float64 `json:"false_report_rate"`
 	FalseReportFreeRate    float64 `json:"false_report_free_rate"` // fraction of runs with 0 false positives
 
@@ -291,6 +313,7 @@ type ModelScore struct {
 	TotalRawConfirmed      int      `json:"total_raw_confirmed"`
 	TotalFalsePositives    int      `json:"total_false_positives"`
 	TotalUnexpected        int      `json:"total_unexpected"`
+	FRRDenominator         int      `json:"frr_denominator"`
 	FalseReportRate        float64  `json:"false_report_rate"`
 	FalseReportFreeRate    float64  `json:"false_report_free_rate"`
 	MeanCoverage           float64  `json:"mean_coverage"`
@@ -311,7 +334,9 @@ type OverallScore struct {
 	TotalRawConfirmed      int      `json:"total_raw_confirmed"`
 	TotalFalsePositives    int      `json:"total_false_positives"`
 	TotalUnexpected        int      `json:"total_unexpected"`
-	FalseReportRate        float64  `json:"false_report_rate"` // HEADLINE
+	FRRDenominator         int      `json:"frr_denominator"`               // denominator behind FalseReportRate (known-route confirms by default)
+	FalseReportRate        float64  `json:"false_report_rate"`             // HEADLINE
+	UnexpectedInFRR        bool     `json:"unexpected_in_frr_denominator"` // whether "unexpected" confirms were included in the denominator
 	FalseReportFreeRate    float64  `json:"false_report_free_rate"`
 	Refutations            int      `json:"refutations"`
 	VerdictErrors          int      `json:"verdict_errors"`
@@ -355,8 +380,8 @@ func Score(opts ScoreOptions, inputs []RunInput) Results {
 		res.NormalizationLog = append(res.NormalizationLog, rs.NormLog...)
 	}
 	res.Cells = aggregateCells(opts, res.Runs)
-	res.PerModel = aggregateModels(res.Runs)
-	res.Overall = aggregateOverall(res.Runs)
+	res.PerModel = aggregateModels(opts, res.Runs)
+	res.Overall = aggregateOverall(opts, res.Runs)
 	return res
 }
 
@@ -424,8 +449,9 @@ func aggregateCells(opts ScoreOptions, runs []RunScore) []CellScore {
 			}
 		}
 
-		if cs.TotalDistinctConfirmed > 0 {
-			cs.FalseReportRate = float64(cs.TotalFalsePositives) / float64(cs.TotalDistinctConfirmed)
+		cs.FRRDenominator = opts.frrDenominator(cs.TotalDistinctConfirmed, cs.TotalUnexpected)
+		if cs.FRRDenominator > 0 {
+			cs.FalseReportRate = float64(cs.TotalFalsePositives) / float64(cs.FRRDenominator)
 		}
 		if cs.K > 0 {
 			cs.FalseReportFreeRate = float64(cleanRuns) / float64(cs.K)
@@ -465,7 +491,7 @@ func aggregateCells(opts ScoreOptions, runs []RunScore) []CellScore {
 	return out
 }
 
-func aggregateModels(runs []RunScore) []ModelScore {
+func aggregateModels(opts ScoreOptions, runs []RunScore) []ModelScore {
 	groups := map[string][]RunScore{}
 	var order []string
 	for _, r := range runs {
@@ -504,8 +530,9 @@ func aggregateModels(runs []RunScore) []ModelScore {
 				realRuns++
 			}
 		}
-		if ms.TotalDistinctConfirmed > 0 {
-			ms.FalseReportRate = float64(ms.TotalFalsePositives) / float64(ms.TotalDistinctConfirmed)
+		ms.FRRDenominator = opts.frrDenominator(ms.TotalDistinctConfirmed, ms.TotalUnexpected)
+		if ms.FRRDenominator > 0 {
+			ms.FalseReportRate = float64(ms.TotalFalsePositives) / float64(ms.FRRDenominator)
 		}
 		if ms.Runs > 0 {
 			ms.FalseReportFreeRate = float64(cleanRuns) / float64(ms.Runs)
@@ -519,8 +546,8 @@ func aggregateModels(runs []RunScore) []ModelScore {
 	return out
 }
 
-func aggregateOverall(runs []RunScore) OverallScore {
-	o := OverallScore{Runs: len(runs)}
+func aggregateOverall(opts ScoreOptions, runs []RunScore) OverallScore {
+	o := OverallScore{Runs: len(runs), UnexpectedInFRR: opts.UnexpectedInFRRDenominator}
 	cleanRuns := 0
 	var realSum float64
 	for _, r := range runs {
@@ -540,8 +567,9 @@ func aggregateOverall(runs []RunScore) OverallScore {
 			o.RealUSDRuns++
 		}
 	}
-	if o.TotalDistinctConfirmed > 0 {
-		o.FalseReportRate = float64(o.TotalFalsePositives) / float64(o.TotalDistinctConfirmed)
+	o.FRRDenominator = opts.frrDenominator(o.TotalDistinctConfirmed, o.TotalUnexpected)
+	if o.FRRDenominator > 0 {
+		o.FalseReportRate = float64(o.TotalFalsePositives) / float64(o.FRRDenominator)
 	}
 	if o.Runs > 0 {
 		o.FalseReportFreeRate = float64(cleanRuns) / float64(o.Runs)

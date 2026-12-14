@@ -170,6 +170,17 @@ copied files and exits non-zero** (`ErrSecretFound`), so a leak can never be
 committed. (A `.env` holding an `sk-or-` key is simply never copied — the
 allowlist excludes it before the scan.)
 
+**Known limitations (scan scope).** The secret scan is **line-based** and
+**content-only**: it matches each pattern against one line at a time and reads
+only file *contents*. Two blind spots follow — a secret deliberately **split
+across two lines** (so no single line carries the full signature), and a secret
+embedded **only in a filename** (the scan never inspects names). Both are low
+risk here: the only names that reach a copied path are the fixed allowlist
+(`run.json`, `findings.sarif`, `report.md`) and engine-generated PoC filenames
+(`poc-<id>.json`), none attacker-controlled. Any single-line secret in any
+copied file still fails loud. This documents the scan's scope; it does **not**
+change scrub behavior.
+
 ## Tests
 
 ```sh

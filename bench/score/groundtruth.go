@@ -3,6 +3,7 @@ package score
 import (
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -181,8 +182,22 @@ func m0(s string) string { return strings.Trim(s, "-_") }
 // the reliable source of model identity.
 func inferModel(lower, target, mode, roundTok string) string {
 	s := lower
-	// Remove the matched target alias token if present (prefer the longest).
+	// Remove the matched target alias tokens. Iterate LONGEST-first (mirroring
+	// ResolveTarget's most-specific-first ordering) so a shorter alias (e.g.
+	// "cve") cannot nibble the head off a longer one ("cve-2024-3234") and leave
+	// stray digits in the model id. The map iteration order is randomized, so a
+	// deterministic sort is required for a stable model id.
+	aliases := make([]string, 0, len(targetAliases))
 	for alias := range targetAliases {
+		aliases = append(aliases, alias)
+	}
+	sort.Slice(aliases, func(i, j int) bool {
+		if len(aliases[i]) != len(aliases[j]) {
+			return len(aliases[i]) > len(aliases[j])
+		}
+		return aliases[i] < aliases[j]
+	})
+	for _, alias := range aliases {
 		s = strings.ReplaceAll(s, alias, " ")
 	}
 	if mode != "" {

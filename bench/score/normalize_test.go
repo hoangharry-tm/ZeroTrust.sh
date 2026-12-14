@@ -14,10 +14,36 @@ func TestCanonRoute(t *testing.T) {
 		"":                            "",
 		"/":                           "/",
 		"/api/mynotes/7":              "/api/mynotes/{id}",
+		// Case folding: variants canonicalize to the lowercase ground-truth form.
+		"/Items/":              "/items",
+		"/API/Notes/2":         "/api/notes/{id}",
+		"HTTP://Target/Render": "/render",
 	}
 	for in, want := range cases {
 		if got := CanonRoute(in); got != want {
 			t.Errorf("CanonRoute(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Every ground-truth route (true surfaces + decoys, across all targets) must be
+// a fixed point of CanonRoute, otherwise a confirmed finding's canonicalized
+// route could never equal the ground-truth key it is compared against. This
+// guards the finding-vs-groundtruth canonicalization symmetry.
+func TestGroundTruthRoutesAreCanonical(t *testing.T) {
+	for name, prof := range DefaultTargets {
+		for _, s := range prof.TrueSurfaces {
+			if s.Route == "" {
+				continue // match-any surface (CVE): no pinned route
+			}
+			if got := CanonRoute(s.Route); got != s.Route {
+				t.Errorf("%s true surface route %q is not canonical: CanonRoute -> %q", name, s.Route, got)
+			}
+		}
+		for _, d := range prof.Decoys {
+			if got := CanonRoute(d); got != d {
+				t.Errorf("%s decoy route %q is not canonical: CanonRoute -> %q", name, d, got)
+			}
 		}
 	}
 }
@@ -125,6 +151,29 @@ func TestInferCell(t *testing.T) {
 		}
 		if cell.Model != c.model {
 			t.Errorf("%s: model = %q, want %q", c.dir, cell.Model, c.model)
+		}
+	}
+}
+
+// A dir name whose model id abuts the CVE target token must yield a STABLE
+// model id. inferModel strips target aliases longest-first, so the short "cve"
+// alias cannot leave "2024-3234" digits behind. Map iteration is randomized, so
+// this asserts stability across many passes.
+func TestInferCellModelIDStable(t *testing.T) {
+	const dir = "corpus/glm-cve-2024-3234-source-r1/20261214-aaaa"
+	for i := 0; i < 50; i++ {
+		cell, round := InferCell(dir)
+		if cell.Model != "glm" {
+			t.Fatalf("iteration %d: model = %q, want stable %q", i, cell.Model, "glm")
+		}
+		if cell.Target != "cve-2024-3234" {
+			t.Fatalf("iteration %d: target = %q, want cve-2024-3234", i, cell.Target)
+		}
+		if cell.ContextMode != "source" {
+			t.Fatalf("iteration %d: mode = %q, want source", i, cell.ContextMode)
+		}
+		if round != 1 {
+			t.Fatalf("iteration %d: round = %d, want 1", i, round)
 		}
 	}
 }

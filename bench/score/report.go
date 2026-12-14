@@ -28,9 +28,9 @@ func WriteMarkdown(w io.Writer, res Results) error {
 
 	// Headline.
 	b.WriteString("## Headline\n\n")
-	b.WriteString(fmt.Sprintf("- **False-report rate (headline): %s** — %d false positive(s) over %d distinct confirmed finding(s).\n",
-		pct(res.Overall.FalseReportRate), res.Overall.TotalFalsePositives, res.Overall.TotalDistinctConfirmed))
-	b.WriteString("  - A false positive is a confirmed finding on a patched twin or a decoy route. Refutations (correct oracle refusals) are NOT counted here.\n")
+	b.WriteString(fmt.Sprintf("- **False-report rate (headline): %s (over %d %s)** · %d unexpected confirm(s) flagged for manual adjudication (not in FRR) — %d false positive(s).\n",
+		pct(res.Overall.FalseReportRate), res.Overall.FRRDenominator, denomLabel(res.Overall), res.Overall.TotalUnexpected, res.Overall.TotalFalsePositives))
+	b.WriteString("  - A false positive is a confirmed finding on a patched twin or a decoy route. " + denomNote(res.Overall) + " Refutations (correct oracle refusals) are NOT counted here.\n")
 	b.WriteString(fmt.Sprintf("- False-report-free runs: %s (%d/%d runs had zero false positives).\n",
 		pct(res.Overall.FalseReportFreeRate), freeRuns(res.Overall), res.Overall.Runs))
 	b.WriteString(fmt.Sprintf("- Raw confirmed (pre-dedup): %d → distinct (post-dedup): %d.\n",
@@ -137,6 +137,22 @@ func writeAblation(b *strings.Builder, cells []CellScore) {
 		}
 		b.WriteString("\n")
 	}
+}
+
+// denomLabel describes the headline FRR denominator inline.
+func denomLabel(o OverallScore) string {
+	if o.UnexpectedInFRR {
+		return "distinct confirms, unexpected included"
+	}
+	return "known-route confirms"
+}
+
+// denomNote explains the denominator choice in a sub-bullet.
+func denomNote(o OverallScore) string {
+	if o.UnexpectedInFRR {
+		return `The denominator counts all distinct confirms, "unexpected" (routes that are neither a known true surface nor a listed decoy/patched route) included.`
+	}
+	return `The denominator is distinct confirms mapped to a known route (true-surface + decoy/patched); "unexpected" confirms (neither a true surface nor a listed decoy/patched route) are excluded and listed above for manual adjudication.`
 }
 
 func pct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

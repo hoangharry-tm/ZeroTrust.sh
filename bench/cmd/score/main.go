@@ -115,8 +115,8 @@ func run() error {
 		}
 	}
 
-	fmt.Fprintf(os.Stderr, "score: %d run(s) · false-report rate %.0f%% (%d/%d distinct confirmed) · %d refutations\n",
+	fmt.Fprintf(os.Stderr, "score: %d run(s) · false-report rate %.0f%% (%d FP / %d known-route confirmed, %d unexpected) · %d refutations\n",
 		res.Overall.Runs, res.Overall.FalseReportRate*100,
-		res.Overall.TotalFalsePositives, res.Overall.TotalDistinctConfirmed, res.Overall.Refutations)
+		res.Overall.TotalFalsePositives, res.Overall.FRRDenominator, res.Overall.TotalUnexpected, res.Overall.Refutations)
 	return nil
 }

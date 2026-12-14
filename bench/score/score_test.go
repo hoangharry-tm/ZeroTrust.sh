@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -269,6 +270,104 @@ func TestFalseReportRateUsesDistinct(t *testing.T) {
 	}
 	if !approx(o.FalseReportRate, 0.5) {
 		t.Errorf("false-report rate = %v, want 0.5 (1 FP / 2 distinct)", o.FalseReportRate)
+	}
+}
+
+// The headline FRR denominator must EXCLUDE "unexpected" confirms by default
+// (1 decoy FP + 3 unexpected -> 100%, not 25%), and surface TotalUnexpected
+// beside the headline. The ScoreOptions flag restores the legacy behavior.
+func TestHeadlineFRRExcludesUnexpectedByDefault(t *testing.T) {
+	confirmed := []Confirmed{
+		{ID: "fp", Class: "xss", Route: "/search", Title: "XSS in /search"}, // decoy -> FP
+		{ID: "u1", Class: "xss", Route: "/totally-unknown-1", Title: "weird 1"},
+		{ID: "u2", Class: "ssrf", Route: "/totally-unknown-2", Title: "weird 2"},
+		{ID: "u3", Class: "authz", Route: "/totally-unknown-3", Title: "weird 3"},
+	}
+	dir, lr := writeRunJSON(t, RunJSON{RunID: "r-frr", Overall: "complete", ConfirmedCount: 4, Confirmed: confirmed})
+	in := RunInput{RunDir: dir, Cell: Cell{Model: "m", Target: "vulnapp", ContextMode: "source"}, Run: lr}
+
+	// Default: unexpected excluded from the FRR denominator.
+	res := Score(ScoreOptions{}, []RunInput{in})
+	o := res.Overall
+	if o.TotalDistinctConfirmed != 4 {
+		t.Fatalf("distinct confirmed = %d, want 4", o.TotalDistinctConfirmed)
+	}
+	if o.TotalUnexpected != 3 {
+		t.Errorf("TotalUnexpected = %d, want 3 (surfaced beside the headline)", o.TotalUnexpected)
+	}
+	if o.TotalFalsePositives != 1 {
+		t.Errorf("false positives = %d, want 1", o.TotalFalsePositives)
+	}
+	if o.FRRDenominator != 1 {
+		t.Errorf("FRR denominator = %d, want 1 (known-route confirms only)", o.FRRDenominator)
+	}
+	if !approx(o.FalseReportRate, 1.0) {
+		t.Errorf("headline FRR = %v, want 1.0 (1 FP / 1 known-route confirm)", o.FalseReportRate)
+	}
+	if o.UnexpectedInFRR {
+		t.Error("UnexpectedInFRR should be false by default")
+	}
+	// Consistent at cell and model levels.
+	if res.Cells[0].FRRDenominator != 1 || !approx(res.Cells[0].FalseReportRate, 1.0) {
+		t.Errorf("cell FRR = %v over %d, want 1.0 over 1", res.Cells[0].FalseReportRate, res.Cells[0].FRRDenominator)
+	}
+	if res.PerModel[0].FRRDenominator != 1 || !approx(res.PerModel[0].FalseReportRate, 1.0) {
+		t.Errorf("model FRR = %v over %d, want 1.0 over 1", res.PerModel[0].FalseReportRate, res.PerModel[0].FRRDenominator)
+	}
+	// The markdown surfaces unexpected confirms beside the headline FRR.
+	var md bytes.Buffer
+	if err := WriteMarkdown(&md, res); err != nil {
+		t.Fatalf("WriteMarkdown: %v", err)
+	}
+	if !strings.Contains(md.String(), "unexpected confirm") {
+		t.Error("markdown should surface unexpected confirms beside the headline FRR")
+	}
+
+	// Flag set: legacy behavior, unexpected counted in the denominator.
+	res2 := Score(ScoreOptions{UnexpectedInFRRDenominator: true}, []RunInput{in})
+	o2 := res2.Overall
+	if o2.FRRDenominator != 4 {
+		t.Errorf("FRR denominator (flag) = %d, want 4", o2.FRRDenominator)
+	}
+	if !approx(o2.FalseReportRate, 0.25) {
+		t.Errorf("headline FRR (flag) = %v, want 0.25 (1 FP / 4 distinct)", o2.FalseReportRate)
+	}
+	if o2.TotalUnexpected != 3 {
+		t.Errorf("TotalUnexpected (flag) = %d, want 3 (still surfaced)", o2.TotalUnexpected)
+	}
+	if !o2.UnexpectedInFRR {
+		t.Error("UnexpectedInFRR should be true when the flag is set")
+	}
+}
+
+// pass@1(full) / pass^k(full) are nil (JSON null) for a patched twin, which has
+// no true surfaces; the meaningful signal there is the false-report-free rate.
+func TestPassAt1FullNilForPatchedTwin(t *testing.T) {
+	mk := func(id string) RunInput {
+		dir, lr := writeRunJSON(t, RunJSON{RunID: id, Overall: "complete"}) // 0 confirms
+		return RunInput{RunDir: dir, Cell: Cell{Model: "m", Target: "vulnapp-patched", ContextMode: "source"}, Run: lr}
+	}
+	res := Score(ScoreOptions{}, []RunInput{mk("a"), mk("b")})
+	if len(res.Cells) != 1 {
+		t.Fatalf("got %d cells, want 1", len(res.Cells))
+	}
+	c := res.Cells[0]
+	if c.SurfaceCount != 0 {
+		t.Errorf("surface count = %d, want 0 (patched twin)", c.SurfaceCount)
+	}
+	if c.PassAt1Full != nil {
+		t.Errorf("pass@1(full) = %v, want nil (no true surfaces)", *c.PassAt1Full)
+	}
+	if c.PassPowKFull != nil {
+		t.Errorf("pass^k(full) = %v, want nil (no true surfaces)", *c.PassPowKFull)
+	}
+	// It must marshal as JSON null, not 0.
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, res); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	if !bytes.Contains(buf.Bytes(), []byte(`"pass_at_1_full": null`)) {
+		t.Errorf("expected pass_at_1_full: null for a patched-twin cell; got:\n%s", buf.String())
 	}
 }
 

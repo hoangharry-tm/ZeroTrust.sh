@@ -78,12 +78,13 @@ var numericSeg = regexp.MustCompile(`^\d+$`)
 
 // CanonRoute canonicalizes a route for matching and dedup:
 //   - strips scheme/host, query string and fragment;
+//   - lowercases the path so case variants match (both finding and ground-truth sides);
 //   - ensures a single leading slash and trims a trailing slash;
 //   - collapses numeric path segments to {id} (so /api/notes/2 -> /api/notes/{id}).
 //
 // An empty input yields an empty string.
 func CanonRoute(raw string) string {
-	s := strings.TrimSpace(raw)
+	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
 		return ""
 	}
