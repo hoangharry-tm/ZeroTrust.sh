@@ -35,11 +35,15 @@ many vulnerabilities it finds or how often it is wrong.
 ## Quickstart
 
 You need Docker Engine with the compose v2 plugin, Go 1.26, and
-[Ollama](https://ollama.com) serving a model that supports tool calling
-(`ollama pull qwen3:8b`). Start Ollama in a second terminal with a larger
-context window: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`. Its 4096-token
-default is smaller than the agents' prompts can grow, and Ollama drops the
-overflow without an error. From a clone:
+[Ollama](https://ollama.com) with a model that supports tool calling. In a
+second terminal, start Ollama with a larger context window,
+`OLLAMA_CONTEXT_LENGTH=16384 ollama serve`, then run `ollama pull qwen3:8b`.
+Ollama's default window (4096 tokens on Ollama 0.30.10; other releases may
+differ) is smaller than the agents' prompts can grow, and Ollama drops the
+overflow without an error. On macOS the Ollama app runs its own server on
+port 11434, so `ollama serve` fails with "address already in use" and the
+app's server keeps its default: quit the app first, or set the context
+length in the app's settings. From a clone:
 
 ```sh
 make tools                # scanners: macOS arm64, Linux amd64
@@ -250,10 +254,12 @@ Known gaps:
   compromised Chrome can disturb the in-container supervisor loop.
 - zerotrust cannot set Ollama's context window, because it uses Ollama's
   OpenAI-compatible endpoint, and `doctor` does not check it. A server left
-  at the 4096-token default silently truncates any agent prompt that grows
-  past it.
-- On long runs an agent's history can outgrow even a 16384-token window,
-  which fails the attack.
+  at its default (4096 tokens on Ollama 0.30.10) silently truncates any
+  agent prompt that grows past it. The CONTEXT column of `ollama ps` shows
+  the window a loaded model is using.
+- On a long run an agent's history can outgrow even a 16384-token window;
+  when that happened the model returned an empty response and the attack
+  failed.
 - Development and testing have been on Docker Desktop for macOS on Apple
   silicon. The CI integration job has not yet been proven on a
   GitHub-hosted runner, which would be the sandbox's first run on rootful

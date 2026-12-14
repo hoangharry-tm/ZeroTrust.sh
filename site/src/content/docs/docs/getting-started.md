@@ -76,14 +76,21 @@ In a second terminal, start Ollama with a larger context window:
 OLLAMA_CONTEXT_LENGTH=16384 ollama serve
 ```
 
-Ollama serves models with a 4096-token context window by default. The
-agents' prompts (system prompt, tool definitions and history) can grow
-larger than that. Ollama drops the part of a prompt that does not fit,
-without an error, and the agents lose their instructions and tool
-definitions.
-zerotrust talks to Ollama's OpenAI-compatible endpoint, which cannot set the
-window per request, so it has to be set on the server. A larger window uses
-more memory.
+On macOS the Ollama app runs its own server on port 11434. `ollama serve`
+then fails with "address already in use", and the app's server keeps its
+default window: quit the app first, or set the context length in the app's
+settings.
+
+Ollama's default context window is 4096 tokens on Ollama 0.30.10; other
+releases may differ. The agents' prompts (system prompt, tool definitions
+and history) can grow larger than that. Ollama drops the part of a prompt
+that does not fit, without an error, and the agents can lose their
+instructions and tool definitions. zerotrust talks to Ollama's
+OpenAI-compatible endpoint, which cannot set the window per request, so it
+has to be set on the server. A custom model whose Modelfile sets
+`PARAMETER num_ctx` is the alternative: it carries its own window. A larger
+window uses more memory. Once a model is loaded, the CONTEXT column of
+`ollama ps` shows the window it is using.
 
 Then:
 

@@ -44,11 +44,14 @@ Missed bugs are the expected failure mode; reporting unconfirmed ones is not.
 
 - **zerotrust cannot set Ollama's context window.** It uses Ollama's
   OpenAI-compatible endpoint, and `doctor` does not check the window. A
-  server left at the 4096-token default silently truncates any agent
-  prompt that grows past it. Start it with a larger one, as
-  [Getting started](/docs/getting-started/#run-it-with-a-local-model) shows.
-- **An agent's history can outgrow the window.** On long runs it can exceed
-  even a 16384-token window, which fails the attack.
+  server left at its default (4096 tokens on Ollama 0.30.10; other releases
+  may differ) silently truncates any agent prompt that grows past it. Start
+  it with a larger one, as
+  [Getting started](/docs/getting-started/#run-it-with-a-local-model) shows;
+  the CONTEXT column of `ollama ps` shows the window a loaded model is using.
+- **A larger window can still be outgrown.** On a long run an agent's
+  history can outgrow even a 16384-token window; when that happened the
+  model returned an empty response and the attack failed.
 
 ## No benchmark results yet
 
