@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
@@ -213,22 +215,19 @@ func TestResponseCaptionKeepsAGap(t *testing.T) {
 
 // TestResponseNoteRows: a RespNote is broken between words, every word
 // kept, and faint, as the view's own words; the oracle's description
-// under it is body text.
+// under it is body text, broken between words too.
 func TestResponseNoteRows(t *testing.T) {
-	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3"}
+	x := &exchange{ReqHead: "GET /fetch", RespNote: runfs.NoResponseText(core.OracleOOB), RespBody: "sink record 3 " + strings.Repeat("abcdefghij ", 6)}
 	_, rows, _ := exchangeRows(x, 60)
-	var note []string
-	sawBody := false
+	var note, body []string
 	for _, r := range rows {
 		c := r[4] // the response cell
 		txt := strings.TrimSpace(c.text)
 		switch {
-		case txt == "sink record 3":
-			sawBody = true
-			if c.role != rBody {
-				t.Errorf("the description is role %v, want body", c.role)
-			}
-		case txt != "":
+		case txt == "":
+		case c.role == rBody:
+			body = append(body, txt)
+		default:
 			note = append(note, txt)
 			if c.role != rFaint {
 				t.Errorf("note row %q is role %v, want faint", txt, c.role)
@@ -238,7 +237,55 @@ func TestResponseNoteRows(t *testing.T) {
 	if got := strings.Join(note, " "); got != x.RespNote || len(note) < 2 {
 		t.Errorf("note rows %q, want %q over several rows", note, x.RespNote)
 	}
-	if !sawBody {
-		t.Error("no description row")
+	// The description, too, is broken between words, every word kept.
+	if got := strings.Join(body, " "); got != strings.TrimSpace(x.RespBody) || len(body) < 2 {
+		t.Errorf("description rows %q", body)
+	}
+}
+
+// TestDetailFieldsBreakBetweenWords: the evidence pane's DETAIL and CLAIM
+// rows break between words, so a word is never split across two rows.
+func TestDetailFieldsBreakBetweenWords(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	const id = "20261212-120000-cafe-001"
+	words := strings.Repeat("exfiltration ", 6) + strings.Repeat("secrets ", 2)
+	title, detail := "claim "+words, "detail "+words
+	m := replayModel(t, []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: id, Class: "injection", Title: title},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: id, Class: "injection", Verdict: "unconfirmed", Detail: detail},
+	}, 120, 44, modeNone, true)
+	m.candSel = id
+	rows := lines(plain(m.render()))
+	// A field's value is its row's text right of the label column, and
+	// that of each row under it whose label column is blank.
+	field := func(label string) string {
+		var got []string
+		for i, r := range rows {
+			rr := []rune(r)
+			j := strings.Index(string(rr), label+" ")
+			if j < 0 {
+				continue
+			}
+			col := len([]rune(r[:j])) // the label's column, in cells
+			value := func(rr []rune) string {
+				return strings.TrimSpace(strings.TrimRight(string(rr[col+labelW:]), "│ "))
+			}
+			got = append(got, value(rr))
+			for _, n := range rows[i+1:] {
+				nr := []rune(n)
+				if strings.TrimSpace(string(nr[col:col+labelW])) != "" || value(nr) == "" {
+					break
+				}
+				got = append(got, value(nr))
+			}
+			break
+		}
+		return strings.Join(got, " ")
+	}
+	if got := field("DETAIL"); got != strings.TrimSpace(detail) {
+		t.Errorf("DETAIL rows read %q", got)
+	}
+	if got := field("CLAIM"); got != strings.TrimSpace(title) {
+		t.Errorf("CLAIM rows read %q", got)
 	}
 }

@@ -11,7 +11,7 @@
 ┃                                    ┃│                                                            │
 ┃ AGENT         TIME           TOOLS ┃│                                                            │
 ┃ planner       ━━━━╸────   0:12   2 ┃│ PROVEN BY  canary                                          │
-┃ ├ injection   ━━━━━━━━━   0:24   6 ┃│ DETAIL     canary of the secrets row appeared in the repl… │
+┃ ├ injection   ━━━━━━━━━   0:24   6 ┃│ DETAIL     canary of the secrets row appeared in the…      │
 ┃ ├ xss         ━━━━━━━╸─   0:21   5 ┃│ VERDICT    CONFIRMED                                       │
 ┃ ├ ssrf        ━━━━─────   0:11   4 ┃│ SOURCE     none · no run directory read                    │
 ┃ ├ authz       ━━━━─────   0:10   3 ┃│                                                            │

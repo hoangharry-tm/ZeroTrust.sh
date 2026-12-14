@@ -184,7 +184,14 @@ func exchangeRows(x *exchange, iw int) (head line, rows []line, fill line) {
 			if len(resp) > 0 {
 				resp = append(resp, "")
 			}
-			resp = append(resp, wrap(x.RespBody, ww)...)
+			// Under a RespNote the body is the oracle's description,
+			// prose: broken between words. A response body is cut at the
+			// edge, byte for byte.
+			b := x.RespBody
+			if x.RespNote != "" {
+				b = wordWrap(b, ww)
+			}
+			resp = append(resp, wrap(b, ww)...)
 		}
 	}
 	if len(req) == 0 {
@@ -253,7 +260,10 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	if ih >= 20 {
 		detailLines = 2
 	}
-	labels = append(labels, labelRows(iw, "DETAIL", dt, dr, detailLines)...)
+	// DETAIL and CLAIM are broken between words, as SOURCE is: a word cut
+	// across two rows reads as two words.
+	vw := iw - 1 - labelW - 1
+	labels = append(labels, labelRows(iw, "DETAIL", wordWrap(dt, vw), dr, detailLines)...)
 	if raw := c.rawOf(); raw != "" {
 		word += "  verdict=" + raw
 	}
@@ -261,14 +271,14 @@ func (m *model) candDetail(c *candidate, iw, ih int, compact bool) detailView {
 	if x != nil && x.Source != "" {
 		// Two lines, broken between words, so a narrow pane still names
 		// the pocs file that ends the source.
-		labels = append(labels, labelRows(iw, "SOURCE", wordWrap(x.Source, iw-1-labelW-1), rMuted, 2)...)
+		labels = append(labels, labelRows(iw, "SOURCE", wordWrap(x.Source, vw), rMuted, 2)...)
 	}
 	if evCap != "" {
 		labels = append(labels, labelRows(iw, "EVIDENCE", evCap, rAccent, 1)...)
 	}
 	if ih >= 22 {
 		t, tr := dash(c.Title)
-		labels = append(labels, labelRows(iw, "CLAIM", t, tr, 2)...)
+		labels = append(labels, labelRows(iw, "CLAIM", wordWrap(t, vw), tr, 2)...)
 		for i, n := range c.Notes {
 			if i >= 2 {
 				break
