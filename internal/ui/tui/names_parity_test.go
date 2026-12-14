@@ -172,6 +172,23 @@ func TestBlankRunIDPlaceholder(t *testing.T) {
 	if out := plain(v.m.render()); !strings.Contains(out, "run (blank run id)") {
 		t.Errorf("TUI frame lacks the placeholder:\n%s", out)
 	}
+	// The placeholder is faint in the key bar, a real run id muted.
+	idRole := func(m *model) (role, bool) {
+		for _, s := range m.keybar(computeLayout(100, 30)) {
+			if s.text == m.runID() {
+				return s.role, true
+			}
+		}
+		return 0, false
+	}
+	if r, ok := idRole(v.m); !ok || r != rFaint {
+		t.Errorf("key bar run id: found %v, role %v; want the placeholder faint", ok, r)
+	}
+	named := t.TempDir()
+	writeJSON(t, filepath.Join(named, "run.json"), map[string]any{"run_id": "r1"})
+	if r, ok := idRole(replayAll(t, named, submitted("A", "/a", ""), nil).m); !ok || r != rMuted {
+		t.Errorf("key bar run id r1: found %v, role %v; want muted", ok, r)
+	}
 }
 
 // TestDisplayNoteOnceAcrossMerges: merge may run more than once; the
