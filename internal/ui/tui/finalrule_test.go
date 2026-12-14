@@ -328,18 +328,19 @@ func TestMergeNotePastTheCap(t *testing.T) {
 	evs := submitted("o", "/o", "confirmed")
 	a := loadArtifacts(dir, evs)
 	// The bad files and other's missing pocs file: 6 past the cap.
-	if last := a.notes[len(a.notes)-1].Text; last != "+6 more run-directory notes not shown" {
-		t.Fatalf("closing note before the merge = %q", last)
+	if ns := shownNotes(a, true); ns[len(ns)-1] != "+6 more run-directory notes not shown" {
+		t.Fatalf("closing note before the merge = %q", ns[len(ns)-1])
 	}
 	s := newRunState()
 	for _, e := range evs {
 		s.apply(e)
 	}
 	s.merge(&a)
-	if len(a.notes) != maxNotes+1 {
-		t.Fatalf("%d notes, want %d", len(a.notes), maxNotes+1)
+	ns := shownNotes(a, true)
+	if len(ns) != maxNotes+1 {
+		t.Fatalf("%d notes, want %d", len(ns), maxNotes+1)
 	}
-	if last := a.notes[maxNotes].Text; last != "+7 more run-directory notes not shown" {
+	if last := ns[maxNotes]; last != "+7 more run-directory notes not shown" {
 		t.Errorf("closing note after the merge = %q", last)
 	}
 }

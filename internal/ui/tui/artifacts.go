@@ -27,8 +27,9 @@ import (
 // report.html, so both views read the same files and lines and note what
 // they skip alike.
 const (
-	// maxNotes caps the run-directory notes kept; the rest are counted on
-	// one closing note. maxNoteText caps one note.
+	// maxNotes caps the run-directory notes a frame shows; the rest it
+	// shows are counted on one closing note (model.eachNote). maxNoteText
+	// caps one note.
 	maxNotes    = 100
 	maxNoteText = runfs.MaxNoteBytes
 )
@@ -80,8 +81,13 @@ func (x *exchange) brief() string {
 // artifacts is what a run directory adds to the events: final verdicts,
 // oracle evidence and proxy exchanges. Every string in it is sanitised.
 type artifacts struct {
+	// notes are the run-directory notes kept, in order: at most maxNotes
+	// per hold key, since a frame shows at most maxNotes and a key's notes
+	// are held or shown together. keyNotes counts them per key; notesOver
+	// counts, per key, the notes past that, which are only counted.
 	notes     []note
-	notesOver int // notes past maxNotes, counted on the last note
+	keyNotes  map[noteKey]int
+	notesOver map[noteKey]int
 	// grants are run.json's capability grants, as HARDENING notes: their
 	// own list (runfs.MaxGrants and one note for the rest), so they never
 	// take the place of a run-directory note.
@@ -173,8 +179,7 @@ func loadArtifacts(dir string, evs []events.Event) artifacts {
 
 // note records a run-directory note on one line: a value in it (a file
 // name, a proxy_log_ref) is untrusted and must not start a line of its own.
-// Past maxNotes it is only counted, on one closing note kept last, so a
-// note made later (when the state merges the artifacts) is counted too.
+// Past maxNotes for its hold key it is only counted (addNote).
 func (a *artifacts) note(text string) { a.addNote(note{Kind: "display", Text: text}) }
 
 // noteFor is a note that tells of candidate id's verdict or evidence (a
@@ -191,19 +196,36 @@ func (a *artifacts) noteHeld(text string) {
 	a.addNote(note{Kind: "display", Text: text, holdAll: true})
 }
 
+// noteKey is what holds a run-directory note back (model.held): its
+// candidate's key, or the merge; the zero key is a note never held.
+type noteKey struct {
+	id  string
+	all bool
+}
+
+// note is a note that a key holds back.
+func (k noteKey) note() note { return note{holdID: k.id, holdAll: k.all} }
+
+// addNote keeps a note, or only counts it once its hold key has maxNotes:
+// a frame shows at most maxNotes notes, and a key's notes are held or
+// shown together, so a counted note is shown only after maxNotes others
+// and the frame counts it then (model.eachNote). A held note so takes no
+// shown note's place, and is not counted while it is held.
 func (a *artifacts) addNote(n note) {
-	if len(a.notes) < maxNotes {
-		n.Text = sanitize.LineLimit(n.Text, maxNoteText)
-		a.notes = append(a.notes, n)
+	k := noteKey{id: n.holdID, all: n.holdAll}
+	if a.keyNotes[k] >= maxNotes {
+		if a.notesOver == nil {
+			a.notesOver = map[noteKey]int{}
+		}
+		a.notesOver[k]++
 		return
 	}
-	a.notesOver++
-	closing := note{Kind: "display", Text: "+" + strconv.Itoa(a.notesOver) + " more run-directory notes not shown"}
-	if len(a.notes) > maxNotes {
-		a.notes[maxNotes] = closing
-	} else {
-		a.notes = append(a.notes, closing)
+	if a.keyNotes == nil {
+		a.keyNotes = map[noteKey]int{}
 	}
+	a.keyNotes[k]++
+	n.Text = sanitize.LineLimit(n.Text, maxNoteText)
+	a.notes = append(a.notes, n)
 }
 
 // pocsDir returns dir/pocs if it may be looked into: a real directory, or

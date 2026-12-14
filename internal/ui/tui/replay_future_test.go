@@ -2,8 +2,10 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -297,5 +299,104 @@ func TestRefNotesHeldForTheirFinding(t *testing.T) {
 				t.Errorf("refsOK %v, %d refs: notes %+v, want one held for k", ok, n, a.notes)
 			}
 		}
+	}
+}
+
+// TestReplayCapCountsOnlyShownNotes: past maxNotes, the closing "+N more"
+// note counts only notes not held, and a held note takes no shown note's
+// place. With 101 corrupt pocs files and nothing else to note, a replay's
+// first frame has no notes at all: no notes row, no "+1 more"; the merge
+// shows 100 of them and "+1 more".
+func TestReplayCapCountsOnlyShownNotes(t *testing.T) {
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	for i := range maxNotes + 1 {
+		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("bad-%03d.json", i)), "{not json")
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(dir, nil))
+	noNotes(t, m, "before any event")
+
+	m.done = true
+	m.st.merge(&m.arts)
+	ns := m.notes()
+	if len(ns) != maxNotes+1 || ns[maxNotes].Text != "+1 more run-directory notes not shown" {
+		t.Fatalf("after the merge: %d notes, the last %q", len(ns), ns[len(ns)-1].Text)
+	}
+	if !regexp.MustCompile(`notes +` + strconv.Itoa(maxNotes+1) + ` notes`).MatchString(plain(m.render())) {
+		t.Errorf("after the merge the stage list has no notes row:\n%s", plain(m.render()))
+	}
+}
+
+// TestReplayCapSkipsHeldNotes: a candidate's 101 notes, behind 150 notes
+// the merge holds, show as 100 and "+1 more" once its verdict event is
+// replayed: the held notes neither take their places nor add to the count.
+func TestReplayCapSkipsHeldNotes(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "run.json"), map[string]any{"run_id": "r1"})
+	for i := range 150 {
+		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("0-bad-%03d.json", i)), "{not json")
+	}
+	for i := range maxNotes + 2 {
+		writeJSON(t, filepath.Join(dir, "pocs", fmt.Sprintf("a-%03d.json", i)), pocFinding("a", "/a"))
+	}
+	evs := []events.Event{
+		{Seq: 1, Kind: events.EventCandidateSubmitted, Time: t0, Stage: "attack", CandidateID: "a", Class: "xss"},
+		{Seq: 2, Kind: events.EventOracleVerdict, Time: t0.Add(time.Second), Stage: "confirm", CandidateID: "a", Verdict: "unconfirmed"},
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.ctl = newReplayCtl(1)
+	m.setArts(loadArtifacts(dir, evs))
+	noNotes(t, m, "before any event")
+	m.st.apply(evs[0])
+	noNotes(t, m, "a submitted")
+
+	m.st.apply(evs[1])
+	ns := m.notes()
+	if len(ns) != maxNotes+1 {
+		t.Fatalf("after a's verdict: %d notes, want %d", len(ns), maxNotes+1)
+	}
+	for _, n := range ns[:maxNotes] {
+		if !strings.Contains(n.Text, "repeats finding id a") {
+			t.Fatalf("after a's verdict a held note is shown: %q", n.Text)
+		}
+	}
+	if last := ns[maxNotes].Text; last != "+1 more run-directory notes not shown" {
+		t.Errorf("after a's verdict the closing note = %q", last)
+	}
+
+	m.done = true
+	m.st.merge(&m.arts)
+	ns = m.notes()
+	// The corrupt files come first: 100 of them shown; 50 more, the 101
+	// repeats and the merge's orphan note (a is not in run.json) counted.
+	if len(ns) != maxNotes+1 || !strings.Contains(ns[0].Text, "corrupt") {
+		t.Fatalf("after the merge: %d notes, the first %q", len(ns), ns[0].Text)
+	}
+	if last := ns[maxNotes].Text; last != "+152 more run-directory notes not shown" {
+		t.Errorf("after the merge the closing note = %q", last)
+	}
+}
+
+// noNotes fails unless m has no note to show: hasNotes is false, the notes
+// list empty, and the frame has no notes row and no "+N more" note.
+func noNotes(t *testing.T, m *model, when string) {
+	t.Helper()
+	if m.hasNotes() {
+		t.Errorf("%s: hasNotes() is true while every note is held", when)
+	}
+	if ns := m.notes(); len(ns) > 0 {
+		t.Errorf("%s: %d notes shown, the first %q", when, len(ns), ns[0].Text)
+	}
+	for _, r := range m.leftRows() {
+		if r.kind == lkNotes {
+			t.Errorf("%s: the stage list has a notes row", when)
+		}
+	}
+	f := plain(m.render())
+	if regexp.MustCompile(`notes +[0-9]+ note`).MatchString(f) || strings.Contains(f, "more run-directory notes") {
+		t.Errorf("%s: the frame shows a note:\n%s", when, f)
 	}
 }

@@ -308,10 +308,27 @@ func (m *model) eachNote(fn func(note)) {
 	for _, n := range m.st.notes {
 		fn(n)
 	}
+	// The run directory's notes: those not held, at most maxNotes of them,
+	// then one closing note that counts the rest not held. A held note is
+	// neither shown nor counted, so it tells nothing before its time.
+	shown, more := 0, 0
 	for _, n := range m.arts.notes {
-		if !m.held(n) {
+		switch {
+		case m.held(n):
+		case shown < maxNotes:
+			shown++
 			fn(n)
+		default:
+			more++
 		}
+	}
+	for k, c := range m.arts.notesOver {
+		if !m.held(k.note()) {
+			more += c
+		}
+	}
+	if more > 0 {
+		fn(note{Kind: "display", Text: "+" + strconv.Itoa(more) + " more run-directory notes not shown"})
 	}
 	if m.dropped > 0 {
 		fn(note{Kind: "display", Text: strconv.Itoa(m.dropped) + " event(s) dropped by the display queue; the run itself is unaffected"})
@@ -365,6 +382,8 @@ func (m *model) hasNotes() bool {
 	if len(m.st.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
 		return true
 	}
+	// A note only counted past maxNotes has maxNotes kept notes of its
+	// key before it, held or shown with it: the kept notes decide.
 	for _, n := range m.arts.notes {
 		if !m.held(n) {
 			return true

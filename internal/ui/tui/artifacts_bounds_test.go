@@ -102,13 +102,29 @@ func TestRunDirNotesAreCapped(t *testing.T) {
 		mustWriteFile(t, filepath.Join(dir, "pocs", fmt.Sprintf("bad-%03d.json", i)), "{not json")
 	}
 	a := loadArtifacts(dir, nil)
-	if len(a.notes) != maxNotes+1 {
-		t.Fatalf("%d notes, want %d", len(a.notes), maxNotes+1)
-	}
 	// 150 corrupt files and the missing run.json: 51 past the cap.
-	if last := a.notes[maxNotes].Text; last != "+51 more run-directory notes not shown" {
+	ns := shownNotes(a, true)
+	if len(ns) != maxNotes+1 {
+		t.Fatalf("%d notes shown, want %d", len(ns), maxNotes+1)
+	}
+	if last := ns[maxNotes]; last != "+51 more run-directory notes not shown" {
 		t.Errorf("closing note = %q", last)
 	}
+	// Only maxNotes per hold key are kept: the corrupt files' (the merge
+	// holds them) and the missing run.json's (never held).
+	if len(a.notes) != maxNotes+1 {
+		t.Errorf("%d notes kept, want %d", len(a.notes), maxNotes+1)
+	}
+}
+
+// shownNotes is the text of every note a frame shows of a: once the run is
+// over (settled), or before a replay's first event.
+func shownNotes(a artifacts, settled bool) []string {
+	m := &model{st: newRunState(), arts: a}
+	m.st.settled = settled
+	var ns []string
+	m.eachNote(func(n note) { ns = append(ns, n.Text) })
+	return ns
 }
 
 // TestPoCByteBudget: the PoC files share report.html's byte budget; the
