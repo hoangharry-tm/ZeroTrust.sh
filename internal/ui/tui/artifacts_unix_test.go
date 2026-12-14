@@ -65,8 +65,8 @@ func TestLoadArtifactsRefusesFIFOsAndSymlinks(t *testing.T) {
 			}
 		}
 		a := loadArtifacts(dir, fixture(t, "vulnapp-full"))
-		if a.runID != "" || len(a.proxy) != 0 {
-			t.Errorf("a symlinked file was followed: run id %q, %d proxy exchanges", a.runID, len(a.proxy))
+		if a.runID != "" || len(a.calls) != 0 {
+			t.Errorf("a symlinked file was followed: run id %q, %d proxy exchanges", a.runID, len(a.calls))
 		}
 		got := notesText(a)
 		for _, want := range []string{"run.json unreadable: not a regular file: it is a symlink", "proxy.jsonl was skipped: not a regular file: it is a symlink"} {

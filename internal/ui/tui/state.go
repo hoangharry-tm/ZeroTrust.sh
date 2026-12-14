@@ -137,8 +137,16 @@ type note struct {
 	Text  string
 }
 
+// callRef names a tool call across two states folded from the same
+// events: its agent's key and its per-agent ID.
+type callRef struct {
+	agent string
+	id    int
+}
+
 type toolCall struct {
 	ID                         int // per agent, increasing; stable across trimming
+	ref                        callRef
 	Agent, Tool, Method, Route string
 	Args                       string // execute_tool detail (agent-supplied)
 	Status                     int    // HTTP status on tool_returned, 0 if none
@@ -148,6 +156,7 @@ type toolCall struct {
 }
 
 type agent struct {
+	key        string // key of the raw name, as agentByName holds it
 	Name       string // display name; agentByName is keyed by the raw name
 	Short      string
 	First      time.Time
@@ -265,7 +274,7 @@ func (s *runState) agentFor(name string, t time.Time) *agent {
 	if a, ok := s.agentByName[k]; ok {
 		return a
 	}
-	a := &agent{Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner"}
+	a := &agent{key: k, Name: word(name), First: t, Last: t, lastActive: t, isPlanner: name == "planner"}
 	s.agentByName[k] = a
 	if a.isPlanner {
 		s.agents = append([]*agent{a}, s.agents...)
@@ -382,23 +391,37 @@ func (s *runState) apply(e events.Event) {
 			a = s.agentFor("(unnamed)", t)
 		}
 		tool := cell(e.Tool)
-		var call *toolCall
-		for i := len(a.Calls) - 1; i >= 0; i-- {
-			if c := a.Calls[i]; !c.Done && c.Tool == tool {
+		// An agent may run several calls of one turn at once and the
+		// events carry no call ID: the return ends the latest open call
+		// of its tool with its method and route, if it names a route,
+		// else the latest open call of its tool.
+		method, route := cell(e.Method), cell(e.Route)
+		var call, byTool *toolCall
+		for i := len(a.Calls) - 1; i >= 0 && call == nil; i-- {
+			c := a.Calls[i]
+			if c.Done || c.Tool != tool {
+				continue
+			}
+			if byTool == nil {
+				byTool = c
+			}
+			if route == "" || (c.Route == route && c.Method == method) {
 				call = c
-				break
 			}
 		}
 		if call == nil {
-			call = &toolCall{Agent: a.Name, Tool: tool, Method: cell(e.Method), Route: cell(e.Route), Called: t}
+			call = byTool
+		}
+		if call == nil {
+			call = &toolCall{Agent: a.Name, Tool: tool, Method: method, Route: route, Called: t}
 			a.addCall(call)
 		}
 		call.Done, call.Returned, call.Status, call.Result = true, t, e.HTTPStatus, callText(e.Detail)
 		if call.Route == "" {
-			call.Route = cell(e.Route)
+			call.Route = route
 		}
 		if call.Method == "" {
-			call.Method = cell(e.Method)
+			call.Method = method
 		}
 	case events.EventCandidateSubmitted:
 		c := s.candidateFor(e.CandidateID)
@@ -535,6 +558,7 @@ func (c *candidate) deciding() *verdict {
 func (a *agent) addCall(k *toolCall) {
 	a.nextCall++
 	k.ID = a.nextCall
+	k.ref = callRef{a.key, k.ID}
 	a.Calls = append(a.Calls, k)
 	if over := len(a.Calls) - maxAgentCalls; over > 0 {
 		clear(a.Calls[:over])

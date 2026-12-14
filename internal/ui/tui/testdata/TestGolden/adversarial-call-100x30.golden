@@ -9,11 +9,11 @@
 ┃ report      done              0.1s ┃│                                                            │
 ┃ notes       1 gap, 1 warning       ┃│                                                            │
 ┃                                    ┃│                                                            │
-┃ AGENT         TIME           TOOLS ┃│                                                            │
-┃ planner       ━━━━━━━━━   0:26   2 ┃│ AGENT      xss                                             │
-┃ └ xss         ━━━━━────   0:14   3 ┃│ TOOL       submit_finding                                  │
-┃   ├ GET /profile?name=<img s…  200 ┃│ STATUS     —                                               │
-┃   ├ http_request hidden          — ┃│ TIME       0ms                                             │
+┃ AGENT         TIME           TOOLS ┃│ AGENT      xss                                             │
+┃ planner       ━━━━━━━━━   0:26   2 ┃│ TOOL       submit_finding                                  │
+┃ └ xss         ━━━━━────   0:14   3 ┃│ STATUS     —                                               │
+┃   ├ GET /profile?name=<img s…  200 ┃│ TIME       0ms                                             │
+┃   ├ http_request hidden          — ┃│ SOURCE     events.jsonl · the agent's tool call            │
 ┃›  └ submit_finding               — ┃│                                                            │
 ┃                                    ┃│ tool output is shown as inert text, never rendered         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────┘

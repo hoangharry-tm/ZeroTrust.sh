@@ -444,23 +444,30 @@ func TestCompactFootKeepsTheProxyID(t *testing.T) {
 	})
 }
 
-// TestProxyRouteLookupEdges: the TUI's route lookup (the last exchange on a
-// route the events mention) takes a cited entry too, not only the uncited
-// ones, and never takes a line that does not decode as a whole entry, which
-// it does not count either, as report.html never decodes an uncited line.
-func TestProxyRouteLookupEdges(t *testing.T) {
-	evs := []events.Event{{Method: "GET", Route: "/r"}}
-	route := routeKey("GET", "/r")
+// TestProxyCallMatchEdges: matching a tool call to the proxy log entry
+// logged while it ran takes a cited entry too, not only the uncited ones,
+// ignores an entry logged outside the call, and never takes a line that
+// does not decode as a whole entry, which it does not count either, as
+// report.html never decodes an uncited line.
+func TestProxyCallMatchEdges(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	evs := []events.Event{
+		{Kind: events.EventToolCalled, Time: t0, Agent: "x", Tool: "http_request", Method: "GET", Route: "/r"},
+		{Kind: events.EventToolReturned, Time: t0.Add(time.Second), Agent: "x", Tool: "http_request", Method: "GET", Route: "/r", HTTPStatus: 200},
+	}
+	ref := callRef{"x", 1}
+	at := func(d time.Duration) string { return t0.Add(d).Format(time.RFC3339Nano) }
 	t.Run("cited entry is the last on its route", func(t *testing.T) {
 		dir := t.TempDir()
 		confirmedRun(t, dir, "a")
 		writeJSON(t, filepath.Join(dir, "pocs", "a.json"), pocFinding("a", "/poc", core.Evidence{Kind: core.OracleCanary, ProxyLogRef: "px-cited"}))
 		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
-			`{"id":"px-old","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":500}}`+"\n"+
-				`{"id":"px-cited","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n")
+			`{"id":"px-old","time":"`+at(-time.Hour)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":500}}`+"\n"+
+				`{"id":"px-cited","time":"`+at(500*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
+				`{"id":"px-later","time":"`+at(time.Hour)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":500}}`+"\n")
 		a := loadArtifacts(dir, evs)
-		if x := a.proxy[route]; x == nil || !strings.Contains(x.Source, "px-cited") {
-			t.Errorf("route %q: %+v, want the cited entry px-cited", route, x)
+		if m := a.calls[ref]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-cited") {
+			t.Errorf("call: %+v, want the cited entry px-cited alone", m)
 		}
 	})
 	t.Run("undecodable later copy is not routed", func(t *testing.T) {
@@ -470,11 +477,11 @@ func TestProxyRouteLookupEdges(t *testing.T) {
 		// The second line's ID and request decode, its response does not:
 		// a partial decode must not replace the good entry.
 		mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
-			`{"id":"px-good","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
-				`{"id":"px-bad","request":{"method":"GET","url":"http://zt-target/r"},"response":5}`+"\n")
+			`{"id":"px-good","time":"`+at(100*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n"+
+				`{"id":"px-bad","time":"`+at(200*time.Millisecond)+`","request":{"method":"GET","url":"http://zt-target/r"},"response":5}`+"\n")
 		a := loadArtifacts(dir, evs)
-		if x := a.proxy[route]; x == nil || !strings.Contains(x.Source, "px-good") {
-			t.Errorf("route %q: %+v, want the earlier good entry px-good", route, x)
+		if m := a.calls[ref]; m == nil || m.n != 1 || m.x == nil || !strings.Contains(m.x.Source, "px-good") {
+			t.Errorf("call: %+v, want the good entry px-good alone", m)
 		}
 		if notes := noteTexts(a); strings.Contains(notes, "proxy.jsonl") {
 			t.Errorf("an uncited line was noted:\n%s", notes)

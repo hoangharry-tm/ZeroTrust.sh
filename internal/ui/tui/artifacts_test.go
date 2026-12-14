@@ -58,7 +58,7 @@ func runDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	proxy := []string{
-		`{"id":"p1","request":{"method":"GET","url":"http://zt-target/items?id=1"},"response":{"status":200,"body":"d2lkZ2V0IGZyb20gcHJveHk="}}`,
+		`{"id":"p1","time":"2026-12-12T15:31:18.96Z","request":{"method":"GET","url":"http://zt-target/items?id=1"},"response":{"status":200,"body":"d2lkZ2V0IGZyb20gcHJveHk="}}`,
 		`not json at all`,
 	}
 	if err := os.WriteFile(filepath.Join(dir, "proxy.jsonl"), []byte(strings.Join(proxy, "\n")+"\n"), 0o600); err != nil {
@@ -79,8 +79,10 @@ func TestLoadArtifacts(t *testing.T) {
 	if strings.ContainsRune(x.RespBody, 0x1b) || !strings.Contains(x.RespBody, "⟦OSC⟧") {
 		t.Fatalf("poc response not sanitised: %q", x.RespBody)
 	}
-	if p := a.proxy["GET /items?id=1"]; p == nil || p.RespBody != "widget from proxy" {
-		t.Fatalf("proxy exchange: %+v", p)
+	// The injection agent's second call, GET /items?id=1, ran while p1 was
+	// logged.
+	if m := a.calls[callRef{"exploit-injection-0", 2}]; m == nil || m.n != 1 || m.x == nil || m.x.RespBody != "widget from proxy" {
+		t.Fatalf("proxy exchange: %+v", m)
 	}
 	joined := ""
 	for _, n := range a.notes {

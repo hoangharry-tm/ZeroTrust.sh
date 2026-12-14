@@ -295,6 +295,9 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 	}
 	if compact || ih < 12 {
 		dv.foot = []line{{{text: " "}, {text: ag, role: rMuted}, {text: "  "}, {text: k.Tool}, {text: "  "}, {text: st, role: sr}}}
+		if b := x.brief(); b != "" {
+			dv.foot[0] = append(dv.foot[0], seg{text: "  "}, seg{text: b, role: rFaint})
+		}
 		return dv
 	}
 	dur := "—"
@@ -306,6 +309,10 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 	labels = append(labels, labelRows(iw, "TOOL", k.Tool, rBody, 1)...)
 	labels = append(labels, labelRows(iw, "STATUS", st, sr, 1)...)
 	labels = append(labels, labelRows(iw, "TIME", dur, rMuted, 1)...)
+	// Where the request and response came from, as the candidate pane
+	// says it: the one proxy.jsonl entry logged while the call ran, or the
+	// call's own events and why no entry is shown.
+	labels = append(labels, labelRows(iw, "SOURCE", wordWrap(x.Source, iw-1-labelW-1), rMuted, 3)...)
 	dv.foot = append(append([]line{nil}, labels...), nil,
 		line{{text: " "}, {text: "tool output is shown as inert text, never rendered", role: rFaint}})
 	return dv

@@ -17,7 +17,7 @@ import (
 // /items, yet neither is the PoC of candidate #1, and nothing in the run
 // directory says which is. The pane for each unconfirmed candidate, with a
 // route or without, shows no exchange and says why in words; the tool
-// call's own row still shows the proxy log's exchange on its route.
+// call's own row shows the one entry logged while it ran.
 func TestUnconfirmedCandidateMatchesNoExchange(t *testing.T) {
 	m := stalledModel(t, 120, 44)
 	for _, n := range []string{"001", "002"} {
@@ -53,7 +53,10 @@ func TestUnconfirmedCandidateMatchesNoExchange(t *testing.T) {
 	if frame := plain(c.render()); !strings.Contains(frame, "—  UNCONFIRMED  no exchange recorded") {
 		t.Errorf("compact foot lacks the no-exchange brief:\n%s", frame)
 	}
-	// A tool call is still shown with the proxy log's exchange on its route.
+	// The tool call is shown with the one proxy log entry logged while it
+	// ran (px-c3d4-000001, at 17:03:50.3 in a call from 17:03:50.1 to
+	// .6), never the oracle's replay of the same request at 18:00:20
+	// (px-c3d4-000002), although that is the last on the route.
 	a := agentNamed(t, m.st, "injection")
 	var call *toolCall
 	for _, k := range a.Calls {
@@ -64,8 +67,12 @@ func TestUnconfirmedCandidateMatchesNoExchange(t *testing.T) {
 	if call == nil {
 		t.Fatal("the injection agent has no GET /items call")
 	}
-	if x := callExchange(call, m.arts); x == nil || !strings.HasPrefix(x.Source, "proxy.jsonl px-c3d4-000002") {
-		t.Errorf("the tool call's exchange is not the proxy log's: %+v", x)
+	x := callExchange(call, m.arts)
+	if x == nil || !strings.HasPrefix(x.Source, "proxy.jsonl px-c3d4-000001 · the one entry") || !strings.Contains(x.ReqBody, "SELECT 1--") {
+		t.Errorf("the tool call's exchange is not the entry logged while it ran: %+v", x)
+	}
+	if strings.Contains(x.Source+x.ReqBody, "000002") || strings.Contains(x.ReqBody, "SELECT 2--") {
+		t.Errorf("the tool call shows the oracle's later replay: %+v", x)
 	}
 }
 
@@ -94,7 +101,7 @@ func TestNoRouteMatchedExchange(t *testing.T) {
 		"confirmed":              []map[string]any{{"id": "a", "class": "injection"}},
 		"unconfirmed_candidates": []map[string]any{{"id": "u", "class": "injection", "verdict": "unconfirmed"}}})
 	mustWriteFile(t, filepath.Join(dir, "proxy.jsonl"),
-		`{"id":"px-r","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n")
+		`{"id":"px-r","time":"2026-12-12T12:00:00Z","request":{"method":"GET","url":"http://zt-target/r"},"response":{"status":200}}`+"\n")
 	for _, tc := range []struct {
 		name, dir, id, want string
 	}{
