@@ -66,6 +66,23 @@ before you push.
   `internal/core` and `docs/design/interfaces.md` before the code that uses
   it.
 
+## AI-assisted contributions
+
+This project is built with heavy AI assistance, and the maintainer answers
+for every merged change; contributors are held to the same standard. Any
+tool is fine, but you are the author: understand, run and be able to explain
+every line you submit. Only a human adds `Signed-off-by`. Disclose
+meaningful generated content in the pull request or with an
+`Assisted-by: <tool>` trailer, write your own pull request and issue text,
+and do not use autonomous agents or bots to open or comment on issues and
+pull requests. Security reports go through private vulnerability reporting
+only, and a report found with an AI tool must include a reproduction you ran
+yourself. The full rules are in
+[CONTRIBUTING.md](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/HEAD/CONTRIBUTING.md#ai-assisted-contributions).
+
+Read the [authorised-use statement](/authorised-use/) before running the
+tool against anything.
+
 ## Website
 
 This site lives in `site/` (Astro and Starlight). It builds with Node.js 24,

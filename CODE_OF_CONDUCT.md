@@ -36,9 +36,13 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by contacting the maintainer, @hoangharry-tm, through a GitHub issue that asks for a private channel (leave the details out of the issue itself). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by emailing CONDUCT_CONTACT_PENDING. That mailbox is read by the maintainer, @hoangharry-tm, and is used only for conduct reports. All complaints will be reviewed and investigated promptly and fairly.
 
-All community leaders are obligated to respect the privacy and security of the reporter of any incident.
+All community leaders are obligated to respect the privacy and security of the reporter of any incident. Reports are kept private, and the project will not retaliate against anyone for making a report in good faith.
+
+This is a solo-maintainer project, so there is nobody else to review a report about the maintainer's own conduct. Such reports can go to GitHub Support through GitHub's [report-abuse flow](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).
+
+Security vulnerabilities are not conduct reports; they go through the [security policy](SECURITY.md).
 
 ## Enforcement Guidelines
 

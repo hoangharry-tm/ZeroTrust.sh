@@ -14,10 +14,19 @@ Report it privately through GitHub's private vulnerability reporting on the
 put the details of a security problem in a public issue.
 
 :::note
-Private vulnerability reporting will be enabled when the repository goes
-public. Until then, open an ordinary issue that asks for a private contact,
-and leave every detail of the problem out of it.
+This is the only channel. There is no email address for security reports.
+Response is best effort, with an initial response targeted within 14
+days; the project has one maintainer.
 :::
+
+If you found the problem with an AI tool, say so and include a reproduction
+you ran yourself against a stated commit. Unverified reports are closed; see
+[AI-assisted contributions](/contributing/#ai-assisted-contributions).
+
+## Supported versions
+
+ZeroTrust.sh is at v0.x. The latest release and the head of the default
+branch are supported; older releases are not patched.
 
 Include what you can: the affected commit or version, the host platform and
 Docker engine, a target and `zerotrust.yaml` that reproduce the problem, and
@@ -50,3 +59,7 @@ These are documented limitations, not vulnerabilities:
   any effect on what is confirmed or where traffic can go.
 
 The full list is on the [Limitations](/docs/limitations/) page.
+
+This policy covers ZeroTrust.sh itself, not the applications you scan with
+it. For what you may point the tool at, see
+[Authorised use](/authorised-use/).
