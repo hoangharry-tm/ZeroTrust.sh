@@ -76,8 +76,15 @@ type NormDecision struct {
 // numericSeg matches a path segment that is a bare number (an id).
 var numericSeg = regexp.MustCompile(`^\d+$`)
 
+// leadingMethod matches a leading HTTP method word followed by whitespace.
+var leadingMethod = regexp.MustCompile(`^(?:get|post|put|delete|patch|head|options|connect|trace)\s+`)
+
+// leadingScheme matches a "<scheme>://" prefix at the start of a string.
+var leadingScheme = regexp.MustCompile(`^[a-z][a-z0-9+.\-]*://`)
+
 // CanonRoute canonicalizes a route for matching and dedup:
-//   - strips scheme/host, query string and fragment;
+//   - drops a leading HTTP method token ("GET /render");
+//   - strips query string and fragment, then a leading scheme://host;
 //   - lowercases the path so case variants match (both finding and ground-truth sides);
 //   - ensures a single leading slash and trims a trailing slash;
 //   - collapses numeric path segments to {id} (so /api/notes/2 -> /api/notes/{id}).
@@ -88,21 +95,28 @@ func CanonRoute(raw string) string {
 	if s == "" {
 		return ""
 	}
-	// Drop scheme://host if the route is an absolute URL.
-	if i := strings.Index(s, "://"); i >= 0 {
-		rest := s[i+3:]
-		if j := strings.IndexByte(rest, '/'); j >= 0 {
-			s = rest[j:]
-		} else {
-			s = "/"
-		}
+	// Drop a leading HTTP method token ("GET /render" -> "/render"). Only a bare
+	// method word followed by whitespace at the very start counts, so paths like
+	// "/get" or "/getitems" are untouched.
+	if loc := leadingMethod.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[loc[1]:])
 	}
-	// Strip query and fragment.
+	// Strip query and fragment first, so a "://" inside a query payload is never
+	// mistaken for a scheme separator.
 	if i := strings.IndexByte(s, '?'); i >= 0 {
 		s = s[:i]
 	}
 	if i := strings.IndexByte(s, '#'); i >= 0 {
 		s = s[:i]
+	}
+	// Drop scheme://host only when the route itself starts with a scheme.
+	if m := leadingScheme.FindString(s); m != "" {
+		rest := s[len(m):]
+		if j := strings.IndexByte(rest, '/'); j >= 0 {
+			s = rest[j:]
+		} else {
+			s = "/"
+		}
 	}
 	if s == "" {
 		return ""

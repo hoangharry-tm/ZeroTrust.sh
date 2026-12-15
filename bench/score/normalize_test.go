@@ -18,6 +18,16 @@ func TestCanonRoute(t *testing.T) {
 		"/Items/":              "/items",
 		"/API/Notes/2":         "/api/notes/{id}",
 		"HTTP://Target/Render": "/render",
+		// Method token, query-before-scheme ordering, and look-alike paths.
+		"GET /render":                  "/render",
+		"get /render":                  "/render",
+		"/fetch?url=http://zt-oob/x":   "/fetch",
+		"POST /api/notes/2":            "/api/notes/{id}",
+		"http://target/render":         "/render",
+		"HTTP://Target/Render?x=1":     "/render",
+		"GET http://target/render?q=1": "/render",
+		"/getitems":                    "/getitems",
+		"/get":                         "/get",
 	}
 	for in, want := range cases {
 		if got := CanonRoute(in); got != want {
