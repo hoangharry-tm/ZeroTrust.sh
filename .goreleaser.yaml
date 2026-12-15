@@ -1,0 +1,96 @@
+# GoReleaser v2 configuration for ZeroTrust.sh releases.
+# Run by .github/workflows/release.yml on a pushed `v*` tag. To check it
+# locally without publishing anything:
+#   goreleaser check
+#   goreleaser release --snapshot --clean --skip=sbom,sign
+version: 2
+
+project_name: zerotrust
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: zerotrust
+    main: ./cmd/zerotrust
+    binary: zerotrust
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Tag}} -X main.commit={{.Commit}} -X main.date={{.Date}}
+    # Only the platforms tools/tools.lock pins scanners for: the release binary
+    # needs those scanners at run time, and `make tools` knows nothing else.
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: linux
+        goarch: arm64
+      - goos: darwin
+        goarch: amd64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: zerotrust
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+# One SBOM per archive, produced by syft (installed by the release workflow).
+sboms:
+  - artifacts: archive
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: git
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^(?:[0-9a-f]+\s+)?feat(\(.*\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^(?:[0-9a-f]+\s+)?fix(\(.*\))?!?:'
+      order: 1
+    - title: Engine
+      regexp: '^(?:[0-9a-f]+\s+)?(sandbox|oracle|pipeline|agent|recon|core|report|testdata)(/[a-z]+)?(\(.*\))?!?:'
+      order: 2
+    - title: Interface
+      regexp: '^(?:[0-9a-f]+\s+)?(tui|ui|cmd|cli|run|view|plain|htmlreport|runfs|sanitize)(/[a-z]+)?(\(.*\))?!?:'
+      order: 3
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - '^(docs|ci|test|chore|style|site|build|lint|brand|design|demo)(/[a-z]+)?(\(.*\))?!?:'
+      - '^Merge '
+
+release:
+  github:
+    owner: hoangharry-tm
+    name: ZeroTrust.sh
+  # The release is published as soon as the workflow finishes. GitHub's
+  # immutable releases (a repository setting) lock a release's assets once it
+  # is published, so uploading to an already-published release would fail;
+  # enabling them would require `draft: true` here and publishing the draft by
+  # hand after the assets and attestation are in place.
+  draft: false
+  # A tag with a suffix (v0.1.0-rc.1) is a pre-release; v0.x tags without one
+  # are normal releases.
+  prerelease: auto
+  # Lets a re-run of the release job (after a failed attest step) upload over
+  # the assets of the release it already created.
+  replace_existing_artifacts: true

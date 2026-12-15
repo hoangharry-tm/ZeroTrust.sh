@@ -1,0 +1,149 @@
+name: Release
+
+# Builds and publishes a release when a `v*` tag is pushed.
+#
+# This job does not run the Docker integration tests. They run in ci.yml on
+# pushes to the default branch (the `integration` job there), and need Docker,
+# the pinned scanners and Chrome. That is why the guard step below refuses to
+# release a commit unless it is on the default branch and its ci.yml run
+# concluded successfully: the release stands on that run, not on a re-run here.
+#
+# Tag only a commit whose CI run has finished green. If the tag is pushed while
+# CI is still running, the guard fails; re-run this workflow once CI is green.
+#
+# The workflow has two jobs. `verify` runs the guard, go vet and the tests with
+# read-only scopes, because repository test code runs there. `release` needs
+# it, and is the only job that holds contents: write and the OIDC and
+# attestation scopes, so test code never runs with them.
+#
+# The release is published by GoReleaser before the attestation step runs. If
+# the attest step fails, the release already exists without an attestation;
+# re-run the failed job to attest it (GoReleaser reuses the existing release and
+# replaces its assets, see replace_existing_artifacts in .goreleaser.yaml, and
+# the attest step then runs over the re-uploaded files). Until then, do not
+# treat the release as attested. That re-run path has not been exercised.
+#
+# A tag without a suffix (v0.1.0) is published as a normal release; a tag with
+# one (v0.1.0-rc.1) is published as a pre-release (prerelease: auto in
+# .goreleaser.yaml).
+on:
+  push:
+    tags:
+      - "v*"
+
+# No scopes by default; the job asks for exactly what it uses.
+permissions: {}
+
+# One release run per tag.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Read-only: the guard, then the checks. Nothing here can publish or attest.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # the guard reads this repository's workflow runs
+    steps:
+      # Actions are pinned to commit SHAs (the tag in the comment is informational).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the guard checks ancestry against the default branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Guard: release only a commit that is on the default branch and whose
+      # ci.yml push run (which includes the Docker integration job) succeeded.
+      #   1. The tag must point at a commit reachable from the default branch,
+      #      so a tag on a stray branch or an unmerged commit cannot publish.
+      #   2. A completed `push` run of ci.yml for exactly that commit must have
+      #      concluded `success`. A cancelled, failed or still-running run does
+      #      not count, and neither does a pull_request run.
+      # It fails closed: an API answer that is not a plain count also fails it.
+      - name: Guard (tagged commit is on the default branch and its CI is green)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # fetch-depth 0 above brought every branch in as origin/<branch>.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/${DEFAULT_BRANCH}"; then
+            echo "::error::Tag ${TAG} (${GITHUB_SHA}) is not on ${DEFAULT_BRANCH}; refusing to release."
+            exit 1
+          fi
+
+          ok=$(gh api \
+            "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&event=push&status=success&per_page=100" \
+            --jq '.workflow_runs | length')
+          case "$ok" in
+            '' | *[!0-9]*)
+              echo "::error::Unexpected API result when looking up the CI run for ${GITHUB_SHA}; refusing to release."
+              exit 1
+              ;;
+          esac
+          if [ "$ok" -lt 1 ]; then
+            echo "::error::No successful ci.yml push run found for ${GITHUB_SHA}; refusing to release. Wait for CI on ${DEFAULT_BRANCH} to finish green, then re-run this workflow."
+            exit 1
+          fi
+          echo "Tag ${TAG} is on ${DEFAULT_BRANCH} and ci.yml succeeded for ${GITHUB_SHA}."
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (race)
+        run: go test -race ./...
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the GitHub release and upload its assets
+      id-token: write # actions/attest: OIDC token for the Sigstore signing certificate
+      attestations: write # actions/attest: store the attestation
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history and tags: GoReleaser builds the changelog from the
+          # previous tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # GoReleaser's sboms step shells out to syft.
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      # Publishes the release (not a draft). See the header for what a failure
+      # of the attest step below leaves behind.
+      - name: GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # SLSA build provenance for every archive and SBOM listed in checksums.txt.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt

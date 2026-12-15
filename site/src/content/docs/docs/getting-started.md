@@ -55,6 +55,45 @@ only the `ZT_*` variables and `PATH`.
 scanner, prints what it found, and exits non-zero if anything required is
 missing, unusable or older than the pinned minimum.
 
+## Releases
+
+Tagged releases (`v0.x`) are published on the
+[GitHub releases page](https://github.com/hoangharry-tm/ZeroTrust.sh/releases)
+as a `tar.gz` archive for each of two platforms, Linux on amd64 and macOS on
+arm64 (the platforms `tools/tools.lock` pins scanners for). Each archive holds
+the `zerotrust` binary, `LICENSE` and `README.md`. Each release also carries
+`checksums.txt` and an SBOM per archive. The binary is built with cgo disabled,
+but it still needs Docker and the pinned scanners at run time, so
+[build from a clone](#build) for `make tools`, or install the scanners
+yourself.
+
+A tag such as `v0.1.0` is published as a normal release; only a tag with a
+suffix, such as `v0.1.0-rc.1`, is marked a pre-release.
+
+`zerotrust --version` prints the version, commit and build date.
+
+To verify a download, check its SHA-256 against `checksums.txt`, then check its
+build provenance with the GitHub CLI:
+
+```sh
+sha256sum --check --ignore-missing checksums.txt   # shasum -a 256 -c on macOS
+gh attestation verify zerotrust_<version>_<os>_<arch>.tar.gz \
+  --repo hoangharry-tm/ZeroTrust.sh
+```
+
+The attestation is SLSA Build Level 2 provenance produced by GitHub artifact
+attestations: it ties the archive to the workflow run and commit that built
+it. It is not a signature by a person, and nothing else about the release is
+signed. A release is only published from a commit on the default branch whose
+CI run, including the Docker integration tests, succeeded.
+
+Two caveats. The release is published before it is attested, so if the
+attestation step fails the release exists without one until the job is re-run;
+if `gh attestation verify` finds nothing for an archive, treat that archive as
+unattested. And GitHub artifact attestations need the repository to be public,
+or a GitHub plan that supports them on private repositories; until then a
+release carries no attestation and the verify command will not work.
+
 ## Check the pipeline without a model
 
 The end-to-end test drives a full run against the bundled vulnerable app with

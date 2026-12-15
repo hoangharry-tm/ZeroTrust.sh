@@ -109,16 +109,29 @@ func exitStatus(stderr io.Writer, err error) int {
 	return 1
 }
 
+// authorisedUse is the notice at the end of the root command's help.
+const authorisedUse = "" +
+	"ZeroTrust.sh is an offensive security tool. Run it only against software you\n" +
+	"own or have explicit written permission to test. It builds and runs the\n" +
+	"target's code on your machine inside a container sandbox; the sandbox is\n" +
+	"container-level isolation, not a virtual machine. You are responsible for\n" +
+	"complying with the law and any agreements that apply to the software you\n" +
+	"test."
+
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "zerotrust",
 		Short: "White-box agentic penetration tester for web applications",
 		Long: "zerotrust boots a web application from its source and compose file in an\n" +
 			"isolated sandbox, an LLM agent team attacks it, and only vulnerabilities whose\n" +
-			"exploit a deterministic oracle confirms are reported.",
+			"exploit a deterministic oracle confirms are reported.\n" +
+			"\n" +
+			authorisedUse,
+		Version:       versionLine(),
 		SilenceUsage:  true, // don't dump usage on a runtime error
 		SilenceErrors: true, // main() prints the error itself, once
 	}
+	root.SetVersionTemplate("{{.Version}}\n")
 	root.AddCommand(newRunCmd(), newViewCmd(), newDoctorCmd())
 	return root
 }
