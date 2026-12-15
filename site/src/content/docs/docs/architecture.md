@@ -6,7 +6,7 @@ description: The Go packages that make up zerotrust, the interfaces between them
 ZeroTrust.sh is a single Go binary. Its packages meet only through the
 shared types in `internal/core`; no package imports another's concrete types.
 The full contract between packages is
-[`docs/design/interfaces.md`](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/v2/docs/design/interfaces.md)
+[`docs/design/interfaces.md`](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/HEAD/docs/design/interfaces.md)
 in the repository.
 
 ## Package map

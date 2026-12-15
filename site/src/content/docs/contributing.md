@@ -55,7 +55,7 @@ Every commit must be signed off with `git commit -s`, which certifies the
 [Developer Certificate of Origin](https://developercertificate.org/). CI
 checks each commit in a pull request. A human adds the sign-off, never an AI
 tool. The full rules, including how to fix a missing sign-off, are in
-[CONTRIBUTING.md](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/v2/CONTRIBUTING.md#sign-your-commits-dco).
+[CONTRIBUTING.md](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/HEAD/CONTRIBUTING.md#sign-your-commits-dco).
 
 ## Project rules
 

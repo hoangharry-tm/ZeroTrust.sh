@@ -6,7 +6,7 @@ description: Architecture decision records for ZeroTrust.sh, describing the deci
 These records describe decisions the current `v2` code embodies: what
 problem each one answers, what was decided, what it costs, and what else was
 on the table. They are written from the code and the design contract in
-[`docs/design/interfaces.md`](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/v2/docs/design/interfaces.md).
+[`docs/design/interfaces.md`](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/HEAD/docs/design/interfaces.md).
 
 A record is changed by adding a new one that supersedes or amends it, not
 by editing its decision. The older record's status then points to the newer

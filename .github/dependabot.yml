@@ -43,7 +43,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 5
-      semver-major-days: 30
     commit-message:
       prefix: ci
     labels:
