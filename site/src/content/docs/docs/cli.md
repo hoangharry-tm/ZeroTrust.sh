@@ -7,6 +7,7 @@ description: Every zerotrust command, flag and default, the environment variable
 zerotrust run [target-dir] [flags]
 zerotrust view RUN_DIR [flags]
 zerotrust doctor
+zerotrust --version
 ```
 
 ## `zerotrust run`
@@ -216,6 +217,15 @@ never from the working directory.
 
 `doctor` takes no arguments or flags. It exits non-zero if any required
 dependency is missing, unusable, or older than the pinned minimum.
+
+## `zerotrust --version`
+
+Prints one line: the version, commit and build date, such as
+`zerotrust v0.1.0 (commit abc1234, built 2026-01-01T00:00:00Z)`. A release
+archive carries them from its build. A binary from `go install` reports the
+module version and the commit the Go toolchain recorded, and one from a plain
+`go build` of a checkout reports `dev`, with the commit if the toolchain recorded
+one. A value that is not known is left out.
 
 ## Exit status
 
