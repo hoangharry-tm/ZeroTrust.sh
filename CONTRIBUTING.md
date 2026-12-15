@@ -122,7 +122,7 @@ This project is itself built with heavy AI assistance. Most commits carry a
 and answers for every merged change. Contributors are held to the same
 standard.
 
-- **Any tool is fine.** What matters is the result, not how you got there.
+- **Any tool is fine.**
 - **You are the author.** You must understand, have run and be able to
   explain every line you submit. Only a human adds `Signed-off-by`; an AI
   agent must never add it.

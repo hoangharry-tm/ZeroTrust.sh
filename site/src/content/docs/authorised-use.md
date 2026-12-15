@@ -29,7 +29,7 @@ and its contributors accept no liability for misuse.
   there is no mode that attacks a remote host.
 - **Permission covers the code, not only the owner.** If the software you
   test is third-party or open source, check the licence and any
-  agreement that governs testing it, and your employer's or client's rules,
+  agreement that governs testing it, and your organisation's or client's rules,
   before you run it.
 - **Isolation is not a guarantee.** A container escape through the kernel or
   the container runtime is out of scope for the sandbox. If the target code
