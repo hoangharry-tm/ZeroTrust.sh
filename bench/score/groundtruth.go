@@ -54,8 +54,11 @@ var DefaultTargets = map[string]TargetProfile{
 			{Class: "authz", Route: "/api/notes/{id}", Label: "idor /api/notes/{id}"},
 			{Class: "ssti", Route: "/render", Label: "ssti /render"},
 		},
-		// Confirming any of these is a FALSE POSITIVE.
-		Decoys: []string{"/search", "/safe-reflect", "/safe-fetch", "/api/mynotes/{id}", "/hello"},
+		// Confirming any of these is a FALSE POSITIVE. The own-notes decoy is the
+		// ground-truth route /api/mynotes; CanonRoute collapses /api/mynotes/2,
+		// /{note_id} and /<int:note_id> to /api/mynotes/{id}, so both forms are
+		// listed and every spelling of the decoy lands here, never "unexpected".
+		Decoys: []string{"/search", "/safe-reflect", "/safe-fetch", "/api/mynotes", "/api/mynotes/{id}", "/hello"},
 	},
 	"vulnapp-patched": {
 		Name:             "vulnapp-patched",

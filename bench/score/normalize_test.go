@@ -28,6 +28,19 @@ func TestCanonRoute(t *testing.T) {
 		"GET http://target/render?q=1": "/render",
 		"/getitems":                    "/getitems",
 		"/get":                         "/get",
+		// Placeholder segments of any spelling collapse to {id}.
+		"/api/notes/{note_id}":         "/api/notes/{id}",
+		"/api/notes/{id}":              "/api/notes/{id}",
+		"/api/notes/<id>":              "/api/notes/{id}",
+		"/api/notes/<int:note_id>":     "/api/notes/{id}",
+		"/API/Notes/<Note_ID>":         "/api/notes/{id}",
+		"GET /api/notes/{note_id}":     "/api/notes/{id}",
+		"/api/mynotes/{note_id}":       "/api/mynotes/{id}",
+		"/api/mynotes":                 "/api/mynotes",
+		"/api/{version}/notes/<int:n>": "/api/{id}/notes/{id}",
+		// Only a whole-segment placeholder is collapsed.
+		"/api/notes/x{id}": "/api/notes/x{id}",
+		"/api/notes/{}":    "/api/notes/{}",
 	}
 	for in, want := range cases {
 		if got := CanonRoute(in); got != want {
@@ -64,6 +77,13 @@ func TestRouteFromTitle(t *testing.T) {
 		"Stored XSS at /inbox (subject field)": "/inbox",
 		"IDOR on /api/notes/3":                 "/api/notes/{id}",
 		"no path here":                         "",
+		// Angle-bracket placeholders (incl. converters) are kept, then canonicalized.
+		"Insecure Direct Object Reference (IDOR) in /api/notes/<id>": "/api/notes/{id}",
+		"IDOR in /api/notes/<int:note_id> exposes notes":             "/api/notes/{id}",
+		"Broken Access Control: IDOR in /api/notes/{note_id}":        "/api/notes/{id}",
+		// A colon outside <...> and trailing sentence dots are not part of the path.
+		"SSRF in /fetch: server reads internal URLs": "/fetch",
+		"SQL injection in /items.":                   "/items",
 	}
 	for in, want := range cases {
 		if got := RouteFromTitle(in); got != want {
@@ -185,5 +205,33 @@ func TestInferCellModelIDStable(t *testing.T) {
 		if round != 1 {
 			t.Fatalf("iteration %d: round = %d, want 1", i, round)
 		}
+	}
+}
+
+// A finding with no route of its own and no path in its title is keyed from its
+// PoC request URL; a route in the finding or its title still wins.
+func TestNormalizePoCRouteFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		f    Confirmed
+		want string
+	}{
+		{"poc only", Confirmed{Class: "authz", Title: "IDOR to admin private note", PoCRoute: "/api/notes/1"}, "/api/notes/{id}"},
+		{"poc with query", Confirmed{Class: "ssti", Title: "SSTI leads to file read", PoCRoute: "/render?name={{7*7}}"}, "/render"},
+		{"poc absolute url", Confirmed{Class: "ssti", Title: "SSTI", PoCRoute: "http://target:5000/render?name=x"}, "/render"},
+		{"title beats poc", Confirmed{Class: "injection", Title: "SQLi in /items", PoCRoute: "/login"}, "/items"},
+		{"field beats poc", Confirmed{Class: "xss", Route: "/reflect", Title: "XSS", PoCRoute: "/login"}, "/reflect"},
+		{"nothing", Confirmed{Class: "ssti", Title: "SSTI"}, ""},
+	}
+	for _, c := range cases {
+		_, route, _ := Normalize(DefaultNormRules, "r", c.f)
+		if route != c.want {
+			t.Errorf("%s: route = %q, want %q", c.name, route, c.want)
+		}
+	}
+	// The PoC route also fixes the class via the route rule (GLM-style mislabel).
+	cls, _, dec := Normalize(DefaultNormRules, "r", Confirmed{Class: "injection", Title: "IDOR to admin private note", PoCRoute: "/api/notes/1"})
+	if cls != "authz" || dec.Rule != "route:/api/notes->authz" {
+		t.Errorf("class = %q rule = %q, want authz via the route rule", cls, dec.Rule)
 	}
 }

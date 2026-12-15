@@ -69,6 +69,52 @@ type Confirmed struct {
 	Route string `json:"route"`
 	File  string `json:"file"`
 	Line  int    `json:"line"`
+
+	// PoCPath is the PoC file path relative to the run directory
+	// ("pocs/<id>.json"); the full PoC lives there, not in run.json.
+	PoCPath string `json:"poc_path"`
+	// PoCRoute is the first request URL of the PoC, read from PoCPath by
+	// LoadRunJSON. It is the fallback route for a finding whose own route and
+	// title name no path. Not part of run.json; empty when the PoC is absent.
+	PoCRoute string `json:"-"`
+}
+
+// pocFile is the subset of pocs/<id>.json the scorer reads.
+type pocFile struct {
+	PoC struct {
+		Requests []struct {
+			URL string `json:"url"`
+		} `json:"requests"`
+		Victim *struct {
+			URL string `json:"url"`
+		} `json:"victim"`
+	} `json:"poc"`
+}
+
+// pocRoute returns the URL of the first PoC request (else the victim page) from
+// the PoC file at dir/rel. It returns "" when the file is missing or unreadable:
+// the finding then simply falls back to title keying, visibly.
+func pocRoute(dir, rel string) string {
+	if rel == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	var pf pocFile
+	if json.Unmarshal(b, &pf) != nil {
+		return ""
+	}
+	for _, r := range pf.PoC.Requests {
+		if r.URL != "" {
+			return r.URL
+		}
+	}
+	if pf.PoC.Victim != nil {
+		return pf.PoC.Victim.URL
+	}
+	return ""
 }
 
 // Unconfirmed is one candidate the oracles did not confirm, from
@@ -104,6 +150,14 @@ func LoadRunJSON(path string) (*RunJSON, error) {
 	}
 	if r.RunID == "" {
 		r.RunID = filepath.Base(filepath.Dir(path))
+	}
+	// Resolve each finding's PoC request route; PoC paths are relative to the
+	// run directory. Only a fallback for findings with no route of their own.
+	dir := filepath.Dir(path)
+	for i := range r.Confirmed {
+		if r.Confirmed[i].Route == "" {
+			r.Confirmed[i].PoCRoute = pocRoute(dir, r.Confirmed[i].PoCPath)
+		}
 	}
 	return &r, nil
 }
