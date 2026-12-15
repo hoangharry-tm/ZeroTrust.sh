@@ -1,0 +1,5 @@
+# Advisories the vulncheck CI job does not fail on. One per line:
+#   <ID> <one-line reason>
+# Re-review each entry when a fix ships, and delete it then.
+
+GO-2026-7067 Moby Swarm overlay frame injection: a dockerd/libnetwork flaw. We only use the Docker client API (container, network, volume and exec calls in internal/sandbox) and never use Swarm or encrypted overlay networks. No fixed module version exists yet. Re-review when a fix ships.

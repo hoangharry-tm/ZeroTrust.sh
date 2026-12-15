@@ -111,9 +111,25 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Fails when a known vulnerability is reachable from this module's code.
+      # Fails on any vulnerability whose vulnerable symbol is reachable from
+      # this module's code, except advisories listed (with a reason) in
+      # .github/govulncheck-exclusions.txt. The JSON output always exits 0, so
+      # the job also fails if the output is missing or does not parse.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -format json ./... > vuln.json
+          jq -e -s 'any(.[]; has("config"))' vuln.json > /dev/null
+          excluded=$(grep -oE '^GO-[0-9]+-[0-9]+' .github/govulncheck-exclusions.txt | jq -R . | jq -s -c .)
+          found=$(jq -r -s --argjson ex "$excluded" \
+            '[.[] | select(.finding) | .finding | select(.trace[0].function != null) | .osv | select(IN($ex[]) | not)] | unique | .[]' vuln.json)
+          if [ -n "$found" ]; then
+            echo "Reachable vulnerabilities not in the exclusion list:"
+            echo "$found"
+            echo "Run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+            exit 1
+          fi
+          echo "No reachable vulnerabilities outside the exclusion list."
 
   # The integration suite drives real dependencies: Docker (the sandbox), the
   # pinned scanners (`make tools`) and a system Chrome. ubuntu-latest ships
