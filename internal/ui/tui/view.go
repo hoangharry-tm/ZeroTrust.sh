@@ -1148,8 +1148,8 @@ func (m *model) candRow(c *candidate, cols candCols, iw int, selected bool) line
 }
 
 // memberRow is candRow for a member of an open group: branch is its tree
-// mark, which sets the row in, its ROUTE column that much narrower. With
-// no branch it is candRow.
+// mark, which leads its ROUTE cell, that cell that much narrower. With no
+// branch it is candRow.
 func (m *model) memberRow(c *candidate, branch string, cols candCols, iw int, selected bool) line {
 	v := c.verdictOf()
 	rule := seg{text: " "}
@@ -1169,16 +1169,17 @@ func (m *model) memberRow(c *candidate, branch string, cols candCols, iw int, se
 	}
 	orc, or := dash(c.oracleName(&m.arts))
 	cls, cr := dash(c.Class)
-	cells := line{{text: " "}}
+	cells := line{{text: " "}, {text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
+		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
+		{text: fit(cls, 9), role: cr}, {text: strings.Repeat(" ", cols.clsGap)}}
 	routeW := cols.routeW
 	if branch != "" {
+		// The tree mark leads the ROUTE cell, so every column before it
+		// stays under its header.
 		cells = append(cells, seg{text: branch, role: rFaint})
 		routeW = max(1, routeW-width(branch))
 	}
-	cells = append(cells, line{{text: fitRight(strconv.Itoa(c.Num), cols.numW), role: rMuted}, {text: " "},
-		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
-		{text: fit(cls, 9), role: cr}, {text: strings.Repeat(" ", cols.clsGap)},
-		{text: fit(route, routeW), role: rr}, {text: "  "}}...)
+	cells = append(cells, seg{text: fit(route, routeW), role: rr}, seg{text: "  "})
 	if cols.titleW > 0 {
 		t, tr := dash(c.Title)
 		if tr == rBody {

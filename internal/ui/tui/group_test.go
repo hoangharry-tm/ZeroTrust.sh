@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/exp/golden"
 
@@ -391,6 +392,30 @@ func TestGroupClassIsTheKeys(t *testing.T) {
 		num := strings.TrimLeft(c.first[len(c.first)-3:], "0")
 		if frameLine(frame, " "+num+" CONFIRMED", " "+c.recorded+" ") == "" {
 			t.Errorf("%s: open group lacks member row %s with class %q:\n%s", c.route, num, c.recorded, frame)
+		}
+	}
+}
+
+// TestGroupMemberRowsAligned: an open group's member rows keep VERDICT and
+// CLASS in their columns; the tree marks start the ROUTE cell.
+func TestGroupMemberRowsAligned(t *testing.T) {
+	m := groupModel(t, "mixed", 120, 44)
+	selectGroup(t, m, "/items")
+	m.key(keyMsg("enter"))
+	frame := plain(m.render())
+	head := frameLine(frame, "# VERDICT", "CLASS", "ROUTE")
+	member := frameLine(frame, " 1 CONFIRMED", "injection", "├ /items?id=1'")
+	last := frameLine(frame, "24 CONFIRMED", "injection", "└ POST /items")
+	if head == "" || member == "" || last == "" {
+		t.Fatalf("rows not found:\n%s", frame)
+	}
+	col := func(l, s string) int { return utf8.RuneCountInString(l[:strings.Index(l, s)]) }
+	for _, l := range []string{member, last} {
+		if col(l, "CONFIRMED") != col(head, "VERDICT") || col(l, "injection") != col(head, "CLASS") {
+			t.Errorf("member row out of its columns:\n%s\n%s", head, l)
+		}
+		if mark := strings.IndexAny(l, "├└"); utf8.RuneCountInString(l[:mark]) != col(head, "ROUTE") {
+			t.Errorf("tree mark not at the ROUTE column:\n%s\n%s", head, l)
 		}
 	}
 }

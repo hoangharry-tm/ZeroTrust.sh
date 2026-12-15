@@ -13,12 +13,12 @@
 ┏━ CANDIDATES  56  56 confirmed · 2 distinct by class and route ━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
 ┃▌   − CONFIRMED      injection /items  55 candidates · 001, 002, 003 +52 more ┃
-┃▌› ├  1 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  2 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  3 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  4 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  5 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  6 CONFIRMED      injection /items                             canary    ┃
-┃▌  ├  7 CONFIRMED      injection /items                             canary    ┃
+┃▌›  1 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   2 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   3 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   4 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   5 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   6 CONFIRMED      injection ├ /items                             canary    ┃
+┃▌   7 CONFIRMED      injection ├ /items                             canary    ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  REPLAY       tab pane   ↑↓ select   ⏎ evidence   ← collapse   ? help   q quit  
