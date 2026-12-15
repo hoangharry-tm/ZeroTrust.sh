@@ -27,10 +27,15 @@ func USDText(v float64) string {
 	case v == 0:
 		return "$0"
 	case v < 1:
-		if s := strconv.FormatFloat(v, 'f', 4, 64); s != "0.0000" {
+		s := strconv.FormatFloat(v, 'f', 4, 64)
+		if s == "0.0000" {
+			return "<$0.0001"
+		}
+		// An amount that four decimals round up to a whole dollar is a
+		// dollar: two decimals, as from a dollar on.
+		if s != "1.0000" {
 			return "$" + s
 		}
-		return "<$0.0001"
 	}
 	return "$" + strconv.FormatFloat(v, 'f', 2, 64)
 }

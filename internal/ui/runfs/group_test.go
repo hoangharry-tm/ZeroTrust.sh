@@ -324,4 +324,10 @@ func TestGroupTexts(t *testing.T) {
 			t.Errorf("GroupKeyNote lacks %q", w)
 		}
 	}
+	// The clause for a route that is there but canonicalises to nothing
+	// ("?q=1", "/"), on its own, so dropping it fails this line and not
+	// only the longer phrase above.
+	if !strings.Contains(GroupKeyNote, "or one that becomes empty,") {
+		t.Errorf("GroupKeyNote lacks the clause for a route that becomes empty")
+	}
 }
