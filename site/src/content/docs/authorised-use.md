@@ -27,10 +27,10 @@ and its contributors accept no liability for misuse.
 - **It needs the source tree and a compose file.** ZeroTrust.sh builds and
   boots the app itself, so it cannot be pointed at a deployed site, and
   there is no mode that attacks a remote host.
-- **Permission covers the code, not only the owner.** If the software you
-  test is third-party or open source, check the licence and any
-  agreement that governs testing it, and your organisation's or client's rules,
-  before you run it.
+- **Permission has to cover the software, not just the machine.** If the
+  software you test is third-party or open source, check its licence, any
+  agreement that governs testing it, and your organisation's or client's
+  rules before you run it.
 - **Isolation is not a guarantee.** A container escape through the kernel or
   the container runtime is out of scope for the sandbox. If the target code
   is not something you would run on this machine, do not run it here; use a

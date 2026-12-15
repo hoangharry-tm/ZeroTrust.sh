@@ -237,7 +237,15 @@ the [known gaps](#status-and-limitations)). The full threat model is in
 
 ## Authorised use
 
-ZeroTrust.sh is an offensive security tool. Run it only against software you own or have explicit written permission to test. It builds and runs the target's code on your machine inside a container sandbox, and its agents attack that running copy. Do not point it at code you do not trust to run on your hardware, and do not use it to attack systems you do not control. The sandbox is container-level isolation, not a virtual machine; see the [limitations](#status-and-limitations). You are responsible for complying with the law and with any agreements that apply to the software you test. The project and its contributors accept no liability for misuse.
+ZeroTrust.sh is an offensive security tool. Run it only against software you
+own or have explicit written permission to test. It builds and runs the
+target's code on your machine inside a container sandbox, and its agents
+attack that running copy. Do not point it at code you do not trust to run on
+your hardware, and do not use it to attack systems you do not control. The
+sandbox is container-level isolation, not a virtual machine; see the
+[limitations](#status-and-limitations). You are responsible for complying with
+the law and with any agreements that apply to the software you test. The
+project and its contributors accept no liability for misuse.
 
 ## Why you might not want it
 

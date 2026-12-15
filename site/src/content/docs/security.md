@@ -23,15 +23,17 @@ If you found the problem with an AI tool, say so and include a reproduction
 you ran yourself against a stated commit. Unverified reports are closed; see
 [AI-assisted contributions](/contributing/#ai-assisted-contributions).
 
-## Supported versions
-
-ZeroTrust.sh is at v0.x. The latest release and the head of the default
-branch are supported; older releases are not patched.
-
 Include what you can: the affected commit or version, the host platform and
 Docker engine, a target and `zerotrust.yaml` that reproduce the problem, and
 what you observed. If the problem involves run output, redact `proxy.jsonl`
 before sharing it: it contains that run's victim credentials and session.
+
+## Supported versions
+
+ZeroTrust.sh is pre-1.0 (releases are tagged v0.x). The latest release and
+the head of the default branch are supported; older releases are not
+patched. If there is no release yet, report against the head of the default
+branch.
 
 ## In scope
 
