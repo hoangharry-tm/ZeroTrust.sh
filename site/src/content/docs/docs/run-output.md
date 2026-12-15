@@ -98,29 +98,57 @@ the page. The same run directory always yields the same bytes.
 ## Candidate groups
 
 The tui, a plain replay and `report.html` group confirmed candidates the same
-way, for reading only. Three or more confirmed candidates that share a
-vulnerability class and a route form one group; two stay as two rows.
-Unconfirmed, `error` and `not_evaluated` candidates are never grouped.
+way, for reading only, and on the same key the benchmark scorer uses to count
+distinct findings (`bench/score`). Three or more confirmed candidates with the
+same key form one group; two stay as two rows. Unconfirmed, `error` and
+`not_evaluated` candidates are never grouped.
 
-The route is the one each view shows for the candidate: the route its
-`candidate_submitted` event named, else the route in `run.json`, else the
-path of its PoC request. Routes are compared exactly as recorded: case,
-percent-encoding, the query string and the method all count, and a route
-taken from a PoC request never groups with one a candidate named. A
-candidate is never grouped when its class or route is missing, when
-`events.jsonl` and `run.json` name different classes for it, or when a view
-would show the value changed: cut short, or holding a control character, an
-escape sequence or a format character.
+The key is a class and a route, both normalised for counting duplicates:
 
-A group lists every member's ID, and each member keeps its own row, verdict,
-oracle and evidence. Nothing is hidden and `run.json` is not changed. When at
-least one group forms, each view adds a line beside its confirmed count:
-`N confirmed · M distinct by class and route`. M counts each shared class and
-route once, and each candidate that cannot be grouped on its own, since
-nothing shows that it repeats another. A run with no group shows no such
-line. A tui replay forms a group only from candidates whose verdict events it
-has reached, and a plain replay prints groups only when it has `run.json`, as
-it does the confirmed count.
+- the route is the candidate's recorded route, lowercased, with any scheme and
+  host, the query string and the fragment dropped, numeric path segments
+  replaced by `{id}` and a trailing slash removed. So `/items?id=1'` and
+  `/Items/` are both `/items`, and `/api/notes/1` and `/api/notes/2` are both
+  `/api/notes/{id}`. A route that starts with a method word keeps it:
+  `GET /render` is `/get /render`;
+- with no recorded route, the first path in the candidate's title is used;
+  with none there either, the key falls back to the title, lowercased with its
+  whitespace collapsed, and the group's route reads `title: …`;
+- the class comes from the route when it is one of the known surfaces of the
+  benchmark targets (`/items` is injection, `/reflect` xss, and so on), else
+  from the title when it names a class, else it is the recorded class,
+  lowercased. A candidate labelled `injection` on `/reflect` is counted as
+  xss.
+
+The values come from `run.json`'s confirmed entry once a view may show it.
+Without a valid `run.json` (a live run, or a replay whose `run.json` is
+missing or invalid) the tui uses the candidate's first `candidate_submitted`
+event. The engine writes both from the same finding, so they differ only when
+the files were cut short or changed; `run.json` wins once it can be shown.
+
+A group's row shows the normalised class and route. Its details say they are
+normalised and list every member's ID with the class and route that member
+recorded. Each member keeps its own row, verdict, oracle and evidence, nothing
+is hidden, and `run.json` is not changed. When at least one group forms, each
+view adds a line beside its confirmed count: `N confirmed · M distinct by
+class and route`. A run with no group shows no such line. A tui replay forms
+a group only from candidates whose verdict events it has reached, and a plain
+replay prints groups only when it has `run.json`, as it does the confirmed
+count.
+
+M is the scorer's distinct count over the same confirmed findings, with two
+differences, both on the side of counting more:
+
+- a candidate is never grouped, and counts as its own distinct finding, when
+  its recorded class, route or title would not be shown as recorded: cut by a
+  view's length cap, with whitespace at either end, or holding a control
+  character, an escape sequence or a format character. Two such values can
+  read alike while differing in what is not shown. The scorer would count
+  them under one key;
+- the views count `run.json`'s confirmed list after the rules every view
+  applies to it: an ID listed twice counts once, and an ID that is also in
+  the unconfirmed list is not counted as confirmed. The scorer reads the list
+  as written.
 
 ## `events.jsonl`
 

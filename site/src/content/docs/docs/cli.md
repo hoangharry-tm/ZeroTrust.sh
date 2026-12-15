@@ -161,22 +161,32 @@ Exactly one argument, an existing run directory, is required.
 
 </div>
 
-`events.jsonl` must exist, be a regular file and hold at least one event. A
+`events.jsonl` must be a regular file and hold at least one event. A
 symlink is refused rather than followed out of the run directory, a FIFO or
 device is refused without waiting on it, and a file larger than 256 MiB is
 an error rather than a shortened replay. If its last line is truncated, as
 after an interrupted run, the events before it are shown and a warning goes
 to stderr (after the tui exits, in tui mode).
 
+A run directory with no `events.jsonl` at all is shown from `run.json` and
+`pocs/` alone: every candidate with its verdict, oracle and evidence, but no
+stages, agents or timing, since there is nothing to replay. The tui's key bar
+reads `RESULTS` instead of `REPLAY`, and the tui's header and a plain replay say
+`no events.jsonl in this run: results only, no replay`. `--speed` then has no
+effect, and a warning says so if it was given. `run.json` must be present and
+valid in that case; otherwise `view` fails with exit status 1.
+
 In the tui replay, `space` pauses and resumes, `<` and `>` halve and double
 the speed, and `q` or `ctrl+c` quits.
 
-When three or more confirmed candidates share a class and a route, the tui's
-candidates table shows them as one group row: `enter` or `→` opens it to list
-every member under it, `←` or `enter` closes it, and a member's row opens its
-own evidence like any other. A plain replay prints each group and every
-member ID after the confirmed count, and `report.html` shows each group as a
-row that expands. See [Candidate groups](/docs/run-output/#candidate-groups).
+When three or more confirmed candidates share a class and a route, as the
+benchmark scorer normalises them for counting duplicates, the tui's candidates
+table shows them as one group row: `enter` or `→` opens it to list every
+member under it, `←` or `enter` closes it, and a member's row opens its own
+evidence like any other. A plain replay prints each group and every member,
+with the class and route it recorded, after the confirmed count, and
+`report.html` shows each group as a row that expands. See
+[Candidate groups](/docs/run-output/#candidate-groups).
 
 `--html` writes the page to a temporary file in `RUN_DIR` and renames it into
 place, with mode `0600`. It fails only if `run.json` is missing or invalid or
