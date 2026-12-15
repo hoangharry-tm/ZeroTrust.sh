@@ -2,11 +2,11 @@
 ┌─ STAGES ─────────────────┐┌─ GROUP  55 candidates ───────────────────────────┐
 │ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
 │ recon    done       2.0s ││ CLASS      injection                             │
-│ oracle   done       2.0s ││ ROUTE      /items · from the PoC request         │
-│ attack   done      30.0s ││ NOTE       Grouped for reading only: each        │
-│ confirm  done      20.0s ││            candidate was submitted and confirmed │
-│ teardown done       2.0s ││            on its own, and run.json lists every  │
-│ report   done       2.0s ││   ↓ 56 more                                      │
+│ oracle   done       2.0s ││ ROUTE      /items                                │
+│ attack   done      30.0s ││ KEY        Class and route are normalised for    │
+│ confirm  done      20.0s ││            counting duplicates: the query is     │
+│ teardown done       2.0s ││            dropped, numeric path segments become │
+│ report   done       2.0s ││   ↓ 117 more                                     │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘

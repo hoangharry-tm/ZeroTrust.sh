@@ -1,14 +1,15 @@
-                   CONFIRMED      injection   canary   Candidate 1
-                   CONFIRMED      injection   canary   Candidate 2
-                   CONFIRMED      injection   canary   Candidate 3
-                   CONFIRMED      injection   canary   Candidate 4
-                   CONFIRMED      ssrf        oob      Candidate 5
-                   CONFIRMED      ssrf        oob      Candidate 6
-                   CONFIRMED      ssti        canary   Candidate 7
+                   CONFIRMED      injection   canary   SQL injection in /items via id
+                   CONFIRMED      injection   canary   SQL injection in /items via id
+                   CONFIRMED      injection   canary   SQL injection in /items via id
+                   CONFIRMED      injection   canary   SQL injection in /items via id
+                   CONFIRMED      ssrf        oob      SSRF in /fetch
+                   CONFIRMED      ssrf        oob      SSRF in /fetch
+                   CONFIRMED      ssti        canary   Server-side template injection in /render
                    run.json       7 confirmed of 7 candidates
                    grouped        7 confirmed · 3 distinct by class and route
-                   group          injection  /items  (from the PoC request)  4 candidates
-                   member         canary   20261201-090000-gr04-001
-                   member         canary   20261201-090000-gr04-002
-                   member         canary   20261201-090000-gr04-003
-                   member         canary   20261201-090000-gr04-004
+                   grouped        Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.
+                   group          injection  /items  4 candidates
+                   member         canary   20261201-090000-gr04-001  injection  (no route)
+                   member         canary   20261201-090000-gr04-002  injection  (no route)
+                   member         canary   20261201-090000-gr04-003  injection  (no route)
+                   member         canary   20261201-090000-gr04-004  injection  (no route)

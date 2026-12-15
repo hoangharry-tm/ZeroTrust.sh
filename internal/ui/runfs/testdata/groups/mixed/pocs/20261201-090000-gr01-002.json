@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr01-002",
  "class": "ssrf",
- "title": "Candidate 2",
+ "title": "SSRF in /fetch",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 11,
-  "route": ""
+  "route": "/fetch"
  },
  "poc": {
   "requests": [

@@ -1,7 +1,6 @@
 package plain
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,33 +13,27 @@ import (
 // is never cut: a plain log is where a CI job reads every member.
 const maxGroupID = 512
 
-// LoadPoCRoutes reads runDir/pocs, as LoadPoCKinds does, for the route of
-// each confirmed finding's first PoC request (runfs.PoCRoute): the route
-// every view falls back on when neither the event nor run.json names one.
-func LoadPoCRoutes(runDir string) map[string][2]string {
-	routes, _ := runfs.ReadPoCRoutes(filepath.Join(runDir, "pocs"), runfs.MaxPoCTotalBytes, func(string) {})
-	return routes
-}
-
 // groups writes, under run.json's confirmed count, how its confirmed
-// candidates group, by the rule every view shares (runfs.Groups): the
-// summary line, then each group's line and one line per member, in the
-// order the verdict lines were written, each member's ID in full with the
-// oracle its verdict line named. Nothing when nothing groups. The words
-// in the verdict column are "grouped", "group" and "member", never a
-// verdict, so a log reader that counts CONFIRMED lines counts each
-// candidate once.
+// candidates group, by the rule every view shares (runfs.Groups) on the
+// class, route and title run.json records for each: the summary line, the
+// line saying how a group's class and route are normalised, then each
+// group's line and one line per member, in the order the verdict lines
+// were written, each member's ID in full with the oracle its verdict line
+// named and its own recorded class and route. Nothing when nothing
+// groups. The words in the verdict column are "grouped", "group" and
+// "member", never a verdict, so a log reader that counts CONFIRMED lines
+// counts each candidate once.
 func (r *Renderer) groups(j *RunJSON) {
-	listed := map[string]string{}
-	runRoute := map[string]string{}
-	for _, c := range j.j.File.Confirmed {
-		listed[c.ID], runRoute[c.ID] = c.Class, c.Route
+	type entry struct{ class, route, title string }
+	listed := map[string]entry{}
+	for _, c := range j.j.File.Confirmed { // one entry per ID (runfs.RunJSON)
+		listed[c.ID] = entry{c.Class, c.Route, c.Title}
 	}
 	ids := make([]runfs.GroupID, len(r.order))
 	for i, id := range r.order {
 		l, _ := j.lookup(id)
-		s, p := r.subs[id], r.routes[id]
-		ids[i] = runfs.CandidateGroupID(l.Confirmed, s.class, listed[id], s.method, s.route, runRoute[id], p[0], p[1])
+		e := listed[id]
+		ids[i] = runfs.CandidateGroupID(l.Confirmed, e.class, e.route, e.title)
 	}
 	g := runfs.Groups(ids)
 	sum := g.Summary()
@@ -48,17 +41,17 @@ func (r *Renderer) groups(j *RunJSON) {
 		return
 	}
 	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("grouped", theme.VerdictWidth)), sum)
+	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("grouped", theme.VerdictWidth)), runfs.GroupKeyNote)
 	for _, grp := range g.Groups {
-		parts := []string{sanitize.Line(grp.Class), r.paint(theme.ANSI.Muted, sanitize.Line(grp.Route))}
-		if grp.FromPoC {
-			parts = append(parts, "("+runfs.GroupPoCNote+")")
-		}
-		parts = append(parts, runfs.GroupCountText(len(grp.Members)))
+		parts := []string{sanitize.Line(grp.ClassText()), r.paint(theme.ANSI.Muted, sanitize.Line(grp.RouteText())),
+			runfs.GroupCountText(len(grp.Members))}
 		r.line(time.Time{}, "", r.paint(theme.ANSI.Fg, pad("group", theme.VerdictWidth)), strings.Join(parts, "  "))
 		for _, i := range grp.Members {
 			id := r.order[i]
+			cls, route := runfs.MemberText(ids[i])
 			r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("member", theme.VerdictWidth)),
-				fit(r.oracles[id], oracleWidth)+"  "+sanitize.LineLimit(id, maxGroupID))
+				fit(r.oracles[id], oracleWidth)+"  "+sanitize.LineLimit(id, maxGroupID)+"  "+
+					sanitize.Line(cls)+"  "+r.paint(theme.ANSI.Muted, sanitize.Line(route)))
 		}
 	}
 }

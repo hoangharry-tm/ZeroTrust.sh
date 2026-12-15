@@ -67,7 +67,7 @@
   {
    "id": "20261201-090000-gr03-001",
    "class": "injection",
-   "title": "Candidate 1",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -79,7 +79,7 @@
   {
    "id": "20261201-090000-gr03-002",
    "class": "injection",
-   "title": "Candidate 2",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -91,7 +91,7 @@
   {
    "id": "20261201-090000-gr03-003",
    "class": "injection",
-   "title": "Candidate 3",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -103,7 +103,7 @@
   {
    "id": "20261201-090000-gr03-004",
    "class": "injection",
-   "title": "Candidate 4",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -115,7 +115,7 @@
   {
    "id": "20261201-090000-gr03-005",
    "class": "injection",
-   "title": "Candidate 5",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -127,7 +127,7 @@
   {
    "id": "20261201-090000-gr03-006",
    "class": "injection",
-   "title": "Candidate 6",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -139,7 +139,7 @@
   {
    "id": "20261201-090000-gr03-007",
    "class": "injection",
-   "title": "Candidate 7",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -151,7 +151,7 @@
   {
    "id": "20261201-090000-gr03-008",
    "class": "injection",
-   "title": "Candidate 8",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -163,7 +163,7 @@
   {
    "id": "20261201-090000-gr03-009",
    "class": "injection",
-   "title": "Candidate 9",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -175,7 +175,7 @@
   {
    "id": "20261201-090000-gr03-010",
    "class": "injection",
-   "title": "Candidate 10",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -187,7 +187,7 @@
   {
    "id": "20261201-090000-gr03-011",
    "class": "injection",
-   "title": "Candidate 11",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -199,7 +199,7 @@
   {
    "id": "20261201-090000-gr03-012",
    "class": "injection",
-   "title": "Candidate 12",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -211,7 +211,7 @@
   {
    "id": "20261201-090000-gr03-013",
    "class": "injection",
-   "title": "Candidate 13",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -223,7 +223,7 @@
   {
    "id": "20261201-090000-gr03-014",
    "class": "injection",
-   "title": "Candidate 14",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -235,7 +235,7 @@
   {
    "id": "20261201-090000-gr03-015",
    "class": "injection",
-   "title": "Candidate 15",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -247,7 +247,7 @@
   {
    "id": "20261201-090000-gr03-016",
    "class": "injection",
-   "title": "Candidate 16",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -259,7 +259,7 @@
   {
    "id": "20261201-090000-gr03-017",
    "class": "injection",
-   "title": "Candidate 17",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -271,7 +271,7 @@
   {
    "id": "20261201-090000-gr03-018",
    "class": "injection",
-   "title": "Candidate 18",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -283,7 +283,7 @@
   {
    "id": "20261201-090000-gr03-019",
    "class": "injection",
-   "title": "Candidate 19",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -295,7 +295,7 @@
   {
    "id": "20261201-090000-gr03-020",
    "class": "injection",
-   "title": "Candidate 20",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -307,7 +307,7 @@
   {
    "id": "20261201-090000-gr03-021",
    "class": "injection",
-   "title": "Candidate 21",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -319,7 +319,7 @@
   {
    "id": "20261201-090000-gr03-022",
    "class": "injection",
-   "title": "Candidate 22",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -331,7 +331,7 @@
   {
    "id": "20261201-090000-gr03-023",
    "class": "injection",
-   "title": "Candidate 23",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -343,7 +343,7 @@
   {
    "id": "20261201-090000-gr03-024",
    "class": "injection",
-   "title": "Candidate 24",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -355,7 +355,7 @@
   {
    "id": "20261201-090000-gr03-025",
    "class": "injection",
-   "title": "Candidate 25",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -367,7 +367,7 @@
   {
    "id": "20261201-090000-gr03-026",
    "class": "injection",
-   "title": "Candidate 26",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -379,7 +379,7 @@
   {
    "id": "20261201-090000-gr03-027",
    "class": "injection",
-   "title": "Candidate 27",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -391,7 +391,7 @@
   {
    "id": "20261201-090000-gr03-028",
    "class": "injection",
-   "title": "Candidate 28",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -403,7 +403,7 @@
   {
    "id": "20261201-090000-gr03-029",
    "class": "injection",
-   "title": "Candidate 29",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -415,7 +415,7 @@
   {
    "id": "20261201-090000-gr03-030",
    "class": "injection",
-   "title": "Candidate 30",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -427,7 +427,7 @@
   {
    "id": "20261201-090000-gr03-031",
    "class": "injection",
-   "title": "Candidate 31",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -439,7 +439,7 @@
   {
    "id": "20261201-090000-gr03-032",
    "class": "injection",
-   "title": "Candidate 32",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -451,7 +451,7 @@
   {
    "id": "20261201-090000-gr03-033",
    "class": "injection",
-   "title": "Candidate 33",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -463,7 +463,7 @@
   {
    "id": "20261201-090000-gr03-034",
    "class": "injection",
-   "title": "Candidate 34",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -475,7 +475,7 @@
   {
    "id": "20261201-090000-gr03-035",
    "class": "injection",
-   "title": "Candidate 35",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -487,7 +487,7 @@
   {
    "id": "20261201-090000-gr03-036",
    "class": "injection",
-   "title": "Candidate 36",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -499,7 +499,7 @@
   {
    "id": "20261201-090000-gr03-037",
    "class": "injection",
-   "title": "Candidate 37",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -511,7 +511,7 @@
   {
    "id": "20261201-090000-gr03-038",
    "class": "injection",
-   "title": "Candidate 38",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -523,7 +523,7 @@
   {
    "id": "20261201-090000-gr03-039",
    "class": "injection",
-   "title": "Candidate 39",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -535,7 +535,7 @@
   {
    "id": "20261201-090000-gr03-040",
    "class": "injection",
-   "title": "Candidate 40",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -547,7 +547,7 @@
   {
    "id": "20261201-090000-gr03-041",
    "class": "injection",
-   "title": "Candidate 41",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -559,7 +559,7 @@
   {
    "id": "20261201-090000-gr03-042",
    "class": "injection",
-   "title": "Candidate 42",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -571,7 +571,7 @@
   {
    "id": "20261201-090000-gr03-043",
    "class": "injection",
-   "title": "Candidate 43",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -583,7 +583,7 @@
   {
    "id": "20261201-090000-gr03-044",
    "class": "injection",
-   "title": "Candidate 44",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -595,7 +595,7 @@
   {
    "id": "20261201-090000-gr03-045",
    "class": "injection",
-   "title": "Candidate 45",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -607,7 +607,7 @@
   {
    "id": "20261201-090000-gr03-046",
    "class": "injection",
-   "title": "Candidate 46",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -619,7 +619,7 @@
   {
    "id": "20261201-090000-gr03-047",
    "class": "injection",
-   "title": "Candidate 47",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -631,7 +631,7 @@
   {
    "id": "20261201-090000-gr03-048",
    "class": "injection",
-   "title": "Candidate 48",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -643,7 +643,7 @@
   {
    "id": "20261201-090000-gr03-049",
    "class": "injection",
-   "title": "Candidate 49",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -655,7 +655,7 @@
   {
    "id": "20261201-090000-gr03-050",
    "class": "injection",
-   "title": "Candidate 50",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -667,7 +667,7 @@
   {
    "id": "20261201-090000-gr03-051",
    "class": "injection",
-   "title": "Candidate 51",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -679,7 +679,7 @@
   {
    "id": "20261201-090000-gr03-052",
    "class": "injection",
-   "title": "Candidate 52",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -691,7 +691,7 @@
   {
    "id": "20261201-090000-gr03-053",
    "class": "injection",
-   "title": "Candidate 53",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -703,7 +703,7 @@
   {
    "id": "20261201-090000-gr03-054",
    "class": "injection",
-   "title": "Candidate 54",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -715,7 +715,7 @@
   {
    "id": "20261201-090000-gr03-055",
    "class": "injection",
-   "title": "Candidate 55",
+   "title": "SQL injection in /items endpoint allows reading the secrets table",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -727,10 +727,10 @@
   {
    "id": "20261201-090000-gr03-056",
    "class": "ssti",
-   "title": "Candidate 56",
+   "title": "Server-side template injection in /render",
    "severity": "high",
    "cwe": "",
-   "route": "",
+   "route": "GET /render",
    "file": "app/app.py",
    "line": 65,
    "specialist": "exploit-ssti",

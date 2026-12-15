@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr01-010",
- "class": "injection",
- "title": "Candidate 10",
+ "class": "xss",
+ "title": "XSS in search",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 19,
-  "route": ""
+  "route": "/search?q=2"
  },
  "poc": {
   "requests": [
@@ -24,10 +24,10 @@
   "verdict": "confirmed",
   "evidence": [
    {
-    "kind": "canary",
-    "description": "fixture evidence from the canary oracle"
+    "kind": "browser",
+    "description": "fixture evidence from the browser oracle"
    }
   ]
  },
- "specialist": "exploit-injection"
+ "specialist": "exploit-xss"
 }

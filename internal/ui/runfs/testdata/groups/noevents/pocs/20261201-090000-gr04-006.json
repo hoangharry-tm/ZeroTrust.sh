@@ -1,7 +1,7 @@
 {
  "id": "20261201-090000-gr04-006",
  "class": "ssrf",
- "title": "Candidate 6",
+ "title": "SSRF in /fetch",
  "severity": "high",
  "cwe": "",
  "location": {

@@ -1,7 +1,7 @@
 {
  "id": "20261201-090000-gr04-007",
  "class": "ssti",
- "title": "Candidate 7",
+ "title": "Server-side template injection in /render",
  "severity": "high",
  "cwe": "",
  "location": {

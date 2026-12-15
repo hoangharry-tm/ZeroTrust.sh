@@ -8,34 +8,41 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/theme"
 )
 
-// Candidate groups: three or more confirmed candidates that share a class
-// and a route (runfs.CandidateGroupID, runfs.GroupMin) fold into one row
-// of the candidates table, which ⏎ or → opens to show every member under
-// it and ⏎ or ← closes. It is presentation only, the rule report.html and
-// a plain replay share: a member keeps its own row, verdict, oracle and
+// Candidate groups: three or more confirmed candidates that share the
+// benchmark scorer's key, a normalised class and a canonical route
+// (runfs.CandidateGroupID, runfs.GroupMin), fold into one row of the
+// candidates table, which ⏎ or → opens to show every member under it and
+// ⏎ or ← closes. It is presentation only, the rule report.html and a
+// plain replay share: a member keeps its own row, verdict, oracle and
 // evidence, and nothing is dropped.
 
-// groupClass cuts a raw class for grouping to one byte past
-// runfs.MaxGroupClassBytes, so a longer class stays one that grouping
-// refuses, while the state holds no more than that.
-func groupClass(s string) string { return s[:min(len(s), runfs.MaxGroupClassBytes+1)] }
+// groupCut cuts a raw class or title for grouping to one byte past
+// runfs.MaxGroupClassBytes or MaxGroupTitleBytes (both 512), so a longer
+// value stays one that grouping refuses, while the state holds no more
+// than that.
+func groupCut(s string) string {
+	return s[:min(len(s), max(runfs.MaxGroupClassBytes, runfs.MaxGroupTitleBytes)+1)]
+}
 
 // groupID is c's identity for grouping, from the raw values report.html
-// and a plain replay give runfs.CandidateGroupID: the verdict shown, the
-// first candidate_submitted event's class and run.json's, and the route
-// sources route reads, its PoC request's only when the pane may use the
-// pocs file (pocsShown). So a replayed frame groups only candidates whose
-// verdict events it has reached: before that none is confirmed.
+// and a plain replay give runfs.CandidateGroupID: the verdict shown, and
+// the class, route and title run.json confirms c with once the pane may
+// use them (pocsShown, which a replay reaches only with c's verdict
+// event), else those of c's first candidate_submitted event. With
+// run.json decoded, a candidate is confirmed only by run.json (useFinal),
+// so the event's values group only a live run or one with no valid
+// run.json. A replayed frame groups only candidates whose verdict events
+// it has reached: before that none is confirmed.
 func (c *candidate) groupID(a *artifacts) runfs.GroupID {
-	listed := ""
+	confirmed := c.verdictOf() == verdictConfirmed
 	if a.finalOK {
-		listed = a.final[c.ID].RawClass
+		if !a.pocsShown(c) {
+			return runfs.GroupID{Confirmed: confirmed}
+		}
+		f := a.final[c.ID]
+		return runfs.CandidateGroupID(confirmed, f.RawClass, f.Route, f.RawTitle)
 	}
-	var p [2]string
-	if a.pocsShown(c) {
-		p = a.pocRoute[c.ID]
-	}
-	return runfs.CandidateGroupID(c.verdictOf() == verdictConfirmed, c.rawClass, listed, c.Method, c.Route, c.finalRoute, p[0], p[1])
+	return runfs.CandidateGroupID(confirmed, c.rawClass, c.Route, c.rawTitle)
 }
 
 // grouping groups every candidate of the state, whatever the filter
@@ -214,10 +221,10 @@ func groupIDsText(ids []string, w int) string {
 }
 
 // groupRow is a group's own row: the rule and verdict its members share,
-// "+" for a closed group or "−" for an open one in the # column, its class
-// and route as the members show them (a route from the PoC request faint),
-// then the member count and as many member IDs as fit, then how many more
-// there are. The evidence pane lists every ID.
+// "+" for a closed group or "−" for an open one in the # column, its
+// normalised class and canonical route (runfs.Group.ClassText,
+// RouteText), then the member count and as many member IDs as fit, then
+// how many more there are. The evidence pane lists every member.
 func (m *model) groupRow(g runfs.Group, cols candCols, iw int, selected bool) line {
 	glyph := "+"
 	if m.groupOpen[g.Key] {
@@ -228,20 +235,16 @@ func (m *model) groupRow(g runfs.Group, cols candCols, iw int, selected bool) li
 		marker = seg{text: theme.SelectionMarker, role: rAccent}
 	}
 	word, wr := verdictCell(verdictConfirmed)
-	rr := rBody
-	if g.FromPoC {
-		rr = rFaint
-	}
 	cells := line{{text: " "}, {text: fitRight(glyph, cols.numW), role: rEmph}, {text: " "},
 		{text: fit(word, theme.VerdictWidth), role: wr}, {text: "  "},
-		{text: fit(cell(g.Class), 9), role: rBody}, {text: strings.Repeat(" ", cols.clsGap)}}
+		{text: fit(cell(g.ClassText()), 9), role: rBody}, {text: strings.Repeat(" ", cols.clsGap)}}
 	rest := iw - 3 - cells.width()
 	ids := m.memberIDs(g, true)
-	route := cell(g.Route)
+	route := cell(g.RouteText())
 	// The route keeps its column's start; it gives up room, down to
 	// eight columns, so the member count is never cut.
 	routeW := max(1, min(width(route), max(8, rest-2-width(runfs.GroupCountText(len(ids))))))
-	cells = append(cells, seg{text: fit(route, routeW), role: rr}, seg{text: "  "},
+	cells = append(cells, seg{text: fit(route, routeW), role: rBody}, seg{text: "  "},
 		seg{text: groupIDsText(ids, max(0, rest-routeW-2)), role: rMuted})
 	cells = fitLine(cells, iw-3)
 	if selected {
@@ -268,22 +271,26 @@ func (m *model) memberIDs(g runfs.Group, short bool) []string {
 	return out
 }
 
-// groupDetail is the evidence pane for a group's own row: what its
-// members share, the gloss that grouping hides nothing, and every
-// member's full ID. Each member's own evidence is on its row.
+// groupDetail is the evidence pane for a group's own row: the key its
+// members share, how that key is normalised, the gloss that grouping
+// hides nothing, and every member's full ID with the class and route it
+// recorded. Each member's own evidence is on its row.
 func (m *model) groupDetail(g runfs.Group, iw int) detailView {
 	word, wr := verdictCell(verdictConfirmed)
 	vw := iw - 1 - labelW - 1
-	route := cell(g.Route)
-	if g.FromPoC {
-		route += " · " + runfs.GroupPoCNote
+	ids := m.memberIDs(g, false)
+	members := make([]string, len(g.Members))
+	for k, i := range g.Members {
+		cls, route := runfs.MemberText(m.st.cands[i].groupID(&m.arts))
+		members[k] = ids[k] + " · " + cell(cls) + " · " + cell(route)
 	}
 	var main []line
 	main = append(main, labelRows(iw, "VERDICT", word+" · each by its own oracle", wr, 1)...)
-	main = append(main, labelRows(iw, "CLASS", cell(g.Class), rBody, 0)...)
-	main = append(main, labelRows(iw, "ROUTE", wordWrap(route, vw), rBody, 0)...)
+	main = append(main, labelRows(iw, "CLASS", cell(g.ClassText()), rBody, 0)...)
+	main = append(main, labelRows(iw, "ROUTE", cell(g.RouteText()), rBody, 0)...)
+	main = append(main, labelRows(iw, "KEY", wordWrap(runfs.GroupKeyNote, vw), rMuted, 0)...)
 	main = append(main, labelRows(iw, "NOTE", wordWrap(runfs.GroupNote, vw), rMuted, 0)...)
-	main = append(main, labelRows(iw, "MEMBERS", wordWrap(strings.Join(m.memberIDs(g, false), ", "), vw), rBody, 0)...)
+	main = append(main, labelRows(iw, "MEMBERS", strings.Join(members, "\n"), rBody, 0)...)
 	hint := "⏎ → shows its members"
 	if m.groupOpen[g.Key] {
 		hint = "⏎ ← hides its members"

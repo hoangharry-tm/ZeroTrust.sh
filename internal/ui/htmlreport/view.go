@@ -99,21 +99,26 @@ type findingView struct {
 	id  string
 }
 
-// groupView is a group of confirmed findings that share a class and a
-// route (runfs.Groups): its own row, then, inside, every member's full ID
-// and every member's own row, in the order the findings table has them.
+// groupView is a group of confirmed findings that share the scorer's key
+// (runfs.Groups): its own row, then, inside, every member's full ID with
+// the class and route it recorded, and every member's own row, in the
+// order the findings table has them.
 type groupView struct {
 	N            int    // members
 	Count        string // runfs.GroupCountText
-	Class, Route string // sanitised; grouping takes only values sanitising leaves as they are
-	RouteFromPoC bool
+	Class, Route string // the key's, sanitised; grouping takes only parts sanitising leaves as they are
 	Brief        string // the count and the first members' short IDs, then how many more
 	Title        string
 	Note         string
+	KeyNote      string // runfs.GroupKeyNote
 	Meta         []kv
-	IDs          []string
+	IDs          []memberLine
 	Members      []findingView
 }
+
+// memberLine is one member of a group as its body lists it: its full ID
+// and the class and route it recorded (runfs.MemberText), sanitised.
+type memberLine struct{ ID, Class, Route string }
 
 // briefIDs is how many members' short IDs a group's row names before
 // "+N more"; the group's body lists every one.
@@ -599,7 +604,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			pocM, pocP = runfs.PoCRoute(f)
 		}
 		rm, rt, from := runfs.CandidateRoute(sub.Method, sub.Route, c.Route, true, pocM, pocP)
-		fv.gid = runfs.CandidateGroupID(true, sub.Class, c.Class, sub.Method, sub.Route, c.Route, pocM, pocP)
+		fv.gid = runfs.CandidateGroupID(true, c.Class, c.Route, c.Title)
 		fv.id = c.ID
 		if from == runfs.RouteFromPoC {
 			fv.Route, fv.RouteFromPoC = line(rt), true
@@ -1041,17 +1046,14 @@ func groupFindings(fs []findingView, runID string) ([]findingView, string) {
 			continue
 		}
 		gv := &groupView{N: len(grp.Members), Count: runfs.GroupCountText(len(grp.Members)),
-			Class: line(grp.Class), Route: line(grp.Route), RouteFromPoC: grp.FromPoC, Note: runfs.GroupNote}
-		route := gv.Route
-		if grp.FromPoC {
-			route += " · " + runfs.GroupPoCNote
-		}
+			Class: line(grp.ClassText()), Route: line(grp.RouteText()), Note: runfs.GroupNote, KeyNote: runfs.GroupKeyNote}
 		gv.Title = gv.Count + ", each confirmed, share this class and route"
-		gv.Meta = []kv{{Label: "Class", Value: gv.Class}, {Label: "Route", Value: route}, {Label: "Candidates", Value: strconv.Itoa(gv.N)}}
+		gv.Meta = []kv{{Label: "Class", Value: gv.Class}, {Label: "Route", Value: gv.Route}, {Label: "Candidates", Value: strconv.Itoa(gv.N)}}
 		var short []string
 		for k, m := range grp.Members {
 			gv.Members = append(gv.Members, fs[m])
-			gv.IDs = append(gv.IDs, line(fs[m].id))
+			cls, route := runfs.MemberText(fs[m].gid)
+			gv.IDs = append(gv.IDs, memberLine{ID: line(fs[m].id), Class: line(cls), Route: line(route)})
 			if k < briefIDs {
 				short = append(short, line(runfs.ShortID(runID, fs[m].id)))
 			}

@@ -48,13 +48,14 @@
     {{- if .Group}}
     {{- with .Group}}
     <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of {{.Count}}: </span>&#215;{{.N}}</span><span class="c-cls"><span class="vh">Class: </span>{{.Class}}</span><span class="c-route{{if .RouteFromPoC}} poc{{end}}"><span class="vh">Route{{if .RouteFromPoC}}, taken from the PoC request; the candidates gave none{{end}}: </span>{{.Route}}</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>{{.Brief}}</span></summary>
+      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of {{.Count}}: </span>&#215;{{.N}}</span><span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>{{.Class}}</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>{{.Route}}</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>{{.Brief}}</span></summary>
       <div class="fbody">
         <h3 class="title">{{.Title}}</h3>
         <p class="callout">{{.Note}}</p>
+        <p class="muted">{{.KeyNote}}</p>
         <dl class="sum compact">{{range .Meta}}<div><dt class="lab">{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
-        <h4 class="lab sub-h">Every candidate in this group</h4>
-        <ul class="plain mono small">{{range .IDs}}<li>{{.}}</li>{{end}}</ul>
+        <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
+        <ul class="plain mono small">{{range .IDs}}<li>{{.ID}} · {{.Class}} · {{.Route}}</li>{{end}}</ul>
         <h4 class="lab sub-h">Each candidate's evidence</h4>
         <div class="ft">
         {{- range .Members}}

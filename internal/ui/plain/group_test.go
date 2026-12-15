@@ -36,7 +36,6 @@ func replayGroupDir(t *testing.T, name string, color bool) string {
 	var buf bytes.Buffer
 	r := New(&buf, color)
 	r.UsePoCKinds(LoadPoCKinds(dir))
-	r.UsePoCRoutes(LoadPoCRoutes(dir))
 	r.UseRunJSON(j)
 	for _, e := range evs {
 		r.Handle(e)

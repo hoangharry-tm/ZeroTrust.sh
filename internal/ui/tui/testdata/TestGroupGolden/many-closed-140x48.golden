@@ -2,29 +2,29 @@
 ┌─ STAGES ───────────────────────────────────┐┌─ GROUP  55 candidates ─────────────────────────────────────────────────────────────────────┐
 │ sandbox     done                      2.0s ││ VERDICT    CONFIRMED · each by its own oracle                                              │
 │ recon       done                      2.0s ││ CLASS      injection                                                                       │
-│ oracle      done                      2.0s ││ ROUTE      /items · from the PoC request                                                   │
-│ attack      done                     30.0s ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
-│ confirm     done                     20.0s ││            own, and run.json lists every one.                                              │
-│ teardown    done                      2.0s ││ MEMBERS    20261201-090000-gr03-001, 20261201-090000-gr03-002, 20261201-090000-gr03-003,   │
-│ report      done                      2.0s ││            20261201-090000-gr03-004, 20261201-090000-gr03-005, 20261201-090000-gr03-006,   │
-│                                            ││            20261201-090000-gr03-007, 20261201-090000-gr03-008, 20261201-090000-gr03-009,   │
-│ AGENT         TIME                   TOOLS ││            20261201-090000-gr03-010, 20261201-090000-gr03-011, 20261201-090000-gr03-012,   │
-│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││            20261201-090000-gr03-013, 20261201-090000-gr03-014, 20261201-090000-gr03-015,   │
-│ ssti          ─────────────────   0:00   0 ││            20261201-090000-gr03-016, 20261201-090000-gr03-017, 20261201-090000-gr03-018,   │
-│                                            ││            20261201-090000-gr03-019, 20261201-090000-gr03-020, 20261201-090000-gr03-021,   │
-│                                            ││            20261201-090000-gr03-022, 20261201-090000-gr03-023, 20261201-090000-gr03-024,   │
-│                                            ││            20261201-090000-gr03-025, 20261201-090000-gr03-026, 20261201-090000-gr03-027,   │
-│                                            ││            20261201-090000-gr03-028, 20261201-090000-gr03-029, 20261201-090000-gr03-030,   │
-│                                            ││            20261201-090000-gr03-031, 20261201-090000-gr03-032, 20261201-090000-gr03-033,   │
-│                                            ││            20261201-090000-gr03-034, 20261201-090000-gr03-035, 20261201-090000-gr03-036,   │
-│                                            ││            20261201-090000-gr03-037, 20261201-090000-gr03-038, 20261201-090000-gr03-039,   │
-│                                            ││            20261201-090000-gr03-040, 20261201-090000-gr03-041, 20261201-090000-gr03-042,   │
-│                                            ││            20261201-090000-gr03-043, 20261201-090000-gr03-044, 20261201-090000-gr03-045,   │
-│                                            ││            20261201-090000-gr03-046, 20261201-090000-gr03-047, 20261201-090000-gr03-048,   │
-│                                            ││            20261201-090000-gr03-049, 20261201-090000-gr03-050, 20261201-090000-gr03-051,   │
-│                                            ││            20261201-090000-gr03-052, 20261201-090000-gr03-053, 20261201-090000-gr03-054,   │
-│                                            ││            20261201-090000-gr03-055                                                        │
-│                                            ││                                                                                            │
+│ oracle      done                      2.0s ││ ROUTE      /items                                                                          │
+│ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the query is dropped,   │
+│ confirm     done                     20.0s ││            numeric path segments become {id}, the route is lowercased, and the class is    │
+│ teardown    done                      2.0s ││            taken from the route or title when a known rule names one.                      │
+│ report      done                      2.0s ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│                                            ││            own, and run.json lists every one.                                              │
+│ AGENT         TIME                   TOOLS ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)                               │
+│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││            20261201-090000-gr03-002 · injection · (no route)                               │
+│ ssti          ─────────────────   0:00   0 ││            20261201-090000-gr03-003 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-004 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-005 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-006 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-007 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-008 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-009 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-010 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-011 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-012 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-013 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-014 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-015 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-016 · injection · (no route)                               │
+│                                            ││   ↓ 39 more                                                                                │
 │                                            ││                                                                                            │
 │                                            ││ ⏎ → shows its members                                                                      │
 └────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘

@@ -1,19 +1,19 @@
 {
  "id": "20261201-090000-gr01-006",
  "class": "xss",
- "title": "Candidate 6",
+ "title": "Reflected XSS in /reflect",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 15,
-  "route": ""
+  "route": "/reflect?q=<script>"
  },
  "poc": {
   "requests": [
    {
     "method": "GET",
-    "url": "http://zt-target:5000/items?q=a"
+    "url": "http://zt-target:5000/reflect?q=a"
    }
   ],
   "expect": [

@@ -1,7 +1,7 @@
 {
  "id": "20261201-090000-gr04-002",
  "class": "injection",
- "title": "Candidate 2",
+ "title": "SQL injection in /items via id",
  "severity": "high",
  "cwe": "",
  "location": {

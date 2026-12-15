@@ -2,23 +2,23 @@
 ┌─ STAGES ─────────────────┐┌─ GROUP  3 candidates ────────────────────────────┐
 │ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
 │ recon    done       2.0s ││ CLASS      injection                             │
-│ oracle   done       2.0s ││ ROUTE      GET /items                            │
-│ attack   done      30.0s ││ NOTE       Grouped for reading only: each        │
-│ confirm  done      20.0s ││            candidate was submitted and confirmed │
-│ teardown done       2.0s ││            on its own, and run.json lists every  │
-│ report   done       2.0s ││   ↓ 4 more                                       │
+│ oracle   done       2.0s ││ ROUTE      /items                                │
+│ attack   done      30.0s ││ KEY        Class and route are normalised for    │
+│ confirm  done      20.0s ││            counting duplicates: the query is     │
+│ teardown done       2.0s ││            dropped, numeric path segments become │
+│ report   done       2.0s ││   ↓ 14 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ ← hides its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
-┏━ CANDIDATES  22  19 confirmed · 13 distinct by class and route ━━━━━━━━━━━━━━┓
+┏━ CANDIDATES  24  21 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
-┃▌›  − CONFIRMED      injection GET /items  3 candidates · 001, 003, 005       ┃
-┃▌  ├  1 CONFIRMED      injection GET /items                         canary    ┃
-┃▌  ├  3 CONFIRMED      injection GET /items                         canary    ┃
-┃▌  └  5 CONFIRMED      injection GET /items                         canary    ┃
-┃▌   2 CONFIRMED      ssrf      GET /fetch                           oob       ┃
-┃▌   4 CONFIRMED      ssrf      GET /fetch                           oob       ┃
-┃▌   + CONFIRMED      xss       GET /items  3 candidates · 006, 007, 008       ┃
-┃▌   9 CONFIRMED      injection GET /search?q=1                      canary    ┃
+┃▌›  − CONFIRMED      injection /items  3 candidates · 001, 003, 005           ┃
+┃▌  ├  1 CONFIRMED      injection /items?id=1'                       canary    ┃
+┃▌  ├  3 CONFIRMED      injection /items?id=0 UNION SELECT secret,…  canary    ┃
+┃▌  └  5 CONFIRMED      injection /Items/                            canary    ┃
+┃▌   2 CONFIRMED      ssrf      /fetch                               oob       ┃
+┃▌   4 CONFIRMED      ssrf      /fetch?url=x                         oob       ┃
+┃▌   + CONFIRMED      xss       /reflect  3 candidates · 006, 007, 008         ┃
+┃▌   + CONFIRMED      xss       /search  3 candidates · 009, 010, 011          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  REPLAY       tab pane   ↑↓ select   ⏎ ← collapse   / filter   ? help   q quit  

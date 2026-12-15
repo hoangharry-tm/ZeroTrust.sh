@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr02-012",
  "class": "<img src=x onerror=alert(1)>",
- "title": "Candidate 12",
+ "title": "<b>markup</b> in a title",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 21,
-  "route": ""
+  "route": "/p/7/<script>alert(1)</script>"
  },
  "poc": {
   "requests": [

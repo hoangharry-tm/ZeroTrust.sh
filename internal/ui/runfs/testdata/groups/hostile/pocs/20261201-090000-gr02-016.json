@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr02-016",
  "class": "injection",
- "title": "Candidate 16",
+ "title": "SQL injection in /items via id",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 25,
-  "route": ""
+  "route": "/items "
  },
  "poc": {
   "requests": [

@@ -67,10 +67,10 @@
   {
    "id": "20261201-090000-gr05-001",
    "class": "injection",
-   "title": "Candidate 1",
+   "title": "SQL injection in /items via id",
    "severity": "high",
    "cwe": "",
-   "route": "",
+   "route": "/items",
    "file": "app/app.py",
    "line": 10,
    "specialist": "exploit-injection",
@@ -81,7 +81,7 @@
   {
    "id": "20261201-090000-gr05-002",
    "class": "xss",
-   "title": "Candidate 2",
+   "title": "XSS in /q",
    "verdict": "unconfirmed",
    "notes": [
     "fixture note: no sign of the exploit"
@@ -90,7 +90,7 @@
   {
    "id": "20261201-090000-gr05-003",
    "class": "xss",
-   "title": "Candidate 3",
+   "title": "XSS in /q",
    "verdict": "unconfirmed",
    "notes": [
     "fixture note: no sign of the exploit"
@@ -99,7 +99,7 @@
   {
    "id": "20261201-090000-gr05-004",
    "class": "xss",
-   "title": "Candidate 4",
+   "title": "XSS in /q",
    "verdict": "unconfirmed",
    "notes": [
     "fixture note: no sign of the exploit"

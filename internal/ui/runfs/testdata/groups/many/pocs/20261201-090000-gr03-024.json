@@ -1,7 +1,7 @@
 {
  "id": "20261201-090000-gr03-024",
  "class": "injection",
- "title": "Candidate 24",
+ "title": "SQL injection in /items endpoint allows reading the secrets table",
  "severity": "high",
  "cwe": "",
  "location": {

@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr01-024",
+ "class": "injection",
+ "title": "SQL injection in /items by POST",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 33,
+  "route": "POST /items"
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "POST",
+    "url": "http://zt-target:5000/items"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-injection"
+}

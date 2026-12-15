@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr01-013",
  "class": "injection",
- "title": "Candidate 13",
+ "title": "SQL injection in a spaced path",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 22,
-  "route": ""
+  "route": "/A%20b"
  },
  "poc": {
   "requests": [

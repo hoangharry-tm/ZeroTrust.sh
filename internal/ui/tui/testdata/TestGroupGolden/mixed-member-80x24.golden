@@ -1,24 +1,24 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
 ┌─ STAGES ─────────────────┐┌─ EVIDENCE  #3 ───────────────────────────────────┐
 │ sandbox  done       2.0s ││ REQUEST                  RESPONSE      UNTRUSTED │
-│ recon    done       2.0s ││ GET /items?id=2          —                       │
-│ oracle   done       2.0s ││ Host: zt-target:5000                             │
-│ attack   done      30.0s ││                                                  │
-│ confirm  done      20.0s ││                                                  │
+│ recon    done       2.0s ││ GET /items?id=0%20UNION  —                       │
+│ oracle   done       2.0s ││ %20SELECT%20secret,2%20                          │
+│ attack   done      30.0s ││ FROM%20secrets--                                 │
+│ confirm  done      20.0s ││ Host: zt-target:5000                             │
 │ teardown done       2.0s ││                                                  │
 │ report   done       2.0s ││                                                  │
 │                          ││                                                  │
 │ a  agents                ││ canary  CONFIRMED  PoC request 1, agent-written …│
 └──────────────────────────┘└──────────────────────────────────────────────────┘
-┏━ CANDIDATES  22  19 confirmed · 13 distinct by class and route ━━━━━━━━━━━━━━┓
+┏━ CANDIDATES  24  21 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
-┃▌   − CONFIRMED      injection GET /items  3 candidates · 001, 003, 005       ┃
-┃▌  ├  1 CONFIRMED      injection GET /items                         canary    ┃
-┃▌› ├  3 CONFIRMED      injection GET /items                         canary    ┃
-┃▌  └  5 CONFIRMED      injection GET /items                         canary    ┃
-┃▌   2 CONFIRMED      ssrf      GET /fetch                           oob       ┃
-┃▌   4 CONFIRMED      ssrf      GET /fetch                           oob       ┃
-┃▌   + CONFIRMED      xss       GET /items  3 candidates · 006, 007, 008       ┃
-┃▌   9 CONFIRMED      injection GET /search?q=1                      canary    ┃
+┃▌   − CONFIRMED      injection /items  3 candidates · 001, 003, 005           ┃
+┃▌  ├  1 CONFIRMED      injection /items?id=1'                       canary    ┃
+┃▌› ├  3 CONFIRMED      injection /items?id=0 UNION SELECT secret,…  canary    ┃
+┃▌  └  5 CONFIRMED      injection /Items/                            canary    ┃
+┃▌   2 CONFIRMED      ssrf      /fetch                               oob       ┃
+┃▌   4 CONFIRMED      ssrf      /fetch?url=x                         oob       ┃
+┃▌   + CONFIRMED      xss       /reflect  3 candidates · 006, 007, 008         ┃
+┃▌   + CONFIRMED      xss       /search  3 candidates · 009, 010, 011          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  REPLAY       tab pane   ↑↓ select   ⏎ evidence   ← collapse   ? help   q quit  

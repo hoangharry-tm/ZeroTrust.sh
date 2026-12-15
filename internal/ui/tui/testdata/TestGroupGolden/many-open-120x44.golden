@@ -15,14 +15,14 @@
 │                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
-│                                        ││                                                                            │
 │                                        ││ PROVEN BY  canary                                                          │
 │                                        ││ DETAIL     fixture evidence from the canary oracle                         │
 │                                        ││ VERDICT    CONFIRMED                                                       │
 │                                        ││ SOURCE     PoC request 1, agent-written ·                                  │
 │                                        ││            pocs/20261201-090000-gr03-001.json                              │
 │                                        ││ ROUTE      GET /items · taken from the PoC request                         │
-│                                        ││ CLAIM      Candidate 1                                                     │
+│                                        ││ CLAIM      SQL injection in /items endpoint allows reading the secrets     │
+│                                        ││            table                                                           │
 │                                        ││                                                                            │
 │                                        ││ the response is shown as inert text, never rendered                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘

@@ -114,23 +114,3 @@ func ReadPoCKinds(dir string, budget int64, note func(string)) (map[string]strin
 	}, note)
 	return kinds, err
 }
-
-// ReadPoCRoutes is ReadPoCKinds for PoCRoute: each finding's first PoC
-// request's method and path, raw, the first file per ID, for a view that
-// shows no evidence (plain) but groups candidates on the route every view
-// shows (CandidateGroupID). A finding whose PoC has no request has none.
-func ReadPoCRoutes(dir string, budget int64, note func(string)) (map[string][2]string, error) {
-	routes := map[string][2]string{}
-	seen := map[string]bool{}
-	err := ReadPoCs(dir, budget, func(_ string, b []byte) {
-		var f core.Finding
-		if json.Unmarshal(b, &f) != nil || f.ID == "" || seen[f.ID] {
-			return
-		}
-		seen[f.ID] = true
-		if m, p := PoCRoute(f); p != "" {
-			routes[f.ID] = [2]string{m, p}
-		}
-	}, note)
-	return routes, err
-}

@@ -1,19 +1,19 @@
 {
  "id": "20261201-090000-gr01-022",
- "class": "injection",
- "title": "Candidate 22",
+ "class": "authz",
+ "title": "IDOR on a note",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 31,
-  "route": ""
+  "route": "/api/notes/2"
  },
  "poc": {
   "requests": [
    {
     "method": "GET",
-    "url": "http://zt-target:5000/items"
+    "url": "http://zt-target:5000/api/notes/2"
    }
   ],
   "expect": [
@@ -29,5 +29,5 @@
    }
   ]
  },
- "specialist": "exploit-injection"
+ "specialist": "exploit-authz"
 }

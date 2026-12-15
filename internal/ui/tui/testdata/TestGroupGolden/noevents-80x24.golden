@@ -2,11 +2,11 @@
 ┌─ STAGES ─────────────────┐┌─ GROUP  4 candidates ────────────────────────────┐
 │ sandbox  queued        — ││ VERDICT    CONFIRMED · each by its own oracle    │
 │ recon    queued        — ││ CLASS      injection                             │
-│ oracle   queued        — ││ ROUTE      /items · from the PoC request         │
-│ attack   queued        — ││ NOTE       Grouped for reading only: each        │
-│ confirm  queued        — ││            candidate was submitted and confirmed │
-│ teardown queued        — ││            on its own, and run.json lists every  │
-│ report   queued        — ││   ↓ 5 more                                       │
+│ oracle   queued        — ││ ROUTE      /items                                │
+│ attack   queued        — ││ KEY        Class and route are normalised for    │
+│ confirm  queued        — ││            counting duplicates: the query is     │
+│ teardown queued        — ││            dropped, numeric path segments become │
+│ report   queued        — ││   ↓ 15 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘

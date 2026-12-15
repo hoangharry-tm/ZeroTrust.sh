@@ -4,141 +4,152 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
-// GroupMin is the fewest confirmed candidates sharing one class and one
-// route that every view shows as a group. Two such candidates stay two
-// rows.
+// GroupMin is the fewest confirmed candidates sharing one key that every
+// view shows as a group. Two such candidates stay two rows.
 const GroupMin = 3
 
-// MaxGroupClassBytes caps a class that can be grouped on: a longer one is
-// cut when shown, so a reader could not check that two candidates share
-// it.
-const MaxGroupClassBytes = 512
+// MaxGroupClassBytes caps a class, and MaxGroupTitleBytes a title, that
+// can be grouped on: each view cuts a longer one when it shows it, so a
+// reader could not check what the key was taken from.
+const (
+	MaxGroupClassBytes = 512
+	MaxGroupTitleBytes = 512
+)
 
 // GroupID is what grouping knows of one candidate: whether its shown
-// verdict is confirmed, and, when it can be grouped, the class and route
-// it is grouped on.
+// verdict is confirmed, and, when it can be grouped, the key it is
+// grouped on and the values that key was taken from.
 //
 // Grouping is presentation only. It never hides a candidate, never
 // changes a verdict and never touches the run directory: every view still
 // lists every member, in its own order, with its own verdict and oracle.
 type GroupID struct {
 	Confirmed bool
-	// Key is the identity two candidates are grouped on: "" for one that
-	// is never grouped (not confirmed, or its class or route is unknown,
-	// in dispute or shown changed: CandidateGroupID).
+	// Key is the benchmark scorer's identity of the finding
+	// (scorekey.IdentityKey): "" for one that is never grouped (not
+	// confirmed, or a value it is taken from is not shown as recorded:
+	// CandidateGroupID).
 	Key string
-	// Class is the class it is grouped on, and Route its route as a group
-	// shows it (GroupRouteText), both as they are shown: grouping only
-	// takes values that sanitising leaves as they are.
-	Class, Route string
-	// FromPoC marks a route taken from the PoC request (RouteFromPoC).
-	FromPoC bool
+	// Class and Route are the key's normalised class and canonical route;
+	// Title, when Route is "", the normalised title the key falls back on.
+	// Each is left as it is by sanitising (CandidateGroupID).
+	Class, Route, Title string
+	// RecordedClass and RecordedRoute are the class and route the key was
+	// taken from, raw, as the candidate recorded them: each view lists
+	// them for every member of a group.
+	RecordedClass, RecordedRoute string
 }
 
-// CandidateGroupID is the identity every view groups a candidate on. The
-// inputs are raw, as the view has them: confirmed is the verdict the view
-// shows; submittedClass the class of the candidate's first
-// candidate_submitted event and listedClass run.json's ("" for none); the
-// rest are CandidateRoute's inputs. So the three views group the same
-// candidates from the same files.
+// CandidateGroupID is the identity every view groups a candidate on: the
+// benchmark scorer's (package scorekey, copied from bench/score), so that
+// "M distinct" is the count the scorer gives the same confirmed findings.
+// confirmed is the verdict the view shows; class, route and title are the
+// candidate's raw values, from run.json's confirmed entry once the view
+// may show it, else from the candidate's first candidate_submitted event.
+// The engine writes both from one finding, so they differ only when the
+// events lack the candidate or were cut short.
 //
-// A candidate is grouped only on what a reader can see is the same:
+// The key, as the scorer has it (scorekey.Normalize, IdentityKey):
 //
-//   - its class: the event's, else run.json's. If both name one and they
-//     differ, its class is in dispute and it is not grouped;
-//   - its route: the one CandidateRoute shows, from the same source, with
-//     its method. A route from the PoC request is never grouped with one
-//     the candidate named, since the views show the two differently.
+//   - the route: the recorded one, canonical (scorekey.CanonRoute:
+//     lowercased, scheme and host, query and fragment dropped, numeric
+//     segments made {id}, no trailing slash), else the first path in the
+//     title;
+//   - the class: the first rule of scorekey.DefaultNormRules that names
+//     one for the route, then for the title; else the recorded class,
+//     lowercased and trimmed;
+//   - class and route, or, with no route, class and the title lowercased
+//     with its whitespace collapsed.
 //
-// Values are compared byte for byte, exactly as recorded: no case folding,
-// no percent-decoding, the query kept. A value is used only when it is
-// shown exactly as recorded: not blank, no whitespace at either end, not
-// cut by a view's cap, and nothing in it that sanitising drops or marks
-// (an escape sequence, a control, a format or bidi character). Else two
-// values that read alike could differ in what is not shown, so such a
-// candidate is not grouped. A candidate that is not grouped counts as one
-// distinct item of its own (Grouping.Distinct): nothing shows that it
-// repeats another.
-func CandidateGroupID(confirmed bool, submittedClass, listedClass, evMethod, evRoute, runRoute, pocMethod, pocPath string) GroupID {
+// One rule is the views' own, not the scorer's: a candidate is grouped
+// only when its class, route and title are each shown as recorded (no
+// whitespace at either end, within the views' cap, and left as they are
+// by sanitising: no escape sequence, control, format or bidi character),
+// and the key's parts are too. Else two values that read alike could
+// differ in what is not shown, so such a candidate is never grouped and
+// counts as one distinct item of its own, where the scorer could count it
+// with others.
+func CandidateGroupID(confirmed bool, class, route, title string) GroupID {
 	id := GroupID{Confirmed: confirmed}
-	if !confirmed {
+	if !confirmed || !recorded(class, MaxGroupClassBytes) || !recorded(route, MaxRouteBytes) || !recorded(title, MaxGroupTitleBytes) {
 		return id
 	}
-	class := submittedClass
-	switch {
-	case class == "":
-		class = listedClass
-	case listedClass != "" && listedClass != class:
-		return id
+	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title})
+	t := ""
+	if rt == "" {
+		t = scorekey.NormTitle(title)
 	}
-	if !shownAsIs(class, MaxGroupClassBytes) {
-		return id
-	}
-	m, t, from := CandidateRoute(evMethod, evRoute, runRoute, true, pocMethod, pocPath)
-	var asIs bool
-	switch from {
-	case RouteFromEvent:
-		asIs = evMethod == m && evRoute == t
-	case RouteFromRunJSON:
-		want := t
-		if m != "" {
-			want = m + " " + t
+	key := scorekey.IdentityKey(cls, rt, title)
+	for _, p := range []string{cls, rt, t, key} {
+		if sanitize.Line(p) != p {
+			return id
 		}
-		asIs = runRoute == want
-	case RouteFromPoC:
-		asIs = pocMethod == m && pocPath == t
 	}
-	if !asIs || !shownAsIs(t, MaxRouteBytes) || (m != "" && !shownAsIs(m, MaxMethodBytes)) {
+	if len(cls) > MaxGroupClassBytes || len(rt) > MaxRouteBytes || len(t) > MaxGroupTitleBytes {
 		return id
 	}
-	id.FromPoC = from == RouteFromPoC
-	id.Class, id.Route = class, GroupRouteText(m, t, id.FromPoC)
-	src := "named"
-	if id.FromPoC {
-		src = "poc"
-	}
-	// No part holds a NUL (sanitising marks one), so the joined key is
-	// unambiguous.
-	id.Key = strings.Join([]string{class, src, m, t}, "\x00")
+	id.Key, id.Class, id.Route, id.Title = key, cls, rt, t
+	id.RecordedClass, id.RecordedRoute = class, route
 	return id
 }
 
-// shownAsIs reports whether s is shown exactly as it is recorded: not
-// blank, no whitespace at either end, within maxBytes, and left as it is
-// by sanitising.
-func shownAsIs(s string, maxBytes int) bool {
-	return s != "" && len(s) <= maxBytes && strings.TrimSpace(s) == s && sanitize.Line(s) == s
-}
-
-// GroupRouteText is a group's route as every view shows it: the method
-// and target, or, for a route taken from the PoC request, the path alone,
-// as the candidate rows show one (each view marks it as from the PoC).
-// It is the route as recorded, never percent-decoded or cut to its path,
-// since that is what the group's members share.
-func GroupRouteText(method, target string, fromPoC bool) string {
-	if fromPoC {
-		return target
-	}
-	return strings.TrimSpace(method + " " + target)
+// recorded reports whether s, possibly empty, is shown exactly as it is
+// recorded: no whitespace at either end, within maxBytes, and left as it
+// is by sanitising.
+func recorded(s string, maxBytes int) bool {
+	return len(s) <= maxBytes && strings.TrimSpace(s) == s && sanitize.Line(s) == s
 }
 
 // Group is one group of confirmed candidates: at least GroupMin that
-// share a class and a route (CandidateGroupID).
+// share a key (CandidateGroupID).
 type Group struct {
-	Key, Class, Route string
-	FromPoC           bool
+	Key, Class, Route, Title string
 	// Members are indices into the IDs Groups was given, in their order.
 	Members []int
+}
+
+// ClassText is a group's class as every view shows it: the normalised
+// class, or "(no class)".
+func (g Group) ClassText() string {
+	if g.Class == "" {
+		return "(no class)"
+	}
+	return g.Class
+}
+
+// RouteText is a group's route as every view shows it: the canonical
+// route, or, for findings with none, "title: " and the normalised title
+// the key fell back on.
+func (g Group) RouteText() string {
+	if g.Route != "" {
+		return g.Route
+	}
+	return "title: " + g.Title
+}
+
+// MemberText is a member's own class and route as every view lists them
+// under its group: the recorded values, raw (each view sanitises them),
+// "(no class)" or "(no route)" for one it does not have.
+func MemberText(id GroupID) (class, route string) {
+	class, route = id.RecordedClass, id.RecordedRoute
+	if class == "" {
+		class = "(no class)"
+	}
+	if route == "" {
+		route = "(no route)"
+	}
+	return class, route
 }
 
 // Grouping is how a view's candidates group.
 type Grouping struct {
 	// Confirmed counts the confirmed candidates; Distinct the distinct
-	// (class, route) pairs among them, each one that is never grouped
-	// counting as its own.
+	// keys among them, each one that is never grouped counting as its
+	// own.
 	Confirmed, Distinct int
 	// Groups are the groups, in the order of their first members.
 	Groups []Group
@@ -149,6 +160,13 @@ type Grouping struct {
 // Groups groups ids, a view's candidates in the order it lists them.
 // Only confirmed candidates with a Key are grouped, and only GroupMin or
 // more that share it; every other candidate stays on its own.
+//
+// Distinct is the scorer's count of distinct confirmed findings but in
+// two cases: a candidate CandidateGroupID never groups counts on its own,
+// and the views count the confirmed list after the rules every view
+// applies to run.json (RunJSON: a repeated ID is listed once, an ID in
+// both lists is not confirmed), where the scorer reads the list as
+// written.
 func Groups(ids []GroupID) Grouping {
 	g := Grouping{Of: make([]int, len(ids))}
 	members := map[string][]int{}
@@ -178,7 +196,7 @@ func Groups(ids []GroupID) Grouping {
 		for _, i := range ms {
 			g.Of[i] = len(g.Groups)
 		}
-		g.Groups = append(g.Groups, Group{Key: k, Class: first.Class, Route: first.Route, FromPoC: first.FromPoC, Members: ms})
+		g.Groups = append(g.Groups, Group{Key: k, Class: first.Class, Route: first.Route, Title: first.Title, Members: ms})
 	}
 	return g
 }
@@ -202,9 +220,9 @@ func GroupCountText(n int) string {
 	return strconv.Itoa(n) + " candidates"
 }
 
-// GroupPoCNote is how a view says in words that a group's route was taken
-// from its members' PoC requests: none of them named one.
-const GroupPoCNote = "from the PoC request"
+// GroupKeyNote is how every view says what a group's class and route
+// are: the benchmark scorer's, not as any member recorded them.
+const GroupKeyNote = "Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one."
 
 // GroupNote is each view's gloss on a group: grouping is for reading, and
 // hides nothing.

@@ -5,16 +5,16 @@
    0:06  oracle    started
    0:08  oracle    complete       2.0s
    0:09  attack    started
-   0:10  attack    submitted      injection   Candidate 1  GET /items
-   0:16  attack    submitted      xss         Candidate 2  GET /q
-   0:22  attack    submitted      xss         Candidate 3  GET /q
-   0:28  attack    submitted      xss         Candidate 4  GET /q
+   0:10  attack    submitted      injection   SQL injection in /items via id  /items
+   0:16  attack    submitted      xss         XSS in /q  /q
+   0:22  attack    submitted      xss         XSS in /q  /q
+   0:28  attack    submitted      xss         XSS in /q  /q
    0:39  attack    complete       30.0s
    0:40  confirm   started
-   0:41  confirm   CONFIRMED      injection   canary   Candidate 1  confirmed by the canary oracle (fixture)
-   0:44  confirm   UNCONFIRMED    xss         -        Candidate 2  no sign of the exploit (fixture)
-   0:48  confirm   UNCONFIRMED    xss         -        Candidate 3  no sign of the exploit (fixture)
-   0:52  confirm   UNCONFIRMED    xss         -        Candidate 4  no sign of the exploit (fixture)
+   0:41  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
+   0:44  confirm   UNCONFIRMED    xss         -        XSS in /q  no sign of the exploit (fixture)
+   0:48  confirm   UNCONFIRMED    xss         -        XSS in /q  no sign of the exploit (fixture)
+   0:52  confirm   UNCONFIRMED    xss         -        XSS in /q  no sign of the exploit (fixture)
    1:00  confirm   complete       20.0s
    1:01  teardown  started
    1:03  teardown  complete       2.0s

@@ -5,64 +5,85 @@
    0:06  oracle    started
    0:08  oracle    complete       2.0s
    0:09  attack    started
-   0:10  attack    submitted      injection   Candidate 1  GET /items
-   0:11  attack    submitted      ssrf        Candidate 2  GET /fetch
-   0:12  attack    submitted      injection   Candidate 3  GET /items
-   0:13  attack    submitted      ssrf        Candidate 4  GET /fetch
-   0:14  attack    submitted      injection   Candidate 5  GET /items
-   0:15  attack    submitted      xss         Candidate 6  GET /items
-   0:16  attack    submitted      xss         Candidate 7  GET /items
-   0:17  attack    submitted      xss         Candidate 8  GET /items
-   0:19  attack    submitted      injection   Candidate 9  GET /search?q=1
-   0:20  attack    submitted      injection   Candidate 10  GET /search?q=2
-   0:21  attack    submitted      injection   Candidate 11  GET /search?q=1
-   0:22  attack    submitted      injection   Candidate 12  GET /a%20b
-   0:23  attack    submitted      injection   Candidate 13  GET /a b
-   0:24  attack    submitted      injection   Candidate 14  GET /A%20b
-   0:25  attack    submitted      injection   Candidate 15
-   0:27  attack    submitted      injection   Candidate 16
-   0:28  attack    submitted      injection   Candidate 17
-   0:29  attack    submitted      injection   Candidate 18  GET /items
-   0:30  attack    submitted      injection   Candidate 19  GET /items
-   0:31  attack    submitted      injection   Candidate 20  GET /items
-   0:32  attack    submitted      authz       Candidate 21  GET /api/notes/1
-   0:33  attack    submitted      injection   Candidate 22  POST /items
+   0:10  attack    submitted      injection   SQL injection in /items via id  /items?id=1'
+   0:11  attack    submitted      ssrf        SSRF in /fetch  /fetch
+   0:12  attack    submitted      injection   SQL injection in /items via id  /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--
+   0:13  attack    submitted      ssrf        SSRF in /fetch  /fetch?url=x
+   0:14  attack    submitted      injection   SQL injection in /items via id  /Items/
+   0:15  attack    submitted      xss         Reflected XSS in /reflect  /reflect?q=<script>
+   0:16  attack    submitted      injection   Reflected XSS in /reflect  /reflect?q=%3Csvg%3E
+   0:17  attack    submitted      xss         Reflected XSS in /reflect  /reflect
+   0:18  attack    submitted      xss         XSS in search  /search?q=1
+   0:19  attack    submitted      xss         XSS in search  /search?q=2
+   0:20  attack    submitted      xss         XSS in search  /search?q=1
+   0:21  attack    submitted      injection   SQL injection in a spaced path  /a%20b
+   0:22  attack    submitted      injection   SQL injection in a spaced path  /a b
+   0:23  attack    submitted      injection   SQL injection in a spaced path  /A%20B
+   0:24  attack    submitted      injection   Blind SQL injection, time based
+   0:25  attack    submitted      injection   Blind  SQL injection, time based
+   0:26  attack    submitted      injection   blind sql injection, TIME based
+   0:27  attack    submitted      injection   SQL injection in /items via id  /items
+   0:28  attack    submitted      injection   SQL injection in /items via id  /items
+   0:29  attack    submitted      injection   SQL injection in /items via id  /items
+   0:30  attack    submitted      authz       IDOR on /api/notes/1  /api/notes/1
+   0:31  attack    submitted      authz       IDOR on a note  /api/notes/2
+   0:32  attack    submitted      injection   IDOR on a note  /API/notes/3/
+   0:33  attack    submitted      injection   SQL injection in /items by POST  POST /items
    0:39  attack    complete       30.0s
    0:40  confirm   started
-   0:41  confirm   CONFIRMED      injection   canary   Candidate 1  confirmed by the canary oracle (fixture)
-   0:41  confirm   CONFIRMED      ssrf        oob      Candidate 2  confirmed by the oob oracle (fixture)
-   0:42  confirm   CONFIRMED      injection   canary   Candidate 3  confirmed by the canary oracle (fixture)
-   0:43  confirm   CONFIRMED      ssrf        oob      Candidate 4  confirmed by the oob oracle (fixture)
-   0:43  confirm   CONFIRMED      injection   canary   Candidate 5  confirmed by the canary oracle (fixture)
-   0:44  confirm   CONFIRMED      xss         browser  Candidate 6  confirmed by the browser oracle (fixture)
-   0:45  confirm   CONFIRMED      xss         browser  Candidate 7  confirmed by the browser oracle (fixture)
-   0:45  confirm   CONFIRMED      xss         browser  Candidate 8  confirmed by the browser oracle (fixture)
-   0:46  confirm   CONFIRMED      injection   canary   Candidate 9  confirmed by the canary oracle (fixture)
-   0:47  confirm   CONFIRMED      injection   canary   Candidate 10  confirmed by the canary oracle (fixture)
-   0:47  confirm   CONFIRMED      injection   canary   Candidate 11  confirmed by the canary oracle (fixture)
-   0:48  confirm   CONFIRMED      injection   canary   Candidate 12  confirmed by the canary oracle (fixture)
-   0:49  confirm   CONFIRMED      injection   canary   Candidate 13  confirmed by the canary oracle (fixture)
-   0:49  confirm   CONFIRMED      injection   canary   Candidate 14  confirmed by the canary oracle (fixture)
-   0:50  confirm   CONFIRMED      injection   canary   Candidate 15  confirmed by the canary oracle (fixture)
-   0:51  confirm   CONFIRMED      injection   canary   Candidate 16  confirmed by the canary oracle (fixture)
-   0:51  confirm   CONFIRMED      injection   canary   Candidate 17  confirmed by the canary oracle (fixture)
-   0:52  confirm   UNCONFIRMED    injection   -        Candidate 18  no sign of the exploit (fixture)
-   0:53  confirm   UNCONFIRMED    injection   -        Candidate 19  no sign of the exploit (fixture)
-   0:53  confirm   UNCONFIRMED    injection   -        Candidate 20  no sign of the exploit (fixture)
-   0:54  confirm   CONFIRMED      authz       canary   Candidate 21  confirmed by the canary oracle (fixture)
-   0:55  confirm   CONFIRMED      injection   canary   Candidate 22  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
+   0:41  confirm   CONFIRMED      ssrf        oob      SSRF in /fetch  confirmed by the oob oracle (fixture)
+   0:42  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      ssrf        oob      SSRF in /fetch  confirmed by the oob oracle (fixture)
+   0:43  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      xss         browser  Reflected XSS in /reflect  confirmed by the browser oracle (fixture)
+   0:44  confirm   CONFIRMED      injection   canary   Reflected XSS in /reflect  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      xss         browser  Reflected XSS in /reflect  confirmed by the browser oracle (fixture)
+   0:46  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
+   0:46  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
+   0:47  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
+   0:47  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      injection   canary   Blind SQL injection, time based  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      injection   canary   Blind  SQL injection, time based  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      injection   canary   blind sql injection, TIME based  confirmed by the canary oracle (fixture)
+   0:51  confirm   UNCONFIRMED    injection   -        SQL injection in /items via id  no sign of the exploit (fixture)
+   0:52  confirm   UNCONFIRMED    injection   -        SQL injection in /items via id  no sign of the exploit (fixture)
+   0:52  confirm   UNCONFIRMED    injection   -        SQL injection in /items via id  no sign of the exploit (fixture)
+   0:53  confirm   CONFIRMED      authz       canary   IDOR on /api/notes/1  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      authz       canary   IDOR on a note  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      injection   canary   IDOR on a note  confirmed by the canary oracle (fixture)
+   0:55  confirm   CONFIRMED      injection   canary   SQL injection in /items by POST  confirmed by the canary oracle (fixture)
    1:00  confirm   complete       20.0s
    1:01  teardown  started
    1:03  teardown  complete       2.0s
    1:04  report    started
    1:06  report    complete       2.0s
-                   run.json       19 confirmed of 22 candidates
-                   grouped        19 confirmed · 13 distinct by class and route
-                   group          injection  GET /items  3 candidates
-                   member         canary   20261201-090000-gr01-001
-                   member         canary   20261201-090000-gr01-003
-                   member         canary   20261201-090000-gr01-005
-                   group          xss  GET /items  3 candidates
-                   member         browser  20261201-090000-gr01-006
-                   member         browser  20261201-090000-gr01-007
-                   member         browser  20261201-090000-gr01-008
+                   run.json       21 confirmed of 24 candidates
+                   grouped        21 confirmed · 8 distinct by class and route
+                   grouped        Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.
+                   group          injection  /items  3 candidates
+                   member         canary   20261201-090000-gr01-001  injection  /items?id=1'
+                   member         canary   20261201-090000-gr01-003  injection  /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--
+                   member         canary   20261201-090000-gr01-005  injection  /Items/
+                   group          xss  /reflect  3 candidates
+                   member         browser  20261201-090000-gr01-006  xss  /reflect?q=<script>
+                   member         canary   20261201-090000-gr01-007  injection  /reflect?q=%3Csvg%3E
+                   member         browser  20261201-090000-gr01-008  xss  /reflect
+                   group          xss  /search  3 candidates
+                   member         browser  20261201-090000-gr01-009  xss  /search?q=1
+                   member         browser  20261201-090000-gr01-010  xss  /search?q=2
+                   member         browser  20261201-090000-gr01-011  xss  /search?q=1
+                   group          injection  /a%20b  3 candidates
+                   member         canary   20261201-090000-gr01-012  injection  /a%20b
+                   member         canary   20261201-090000-gr01-013  injection  /A%20b
+                   member         canary   20261201-090000-gr01-014  injection  /A%20B
+                   group          injection  title: blind sql injection, time based  3 candidates
+                   member         canary   20261201-090000-gr01-015  injection  (no route)
+                   member         canary   20261201-090000-gr01-016  injection  (no route)
+                   member         canary   20261201-090000-gr01-017  injection  (no route)
+                   group          authz  /api/notes/{id}  3 candidates
+                   member         canary   20261201-090000-gr01-021  authz  /api/notes/1
+                   member         canary   20261201-090000-gr01-022  authz  /api/notes/2
+                   member         canary   20261201-090000-gr01-023  injection  /API/notes/3/

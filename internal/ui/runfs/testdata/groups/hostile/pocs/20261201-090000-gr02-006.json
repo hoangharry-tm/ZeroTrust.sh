@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr02-006",
  "class": "xss",
- "title": "Candidate 6",
+ "title": "XSS in q",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 15,
-  "route": ""
+  "route": "/q\u202e"
  },
  "poc": {
   "requests": [

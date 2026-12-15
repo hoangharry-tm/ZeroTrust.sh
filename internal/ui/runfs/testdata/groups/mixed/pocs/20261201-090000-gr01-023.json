@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr01-023",
+ "class": "injection",
+ "title": "IDOR on a note",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 32,
+  "route": "/API/notes/3/"
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "http://zt-target:5000/api/notes/3"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-injection"
+}

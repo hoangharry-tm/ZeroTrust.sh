@@ -12,10 +12,10 @@
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃   # VERDICT        CLASS     ROUTE                                 PROVEN BY ┃
-┃▌› 1 CONFIRMED      injection GET /items                            canary    ┃
-┃   2 UNCONFIRMED    xss       GET /q                                —         ┃
-┃   3 UNCONFIRMED    xss       GET /q                                —         ┃
-┃   4 UNCONFIRMED    xss       GET /q                                —         ┃
+┃▌› 1 CONFIRMED      injection /items                                canary    ┃
+┃   2 UNCONFIRMED    xss       /q                                    —         ┃
+┃   3 UNCONFIRMED    xss       /q                                    —         ┃
+┃   4 UNCONFIRMED    xss       /q                                    —         ┃
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┃                                                                              ┃

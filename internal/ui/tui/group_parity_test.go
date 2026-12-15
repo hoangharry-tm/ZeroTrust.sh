@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	plainui "github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/plain"
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // copyRunDir copies a run directory into a temp dir, so report.html is
@@ -51,7 +50,6 @@ func plainGroupReplay(t *testing.T, dir, name string) string {
 	var buf bytes.Buffer
 	r := plainui.New(&buf, false)
 	r.UsePoCKinds(plainui.LoadPoCKinds(dir))
-	r.UsePoCRoutes(plainui.LoadPoCRoutes(dir))
 	r.UseRunJSON(j)
 	for _, e := range groupEvents(t, name) {
 		r.Handle(e)
@@ -72,15 +70,11 @@ var (
 // summary line.
 func pageGroups(page string) (groups []string, summary string) {
 	for _, m := range htmlGroupRe.FindAllStringSubmatch(page, -1) {
-		route, poc := html.UnescapeString(m[2]), false
-		if r, ok := strings.CutSuffix(route, " · "+runfs.GroupPoCNote); ok {
-			route, poc = r, true
-		}
-		var ids []string
+		var members []string
 		for _, li := range htmlLiRe.FindAllStringSubmatch(m[3], -1) {
-			ids = append(ids, html.UnescapeString(li[1]))
+			members = append(members, html.UnescapeString(li[1]))
 		}
-		groups = append(groups, groupLine(html.UnescapeString(m[1]), route, poc, ids))
+		groups = append(groups, groupLine(html.UnescapeString(m[1]), html.UnescapeString(m[2]), members))
 	}
 	if m := htmlSummaryRe.FindStringSubmatch(page); m != nil {
 		summary = html.UnescapeString(m[1])
@@ -89,7 +83,8 @@ func pageGroups(page string) (groups []string, summary string) {
 }
 
 // plainGroups is a plain replay's groups in groupLine's terms, and its
-// summary line. A group line is "class  route  [(note)]  N candidates".
+// summary line. A group line is "class  route  N candidates", a member
+// line "oracle  ID  class  route".
 func plainGroups(out string) (groups []string, summary string) {
 	if m := plainSummary.FindStringSubmatch(out); m != nil {
 		summary = m[1]
@@ -98,8 +93,7 @@ func plainGroups(out string) (groups []string, summary string) {
 	var ids []string
 	flush := func() {
 		if cur != nil {
-			poc := len(cur) == 4
-			groups = append(groups, groupLine(cur[0], cur[1], poc, ids))
+			groups = append(groups, groupLine(cur[0], cur[1], ids))
 		}
 		cur, ids = nil, nil
 	}
@@ -110,7 +104,7 @@ func plainGroups(out string) (groups []string, summary string) {
 			continue
 		}
 		if m := plainMemberRe.FindStringSubmatch(l); m != nil && cur != nil {
-			ids = append(ids, m[1])
+			ids = append(ids, strings.Join(strings.SplitN(m[1], "  ", 3), " · "))
 			continue
 		}
 		flush()
@@ -123,7 +117,7 @@ func plainGroups(out string) (groups []string, summary string) {
 // same groups, the same members in the same order and the same summary
 // line, for every group fixture.
 func TestGroupParity(t *testing.T) {
-	want := map[string]int{"mixed": 2, "hostile": 1, "many": 1, "noevents": 1, "none": 0}
+	want := map[string]int{"mixed": 6, "hostile": 1, "many": 1, "noevents": 1, "none": 0}
 	for name, n := range want {
 		t.Run(name, func(t *testing.T) {
 			dir := copyRunDir(t, groupDir(name))

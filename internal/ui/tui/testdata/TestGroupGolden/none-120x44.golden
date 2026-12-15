@@ -22,16 +22,16 @@
 │                                        ││ VERDICT    CONFIRMED                                                       │
 │                                        ││ SOURCE     PoC request 1, agent-written ·                                  │
 │                                        ││            pocs/20261201-090000-gr05-001.json                              │
-│                                        ││ CLAIM      Candidate 1                                                     │
+│                                        ││ CLAIM      SQL injection in /items via id                                  │
 │                                        ││                                                                            │
 │                                        ││ the response is shown as inert text, never rendered                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
 ┏━ CANDIDATES  4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃   # VERDICT        CLASS      ROUTE                                                        PROVEN BY   AGENT         ┃
-┃▌› 1 CONFIRMED      injection  GET /items                                                   canary      injection     ┃
-┃   2 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
-┃   3 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
-┃   4 UNCONFIRMED    xss        GET /q                                                       —           xss           ┃
+┃▌› 1 CONFIRMED      injection  /items                                                       canary      injection     ┃
+┃   2 UNCONFIRMED    xss        /q                                                           —           xss           ┃
+┃   3 UNCONFIRMED    xss        /q                                                           —           xss           ┃
+┃   4 UNCONFIRMED    xss        /q                                                           —           xss           ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃

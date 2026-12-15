@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr02-013",
  "class": "inj\u001b[1mection",
- "title": "Candidate 13",
+ "title": "A finding",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 22,
-  "route": ""
+  "route": "/items"
  },
  "poc": {
   "requests": [

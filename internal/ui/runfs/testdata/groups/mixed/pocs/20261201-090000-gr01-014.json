@@ -1,19 +1,19 @@
 {
  "id": "20261201-090000-gr01-014",
  "class": "injection",
- "title": "Candidate 14",
+ "title": "SQL injection in a spaced path",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 23,
-  "route": ""
+  "route": "/A%20B"
  },
  "poc": {
   "requests": [
    {
     "method": "GET",
-    "url": "http://zt-target:5000/A%20b"
+    "url": "http://zt-target:5000/A%20B"
    }
   ],
   "expect": [

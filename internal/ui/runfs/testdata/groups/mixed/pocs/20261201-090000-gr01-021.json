@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr01-021",
  "class": "authz",
- "title": "Candidate 21",
+ "title": "IDOR on /api/notes/1",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 30,
-  "route": ""
+  "route": "/api/notes/1"
  },
  "poc": {
   "requests": [

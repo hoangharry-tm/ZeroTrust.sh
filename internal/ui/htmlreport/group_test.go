@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 )
 
 // groupDir is one of the synthetic run directories for candidate groups
@@ -58,21 +60,28 @@ func TestGroupGolden(t *testing.T) {
 func TestGroupCountsAndMembers(t *testing.T) {
 	page := writeReport(t, copyDir(t, groupDir("mixed")))
 	for _, want := range []string{
-		`<p class="sub">19 confirmed of 22 candidates</p>`,
-		`<p class="sub">19 confirmed · 13 distinct by class and route</p>`,
-		`<ul class="plain mono small"><li>20261201-090000-gr01-001</li><li>20261201-090000-gr01-003</li><li>20261201-090000-gr01-005</li></ul>`,
-		`<ul class="plain mono small"><li>20261201-090000-gr01-006</li><li>20261201-090000-gr01-007</li><li>20261201-090000-gr01-008</li></ul>`,
+		`<p class="sub">21 confirmed of 24 candidates</p>`,
+		`<p class="sub">21 confirmed · 8 distinct by class and route</p>`,
+		// The key, normalised, on the group's row.
+		`<span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>xss</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/reflect</span>`,
+		`<span class="vh">Route, normalised for counting duplicates: </span>/api/notes/{id}</span>`,
+		`<span class="vh">Route, normalised for counting duplicates: </span>title: blind sql injection, time based</span>`,
+		`<p class="muted">` + runfs.GroupKeyNote + `</p>`,
+		// Each member as it recorded its class and route.
+		`<ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li></ul>`,
+		`<ul class="plain mono small"><li>20261201-090000-gr01-006 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-007 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>`,
+		`<li>20261201-090000-gr01-015 · injection · (no route)</li>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)
 		}
 	}
-	if n := strings.Count(page, `<span class="vh">Verdict of every candidate in this group: </span>`); n != 2 {
-		t.Errorf("%d groups, want 2", n)
+	if n := strings.Count(page, `<span class="vh">Verdict of every candidate in this group: </span>`); n != 6 {
+		t.Errorf("%d groups, want 6", n)
 	}
-	// Every candidate keeps its own row: 22 findings rows, two group rows.
-	if n := strings.Count(page, `<span class="vh">Candidate: </span>`); n != 22 {
-		t.Errorf("%d candidate rows, want 22", n)
+	// Every candidate keeps its own row: 24 findings rows, six group rows.
+	if n := strings.Count(page, `<span class="vh">Candidate: </span>`); n != 24 {
+		t.Errorf("%d candidate rows, want 24", n)
 	}
 	page = writeReport(t, copyDir(t, groupDir("none")))
 	if strings.Contains(page, "distinct by class and route") || strings.Contains(page, "in this group") {
@@ -98,9 +107,11 @@ func TestGroupHostileMembersInert(t *testing.T) {
 		t.Fatalf("%d groups, want 1", n)
 	}
 	for _, want := range []string{
-		"<li>run-x-&lt;img src=x onerror=alert(1)&gt;</li>",
+		"<li>run-x-&lt;img src=x onerror=alert(1)&gt; · &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
 		"3 candidates · &lt;img src=x onerror=alert(1)&gt;, &lt;img src=x onerror=alert(2)&gt;, &lt;img src=x onerror=alert(3)&gt;",
-		"GET /g?&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+		" · GET /g?&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+		// The key's route: canonical, the query dropped.
+		"<span class=\"vh\">Route, normalised for counting duplicates: </span>/get /g</span>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)

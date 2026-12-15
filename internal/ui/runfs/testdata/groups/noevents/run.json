@@ -67,7 +67,7 @@
   {
    "id": "20261201-090000-gr04-001",
    "class": "injection",
-   "title": "Candidate 1",
+   "title": "SQL injection in /items via id",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -79,7 +79,7 @@
   {
    "id": "20261201-090000-gr04-002",
    "class": "injection",
-   "title": "Candidate 2",
+   "title": "SQL injection in /items via id",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -91,7 +91,7 @@
   {
    "id": "20261201-090000-gr04-003",
    "class": "injection",
-   "title": "Candidate 3",
+   "title": "SQL injection in /items via id",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -103,7 +103,7 @@
   {
    "id": "20261201-090000-gr04-004",
    "class": "injection",
-   "title": "Candidate 4",
+   "title": "SQL injection in /items via id",
    "severity": "high",
    "cwe": "",
    "route": "",
@@ -115,7 +115,7 @@
   {
    "id": "20261201-090000-gr04-005",
    "class": "ssrf",
-   "title": "Candidate 5",
+   "title": "SSRF in /fetch",
    "severity": "high",
    "cwe": "",
    "route": "GET /fetch",
@@ -127,7 +127,7 @@
   {
    "id": "20261201-090000-gr04-006",
    "class": "ssrf",
-   "title": "Candidate 6",
+   "title": "SSRF in /fetch",
    "severity": "high",
    "cwe": "",
    "route": "GET /fetch",
@@ -139,7 +139,7 @@
   {
    "id": "20261201-090000-gr04-007",
    "class": "ssti",
-   "title": "Candidate 7",
+   "title": "Server-side template injection in /render",
    "severity": "high",
    "cwe": "",
    "route": "GET /render",

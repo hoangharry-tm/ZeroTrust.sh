@@ -5,10 +5,10 @@
 {"seq":5,"time":"2026-12-01T09:00:06Z","kind":"stage_started","stage":"oracle"}
 {"seq":6,"time":"2026-12-01T09:00:08Z","kind":"stage_ended","stage":"oracle","status":"complete"}
 {"seq":7,"time":"2026-12-01T09:00:09Z","kind":"stage_started","stage":"attack"}
-{"seq":8,"time":"2026-12-01T09:00:10Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr05-001","class":"injection","title":"Candidate 1","method":"GET","route":"/items"}
-{"seq":9,"time":"2026-12-01T09:00:16Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-002","class":"xss","title":"Candidate 2","method":"GET","route":"/q"}
-{"seq":10,"time":"2026-12-01T09:00:22Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-003","class":"xss","title":"Candidate 3","method":"GET","route":"/q"}
-{"seq":11,"time":"2026-12-01T09:00:28Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-004","class":"xss","title":"Candidate 4","method":"GET","route":"/q"}
+{"seq":8,"time":"2026-12-01T09:00:10Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-injection-0","candidate_id":"20261201-090000-gr05-001","class":"injection","title":"SQL injection in /items via id","route":"/items"}
+{"seq":9,"time":"2026-12-01T09:00:16Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-002","class":"xss","title":"XSS in /q","route":"/q"}
+{"seq":10,"time":"2026-12-01T09:00:22Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-003","class":"xss","title":"XSS in /q","route":"/q"}
+{"seq":11,"time":"2026-12-01T09:00:28Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-xss-0","candidate_id":"20261201-090000-gr05-004","class":"xss","title":"XSS in /q","route":"/q"}
 {"seq":12,"time":"2026-12-01T09:00:39Z","kind":"stage_ended","stage":"attack","status":"complete"}
 {"seq":13,"time":"2026-12-01T09:00:40Z","kind":"stage_started","stage":"confirm"}
 {"seq":14,"time":"2026-12-01T09:00:41Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr05-001","class":"injection","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}

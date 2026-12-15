@@ -1,7 +1,7 @@
 {
  "id": "20261201-090000-gr01-016",
  "class": "injection",
- "title": "Candidate 16",
+ "title": "Blind  SQL injection, time based",
  "severity": "high",
  "cwe": "",
  "location": {

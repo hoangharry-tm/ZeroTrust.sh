@@ -1,13 +1,13 @@
 {
  "id": "20261201-090000-gr03-056",
  "class": "ssti",
- "title": "Candidate 56",
+ "title": "Server-side template injection in /render",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 65,
-  "route": ""
+  "route": "GET /render"
  },
  "poc": {
   "requests": [

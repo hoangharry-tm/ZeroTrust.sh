@@ -81,25 +81,32 @@ func TestGroupGolden(t *testing.T) {
 }
 
 // tuiGroups is each group of a finished TUI as the parity tests compare
-// it: class, route, from the PoC or not, and every member's full ID.
+// it: the key's class and route, and every member's full ID with the
+// class and route it recorded, as the GROUP pane lists them.
 func tuiGroups(m *model) (groups []string, summary string) {
 	gr := m.grouping()
 	for _, g := range gr.Groups {
-		groups = append(groups, groupLine(g.Class, g.Route, g.FromPoC, m.memberIDs(g, false)))
+		ids := m.memberIDs(g, false)
+		var members []string
+		for k, i := range g.Members {
+			cls, route := runfs.MemberText(m.st.cands[i].groupID(&m.arts))
+			members = append(members, ids[k]+" · "+cell(cls)+" · "+cell(route))
+		}
+		groups = append(groups, groupLine(g.ClassText(), g.RouteText(), members))
 	}
 	return groups, gr.Summary()
 }
 
 // groupLine is one group in the parity tests' terms.
-func groupLine(class, route string, poc bool, ids []string) string {
-	return fmt.Sprintf("%s | %s | poc=%v | %s", class, route, poc, strings.Join(ids, " "))
+func groupLine(class, route string, members []string) string {
+	return fmt.Sprintf("%s | %s | %s", class, route, strings.Join(members, " ; "))
 }
 
 func TestGroupKeys(t *testing.T) {
 	m := groupModel(t, "mixed", 120, 44)
 	m.focus = paneCands
 	items, gr := m.candItems()
-	if !items[0].header() || gr.Groups[items[0].g].Route != "GET /items" {
+	if !items[0].header() || gr.Groups[items[0].g].Route != "/items" {
 		t.Fatalf("first row is not the injection group's: %+v", items[0])
 	}
 	n := len(items)
@@ -175,7 +182,7 @@ func TestGroupReplayGating(t *testing.T) {
 			t.Fatalf("a group before any verdict, at seq %d", e.Seq)
 		}
 		for _, g := range gr.Groups {
-			k := g.Class + " " + g.Route
+			k := g.ClassText() + " " + g.RouteText()
 			if _, ok := formed[k]; !ok {
 				formed[k] = e.CandidateID
 			}
@@ -190,8 +197,12 @@ func TestGroupReplayGating(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"injection GET /items": "20261201-090000-gr01-005",
-		"xss GET /items":       "20261201-090000-gr01-008",
+		"injection /items": "20261201-090000-gr01-005",
+		"xss /reflect":     "20261201-090000-gr01-008",
+		"xss /search":      "20261201-090000-gr01-011",
+		"injection /a%20b": "20261201-090000-gr01-014",
+		"injection title: blind sql injection, time based": "20261201-090000-gr01-017",
+		"authz /api/notes/{id}":                            "20261201-090000-gr01-023",
 	}
 	for k, id := range want {
 		if formed[k] != id {
@@ -203,8 +214,44 @@ func TestGroupReplayGating(t *testing.T) {
 	}
 	m.done = true
 	m.st.merge(&m.arts)
-	if got := m.grouping().Summary(); got != "19 confirmed · 13 distinct by class and route" {
+	if got := m.grouping().Summary(); got != "21 confirmed · 8 distinct by class and route" {
 		t.Errorf("final summary %q", got)
+	}
+}
+
+// TestGroupRunJSONWins: with a valid run.json, a candidate is keyed on
+// what run.json records for it; with none (a live run, or run.json
+// missing), on its candidate_submitted event. In the mixed fixture one
+// candidate's event route ("/a b") differs from run.json's ("/A%20b"),
+// so the /a%20b group forms only from run.json.
+func TestGroupRunJSONWins(t *testing.T) {
+	evs := groupEvents(t, "mixed")
+	finish := func(dir string) runfs.Grouping {
+		m := replayModel(t, nil, 120, 44, modeNone, false)
+		m.setArts(loadArtifacts(dir, evs))
+		for _, e := range evs {
+			m.st.apply(e)
+		}
+		m.done = true
+		m.st.merge(&m.arts)
+		return m.grouping()
+	}
+	with := finish(groupDir("mixed"))
+	dir := copyRunDir(t, groupDir("mixed"))
+	if err := os.Remove(filepath.Join(dir, "run.json")); err != nil {
+		t.Fatal(err)
+	}
+	without := finish(dir)
+	if got := with.Summary(); got != "21 confirmed · 8 distinct by class and route" || len(with.Groups) != 6 {
+		t.Errorf("with run.json: %q, %d groups", got, len(with.Groups))
+	}
+	if got := without.Summary(); got != "21 confirmed · 9 distinct by class and route" || len(without.Groups) != 5 {
+		t.Errorf("events only: %q, %d groups", got, len(without.Groups))
+	}
+	for _, g := range without.Groups {
+		if g.Route == "/a%20b" {
+			t.Errorf("the /a%%20b group formed from the events: %v", g.Members)
+		}
 	}
 }
 

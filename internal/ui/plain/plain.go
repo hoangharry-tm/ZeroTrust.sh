@@ -84,26 +84,18 @@ type Renderer struct {
 	// kinds is the pocs kind of each finding (UsePoCKinds): the
 	// confirming oracle every view prefers (runfs.ConfirmingOracle).
 	kinds map[string]string
-	// routes is each finding's PoC route (UsePoCRoutes), subs the raw
-	// class, method and route of each candidate's first
-	// candidate_submitted event, order every ID with a verdict line in
-	// the order they were written, and oracles the oracle each one
-	// named: what Close groups candidates on (groups).
-	routes  map[string][2]string
-	subs    map[string]submission
+	// order is every ID with a verdict line, in the order they were
+	// written, and oracles the oracle each one named: what Close groups
+	// candidates on (groups).
 	order   []string
 	oracles map[string]string
 }
-
-// submission is what a candidate's first candidate_submitted event says
-// that grouping reads, raw (route fields cut by runfs.RawRoute).
-type submission struct{ class, method, route string }
 
 // New returns a Renderer writing to w. color enables ANSI SGR colour; pass
 // false under NO_COLOR, for a non-terminal, or for TERM=dumb.
 func New(w io.Writer, color bool) *Renderer {
 	return &Renderer{w: w, color: color, titles: map[string]string{}, orphans: map[string]bool{}, printed: map[string]bool{},
-		subs: map[string]submission{}, oracles: map[string]string{}}
+		oracles: map[string]string{}}
 }
 
 // UseRunJSON makes a decoded run.json decide every verdict this Renderer
@@ -128,16 +120,6 @@ func (r *Renderer) UsePoCKinds(kinds map[string]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.kinds = kinds
-}
-
-// UsePoCRoutes gives the Renderer the run directory's PoC routes
-// (LoadPoCRoutes), which a confirmed finding's route falls back on, as in
-// every view (runfs.CandidateRoute). Close groups candidates on them. Call
-// it before the first event.
-func (r *Renderer) UsePoCRoutes(routes map[string][2]string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.routes = routes
 }
 
 // oracle is the confirming oracle for id (runfs.ConfirmingOracle): confirmed
@@ -316,9 +298,6 @@ func (r *Renderer) candidate(e events.Event) {
 	title := sanitize.LineLimit(e.Title, maxTitle)
 	if e.CandidateID != "" {
 		r.titles[e.CandidateID] = title
-		if _, ok := r.subs[e.CandidateID]; !ok { // the first event's, as every view keeps it
-			r.subs[e.CandidateID] = submission{class: e.Class, method: runfs.RawRoute(e.Method), route: runfs.RawRoute(e.Route)}
-		}
 		if _, ok := r.final.lookup(e.CandidateID); r.final != nil && !ok {
 			r.orphans[e.CandidateID] = true // in full: the note's cap cuts it
 		}
