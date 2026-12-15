@@ -61,12 +61,13 @@
    1:04  report    started
    1:06  report    complete       2.0s
                    run.json       21 confirmed of 24 candidates
-                   grouped        21 confirmed · 8 distinct by class and route
-                   grouped        Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.
-                   group          injection  /items  3 candidates
+                   grouped        21 confirmed · 7 distinct by class and route
+                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it.
+                   group          injection  /items  4 candidates
                    member         canary   20261201-090000-gr01-001  injection  /items?id=1'
                    member         canary   20261201-090000-gr01-003  injection  /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--
                    member         canary   20261201-090000-gr01-005  injection  /Items/
+                   member         canary   20261201-090000-gr01-024  injection  POST /items
                    group          xss  /reflect  3 candidates
                    member         browser  20261201-090000-gr01-006  xss  /reflect?q=<script>
                    member         canary   20261201-090000-gr01-007  injection  /reflect?q=%3Csvg%3E

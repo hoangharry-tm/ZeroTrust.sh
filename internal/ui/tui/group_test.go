@@ -116,8 +116,8 @@ func TestGroupKeys(t *testing.T) {
 	}
 	n := len(items)
 	m.key(keyMsg("enter"))
-	if items, _ = m.candItems(); len(items) != n+3 {
-		t.Fatalf("enter on a group row: %d rows, want %d", len(items), n+3)
+	if items, _ = m.candItems(); len(items) != n+4 {
+		t.Fatalf("enter on a group row: %d rows, want %d", len(items), n+4)
 	}
 	if m.focus != paneCands {
 		t.Error("enter on a group row moved the focus")
@@ -128,8 +128,8 @@ func TestGroupKeys(t *testing.T) {
 	}
 	m.key(keyMsg("right"))
 	m.key(keyMsg("right")) // already open: stays open
-	if items, _ = m.candItems(); len(items) != n+3 {
-		t.Fatalf("right: %d rows, want %d", len(items), n+3)
+	if items, _ = m.candItems(); len(items) != n+4 {
+		t.Fatalf("right: %d rows, want %d", len(items), n+4)
 	}
 	m.key(keyMsg("down"))
 	m.key(keyMsg("down"))
@@ -219,7 +219,7 @@ func TestGroupReplayGating(t *testing.T) {
 	}
 	m.done = true
 	m.st.merge(&m.arts)
-	if got := m.grouping().Summary(); got != "21 confirmed · 8 distinct by class and route" {
+	if got := m.grouping().Summary(); got != "21 confirmed · 7 distinct by class and route" {
 		t.Errorf("final summary %q", got)
 	}
 }
@@ -247,10 +247,10 @@ func TestGroupRunJSONWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	without := finish(dir)
-	if got := with.Summary(); got != "21 confirmed · 8 distinct by class and route" || len(with.Groups) != 6 {
+	if got := with.Summary(); got != "21 confirmed · 7 distinct by class and route" || len(with.Groups) != 6 {
 		t.Errorf("with run.json: %q, %d groups", got, len(with.Groups))
 	}
-	if got := without.Summary(); got != "21 confirmed · 9 distinct by class and route" || len(without.Groups) != 5 {
+	if got := without.Summary(); got != "21 confirmed · 8 distinct by class and route" || len(without.Groups) != 5 {
 		t.Errorf("events only: %q, %d groups", got, len(without.Groups))
 	}
 	for _, g := range without.Groups {

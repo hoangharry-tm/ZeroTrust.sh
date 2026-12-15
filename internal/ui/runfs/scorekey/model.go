@@ -1,5 +1,5 @@
 // Code in this file is copied verbatim from bench/score/model.go at commit
-// 05d50f9 (branch v2): the Confirmed type only, which Normalize takes. It
+// f9f39a4 (branch v2): the Confirmed type only, which Normalize takes. It
 // will be replaced by a direct import of bench/score when ui/final merges
 // into v2.
 

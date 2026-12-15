@@ -56,7 +56,7 @@
    1:06  report    complete       2.0s
                    run.json       21 confirmed of 21 candidates
                    grouped        21 confirmed · 19 distinct by class and route
-                   grouped        Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.
+                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it.
                    group          <img src=x onerror=alert(1)>  /p/{id}/<script>alert(1)</script>  3 candidates
                    member         canary   20261201-090000-gr02-010  <img src=x onerror=alert(1)>  /p/7/<script>alert(1)</script>
                    member         canary   20261201-090000-gr02-011  <img src=x onerror=alert(1)>  /p/7/<script>alert(1)</script>

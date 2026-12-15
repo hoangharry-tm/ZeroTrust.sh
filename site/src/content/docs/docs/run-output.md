@@ -105,12 +105,13 @@ same key form one group; two stay as two rows. Unconfirmed, `error` and
 
 The key is a class and a route, both normalised for counting duplicates:
 
-- the route is the candidate's recorded route, lowercased, with any scheme and
-  host, the query string and the fragment dropped, numeric path segments
-  replaced by `{id}` and a trailing slash removed. So `/items?id=1'` and
-  `/Items/` are both `/items`, and `/api/notes/1` and `/api/notes/2` are both
-  `/api/notes/{id}`. A route that starts with a method word keeps it:
-  `GET /render` is `/get /render`;
+- the route is the candidate's recorded route, lowercased, with a leading
+  method word, the query string and the fragment dropped, then any leading
+  `scheme://host`, numeric path segments replaced by `{id}` and a trailing
+  slash removed. So `/items?id=1'` and `/Items/` are both `/items`,
+  `/api/notes/1` and `/api/notes/2` are both `/api/notes/{id}`, `GET /render`
+  is `/render`, and `/fetch?url=http://…` is `/fetch`: a URL inside the query
+  is dropped with the query, never taken for the route's host;
 - with no recorded route, the first path in the candidate's title is used;
   with none there either, the key falls back to the title, lowercased with its
   whitespace collapsed, and the group's route reads `title: …`;
@@ -137,18 +138,19 @@ replay prints groups only when it has `run.json`, as it does the confirmed
 count.
 
 M is the scorer's distinct count over the same confirmed findings, with two
-differences, both on the side of counting more:
+differences. The first can make M larger than the scorer's count, the second
+smaller:
 
 - a candidate is never grouped, and counts as its own distinct finding, when
   its recorded class, route or title would not be shown as recorded: cut by a
   view's length cap, with whitespace at either end, or holding a control
   character, an escape sequence or a format character. Two such values can
-  read alike while differing in what is not shown. The scorer would count
-  them under one key;
+  read alike while differing in what is not shown, so the views do not count
+  them as one where the scorer would;
 - the views count `run.json`'s confirmed list after the rules every view
   applies to it: an ID listed twice counts once, and an ID that is also in
   the unconfirmed list is not counted as confirmed. The scorer reads the list
-  as written.
+  as written, so it counts those entries, and its N and M can both be higher.
 
 ## `events.jsonl`
 

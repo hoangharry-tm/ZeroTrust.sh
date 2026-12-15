@@ -1,6 +1,7 @@
 package htmlreport
 
 import (
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,14 +62,14 @@ func TestGroupCountsAndMembers(t *testing.T) {
 	page := writeReport(t, copyDir(t, groupDir("mixed")))
 	for _, want := range []string{
 		`<p class="sub">21 confirmed of 24 candidates</p>`,
-		`<p class="sub">21 confirmed · 8 distinct by class and route</p>`,
+		`<p class="sub">21 confirmed · 7 distinct by class and route</p>`,
 		// The key, normalised, on the group's row.
 		`<span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>xss</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/reflect</span>`,
 		`<span class="vh">Route, normalised for counting duplicates: </span>/api/notes/{id}</span>`,
 		`<span class="vh">Route, normalised for counting duplicates: </span>title: blind sql injection, time based</span>`,
-		`<p class="muted">` + runfs.GroupKeyNote + `</p>`,
+		`<p class="muted">` + html.EscapeString(runfs.GroupKeyNote) + `</p>`,
 		// Each member as it recorded its class and route.
-		`<ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li></ul>`,
+		`<ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li><li>20261201-090000-gr01-024 · injection · POST /items</li></ul>`,
 		`<ul class="plain mono small"><li>20261201-090000-gr01-006 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-007 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>`,
 		`<li>20261201-090000-gr01-015 · injection · (no route)</li>`,
 	} {
@@ -110,8 +111,8 @@ func TestGroupHostileMembersInert(t *testing.T) {
 		"<li>run-x-&lt;img src=x onerror=alert(1)&gt; · &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
 		"3 candidates · &lt;img src=x onerror=alert(1)&gt;, &lt;img src=x onerror=alert(2)&gt;, &lt;img src=x onerror=alert(3)&gt;",
 		" · GET /g?&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
-		// The key's route: canonical, the query dropped.
-		"<span class=\"vh\">Route, normalised for counting duplicates: </span>/get /g</span>",
+		// The key's route: canonical, the method word and the query dropped.
+		"<span class=\"vh\">Route, normalised for counting duplicates: </span>/g</span>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)

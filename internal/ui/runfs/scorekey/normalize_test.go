@@ -1,5 +1,5 @@
 // Parity tests: copied verbatim from bench/score/normalize_test.go at
-// commit 05d50f9 (branch v2), so the copy in this package is held to the
+// commit f9f39a4 (branch v2), so the copy in this package is held to the
 // scorer's own vectors. The source line of each test is named above it.
 // TestGroundTruthRoutesAreCanonical reads the scorer's ground-truth map,
 // which is not copied: its routes are copied instead, from
@@ -29,6 +29,16 @@ func TestCanonRoute(t *testing.T) {
 		"/Items/":              "/items",
 		"/API/Notes/2":         "/api/notes/{id}",
 		"HTTP://Target/Render": "/render",
+		// Method token, query-before-scheme ordering, and look-alike paths.
+		"GET /render":                  "/render",
+		"get /render":                  "/render",
+		"/fetch?url=http://zt-oob/x":   "/fetch",
+		"POST /api/notes/2":            "/api/notes/{id}",
+		"http://target/render":         "/render",
+		"HTTP://Target/Render?x=1":     "/render",
+		"GET http://target/render?q=1": "/render",
+		"/getitems":                    "/getitems",
+		"/get":                         "/get",
 	}
 	for in, want := range cases {
 		if got := CanonRoute(in); got != want {
@@ -37,7 +47,7 @@ func TestCanonRoute(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:33, over the routes of bench/score's
+// bench/score/normalize_test.go:43, over the routes of bench/score's
 // DefaultTargets (groundtruth.go:50-58): every true-surface and decoy
 // route is a fixed point of CanonRoute.
 func TestGroundTruthRoutesAreCanonical(t *testing.T) {
@@ -52,7 +62,7 @@ func TestGroundTruthRoutesAreCanonical(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:51
+// bench/score/normalize_test.go:61
 func TestRouteFromTitle(t *testing.T) {
 	cases := map[string]string{
 		"SQL injection in /items via id":       "/items",
@@ -67,7 +77,7 @@ func TestRouteFromTitle(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:65
+// bench/score/normalize_test.go:75
 func TestNormalizeGLMMislabel(t *testing.T) {
 	// GLM tags everything "injection"; the route must override it.
 	f := Confirmed{ID: "c1", Class: "injection", Route: "/reflect", Title: "XSS"}
@@ -86,7 +96,7 @@ func TestNormalizeGLMMislabel(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:83
+// bench/score/normalize_test.go:93
 func TestNormalizeTitleFallbackWhenRouteNull(t *testing.T) {
 	// Duplicate resubmission: route null, but the title names the surface.
 	f := Confirmed{ID: "c2", Class: "injection", Route: "", Title: "Server-side template injection in render"}
@@ -104,7 +114,7 @@ func TestNormalizeTitleFallbackWhenRouteNull(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:100
+// bench/score/normalize_test.go:110
 func TestNormalizeKeepsRawWhenNoRule(t *testing.T) {
 	f := Confirmed{ID: "c3", Class: "ssrf", Route: "/weird-unlisted", Title: "something"}
 	cls, _, dec := Normalize(DefaultNormRules, "run-x", f)
@@ -116,7 +126,7 @@ func TestNormalizeKeepsRawWhenNoRule(t *testing.T) {
 	}
 }
 
-// bench/score/normalize_test.go:111
+// bench/score/normalize_test.go:121
 func TestIdentityKeyDedup(t *testing.T) {
 	// Same surface, one with a route and one route-null but same title, collapse.
 	a := identityKey("injection", "/items", "SQL injection in /items")

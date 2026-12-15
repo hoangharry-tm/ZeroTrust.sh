@@ -76,11 +76,14 @@ func TestGroupKeyIsTheScorers(t *testing.T) {
 		{"no route: the title's path", "injection", "", "SQL injection in /items endpoint", "injection|/items", "injection", "/items", ""},
 		{"no route, no path in the title", "injection", "", "Blind  SQL injection, TIME based",
 			"injection|title:blind sql injection, time based", "injection", "", "blind sql injection, time based"},
-		// The scorer keeps a method word that run.json's route carries.
-		{"method word", "ssti", "GET /render", "Server-side template injection in /render", "ssti|/get /render", "ssti", "/get /render", ""},
-		// The scorer drops scheme and host before the query, so a URL in
-		// the query is taken for the route's own.
-		{"url in the query", "ssrf", "/fetch?url=http://zt-oob/x", "SSRF", "ssrf|/x", "ssrf", "/x", ""},
+		// A leading method word is dropped.
+		{"method word", "ssti", "GET /render", "Server-side template injection in /render", "ssti|/render", "ssti", "/render", ""},
+		{"method word, numeric id", "injection", "POST /api/notes/2", "IDOR", "authz|/api/notes/{id}", "authz", "/api/notes/{id}", ""},
+		{"look-alike path kept", "injection", "/getitems", "x", "injection|/getitems", "injection", "/getitems", ""},
+		// The query goes before scheme and host, so a URL in the query
+		// stays in the query.
+		{"url in the query", "ssrf", "/fetch?url=http://zt-oob/x", "SSRF", "ssrf|/fetch", "ssrf", "/fetch", ""},
+		{"absolute url", "ssrf", "HTTP://Target/Render?x=1", "x", "ssti|/render", "ssti", "/render", ""},
 	}
 	for _, c := range cases {
 		id := named(c.class, c.route, c.title)
@@ -254,7 +257,7 @@ func TestGroupFixturesCountAsTheScorer(t *testing.T) {
 		dir                       string
 		confirmed, ui, scorer, gs int
 	}{
-		{"mixed", 21, 8, 8, 6},
+		{"mixed", 21, 7, 7, 6},
 		{"many", 56, 2, 2, 1},
 		{"noevents", 7, 3, 3, 1},
 		{"none", 1, 1, 1, 0},
@@ -297,7 +300,10 @@ func TestGroupTexts(t *testing.T) {
 	if cls != "injection" || route != "(no route)" {
 		t.Errorf("MemberText %q %q", cls, route)
 	}
-	for _, w := range []string{"normalised for counting duplicates", "query", "{id}", "lowercased", "route or title"} {
+	// Every step CanonRoute and RouteFromTitle take at the copied commit,
+	// and the class rule (scorekey.Normalize).
+	for _, w := range []string{"normalised for counting duplicates", "lowercased", "leading method word", "the query", "the fragment",
+		"leading scheme://host", "{id}", "trailing slash", "no route takes the first path in its title", "route or title", "benchmark's rules"} {
 		if !strings.Contains(GroupKeyNote, w) {
 			t.Errorf("GroupKeyNote lacks %q", w)
 		}

@@ -1,22 +1,22 @@
  ZeroTrust.sh   testdata/vulnapp  scripted-model                                     elapsed 1:06    budget $0.00 spent 
-┌─ STAGES ───────────────────────────────┐┌─ GROUP  3 candidates ──────────────────────────────────────────────────────┐
+┌─ STAGES ───────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────┐
 │ sandbox     done                  2.0s ││ VERDICT    CONFIRMED · each by its own oracle                              │
 │ recon       done                  2.0s ││ CLASS      injection                                                       │
 │ oracle      done                  2.0s ││ ROUTE      /items                                                          │
 │ attack      done                 30.0s ││ KEY        Class and route are normalised for counting duplicates: the     │
-│ confirm     done                 20.0s ││            query is dropped, numeric path segments become {id}, the route  │
-│ teardown    done                  2.0s ││            is lowercased, and the class is taken from the route or title   │
-│ report      done                  2.0s ││            when a known rule names one.                                    │
-│                                        ││ NOTE       Grouped for reading only: each candidate was submitted and      │
-│ AGENT         TIME               TOOLS ││            confirmed on its own, and run.json lists every one.             │
-│ injection     ━━━━━━━━━━━━━   0:23   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │
-│ ssrf          ━────────────   0:02   0 ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SE │
-│ xss           ━━━──────────   0:05   0 ││            LECT%20secret,2%20FROM%20secrets--                              │
-│ authz         ╸────────────   0:01   0 ││            20261201-090000-gr01-005 · injection · /Items/                  │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
+│ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
+│ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
+│ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
+│                                        ││            with no route takes the first path in its title; the class is   │
+│ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
+│ injection     ━━━━━━━━━━━━━   0:23   0 ││            names it.                                                       │
+│ ssrf          ━────────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│ xss           ━━━──────────   0:05   0 ││            confirmed on its own, and run.json lists every one.             │
+│ authz         ╸────────────   0:01   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │
+│                                        ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SE │
+│                                        ││            LECT%20secret,2%20FROM%20secrets--                              │
+│                                        ││            20261201-090000-gr01-005 · injection · /Items/                  │
+│                                        ││            20261201-090000-gr01-024 · injection · POST /items              │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
@@ -26,9 +26,9 @@
 │                                        ││                                                                            │
 │                                        ││ ⏎ → shows its members                                                      │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
-┏━ CANDIDATES  24  21 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┏━ CANDIDATES  24  21 confirmed · 7 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS      ROUTE                                                       PROVEN BY   AGENT         ┃
-┃▌›  + CONFIRMED      injection  /items  3 candidates · 001, 003, 005                                                  ┃
+┃▌›  + CONFIRMED      injection  /items  4 candidates · 001, 003, 005, 024                                             ┃
 ┃▌   2 CONFIRMED      ssrf       /fetch                                                      oob         ssrf          ┃
 ┃▌   4 CONFIRMED      ssrf       /fetch?url=x                                                oob         ssrf          ┃
 ┃▌   + CONFIRMED      xss        /reflect  3 candidates · 006, 007, 008                                                ┃
@@ -39,6 +39,6 @@
 ┃   19 UNCONFIRMED    injection  /items                                                      —           injection     ┃
 ┃   20 UNCONFIRMED    injection  /items                                                      —           injection     ┃
 ┃▌   + CONFIRMED      authz      /api/notes/{id}  3 candidates · 021, 022, 023                                         ┃
-┃▌  24 CONFIRMED      injection  POST /items                                                 canary      injection     ┃
+┃   confirmed = reproduced against a freshly reset target                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit                   run 20261201-090000-gr01 

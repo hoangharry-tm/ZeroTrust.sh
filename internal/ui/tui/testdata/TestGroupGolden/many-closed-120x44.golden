@@ -4,13 +4,16 @@
 │ recon       done                  2.0s ││ CLASS      injection                                                       │
 │ oracle      done                  2.0s ││ ROUTE      /items                                                          │
 │ attack      done                 30.0s ││ KEY        Class and route are normalised for counting duplicates: the     │
-│ confirm     done                 20.0s ││            query is dropped, numeric path segments become {id}, the route  │
-│ teardown    done                  2.0s ││            is lowercased, and the class is taken from the route or title   │
-│ report      done                  2.0s ││            when a known rule names one.                                    │
-│                                        ││ NOTE       Grouped for reading only: each candidate was submitted and      │
-│ AGENT         TIME               TOOLS ││            confirmed on its own, and run.json lists every one.             │
-│ injection     ━━━━━━━━━━━━━   0:24   0 ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)               │
-│ ssti          ─────────────   0:00   0 ││            20261201-090000-gr03-002 · injection · (no route)               │
+│ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
+│ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
+│ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
+│                                        ││            with no route takes the first path in its title; the class is   │
+│ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
+│ injection     ━━━━━━━━━━━━━   0:24   0 ││            names it.                                                       │
+│ ssti          ─────────────   0:00   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│                                        ││            confirmed on its own, and run.json lists every one.             │
+│                                        ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)               │
+│                                        ││            20261201-090000-gr03-002 · injection · (no route)               │
 │                                        ││            20261201-090000-gr03-003 · injection · (no route)               │
 │                                        ││            20261201-090000-gr03-004 · injection · (no route)               │
 │                                        ││            20261201-090000-gr03-005 · injection · (no route)               │
@@ -19,10 +22,7 @@
 │                                        ││            20261201-090000-gr03-008 · injection · (no route)               │
 │                                        ││            20261201-090000-gr03-009 · injection · (no route)               │
 │                                        ││            20261201-090000-gr03-010 · injection · (no route)               │
-│                                        ││            20261201-090000-gr03-011 · injection · (no route)               │
-│                                        ││            20261201-090000-gr03-012 · injection · (no route)               │
-│                                        ││            20261201-090000-gr03-013 · injection · (no route)               │
-│                                        ││   ↓ 42 more                                                                │
+│                                        ││   ↓ 45 more                                                                │
 │                                        ││                                                                            │
 │                                        ││ ⏎ → shows its members                                                      │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘

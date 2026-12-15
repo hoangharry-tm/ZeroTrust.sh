@@ -3,7 +3,7 @@
     <div class="mark"><span class="wm">ZeroTrust.sh</span><span class="faint">run report</span></div>
     <h1>testdata/groups-app</h1>
     <p class="sub">21 confirmed of 24 candidates</p>
-    <p class="sub">21 confirmed · 8 distinct by class and route</p>
+    <p class="sub">21 confirmed · 7 distinct by class and route</p>
   </div>
   <div class="rid">20261201-090000-gr01</div>
 </header>
@@ -13,14 +13,14 @@
   <div class="ft">
     <div class="row head" aria-hidden="true"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Proven by</span><span class="c-why">Why</span></div>
     <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of 3 candidates: </span>&#215;3</span><span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>injection</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/items</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>3 candidates · 001, 003, 005</span></summary>
+      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of 4 candidates: </span>&#215;4</span><span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>injection</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/items</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>4 candidates · 001, 003, 005, 024</span></summary>
       <div class="fbody">
-        <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
+        <h3 class="title">4 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
-        <dl class="sum compact"><div><dt class="lab">Class</dt><dd>injection</dd></div><div><dt class="lab">Route</dt><dd>/items</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
+        <dl class="sum compact"><div><dt class="lab">Class</dt><dd>injection</dd></div><div><dt class="lab">Route</dt><dd>/items</dd></div><div><dt class="lab">Candidates</dt><dd>4</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
-        <ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li></ul>
+        <ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li><li>20261201-090000-gr01-024 · injection · POST /items</li></ul>
         <h4 class="lab sub-h">Each candidate's evidence</h4>
         <div class="ft">
         <details class="confirmed">
@@ -68,6 +68,21 @@
         <ul class="plain mono small"><li>the fixture marker appears</li></ul>
       </div>
     </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>024</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>POST /items</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">SQL injection in /items by POST</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-024</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:33</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-injection</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-024.json</dd></div><div><dt class="lab">Submitted route</dt><dd>POST /items</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>POST http://zt-target:5000/items</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
         </div>
       </div>
     </details>
@@ -106,7 +121,7 @@
       <div class="fbody">
         <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>xss</dd></div><div><dt class="lab">Route</dt><dd>/reflect</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
         <ul class="plain mono small"><li>20261201-090000-gr01-006 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-007 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>
@@ -165,7 +180,7 @@
       <div class="fbody">
         <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>xss</dd></div><div><dt class="lab">Route</dt><dd>/search</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
         <ul class="plain mono small"><li>20261201-090000-gr01-009 · xss · /search?q=1</li><li>20261201-090000-gr01-010 · xss · /search?q=2</li><li>20261201-090000-gr01-011 · xss · /search?q=1</li></ul>
@@ -224,7 +239,7 @@
       <div class="fbody">
         <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>injection</dd></div><div><dt class="lab">Route</dt><dd>/a%20b</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
         <ul class="plain mono small"><li>20261201-090000-gr01-012 · injection · /a%20b</li><li>20261201-090000-gr01-013 · injection · /A%20b</li><li>20261201-090000-gr01-014 · injection · /A%20B</li></ul>
@@ -283,7 +298,7 @@
       <div class="fbody">
         <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>injection</dd></div><div><dt class="lab">Route</dt><dd>title: blind sql injection, time based</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
         <ul class="plain mono small"><li>20261201-090000-gr01-015 · injection · (no route)</li><li>20261201-090000-gr01-016 · injection · (no route)</li><li>20261201-090000-gr01-017 · injection · (no route)</li></ul>
@@ -336,7 +351,7 @@
       <div class="fbody">
         <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
         <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
-        <p class="muted">Class and route are normalised for counting duplicates: the query is dropped, numeric path segments become {id}, the route is lowercased, and the class is taken from the route or title when a known rule names one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>authz</dd></div><div><dt class="lab">Route</dt><dd>/api/notes/{id}</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
         <ul class="plain mono small"><li>20261201-090000-gr01-021 · authz · /api/notes/1</li><li>20261201-090000-gr01-022 · authz · /api/notes/2</li><li>20261201-090000-gr01-023 · injection · /API/notes/3/</li></ul>
@@ -388,21 +403,6 @@
       </div>
     </details>
         </div>
-      </div>
-    </details>
-    <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>024</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>POST /items</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
-      <div class="fbody"><h3 class="title">SQL injection in /items by POST</h3>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-024</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:33</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-injection</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-024.json</dd></div><div><dt class="lab">Submitted route</dt><dd>POST /items</dd></div></dl>
-        <h4 class="lab sub-h">Oracle evidence</h4>
-        <div class="scroll"><table class="grid flow evid">
-          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
-          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
-        </table></div>
-        <h4 class="lab sub-h">PoC requests</h4>
-        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>POST http://zt-target:5000/items</pre></figure></div>
-        <h4 class="lab sub-h">PoC expects</h4>
-        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
       </div>
     </details>
     <details class="unconfirmed">

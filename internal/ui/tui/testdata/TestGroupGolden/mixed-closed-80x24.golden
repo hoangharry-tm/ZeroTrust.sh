@@ -1,18 +1,18 @@
  ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
-┌─ STAGES ─────────────────┐┌─ GROUP  3 candidates ────────────────────────────┐
+┌─ STAGES ─────────────────┐┌─ GROUP  4 candidates ────────────────────────────┐
 │ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
 │ recon    done       2.0s ││ CLASS      injection                             │
 │ oracle   done       2.0s ││ ROUTE      /items                                │
 │ attack   done      30.0s ││ KEY        Class and route are normalised for    │
-│ confirm  done      20.0s ││            counting duplicates: the query is     │
-│ teardown done       2.0s ││            dropped, numeric path segments become │
-│ report   done       2.0s ││   ↓ 14 more                                      │
+│ confirm  done      20.0s ││            counting duplicates: the route is     │
+│ teardown done       2.0s ││            lowercased, a leading method word,    │
+│ report   done       2.0s ││   ↓ 21 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
-┏━ CANDIDATES  24  21 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━┓
+┏━ CANDIDATES  24  21 confirmed · 7 distinct by class and route ━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
-┃▌›  + CONFIRMED      injection /items  3 candidates · 001, 003, 005           ┃
+┃▌›  + CONFIRMED      injection /items  4 candidates · 001, 003, 005, 024      ┃
 ┃▌   2 CONFIRMED      ssrf      /fetch                               oob       ┃
 ┃▌   4 CONFIRMED      ssrf      /fetch?url=x                         oob       ┃
 ┃▌   + CONFIRMED      xss       /reflect  3 candidates · 006, 007, 008         ┃

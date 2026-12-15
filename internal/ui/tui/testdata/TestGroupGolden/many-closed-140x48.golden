@@ -3,14 +3,17 @@
 │ sandbox     done                      2.0s ││ VERDICT    CONFIRMED · each by its own oracle                                              │
 │ recon       done                      2.0s ││ CLASS      injection                                                                       │
 │ oracle      done                      2.0s ││ ROUTE      /items                                                                          │
-│ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the query is dropped,   │
-│ confirm     done                     20.0s ││            numeric path segments become {id}, the route is lowercased, and the class is    │
-│ teardown    done                      2.0s ││            taken from the route or title when a known rule names one.                      │
-│ report      done                      2.0s ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
-│                                            ││            own, and run.json lists every one.                                              │
-│ AGENT         TIME                   TOOLS ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)                               │
-│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││            20261201-090000-gr03-002 · injection · (no route)                               │
-│ ssti          ─────────────────   0:00   0 ││            20261201-090000-gr03-003 · injection · (no route)                               │
+│ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the route is            │
+│ confirm     done                     20.0s ││            lowercased, a leading method word, the query, the fragment and a leading        │
+│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments become {id} and a trailing     │
+│ report      done                      2.0s ││            slash goes; a candidate with no route takes the first path in its title; the    │
+│                                            ││            class is taken from the route or title when one of the benchmark's rules names  │
+│ AGENT         TIME                   TOOLS ││            it.                                                                             │
+│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│ ssti          ─────────────────   0:00   0 ││            own, and run.json lists every one.                                              │
+│                                            ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-002 · injection · (no route)                               │
+│                                            ││            20261201-090000-gr03-003 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-004 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-005 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-006 · injection · (no route)                               │
@@ -21,10 +24,7 @@
 │                                            ││            20261201-090000-gr03-011 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-012 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-013 · injection · (no route)                               │
-│                                            ││            20261201-090000-gr03-014 · injection · (no route)                               │
-│                                            ││            20261201-090000-gr03-015 · injection · (no route)                               │
-│                                            ││            20261201-090000-gr03-016 · injection · (no route)                               │
-│                                            ││   ↓ 39 more                                                                                │
+│                                            ││   ↓ 42 more                                                                                │
 │                                            ││                                                                                            │
 │                                            ││ ⏎ → shows its members                                                                      │
 └────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘

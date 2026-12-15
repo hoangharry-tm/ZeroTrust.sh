@@ -26,12 +26,13 @@
 │                                        ││                                                                            │
 │                                        ││ the response is shown as inert text, never rendered                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
-┏━ CANDIDATES  24  21 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┏━ CANDIDATES  24  21 confirmed · 7 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃    # VERDICT        CLASS      ROUTE                                                       PROVEN BY   AGENT         ┃
-┃▌   − CONFIRMED      injection  /items  3 candidates · 001, 003, 005                                                  ┃
+┃▌   − CONFIRMED      injection  /items  4 candidates · 001, 003, 005, 024                                             ┃
 ┃▌  ├  1 CONFIRMED      injection  /items?id=1'                                              canary      injection     ┃
 ┃▌› ├  3 CONFIRMED      injection  /items?id=0 UNION SELECT secret,2 FROM secrets--          canary      injection     ┃
-┃▌  └  5 CONFIRMED      injection  /Items/                                                   canary      injection     ┃
+┃▌  ├  5 CONFIRMED      injection  /Items/                                                   canary      injection     ┃
+┃▌  └ 24 CONFIRMED      injection  POST /items                                               canary      injection     ┃
 ┃▌   2 CONFIRMED      ssrf       /fetch                                                      oob         ssrf          ┃
 ┃▌   4 CONFIRMED      ssrf       /fetch?url=x                                                oob         ssrf          ┃
 ┃▌   + CONFIRMED      xss        /reflect  3 candidates · 006, 007, 008                                                ┃
@@ -39,6 +40,5 @@
 ┃▌   + CONFIRMED      injection  /a%20b  3 candidates · 012, 013, 014                                                  ┃
 ┃▌   + CONFIRMED      injection  title: blind sql injection, time based  3 candidates · 015, 016, 017                  ┃
 ┃   18 UNCONFIRMED    injection  /items                                                      —           injection     ┃
-┃   19 UNCONFIRMED    injection  /items                                                      —           injection     ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  REPLAY       tab pane   ↑↓ select   ⏎ evidence   ← collapse   / filter   ? help   q quit      run 20261201-090000-gr01 

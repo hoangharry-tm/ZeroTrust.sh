@@ -186,7 +186,7 @@ member under it, `←` or `enter` closes it, and a member's row opens its own
 evidence like any other. A plain replay prints each group and every member,
 with the class and route it recorded, after the confirmed count, and
 `report.html` shows each group as a row that expands. See
-[Candidate groups](/docs/run-output/#candidate-groups).
+[Candidate groups](/docs/reports/#candidate-groups).
 
 `--html` writes the page to a temporary file in `RUN_DIR` and renames it into
 place, with mode `0600`. It fails only if `run.json` is missing or invalid or

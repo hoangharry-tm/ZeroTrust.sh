@@ -4,18 +4,18 @@
 │ recon       —                        — ││ CLASS      injection                                                       │
 │ oracle      —                        — ││ ROUTE      /items                                                          │
 │ attack      —                        — ││ KEY        Class and route are normalised for counting duplicates: the     │
-│ confirm     —                        — ││            query is dropped, numeric path segments become {id}, the route  │
-│ teardown    —                        — ││            is lowercased, and the class is taken from the route or title   │
-│ report      —                        — ││            when a known rule names one.                                    │
+│ confirm     —                        — ││            route is lowercased, a leading method word, the query, the      │
+│ teardown    —                        — ││            fragment and a leading scheme://host are dropped, numeric path  │
+│ report      —                        — ││            segments become {id} and a trailing slash goes; a candidate     │
+│                                        ││            with no route takes the first path in its title; the class is   │
+│ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
+│                                        ││            names it.                                                       │
 │                                        ││ NOTE       Grouped for reading only: each candidate was submitted and      │
-│ AGENT         TIME               TOOLS ││            confirmed on its own, and run.json lists every one.             │
+│                                        ││            confirmed on its own, and run.json lists every one.             │
 │                                        ││ MEMBERS    20261201-090000-gr04-001 · injection · (no route)               │
 │                                        ││            20261201-090000-gr04-002 · injection · (no route)               │
 │                                        ││            20261201-090000-gr04-003 · injection · (no route)               │
 │                                        ││            20261201-090000-gr04-004 · injection · (no route)               │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
