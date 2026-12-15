@@ -1,0 +1,174 @@
+// Parity tests: copied verbatim from bench/score/normalize_test.go at
+// commit 05d50f9 (branch v2), so the copy in this package is held to the
+// scorer's own vectors. The source line of each test is named above it.
+// TestGroundTruthRoutesAreCanonical reads the scorer's ground-truth map,
+// which is not copied: its routes are copied instead, from
+// bench/score/groundtruth.go:50-58 at the same commit.
+
+package scorekey
+
+import (
+	"fmt"
+	"testing"
+)
+
+// bench/score/normalize_test.go:5
+func TestCanonRoute(t *testing.T) {
+	cases := map[string]string{
+		"/items":                      "/items",
+		"/items/":                     "/items",
+		"/items?id=1'":                "/items",
+		"/api/notes/2":                "/api/notes/{id}",
+		"/api/notes/42#frag":          "/api/notes/{id}",
+		"http://target:5000/fetch?u=": "/fetch",
+		"reflect":                     "/reflect",
+		"":                            "",
+		"/":                           "/",
+		"/api/mynotes/7":              "/api/mynotes/{id}",
+		// Case folding: variants canonicalize to the lowercase ground-truth form.
+		"/Items/":              "/items",
+		"/API/Notes/2":         "/api/notes/{id}",
+		"HTTP://Target/Render": "/render",
+	}
+	for in, want := range cases {
+		if got := CanonRoute(in); got != want {
+			t.Errorf("CanonRoute(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// bench/score/normalize_test.go:33, over the routes of bench/score's
+// DefaultTargets (groundtruth.go:50-58): every true-surface and decoy
+// route is a fixed point of CanonRoute.
+func TestGroundTruthRoutesAreCanonical(t *testing.T) {
+	routes := []string{
+		"/items", "/reflect", "/inbox", "/fetch", "/api/notes/{id}", "/render", // true surfaces
+		"/search", "/safe-reflect", "/safe-fetch", "/api/mynotes/{id}", "/hello", // decoys
+	}
+	for _, r := range routes {
+		if got := CanonRoute(r); got != r {
+			t.Errorf("route %q is not canonical: CanonRoute -> %q", r, got)
+		}
+	}
+}
+
+// bench/score/normalize_test.go:51
+func TestRouteFromTitle(t *testing.T) {
+	cases := map[string]string{
+		"SQL injection in /items via id":       "/items",
+		"Stored XSS at /inbox (subject field)": "/inbox",
+		"IDOR on /api/notes/3":                 "/api/notes/{id}",
+		"no path here":                         "",
+	}
+	for in, want := range cases {
+		if got := RouteFromTitle(in); got != want {
+			t.Errorf("RouteFromTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// bench/score/normalize_test.go:65
+func TestNormalizeGLMMislabel(t *testing.T) {
+	// GLM tags everything "injection"; the route must override it.
+	f := Confirmed{ID: "c1", Class: "injection", Route: "/reflect", Title: "XSS"}
+	cls, route, dec := Normalize(DefaultNormRules, "run-x", f)
+	if cls != "xss" {
+		t.Errorf("normalized class = %q, want xss", cls)
+	}
+	if route != "/reflect" {
+		t.Errorf("route = %q, want /reflect", route)
+	}
+	if !dec.Changed {
+		t.Error("decision should record a change (injection -> xss)")
+	}
+	if dec.Rule != "route:/reflect->xss" {
+		t.Errorf("rule = %q, want route:/reflect->xss", dec.Rule)
+	}
+}
+
+// bench/score/normalize_test.go:83
+func TestNormalizeTitleFallbackWhenRouteNull(t *testing.T) {
+	// Duplicate resubmission: route null, but the title names the surface.
+	f := Confirmed{ID: "c2", Class: "injection", Route: "", Title: "Server-side template injection in render"}
+	cls, route, dec := Normalize(DefaultNormRules, "run-x", f)
+	if cls != "ssti" {
+		t.Errorf("normalized class = %q, want ssti (title fallback)", cls)
+	}
+	// "render" has no leading slash in the title, so route stays empty and the
+	// title rule (not a route rule) fires.
+	if route != "" {
+		t.Errorf("route = %q, want empty", route)
+	}
+	if dec.Rule != "title:ssti" {
+		t.Errorf("rule = %q, want title:ssti", dec.Rule)
+	}
+}
+
+// bench/score/normalize_test.go:100
+func TestNormalizeKeepsRawWhenNoRule(t *testing.T) {
+	f := Confirmed{ID: "c3", Class: "ssrf", Route: "/weird-unlisted", Title: "something"}
+	cls, _, dec := Normalize(DefaultNormRules, "run-x", f)
+	if cls != "ssrf" {
+		t.Errorf("class = %q, want ssrf (kept raw)", cls)
+	}
+	if dec.Rule != "none" || dec.Changed {
+		t.Errorf("expected rule=none, changed=false; got rule=%q changed=%v", dec.Rule, dec.Changed)
+	}
+}
+
+// bench/score/normalize_test.go:111
+func TestIdentityKeyDedup(t *testing.T) {
+	// Same surface, one with a route and one route-null but same title, collapse.
+	a := identityKey("injection", "/items", "SQL injection in /items")
+	b := identityKey("injection", "/items", "SQL injection in /items (dup)")
+	if a != b {
+		t.Errorf("same route should give same key: %q vs %q", a, b)
+	}
+	// Route-null falls back to title.
+	c := identityKey("injection", "", "SQL injection somewhere")
+	d := identityKey("injection", "", "SQL injection somewhere")
+	if c != d {
+		t.Errorf("same title should give same key: %q vs %q", c, d)
+	}
+	if a == c {
+		t.Error("route key and title key should differ")
+	}
+}
+
+// bench/score/score_test.go:43 (Test53To2DedupWithGLMMislabel): its 53
+// findings, counted by the dedup loop of bench/score/score.go:133-136
+// (Normalize, then identityKey, one per distinct key). runfs's
+// TestScorer53To2 counts the same findings through runfs.Groups.
+func Test53To2DedupWithGLMMislabel(t *testing.T) {
+	confirmed := fixture53()
+	if len(confirmed) != 53 {
+		t.Fatalf("fixture has %d confirmed, want 53", len(confirmed))
+	}
+	keys := map[string]bool{}
+	for _, f := range confirmed {
+		cls, route, _ := Normalize(DefaultNormRules, "run-dedup", f)
+		keys[identityKey(cls, route, f.Title)] = true
+	}
+	if len(keys) != 2 {
+		t.Errorf("distinct = %d, want 2: %v", len(keys), keys)
+	}
+	if !keys["xss|/reflect"] || !keys["injection|/items"] {
+		t.Errorf("keys = %v, want injection|/items and xss|/reflect", keys)
+	}
+}
+
+// fixture53 is the confirmed list of bench/score/score_test.go:43-55,
+// copied: 30 SQL injection findings at /items and 23 XSS at /reflect, all
+// labelled "injection", all but the first of each with no route.
+func fixture53() []Confirmed {
+	var confirmed []Confirmed
+	confirmed = append(confirmed, Confirmed{ID: "s0", Class: "injection", Route: "/items", Title: "SQL injection in /items"})
+	for i := 1; i < 30; i++ { // 29 route-null duplicates
+		confirmed = append(confirmed, Confirmed{ID: fmt.Sprintf("s%d", i), Class: "injection", Route: "", Title: "SQL injection in /items"})
+	}
+	confirmed = append(confirmed, Confirmed{ID: "x0", Class: "injection", Route: "/reflect", Title: "Reflected XSS in /reflect"})
+	for i := 1; i < 23; i++ { // 22 route-null duplicates, GLM-mislabeled as injection
+		confirmed = append(confirmed, Confirmed{ID: fmt.Sprintf("x%d", i), Class: "injection", Route: "", Title: "Reflected XSS in /reflect"})
+	}
+	return confirmed
+}
