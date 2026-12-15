@@ -2,8 +2,9 @@ package runfs
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
@@ -30,71 +31,110 @@ type pocFile struct {
 // resolvePoCRoutes sets PoCRoute on each confirmed entry that needs one:
 // the scorer's fallback, a finding whose own route is empty and whose title
 // names no path takes the URL of its PoC's first request (else its victim
-// page). dir is the run directory; the entry's poc_path is read from it by
-// confinedPoC and readPoCRoute, and never anything built from the entry's
-// ID. An entry whose file is missing, escapes the run directory, is
+// page). dir is the run directory; the entry's poc_path is read from it
+// through an os.Root on dir (openPoC), and never anything built from the
+// entry's ID. An entry whose file is missing, escapes the run directory, is
 // over its cap or is not JSON of that shape keeps "" and so its key falls
-// back to the title, as the scorer's does for a file it cannot read.
+// back to the title, silently, as the scorer's does for a file it cannot
+// read.
 func (j *RunJSON) resolvePoCRoutes(dir string) {
 	budget := pocRouteBudget
+	var root *os.Root
 	for i := range j.File.Confirmed {
 		c := &j.File.Confirmed[i]
-		if c.Route != "" || scorekey.RouteFromTitle(c.Title) != "" {
+		if c.Route != "" || scorekey.RouteFromTitle(c.Title) != "" || !pocPathForm(c.PoCPath) {
 			continue
 		}
-		p, ok := confinedPoC(dir, c.PoCPath)
-		if !ok {
-			continue
+		if root == nil {
+			r, err := os.OpenRoot(dir)
+			if err != nil {
+				return
+			}
+			defer func() { _ = r.Close() }()
+			root = r
 		}
-		u, n := readPoCRoute(p, min(MaxPoCFileBytes, budget))
+		u, n := readPoCRoute(root, c.PoCPath, min(MaxPoCFileBytes, budget))
 		budget -= n
 		c.PoCRoute = u
 	}
 }
 
-// confinedPoC is the path of the file rel, a run.json poc_path, names in
-// dir, the run directory, or false when it is not one the views read: rel
-// must be a relative, slash-separated path of at least two segments, the
-// first "pocs", with no empty, "." or ".." segment, no backslash and no NUL;
-// and each directory on the way must be a real directory in its own right,
-// not a symlink, so a link planted in the run directory cannot lead out of
-// it. The last segment is opened by Open, which does not follow a symlink
-// either. The scorer reads any path under the run directory; this reads
-// only the engine's pocs/ ones.
-func confinedPoC(dir, rel string) (string, bool) {
-	if rel == "" || strings.ContainsAny(rel, "\x00\\") || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") {
-		return "", false
+// pocPathForm reports whether rel, a run.json poc_path, has the form the
+// views read: a relative, slash-separated path of at least two segments,
+// the first "pocs", with no empty, "." or ".." segment, no backslash and no
+// NUL. The scorer reads any path under the run directory; this reads only
+// the engine's pocs/ ones.
+func pocPathForm(rel string) bool {
+	if rel == "" || strings.ContainsAny(rel, "\x00\\") || strings.HasPrefix(rel, "/") {
+		return false
 	}
 	parts := strings.Split(rel, "/")
 	if len(parts) < 2 || parts[0] != "pocs" {
-		return "", false
+		return false
 	}
 	for _, s := range parts {
 		if s == "" || s == "." || s == ".." {
-			return "", false
+			return false
 		}
 	}
-	p := dir
-	for _, s := range parts[:len(parts)-1] {
-		p = filepath.Join(p, s)
-		if st, err := os.Lstat(p); err != nil || !st.IsDir() {
-			return "", false
-		}
-	}
-	return filepath.Join(p, parts[len(parts)-1]), true
+	return true
 }
 
-// readPoCRoute reads the file at p, confined (confinedPoC), at most limit
-// bytes, and returns the URL the scorer takes from it: that of the first
-// request with one, else the victim page's, raw, cut to one byte past
-// MaxRouteRawBytes so a longer one stays one that grouping refuses. n is
-// the bytes read, for the budget. "" for a file it cannot read, that is
-// over limit or that is not JSON of the shape of pocFile.
-func readPoCRoute(p string, limit int64) (url string, n int64) {
+// openPoC opens rel, a poc_path of the form pocPathForm, in root, the run
+// directory. root makes leaving the run directory impossible, by a link
+// too, even if the directories change between the checks and the open; the
+// rules inside it are the views': each directory on the way must be a real
+// directory in its own right, not a symlink (a link that stays in the run
+// directory is refused too), and the file a regular one, opened without
+// following a final symlink (openNoFollowIn).
+func openPoC(root *os.Root, rel string) (*os.File, error) {
+	parts := strings.Split(rel, "/")
+	for i := 1; i < len(parts); i++ {
+		st, err := root.Lstat(strings.Join(parts[:i], "/"))
+		if err != nil {
+			return nil, err
+		}
+		if !st.IsDir() {
+			return nil, fmt.Errorf("%w: pocs path element is %s", ErrNotRegular, DescribeType(st.Mode()))
+		}
+	}
+	st, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: it is %s", ErrNotRegular, DescribeType(st.Mode()))
+	}
+	f, err := openNoFollowIn(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() {
+		_ = f.Close()
+		if err == nil {
+			err = fmt.Errorf("%w: it is %s", ErrNotRegular, DescribeType(fst.Mode()))
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// readPoCRoute reads rel (openPoC) in root, at most limit bytes, and
+// returns the URL the scorer takes from it: that of the first request with
+// one, else the victim page's, raw, cut to one byte past MaxRouteRawBytes so
+// a longer one stays one that grouping refuses. n is the bytes read, for
+// the budget. "" for a file it cannot read, that is over limit or that is
+// not JSON of the shape of pocFile.
+func readPoCRoute(root *os.Root, rel string, limit int64) (url string, n int64) {
 	if limit <= 0 {
 		return "", 0
 	}
-	b, err := ReadFile(p, limit)
+	f, err := openPoC(root, rel)
+	if err != nil {
+		return "", 0
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(LimitReader(f, limit))
 	n = int64(len(b))
 	if err != nil {
 		return "", n

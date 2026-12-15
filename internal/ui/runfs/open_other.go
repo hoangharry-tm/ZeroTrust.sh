@@ -20,3 +20,9 @@ func openNoFollow(path string) (*os.File, error) {
 	}
 	return os.Open(path) //nolint:gosec // G304: a fixed name inside the run directory the caller chose
 }
+
+// openNoFollowIn is openNoFollow for name inside root; the caller has
+// checked with Lstat that it is a regular file and checks the opened file.
+func openNoFollowIn(root *os.Root, name string) (*os.File, error) {
+	return root.Open(name)
+}

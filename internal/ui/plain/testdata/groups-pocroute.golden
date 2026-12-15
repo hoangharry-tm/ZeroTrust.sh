@@ -42,7 +42,7 @@
    1:06  report    complete       2.0s
                    run.json       14 confirmed of 14 candidates
                    grouped        14 confirmed · 8 distinct by class and route
-                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it.
+                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with no route field and no title path takes the first request URL (else the victim page) of its PoC file; the class is taken from the route or title when one of the benchmark's rules names it.
                    grouped        1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded.
                    group          authz  /api/notes/{id}  5 candidates
                    member         canary   20261201-090000-gr06-001  authz  /api/notes/{note_id}

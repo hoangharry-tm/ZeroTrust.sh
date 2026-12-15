@@ -118,7 +118,8 @@ The key is a class and a route, both normalised for counting duplicates:
   is dropped with the query, never taken for the route's host;
 - with no recorded route, or one that normalises to nothing (a query alone,
   such as `?id=1`), the first path in the candidate's title is used;
-  with none there either, and no recorded route at all, the route is the URL
+  with none there either, and the recorded route field empty (a route that is
+  there but normalises to nothing never reads the PoC), the route is the URL
   of the first request of the candidate's PoC file (the file `run.json`'s
   `poc_path` names; its victim page when it has no request), normalised the
   same way, and the member is listed with no route. A route is looked for in
@@ -136,6 +137,9 @@ Without a valid `run.json` (a live run, or a replay whose `run.json` is
 missing or invalid) the tui uses the candidate's first `candidate_submitted`
 event. The engine writes both from the same finding, so they differ only when
 the files were cut short or changed; `run.json` wins once it can be shown.
+The PoC route above needs `run.json`, so the live tui keys a finding with no
+route and no path in its title on the title until the run ends, and its
+groups can change then.
 
 A group's row shows the normalised class and route. Its details say they are
 normalised and list every member's ID with the class and route that member
@@ -148,8 +152,8 @@ replay prints groups only when it has `run.json`, as it does the confirmed
 count.
 
 M is the scorer's distinct count over the same confirmed findings, with three
-differences. The first and third can make M larger than the scorer's count,
-the second smaller:
+differences. The first can make M larger than the scorer's count, the
+second smaller, and the third either:
 
 - a candidate is never grouped, and counts as its own distinct finding, when
   its recorded class, route or title would not be shown as recorded: cut by a
@@ -163,11 +167,16 @@ the second smaller:
   the unconfirmed list is not counted as confirmed. The scorer reads the list
   as written, so it counts those entries, and its N and M can both be higher;
 - the PoC file for the route above is read only when `poc_path` is a relative
-  `pocs/…` path with no `..`, empty segment, backslash or symlink on the way
-  (the scorer reads any path under the run directory), at most 16 MiB a file
-  and 64 MiB for all of them. A PoC the views will not read, or cannot read
-  (missing, over the cap, not JSON of that shape), leaves the key on the
-  title, so a finding the scorer keys by that file's route may count apart.
+  `pocs/…` path with no `..`, empty segment or backslash, and no symlink on
+  the way or at the end, even one that stays in the run directory (the scorer
+  follows links and reads any path under the run directory), at most 16 MiB a
+  file and 64 MiB for all of them. A PoC the views will not read, or cannot
+  read (missing, over the cap, over the budget, not JSON of that shape),
+  leaves the key on the title, silently: it is not counted in the note of the
+  first difference, and the scorer says nothing of a file it cannot read
+  either. That can merge findings the scorer keeps apart (two findings with
+  one title whose PoCs are links to files with different URLs) or keep apart
+  findings the scorer merges (one PoC the views read and one they do not).
   A PoC URL whose text would not be shown as recorded, as in the first
   difference, is never grouped on.
 

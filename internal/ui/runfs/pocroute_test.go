@@ -213,6 +213,19 @@ func TestPoCRouteConfined(t *testing.T) {
 			}
 			return "pocs/sub/x.json"
 		}, ""},
+		{"symlink subdirectory of pocs that stays in the run directory", func(t *testing.T, _, run string) string {
+			writeFile(t, filepath.Join(run, "inside", "x.json"), pocBody)
+			if err := os.Symlink(filepath.Join("..", "inside"), filepath.Join(run, "pocs", "in")); err != nil {
+				t.Skip(err)
+			}
+			return "pocs/in/x.json"
+		}, ""},
+		{"symlink file that stays in the run directory", func(t *testing.T, _, run string) string {
+			if err := os.Symlink("ok.json", filepath.Join(run, "pocs", "same.json")); err != nil {
+				t.Skip(err)
+			}
+			return "pocs/same.json"
+		}, ""},
 		{"corrupt JSON", func(t *testing.T, _, run string) string {
 			writeFile(t, filepath.Join(run, "pocs", "bad.json"), `{"poc":{"requests":[`)
 			return "pocs/bad.json"
@@ -352,7 +365,12 @@ func TestPoCRouteHostileURL(t *testing.T) {
 	run := t.TempDir()
 	long := "/" + strings.Repeat("a", 3*MaxRouteRawBytes)
 	writeFile(t, filepath.Join(run, "pocs", "a.json"), `{"poc":{"requests":[{"url":"`+long+`"}]}}`)
-	if u, _ := readPoCRoute(filepath.Join(run, "pocs", "a.json"), MaxPoCFileBytes); len(u) != MaxRouteRawBytes+1 {
+	root, err := os.OpenRoot(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if u, _ := readPoCRoute(root, "pocs/a.json", MaxPoCFileBytes); len(u) != MaxRouteRawBytes+1 {
 		t.Errorf("a %d byte URL kept at %d bytes", len(long), len(u))
 	}
 }

@@ -192,12 +192,13 @@ type Grouping struct {
 // the views count the confirmed list after the rules every view applies to
 // run.json (RunJSON: a repeated ID is listed once, an ID in both lists is
 // not confirmed), where the scorer reads the list as written; and a PoC
-// route is read only from a poc_path of the form pocs/<name> that no
-// symlink leads out of the run directory (confinedPoC), within the PoC
-// file cap and one total read budget, where the scorer reads any path
-// under the run directory without a cap. A finding whose file the views
-// will not read is keyed on its title, as the scorer keys one whose file it
-// cannot read.
+// route is read only from a poc_path of the form pocs/<name> (pocPathForm)
+// with no symlink on the way, a link that stays in the run directory
+// included, and at the end (openPoC), within the PoC file cap and one total
+// read budget, where the scorer follows links and reads any path under the
+// run directory without a cap. A finding whose file the views will not read
+// is keyed on its title, silently, as the scorer keys one whose file it
+// cannot read; that can make M larger or smaller than the scorer's.
 func Groups(ids []GroupID) Grouping {
 	g := Grouping{Of: make([]int, len(ids))}
 	members := map[string][]int{}
@@ -268,7 +269,7 @@ func GroupCountText(n int) string {
 
 // GroupKeyNote is how every view says what a group's class and route
 // are: the benchmark scorer's, not as any member recorded them.
-const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it."
+const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with no route field and no title path takes the first request URL (else the victim page) of its PoC file; the class is taken from the route or title when one of the benchmark's rules names it."
 
 // GroupNote is each view's gloss on a group: grouping is for reading, and
 // hides nothing.

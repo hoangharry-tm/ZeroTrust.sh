@@ -8,16 +8,16 @@
 │ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments and whole-segment placeholders │
 │ report      done                      2.0s ││            ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate     │
 │ notes       5 notes                        ││            with no route, or one that becomes empty, takes the first path in its title,    │
-│                                            ││            and one with neither takes the URL of its PoC file's first request; the class   │
-│ AGENT         TIME                   TOOLS ││            is taken from the route or title when one of the benchmark's rules names it.    │
-│ authz         ━━━━━━━━━━━━━━━━━   0:05   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
-│ ssti          ━━━━━━━──────────   0:02   0 ││            own, and run.json lists every one.                                              │
-│ ssrf          ━━━━━━━━━━━━━╸───   0:04   0 ││ MEMBERS    20261201-090000-gr06-001 · authz · /api/notes/{note_id}                         │
+│                                            ││            and one with no route field and no title path takes the first request URL (else │
+│ AGENT         TIME                   TOOLS ││            the victim page) of its PoC file; the class is taken from the route or title    │
+│ authz         ━━━━━━━━━━━━━━━━━   0:05   0 ││            when one of the benchmark's rules names it.                                     │
+│ ssti          ━━━━━━━──────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│ ssrf          ━━━━━━━━━━━━━╸───   0:04   0 ││            own, and run.json lists every one.                                              │
+│                                            ││ MEMBERS    20261201-090000-gr06-001 · authz · /api/notes/{note_id}                         │
 │                                            ││            20261201-090000-gr06-002 · authz · /api/notes/<id>                              │
 │                                            ││            20261201-090000-gr06-003 · authz · /api/notes/<int:note_id>                     │
 │                                            ││            20261201-090000-gr06-004 · authz · GET /api/notes/7                             │
 │                                            ││            20261201-090000-gr06-005 · authz · (no route)                                   │
-│                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │

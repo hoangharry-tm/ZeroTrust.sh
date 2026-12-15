@@ -8,9 +8,10 @@
 │ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments and whole-segment placeholders │
 │ report      done                      2.0s ││            ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate     │
 │                                            ││            with no route, or one that becomes empty, takes the first path in its title,    │
-│ AGENT         TIME                   TOOLS ││            and one with neither takes the URL of its PoC file's first request; the class   │
-│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││            is taken from the route or title when one of the benchmark's rules names it.    │
-│ ssti          ─────────────────   0:00   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│ AGENT         TIME                   TOOLS ││            and one with no route field and no title path takes the first request URL (else │
+│ injection     ━━━━━━━━━━━━━━━━━   0:24   0 ││            the victim page) of its PoC file; the class is taken from the route or title    │
+│ ssti          ─────────────────   0:00   0 ││            when one of the benchmark's rules names it.                                     │
+│                                            ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
 │                                            ││            own, and run.json lists every one.                                              │
 │                                            ││ MEMBERS    20261201-090000-gr03-001 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-002 · injection · (no route)                               │
@@ -23,8 +24,7 @@
 │                                            ││            20261201-090000-gr03-009 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-010 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr03-011 · injection · (no route)                               │
-│                                            ││            20261201-090000-gr03-012 · injection · (no route)                               │
-│                                            ││   ↓ 43 more                                                                                │
+│                                            ││   ↓ 44 more                                                                                │
 │                                            ││                                                                                            │
 │                                            ││ ⏎ → shows its members                                                                      │
 └────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘

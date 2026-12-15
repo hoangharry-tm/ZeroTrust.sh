@@ -9,17 +9,17 @@
 │ report      done                  2.0s ││            segments and whole-segment placeholders ({id}, <id>,            │
 │ notes       5 notes                    ││            <int:name>) become {id} and a trailing slash goes; a candidate  │
 │                                        ││            with no route, or one that becomes empty, takes the first path  │
-│ AGENT         TIME               TOOLS ││            in its title, and one with neither takes the URL of its PoC     │
-│ authz         ━━━━━━━━━━━━━   0:05   0 ││            file's first request; the class is taken from the route or      │
-│ ssti          ━━━━━────────   0:02   0 ││            title when one of the benchmark's rules names it.               │
-│ ssrf          ━━━━━━━━━━╸──   0:04   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│ AGENT         TIME               TOOLS ││            in its title, and one with no route field and no title path     │
+│ authz         ━━━━━━━━━━━━━   0:05   0 ││            takes the first request URL (else the victim page) of its PoC   │
+│ ssti          ━━━━━────────   0:02   0 ││            file; the class is taken from the route or title when one of    │
+│ ssrf          ━━━━━━━━━━╸──   0:04   0 ││            the benchmark's rules names it.                                 │
+│                                        ││ NOTE       Grouped for reading only: each candidate was submitted and      │
 │                                        ││            confirmed on its own, and run.json lists every one.             │
 │                                        ││ MEMBERS    20261201-090000-gr06-001 · authz · /api/notes/{note_id}         │
 │                                        ││            20261201-090000-gr06-002 · authz · /api/notes/<id>              │
 │                                        ││            20261201-090000-gr06-003 · authz · /api/notes/<int:note_id>     │
 │                                        ││            20261201-090000-gr06-004 · authz · GET /api/notes/7             │
 │                                        ││            20261201-090000-gr06-005 · authz · (no route)                   │
-│                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
