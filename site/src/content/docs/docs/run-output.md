@@ -146,7 +146,8 @@ smaller:
   view's length cap, with whitespace at either end, or holding a control
   character, an escape sequence or a format character. Two such values can
   read alike while differing in what is not shown, so the views do not count
-  them as one where the scorer would;
+  them as one where the scorer would. Each view then says how many confirmed
+  candidates are counted on their own for this reason;
 - the views count `run.json`'s confirmed list after the rules every view
   applies to it: an ID listed twice counts once, and an ID that is also in
   the unconfirmed list is not counted as confirmed. The scorer reads the list

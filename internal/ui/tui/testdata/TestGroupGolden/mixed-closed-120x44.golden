@@ -11,7 +11,7 @@
 │ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
 │ injection     ━━━━━━━━━━━━━   0:23   0 ││            names it.                                                       │
 │ ssrf          ━────────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
-│ xss           ━━━──────────   0:05   0 ││            confirmed on its own, and run.json lists every one.             │
+│ xss           ━━╸──────────   0:04   0 ││            confirmed on its own, and run.json lists every one.             │
 │ authz         ╸────────────   0:01   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │
 │                                        ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SE │
 │                                        ││            LECT%20secret,2%20FROM%20secrets--                              │

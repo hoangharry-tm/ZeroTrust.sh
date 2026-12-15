@@ -1,19 +1,19 @@
 {
  "id": "20261201-090000-gr01-006",
- "class": "xss",
+ "class": "injection",
  "title": "Reflected XSS in /reflect",
  "severity": "high",
  "cwe": "",
  "location": {
   "file": "app/app.py",
   "line": 15,
-  "route": "/reflect?q=<script>"
+  "route": "/reflect?q=%3Csvg%3E"
  },
  "poc": {
   "requests": [
    {
     "method": "GET",
-    "url": "http://zt-target:5000/reflect?q=a"
+    "url": "http://zt-target:5000/reflect?q=b"
    }
   ],
   "expect": [
@@ -24,10 +24,10 @@
   "verdict": "confirmed",
   "evidence": [
    {
-    "kind": "browser",
-    "description": "fixture evidence from the browser oracle"
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
    }
   ]
  },
- "specialist": "exploit-xss"
+ "specialist": "exploit-injection"
 }

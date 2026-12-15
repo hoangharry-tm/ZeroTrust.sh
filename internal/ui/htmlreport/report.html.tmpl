@@ -17,6 +17,7 @@
     <div class="mark"><span class="wm">ZeroTrust.sh</span><span class="faint">run report</span></div>
     <h1>{{.Heading}}</h1>
     <p class="sub">{{.Subheading}}</p>{{- with .GroupSummary}}
+    <p class="sub">{{.}}</p>{{end}}{{- with .GroupRefused}}
     <p class="sub">{{.}}</p>{{end}}
   </div>
   <div class="rid">{{(index .Summary 0).Value}}</div>

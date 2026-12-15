@@ -7,7 +7,7 @@
 │ confirm  done      20.0s ││                                                  │
 │ teardown done       2.0s ││                                                  │
 │ report   done       2.0s ││                                                  │
-│                          ││                                                  │
+│ notes    1 note          ││                                                  │
 │ a  agents                ││ canary  CONFIRMED  PoC request 1, agent-written …│
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 ┏━ CANDIDATES  21  21 confirmed · 19 distinct by class and route ━━━━━━━━━━━━━━┓

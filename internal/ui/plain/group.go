@@ -42,6 +42,9 @@ func (r *Renderer) groups(j *RunJSON) {
 	}
 	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("grouped", theme.VerdictWidth)), sum)
 	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("grouped", theme.VerdictWidth)), runfs.GroupKeyNote)
+	if n := g.RefusedNote(); n != "" {
+		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("grouped", theme.VerdictWidth)), n)
+	}
 	for _, grp := range g.Groups {
 		parts := []string{sanitize.Line(grp.ClassText()), r.paint(theme.ANSI.Muted, sanitize.Line(grp.RouteText())),
 			runfs.GroupCountText(len(grp.Members))}

@@ -327,6 +327,12 @@ func (m *model) eachNote(fn func(note)) {
 	if m.st.unknown > 0 {
 		fn(note{Kind: "display", Text: runfs.UnknownKindsNote(m.st.unknown)})
 	}
+	// Under a group summary, how many confirmed candidates count on their
+	// own because their text is not shown as recorded, as plain and
+	// report.html say it under theirs.
+	if n := m.grouping().RefusedNote(); n != "" {
+		fn(note{Kind: "display", Text: n})
+	}
 	for _, n := range m.arts.grants {
 		fn(n)
 	}
@@ -426,6 +432,9 @@ func (m *model) notes() []note {
 // hasNotes reports whether there is any note, without building them.
 func (m *model) hasNotes() bool {
 	if len(m.st.notes) > 0 || len(m.arts.grants) > 0 || m.dropped > 0 || m.st.unknown > 0 {
+		return true
+	}
+	if m.grouping().RefusedNote() != "" {
 		return true
 	}
 	// A note only counted has kept notes before it, shown whenever it

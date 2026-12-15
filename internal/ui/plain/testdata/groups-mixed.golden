@@ -10,13 +10,13 @@
    0:12  attack    submitted      injection   SQL injection in /items via id  /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--
    0:13  attack    submitted      ssrf        SSRF in /fetch  /fetch?url=x
    0:14  attack    submitted      injection   SQL injection in /items via id  /Items/
-   0:15  attack    submitted      xss         Reflected XSS in /reflect  /reflect?q=<script>
-   0:16  attack    submitted      injection   Reflected XSS in /reflect  /reflect?q=%3Csvg%3E
+   0:15  attack    submitted      injection   Reflected XSS in /reflect  /reflect?q=%3Csvg%3E
+   0:16  attack    submitted      xss         Reflected XSS in /reflect  /reflect?q=<script>
    0:17  attack    submitted      xss         Reflected XSS in /reflect  /reflect
    0:18  attack    submitted      xss         XSS in search  /search?q=1
    0:19  attack    submitted      xss         XSS in search  /search?q=2
    0:20  attack    submitted      xss         XSS in search  /search?q=1
-   0:21  attack    submitted      injection   SQL injection in a spaced path  /a%20b
+   0:21  attack    submitted      Injection   SQL injection in a spaced path  /a%20b
    0:22  attack    submitted      injection   SQL injection in a spaced path  /a b
    0:23  attack    submitted      injection   SQL injection in a spaced path  /A%20B
    0:24  attack    submitted      injection   Blind SQL injection, time based
@@ -36,13 +36,13 @@
    0:42  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
    0:42  confirm   CONFIRMED      ssrf        oob      SSRF in /fetch  confirmed by the oob oracle (fixture)
    0:43  confirm   CONFIRMED      injection   canary   SQL injection in /items via id  confirmed by the canary oracle (fixture)
-   0:44  confirm   CONFIRMED      xss         browser  Reflected XSS in /reflect  confirmed by the browser oracle (fixture)
    0:44  confirm   CONFIRMED      injection   canary   Reflected XSS in /reflect  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      xss         browser  Reflected XSS in /reflect  confirmed by the browser oracle (fixture)
    0:45  confirm   CONFIRMED      xss         browser  Reflected XSS in /reflect  confirmed by the browser oracle (fixture)
    0:46  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
    0:46  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
    0:47  confirm   CONFIRMED      xss         browser  XSS in search  confirmed by the browser oracle (fixture)
-   0:47  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      Injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
    0:48  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
    0:49  confirm   CONFIRMED      injection   canary   SQL injection in a spaced path  confirmed by the canary oracle (fixture)
    0:49  confirm   CONFIRMED      injection   canary   Blind SQL injection, time based  confirmed by the canary oracle (fixture)
@@ -69,15 +69,15 @@
                    member         canary   20261201-090000-gr01-005  injection  /Items/
                    member         canary   20261201-090000-gr01-024  injection  POST /items
                    group          xss  /reflect  3 candidates
-                   member         browser  20261201-090000-gr01-006  xss  /reflect?q=<script>
-                   member         canary   20261201-090000-gr01-007  injection  /reflect?q=%3Csvg%3E
+                   member         canary   20261201-090000-gr01-006  injection  /reflect?q=%3Csvg%3E
+                   member         browser  20261201-090000-gr01-007  xss  /reflect?q=<script>
                    member         browser  20261201-090000-gr01-008  xss  /reflect
                    group          xss  /search  3 candidates
                    member         browser  20261201-090000-gr01-009  xss  /search?q=1
                    member         browser  20261201-090000-gr01-010  xss  /search?q=2
                    member         browser  20261201-090000-gr01-011  xss  /search?q=1
                    group          injection  /a%20b  3 candidates
-                   member         canary   20261201-090000-gr01-012  injection  /a%20b
+                   member         canary   20261201-090000-gr01-012  Injection  /a%20b
                    member         canary   20261201-090000-gr01-013  injection  /A%20b
                    member         canary   20261201-090000-gr01-014  injection  /A%20B
                    group          injection  title: blind sql injection, time based  3 candidates

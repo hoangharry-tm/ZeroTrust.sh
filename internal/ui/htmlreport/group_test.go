@@ -63,14 +63,18 @@ func TestGroupCountsAndMembers(t *testing.T) {
 	for _, want := range []string{
 		`<p class="sub">21 confirmed of 24 candidates</p>`,
 		`<p class="sub">21 confirmed · 7 distinct by class and route</p>`,
-		// The key, normalised, on the group's row.
+		// The key, normalised, on the group's row: the class the route
+		// names, not the first member's mislabelled "injection" (006), nor
+		// the first member's capitalised "Injection" (012).
 		`<span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>xss</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/reflect</span>`,
+		`<span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>injection</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/a%20b</span>`,
 		`<span class="vh">Route, normalised for counting duplicates: </span>/api/notes/{id}</span>`,
 		`<span class="vh">Route, normalised for counting duplicates: </span>title: blind sql injection, time based</span>`,
 		`<p class="muted">` + html.EscapeString(runfs.GroupKeyNote) + `</p>`,
 		// Each member as it recorded its class and route.
 		`<ul class="plain mono small"><li>20261201-090000-gr01-001 · injection · /items?id=1&#39;</li><li>20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--</li><li>20261201-090000-gr01-005 · injection · /Items/</li><li>20261201-090000-gr01-024 · injection · POST /items</li></ul>`,
-		`<ul class="plain mono small"><li>20261201-090000-gr01-006 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-007 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>`,
+		`<ul class="plain mono small"><li>20261201-090000-gr01-006 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-007 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>`,
+		`<ul class="plain mono small"><li>20261201-090000-gr01-012 · Injection · /a%20b</li>`,
 		`<li>20261201-090000-gr01-015 · injection · (no route)</li>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -84,9 +88,26 @@ func TestGroupCountsAndMembers(t *testing.T) {
 	if n := strings.Count(page, `<span class="vh">Candidate: </span>`); n != 24 {
 		t.Errorf("%d candidate rows, want 24", n)
 	}
+	if strings.Contains(page, "counted on their own") {
+		t.Error("a run that refuses no confirmed candidate says it refused some")
+	}
 	page = writeReport(t, copyDir(t, groupDir("none")))
 	if strings.Contains(page, "distinct by class and route") || strings.Contains(page, "in this group") {
 		t.Error("a run with no group shows grouping")
+	}
+}
+
+// TestGroupRefusedNote: when a run groups and some confirmed candidates
+// are refused grouping because their text cannot be shown as recorded,
+// the masthead says how many, under the summary, as the other views do.
+func TestGroupRefusedNote(t *testing.T) {
+	page := writeReport(t, copyDir(t, groupDir("hostile")))
+	want := `<p class="sub">18 confirmed candidates are counted on their own because their class, route or title cannot be shown as recorded.</p>`
+	if !strings.Contains(page, want) {
+		t.Errorf("page lacks %s", want)
+	}
+	if i, j := strings.Index(page, "distinct by class and route"), strings.Index(page, want); i < 0 || j < i {
+		t.Error("the refused note is not under the summary")
 	}
 }
 

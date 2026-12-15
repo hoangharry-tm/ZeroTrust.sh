@@ -1,6 +1,6 @@
 {
  "id": "20261201-090000-gr01-012",
- "class": "injection",
+ "class": "Injection",
  "title": "SQL injection in a spaced path",
  "severity": "high",
  "cwe": "",

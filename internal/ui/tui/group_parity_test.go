@@ -62,6 +62,8 @@ var (
 	htmlGroupRe   = regexp.MustCompile(`(?s)<dt class="lab">Class</dt><dd>(.*?)</dd></div><div><dt class="lab">Route</dt><dd>(.*?)</dd>.*?<ul class="plain mono small">(.*?)</ul>`)
 	htmlSummaryRe = regexp.MustCompile(`<p class="sub">([^<]*distinct by class and route)</p>`)
 	plainSummary  = regexp.MustCompile(`(?m)^ +grouped +(.*)$`)
+	htmlRefusedRe = regexp.MustCompile(`<p class="sub">([^<]*counted on their own[^<]*)</p>`)
+	plainRefused  = regexp.MustCompile(`(?m)^ +grouped +(.*counted on their own.*)$`)
 	plainGroupRe  = regexp.MustCompile(`^ +group +(.*)$`)
 	plainMemberRe = regexp.MustCompile(`^ +member +\S+ +(.*)$`)
 )
@@ -139,6 +141,24 @@ func TestGroupParity(t *testing.T) {
 			}
 			if (ts == "") != (n == 0) {
 				t.Errorf("summary %q with %d groups", ts, n)
+			}
+			// The same note on the confirmed candidates refused grouping,
+			// or none in every view.
+			var tr string
+			m.eachNote(func(n note) {
+				if strings.Contains(n.Text, "counted on their own") {
+					tr = n.Text
+				}
+			})
+			var pr, lr string
+			if mm := htmlRefusedRe.FindStringSubmatch(reportPage(t, dir)); mm != nil {
+				pr = html.UnescapeString(mm[1])
+			}
+			if mm := plainRefused.FindStringSubmatch(plainGroupReplay(t, dir, name)); mm != nil {
+				lr = mm[1]
+			}
+			if tr != pr || tr != lr || (tr != "") != (name == "hostile") {
+				t.Errorf("refused notes differ: TUI %q, report.html %q, plain %q", tr, pr, lr)
 			}
 			// The TUI's title shows the summary, as the others do.
 			if ts != "" && !strings.Contains(plain(m.render()), ts) {

@@ -151,6 +151,10 @@ type Grouping struct {
 	// keys among them, each one that is never grouped counting as its
 	// own.
 	Confirmed, Distinct int
+	// Refused counts the confirmed candidates CandidateGroupID gave no
+	// key: their class, route or title is not shown as recorded, so each
+	// counts on its own (RefusedNote).
+	Refused int
 	// Groups are the groups, in the order of their first members.
 	Groups []Group
 	// Of is the index into Groups of each candidate's group, -1 for none.
@@ -179,6 +183,7 @@ func Groups(ids []GroupID) Grouping {
 		g.Confirmed++
 		if id.Key == "" {
 			g.Distinct++
+			g.Refused++
 			continue
 		}
 		if _, ok := members[id.Key]; !ok {
@@ -210,6 +215,20 @@ func (g Grouping) Summary() string {
 		return ""
 	}
 	return strconv.Itoa(g.Confirmed) + " confirmed · " + strconv.Itoa(g.Distinct) + " distinct by class and route"
+}
+
+// RefusedNote is the line every view shows under its summary when some
+// confirmed candidates were refused a key (Refused), so the reader knows
+// why M can exceed the scorer's count. It is "" when there is no summary
+// or nothing was refused.
+func (g Grouping) RefusedNote() string {
+	if len(g.Groups) == 0 || g.Refused == 0 {
+		return ""
+	}
+	if g.Refused == 1 {
+		return "1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded."
+	}
+	return strconv.Itoa(g.Refused) + " confirmed candidates are counted on their own because their class, route or title cannot be shown as recorded."
 }
 
 // GroupCountText is a group's size in words: "52 candidates".

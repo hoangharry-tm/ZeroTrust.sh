@@ -51,6 +51,10 @@ type page struct {
 	// GroupSummary follows Subheading when some confirmed candidates
 	// group (runfs.Grouping.Summary); "" when none does.
 	GroupSummary string
+	// GroupRefused follows GroupSummary when some confirmed candidates
+	// count on their own because their text is not shown as recorded
+	// (runfs.Grouping.RefusedNote).
+	GroupRefused string
 }
 
 // kv is one labelled value. An empty Value renders as a faint em dash.
@@ -492,7 +496,7 @@ func build(in *inputs) page {
 	}
 
 	ix := in.ix
-	p.Findings, p.GroupSummary = groupFindings(buildFindings(in, ix), r.RunID)
+	p.Findings, p.GroupSummary, p.GroupRefused = groupFindings(buildFindings(in, ix), r.RunID)
 	p.AnyConfirmed = len(r.Confirmed) > 0
 	p.Stages = buildStages(r)
 	p.Env = buildEnv(r)
@@ -1023,16 +1027,17 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 // groupFindings folds the findings table's confirmed findings into groups
 // by the rule every view shares (runfs.Groups), in the table's order: a
 // group's row where its first member was, its members inside it in their
-// order, every other finding as it was. It returns the table and the
-// summary line for the masthead, "" when nothing groups.
-func groupFindings(fs []findingView, runID string) ([]findingView, string) {
+// order, every other finding as it was. It returns the table, the
+// summary line for the masthead and the refused-candidates line under it,
+// each "" when nothing groups.
+func groupFindings(fs []findingView, runID string) ([]findingView, string, string) {
 	ids := make([]runfs.GroupID, len(fs))
 	for i, f := range fs {
 		ids[i] = f.gid
 	}
 	g := runfs.Groups(ids)
 	if len(g.Groups) == 0 {
-		return fs, ""
+		return fs, "", ""
 	}
 	out := make([]findingView, 0, len(fs))
 	for i, f := range fs {
@@ -1064,5 +1069,5 @@ func groupFindings(fs []findingView, runID string) ([]findingView, string) {
 		}
 		out = append(out, findingView{Group: gv})
 	}
-	return out, g.Summary()
+	return out, g.Summary(), g.RefusedNote()
 }

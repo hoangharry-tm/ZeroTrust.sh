@@ -328,3 +328,94 @@ func TestGroupRowTruncation(t *testing.T) {
 	}
 	_ = runfs.GroupMin
 }
+
+// selectGroup selects the candidates-table row of the group whose
+// normalised route is route, and fails if there is none.
+func selectGroup(t *testing.T, m *model, route string) {
+	t.Helper()
+	m.focus = paneCands
+	for range 64 {
+		if it, gr, ok := m.selectedItem(); ok && it.header() && gr.Groups[it.g].Route == route {
+			return
+		}
+		m.key(keyMsg("down"))
+	}
+	t.Fatalf("no group row with route %q", route)
+}
+
+// frameLine is the rendered frame's first line holding all of parts, in
+// order, or "".
+func frameLine(frame string, parts ...string) string {
+	for _, l := range lines(frame) {
+		rest, ok := l, true
+		for _, p := range parts {
+			i := strings.Index(rest, p)
+			if i < 0 {
+				ok = false
+				break
+			}
+			rest = rest[i+len(p):]
+		}
+		if ok {
+			return l
+		}
+	}
+	return ""
+}
+
+// TestGroupClassIsTheKeys: a group's row and its GROUP pane show the
+// class its key normalised, never its first member's recorded class,
+// which may be mislabelled (006 records "injection" on the xss /reflect
+// group) or capitalised (012 records "Injection"); a member's row and the
+// pane's member list keep what that member recorded.
+func TestGroupClassIsTheKeys(t *testing.T) {
+	cases := []struct{ route, class, first, recorded string }{
+		{"/reflect", "xss", "20261201-090000-gr01-006", "injection"},
+		{"/a%20b", "injection", "20261201-090000-gr01-012", "Injection"},
+	}
+	for _, c := range cases {
+		m := groupModel(t, "mixed", 140, 48)
+		selectGroup(t, m, c.route)
+		frame := plain(m.render())
+		if frameLine(frame, "CONFIRMED", " "+c.class+" ", c.route+"  3 candidates") == "" {
+			t.Errorf("%s: no group row with class %q:\n%s", c.route, c.class, frame)
+		}
+		if frameLine(frame, "CLASS", " "+c.class+" ") == "" {
+			t.Errorf("%s: GROUP pane lacks CLASS %q", c.route, c.class)
+		}
+		if frameLine(frame, c.first+" · "+c.recorded+" · ") == "" {
+			t.Errorf("%s: GROUP pane lacks member %s as recorded (%q)", c.route, c.first, c.recorded)
+		}
+		m.key(keyMsg("enter"))
+		frame = plain(m.render())
+		num := strings.TrimLeft(c.first[len(c.first)-3:], "0")
+		if frameLine(frame, " "+num+" CONFIRMED", " "+c.recorded+" ") == "" {
+			t.Errorf("%s: open group lacks member row %s with class %q:\n%s", c.route, num, c.recorded, frame)
+		}
+	}
+}
+
+// TestGroupRefusedNote: when a run groups and some confirmed candidates
+// are refused grouping because their text cannot be shown as recorded,
+// the notes say how many, as plain and report.html say it; with none
+// refused, no such note.
+func TestGroupRefusedNote(t *testing.T) {
+	refused := func(name string) []string {
+		var out []string
+		groupModel(t, name, 120, 44).eachNote(func(n note) {
+			if strings.Contains(n.Text, "counted on their own") {
+				out = append(out, n.Text)
+			}
+		})
+		return out
+	}
+	want := "18 confirmed candidates are counted on their own because their class, route or title cannot be shown as recorded."
+	if got := refused("hostile"); len(got) != 1 || got[0] != want {
+		t.Errorf("hostile: refused notes %q", got)
+	}
+	for _, name := range []string{"mixed", "many", "noevents", "none"} {
+		if got := refused(name); len(got) != 0 {
+			t.Errorf("%s: refused notes %q with none refused", name, got)
+		}
+	}
+}

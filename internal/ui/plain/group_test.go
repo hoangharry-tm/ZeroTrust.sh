@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/events"
+	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -114,5 +115,43 @@ func TestGroupHostileIsInert(t *testing.T) {
 	}
 	if n := strings.Count(out, "\n                   group "); n != 1 {
 		t.Errorf("%d groups, want 1:\n%s", n, out)
+	}
+}
+
+// TestGroupClassIsTheKeys: a group's line shows the class its key
+// normalised, never its first member's recorded class, which may be
+// mislabelled (006 records "injection" on the xss /reflect group) or
+// capitalised (012 records "Injection"); each member line keeps what that
+// member recorded.
+func TestGroupClassIsTheKeys(t *testing.T) {
+	out := replayGroupDir(t, "mixed", false)
+	for _, want := range []string{
+		"group          xss  /reflect  3 candidates\n" +
+			"                   member         canary   20261201-090000-gr01-006  injection  /reflect?q=%3Csvg%3E\n",
+		"group          injection  /a%20b  3 candidates\n" +
+			"                   member         canary   20261201-090000-gr01-012  Injection  /a%20b\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+}
+
+// TestGroupRefusedNote: when a run groups and some confirmed candidates
+// are refused grouping because their text cannot be shown as recorded, a
+// line under the key note says how many; with none refused, no such line.
+func TestGroupRefusedNote(t *testing.T) {
+	out := replayGroupDir(t, "hostile", false)
+	want := "grouped        18 confirmed candidates are counted on their own because their class, route or title cannot be shown as recorded.\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("output lacks %q", want)
+	}
+	if i, j := strings.Index(out, runfs.GroupKeyNote), strings.Index(out, want); i < 0 || j < i {
+		t.Error("the refused note is not under the key note")
+	}
+	for _, name := range []string{"mixed", "many", "noevents", "none"} {
+		if strings.Contains(replayGroupDir(t, name, false), "counted on their own") {
+			t.Errorf("%s: a refused note with none refused", name)
+		}
 	}
 }

@@ -9,9 +9,9 @@ a performance, cost or accuracy figure.
 
 | Directory  | What it covers |
 |------------|----------------|
-| `mixed`    | routes as models record them, keyed as the benchmark scorer keys them: a payload in the query, case and a trailing slash (one `/items` group); a mislabelled class taken from the route (`/reflect`); a decoy route (`/search`); `/api/notes/1`, `/2`, `/3/` as `/api/notes/{id}`; routes that differ only by encoding case; no route and no path in the title (keyed on the title); a pair that stays two rows; a method word in the route; unconfirmed repeats. One candidate's event route differs from its `run.json` route, so its group forms only from `run.json` |
-| `hostile`  | routes, classes and titles with escape sequences, a bidi control, whitespace at an end and over-cap length (never grouped), and a clean class and route made of HTML markup (grouped, and must render inert) |
-| `many`     | 55 confirmed candidates with no route, whose title names one, and one more with a method word in its route |
+| `mixed`    | routes as models record them, keyed as the benchmark scorer keys them: a payload in the query, case, a trailing slash and a leading method word (one `/items` group of four); a mislabelled class taken from the route, on the group's first member (`/reflect`); a capitalised class on a group's first member (`/a%20b`); a decoy route (`/search`); `/api/notes/1`, `/2`, `/3/` as `/api/notes/{id}`; routes that differ only by encoding case; no route and no path in the title (keyed on the title); a pair that stays two rows; unconfirmed repeats. One candidate's event route differs from its `run.json` route, so its group forms only from `run.json` |
+| `hostile`  | routes, classes and titles with escape sequences, a bidi control, whitespace at an end and over-cap length (never grouped, and counted in the views' note on them), and a clean class and route made of HTML markup (grouped, and must render inert) |
+| `many`     | 55 confirmed candidates with no route, whose title names one, and one more on another route, with a method word in it |
 | `noevents` | `run.json` and `pocs/` only, no `events.jsonl` |
 | `none`     | one confirmed candidate and three unconfirmed repeats: nothing groups |
 

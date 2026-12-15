@@ -126,26 +126,26 @@
   },
   {
    "id": "20261201-090000-gr01-006",
-   "class": "xss",
-   "title": "Reflected XSS in /reflect",
-   "severity": "high",
-   "cwe": "",
-   "route": "/reflect?q=<script>",
-   "file": "app/app.py",
-   "line": 15,
-   "specialist": "exploit-xss",
-   "poc_path": "pocs/20261201-090000-gr01-006.json"
-  },
-  {
-   "id": "20261201-090000-gr01-007",
    "class": "injection",
    "title": "Reflected XSS in /reflect",
    "severity": "high",
    "cwe": "",
    "route": "/reflect?q=%3Csvg%3E",
    "file": "app/app.py",
-   "line": 16,
+   "line": 15,
    "specialist": "exploit-injection",
+   "poc_path": "pocs/20261201-090000-gr01-006.json"
+  },
+  {
+   "id": "20261201-090000-gr01-007",
+   "class": "xss",
+   "title": "Reflected XSS in /reflect",
+   "severity": "high",
+   "cwe": "",
+   "route": "/reflect?q=<script>",
+   "file": "app/app.py",
+   "line": 16,
+   "specialist": "exploit-xss",
    "poc_path": "pocs/20261201-090000-gr01-007.json"
   },
   {
@@ -198,7 +198,7 @@
   },
   {
    "id": "20261201-090000-gr01-012",
-   "class": "injection",
+   "class": "Injection",
    "title": "SQL injection in a spaced path",
    "severity": "high",
    "cwe": "",

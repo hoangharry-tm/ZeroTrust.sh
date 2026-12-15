@@ -124,28 +124,13 @@
         <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>xss</dd></div><div><dt class="lab">Route</dt><dd>/reflect</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
-        <ul class="plain mono small"><li>20261201-090000-gr01-006 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-007 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>
+        <ul class="plain mono small"><li>20261201-090000-gr01-006 · injection · /reflect?q=%3Csvg%3E</li><li>20261201-090000-gr01-007 · xss · /reflect?q=&lt;script&gt;</li><li>20261201-090000-gr01-008 · xss · /reflect</li></ul>
         <h4 class="lab sub-h">Each candidate's evidence</h4>
         <div class="ft">
         <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>006</span><span class="c-cls"><span class="vh">Class: </span>xss</span><span class="c-route"><span class="vh">Route: </span>/reflect</span><span class="c-o"><span class="vh">Proven by: </span>browser</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the browser oracle</span></summary>
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>006</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>/reflect</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
       <div class="fbody"><h3 class="title">Reflected XSS in /reflect</h3>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-006</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:15</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-xss</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-006.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/reflect?q=&lt;script&gt;</dd></div></dl>
-        <h4 class="lab sub-h">Oracle evidence</h4>
-        <div class="scroll"><table class="grid flow evid">
-          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
-          <tbody><tr><td class="mono brk">browser</td><td class="wrap">fixture evidence from the browser oracle</td><td class="empty">—</td></tr></tbody>
-        </table></div>
-        <h4 class="lab sub-h">PoC requests</h4>
-        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET http://zt-target:5000/reflect?q=a</pre></figure></div>
-        <h4 class="lab sub-h">PoC expects</h4>
-        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
-      </div>
-    </details>
-        <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>007</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>/reflect</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
-      <div class="fbody"><h3 class="title">Reflected XSS in /reflect</h3>
-        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-007</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:16</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-injection</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-007.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/reflect?q=%3Csvg%3E</dd></div></dl>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-006</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:15</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-injection</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-006.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/reflect?q=%3Csvg%3E</dd></div></dl>
         <h4 class="lab sub-h">Oracle evidence</h4>
         <div class="scroll"><table class="grid flow evid">
           <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
@@ -153,6 +138,21 @@
         </table></div>
         <h4 class="lab sub-h">PoC requests</h4>
         <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET http://zt-target:5000/reflect?q=b</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>007</span><span class="c-cls"><span class="vh">Class: </span>xss</span><span class="c-route"><span class="vh">Route: </span>/reflect</span><span class="c-o"><span class="vh">Proven by: </span>browser</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the browser oracle</span></summary>
+      <div class="fbody"><h3 class="title">Reflected XSS in /reflect</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-007</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:16</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-xss</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-007.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/reflect?q=&lt;script&gt;</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">browser</td><td class="wrap">fixture evidence from the browser oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET http://zt-target:5000/reflect?q=a</pre></figure></div>
         <h4 class="lab sub-h">PoC expects</h4>
         <ul class="plain mono small"><li>the fixture marker appears</li></ul>
       </div>
@@ -242,11 +242,11 @@
         <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
         <dl class="sum compact"><div><dt class="lab">Class</dt><dd>injection</dd></div><div><dt class="lab">Route</dt><dd>/a%20b</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
         <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
-        <ul class="plain mono small"><li>20261201-090000-gr01-012 · injection · /a%20b</li><li>20261201-090000-gr01-013 · injection · /A%20b</li><li>20261201-090000-gr01-014 · injection · /A%20B</li></ul>
+        <ul class="plain mono small"><li>20261201-090000-gr01-012 · Injection · /a%20b</li><li>20261201-090000-gr01-013 · injection · /A%20b</li><li>20261201-090000-gr01-014 · injection · /A%20B</li></ul>
         <h4 class="lab sub-h">Each candidate's evidence</h4>
         <div class="ft">
         <details class="confirmed">
-      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>012</span><span class="c-cls"><span class="vh">Class: </span>injection</span><span class="c-route"><span class="vh">Route: </span>/a%20b</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>012</span><span class="c-cls"><span class="vh">Class: </span>Injection</span><span class="c-route"><span class="vh">Route: </span>/a%20b</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
       <div class="fbody"><h3 class="title">SQL injection in a spaced path</h3>
         <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr01-012</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:21</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-injection</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr01-012.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/a%20b</dd></div></dl>
         <h4 class="lab sub-h">Oracle evidence</h4>

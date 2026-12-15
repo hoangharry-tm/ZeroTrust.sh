@@ -11,7 +11,7 @@
 │ AGENT         TIME                   TOOLS ││            it.                                                                             │
 │ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
 │ ssrf          ━╸───────────────   0:02   0 ││            own, and run.json lists every one.                                              │
-│ xss           ━━━╸─────────────   0:05   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'                             │
+│ xss           ━━━──────────────   0:04   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'                             │
 │ authz         ╸────────────────   0:01   0 ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2% │
 │                                            ││            20FROM%20secrets--                                                              │
 │                                            ││            20261201-090000-gr01-005 · injection · /Items/                                  │

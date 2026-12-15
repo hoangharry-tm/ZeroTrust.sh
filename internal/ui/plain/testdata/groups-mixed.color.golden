@@ -10,13 +10,13 @@
 \e[90m   0:12\e[0m  \e[2mattack  \e[0m  submitted      injection   SQL injection in /items via id  \e[2m/items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--\e[0m
 \e[90m   0:13\e[0m  \e[2mattack  \e[0m  submitted      ssrf        SSRF in /fetch  \e[2m/fetch?url=x\e[0m
 \e[90m   0:14\e[0m  \e[2mattack  \e[0m  submitted      injection   SQL injection in /items via id  \e[2m/Items/\e[0m
-\e[90m   0:15\e[0m  \e[2mattack  \e[0m  submitted      xss         Reflected XSS in /reflect  \e[2m/reflect?q=<script>\e[0m
-\e[90m   0:16\e[0m  \e[2mattack  \e[0m  submitted      injection   Reflected XSS in /reflect  \e[2m/reflect?q=%3Csvg%3E\e[0m
+\e[90m   0:15\e[0m  \e[2mattack  \e[0m  submitted      injection   Reflected XSS in /reflect  \e[2m/reflect?q=%3Csvg%3E\e[0m
+\e[90m   0:16\e[0m  \e[2mattack  \e[0m  submitted      xss         Reflected XSS in /reflect  \e[2m/reflect?q=<script>\e[0m
 \e[90m   0:17\e[0m  \e[2mattack  \e[0m  submitted      xss         Reflected XSS in /reflect  \e[2m/reflect\e[0m
 \e[90m   0:18\e[0m  \e[2mattack  \e[0m  submitted      xss         XSS in search  \e[2m/search?q=1\e[0m
 \e[90m   0:19\e[0m  \e[2mattack  \e[0m  submitted      xss         XSS in search  \e[2m/search?q=2\e[0m
 \e[90m   0:20\e[0m  \e[2mattack  \e[0m  submitted      xss         XSS in search  \e[2m/search?q=1\e[0m
-\e[90m   0:21\e[0m  \e[2mattack  \e[0m  submitted      injection   SQL injection in a spaced path  \e[2m/a%20b\e[0m
+\e[90m   0:21\e[0m  \e[2mattack  \e[0m  submitted      Injection   SQL injection in a spaced path  \e[2m/a%20b\e[0m
 \e[90m   0:22\e[0m  \e[2mattack  \e[0m  submitted      injection   SQL injection in a spaced path  \e[2m/a b\e[0m
 \e[90m   0:23\e[0m  \e[2mattack  \e[0m  submitted      injection   SQL injection in a spaced path  \e[2m/A%20B\e[0m
 \e[90m   0:24\e[0m  \e[2mattack  \e[0m  submitted      injection   Blind SQL injection, time based
@@ -36,13 +36,13 @@
 \e[90m   0:42\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   SQL injection in /items via id  \e[2mconfirmed by the canary oracle (fixture)\e[0m
 \e[90m   0:42\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  ssrf        oob      SSRF in /fetch  \e[2mconfirmed by the oob oracle (fixture)\e[0m
 \e[90m   0:43\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   SQL injection in /items via id  \e[2mconfirmed by the canary oracle (fixture)\e[0m
-\e[90m   0:44\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Reflected XSS in /reflect  \e[2mconfirmed by the browser oracle (fixture)\e[0m
 \e[90m   0:44\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Reflected XSS in /reflect  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:44\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Reflected XSS in /reflect  \e[2mconfirmed by the browser oracle (fixture)\e[0m
 \e[90m   0:45\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  Reflected XSS in /reflect  \e[2mconfirmed by the browser oracle (fixture)\e[0m
 \e[90m   0:46\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  XSS in search  \e[2mconfirmed by the browser oracle (fixture)\e[0m
 \e[90m   0:46\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  XSS in search  \e[2mconfirmed by the browser oracle (fixture)\e[0m
 \e[90m   0:47\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  xss         browser  XSS in search  \e[2mconfirmed by the browser oracle (fixture)\e[0m
-\e[90m   0:47\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   SQL injection in a spaced path  \e[2mconfirmed by the canary oracle (fixture)\e[0m
+\e[90m   0:47\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  Injection   canary   SQL injection in a spaced path  \e[2mconfirmed by the canary oracle (fixture)\e[0m
 \e[90m   0:48\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   SQL injection in a spaced path  \e[2mconfirmed by the canary oracle (fixture)\e[0m
 \e[90m   0:49\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   SQL injection in a spaced path  \e[2mconfirmed by the canary oracle (fixture)\e[0m
 \e[90m   0:49\e[0m  \e[2mconfirm \e[0m  \e[31mCONFIRMED    \e[0m  injection   canary   Blind SQL injection, time based  \e[2mconfirmed by the canary oracle (fixture)\e[0m
@@ -69,15 +69,15 @@
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-005  injection  \e[2m/Items/\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-024  injection  \e[2mPOST /items\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  group          xss  \e[2m/reflect\e[0m  3 candidates
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-006  xss  \e[2m/reflect?q=<script>\e[0m
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-007  injection  \e[2m/reflect?q=%3Csvg%3E\e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-006  injection  \e[2m/reflect?q=%3Csvg%3E\e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-007  xss  \e[2m/reflect?q=<script>\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-008  xss  \e[2m/reflect\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  group          xss  \e[2m/search\e[0m  3 candidates
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-009  xss  \e[2m/search?q=1\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-010  xss  \e[2m/search?q=2\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  browser  20261201-090000-gr01-011  xss  \e[2m/search?q=1\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  group          injection  \e[2m/a%20b\e[0m  3 candidates
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-012  injection  \e[2m/a%20b\e[0m
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-012  Injection  \e[2m/a%20b\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-013  injection  \e[2m/A%20b\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-014  injection  \e[2m/A%20B\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  group          injection  \e[2mtitle: blind sql injection, time based\e[0m  3 candidates

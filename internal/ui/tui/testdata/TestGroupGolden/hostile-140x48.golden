@@ -7,6 +7,7 @@
 │ confirm     done                     20.0s ││                                                                                            │
 │ teardown    done                      2.0s ││                                                                                            │
 │ report      done                      2.0s ││                                                                                            │
+│ notes       1 note                         ││                                                                                            │
 │                                            ││                                                                                            │
 │ AGENT         TIME                   TOOLS ││                                                                                            │
 │ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││                                                                                            │
@@ -14,7 +15,6 @@
 │ ssrf          ━╸───────────────   0:02   0 ││                                                                                            │
 │ <img src=x o… ━━───────────────   0:03   0 ││                                                                                            │
 │ "exploit-inj… ━╸───────────────   0:02   0 ││                                                                                            │
-│                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │

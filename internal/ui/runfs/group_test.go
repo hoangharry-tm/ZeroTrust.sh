@@ -180,6 +180,20 @@ func TestGroupsCountAndOrder(t *testing.T) {
 	if got, want := g.Summary(), "8 confirmed · 5 distinct by class and route"; got != want {
 		t.Errorf("Summary %q, want %q", got, want)
 	}
+	if got, want := g.RefusedNote(), "3 confirmed candidates are counted on their own because their class, route or title cannot be shown as recorded."; g.Refused != 3 || got != want {
+		t.Errorf("Refused %d, RefusedNote %q", g.Refused, got)
+	}
+	one := Groups(append(ids[:10:10], named("injection", "/x\u001b[2m", "x")))
+	if got := one.RefusedNote(); !strings.HasPrefix(got, "4 confirmed") {
+		t.Errorf("RefusedNote %q", got)
+	}
+	if got := Groups([]GroupID{named("a", "/a", "a"), named("a", "/a", "a"), named("a", "/a", "a"), named("b", "/b\u001b[1m", "b")}).RefusedNote(); got != "1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded." {
+		t.Errorf("RefusedNote for one: %q", got)
+	}
+	// Refused candidates but no group: no summary, so no note.
+	if got := Groups([]GroupID{named("b", "/b\u001b[1m", "b")}).RefusedNote(); got != "" {
+		t.Errorf("RefusedNote without a group: %q", got)
+	}
 	if grp := g.Groups[0]; grp.ClassText() != "injection" || grp.RouteText() != "/items" {
 		t.Errorf("group shows %q %q", grp.ClassText(), grp.RouteText())
 	}
