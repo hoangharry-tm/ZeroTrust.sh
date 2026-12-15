@@ -21,7 +21,7 @@ key or paid account is needed.
 - **An LLM.** Local [Ollama](https://ollama.com) with a model that supports
   tool calling needs no key and costs nothing. On a smaller machine it needs
   a larger context window ([below](#run-it-with-a-local-model)). Hosted
-  providers are covered in the [CLI reference](/docs/cli/#providers-and-spend).
+  providers are covered in the [CLI reference](/docs/cli/#providers-and-cost-cap).
 
 `make tools` uses `bash`, `curl`, `unzip`, `tar` and `sha256sum` or `shasum`.
 

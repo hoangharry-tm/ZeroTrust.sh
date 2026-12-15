@@ -5,4 +5,4 @@
 \e[90m   0:55\e[0m  \e[2moracle  \e[0m  started
 \e[90m   0:58\e[0m  \e[2moracle  \e[0m  complete       \e[90m3.1s   \e[0m
 \e[90m   0:58\e[0m  \e[2mattack  \e[0m  started
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0055 of $2.00  LLM calls 2  tokens 24442 in, 1100 out
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0055 of $2.00 (estimated from configured prices)  LLM calls 2  tokens 24442 in, 1100 out

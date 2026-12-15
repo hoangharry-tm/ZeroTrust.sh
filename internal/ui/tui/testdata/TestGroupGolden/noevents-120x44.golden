@@ -7,9 +7,9 @@
 │ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
 │ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
 │ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
-│                                        ││            with no route takes the first path in its title; the class is   │
-│ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
-│                                        ││            names it.                                                       │
+│                                        ││            with no route, or one that becomes empty, takes the first path  │
+│ AGENT         TIME               TOOLS ││            in its title; the class is taken from the route or title when   │
+│                                        ││            one of the benchmark's rules names it.                          │
 │                                        ││ NOTE       Grouped for reading only: each candidate was submitted and      │
 │                                        ││            confirmed on its own, and run.json lists every one.             │
 │                                        ││ MEMBERS    20261201-090000-gr04-001 · injection · (no route)               │

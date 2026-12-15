@@ -94,7 +94,7 @@ func TestGauge(t *testing.T) {
 		{0, "", "────────"},
 		{0.25, "━━", "──────"},
 		{0.3125, "━━╸", "─────"},
-		{0.001, "╸", "───────"}, // anything spent shows
+		{0.001, "╸", "───────"}, // any budget use shows
 		{1, "━━━━━━━━", ""},
 		{2, "━━━━━━━━", ""},
 		{-1, "", "────────"},
@@ -124,7 +124,7 @@ func TestClampFrac(t *testing.T) {
 	}
 }
 
-// TestHeaderAbsurdMoney: spend or budgets no run reports (NaN, ±Inf,
+// TestHeaderAbsurdMoney: estimated costs or budgets no run reports (NaN, ±Inf,
 // negative, ±1e308) show as "invalid" and never widen the header.
 func TestHeaderAbsurdMoney(t *testing.T) {
 	nan, inf := math.NaN(), math.Inf(1)

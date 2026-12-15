@@ -370,8 +370,12 @@ func TestAbsurdUsageIsInvalid(t *testing.T) {
 			}
 		}
 	}
-	if got := usageText(events.Usage{USD: 0.0359, BudgetUSD: 2, LLMCalls: 22, PromptTokens: 161639, OutputTokens: 5973}); got != "$0.0359 of $2.00  LLM calls 22  tokens 161639 in, 5973 out" {
+	if got := usageText(events.Usage{USD: 0.0359, BudgetUSD: 2, LLMCalls: 22, PromptTokens: 161639, OutputTokens: 5973}); got != "$0.0359 of $2.00 (estimated from configured prices)  LLM calls 22  tokens 161639 in, 5973 out" {
 		t.Errorf("a sane usage changed format: %q", got)
+	}
+	// Above zero but under what four decimals show: never "$0.0000".
+	if got := usageText(events.Usage{USD: 0.00004, BudgetUSD: 0.25}); !strings.HasPrefix(got, "<$0.0001 of $0.2500 (estimated") {
+		t.Errorf("a tiny estimate reads %q", got)
 	}
 }
 

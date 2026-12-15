@@ -33,7 +33,7 @@ Exactly one argument, the target's source directory, is required.
 | `--entry-port` | `0` | Override the container port of the target's HTTP entrypoint. `0` means not set; must be in `0`–`65535`. |
 | `--out` | `runs` | Directory to write `<id>/` under. Must not resolve inside the target's source tree. |
 | `--attack-timeout` | `30m0s` | Wall-clock cap on the attack stage (a Go duration such as `45m`). On expiry the attack stage is partial and confirmation still runs. |
-| `--budget-usd` | `0` | Hard spend cap in USD. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
+| `--budget-usd` | `0` | Hard cost cap in USD, estimated from the `--price-*` flags. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--price-input-per-mtok` | `0` | Model price in USD per million input tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--price-output-per-mtok` | `0` | Model price in USD per million output tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--max-llm-calls` | `0` | Cap on LLM calls per agent invocation. `0` leaves the agent framework's default in place; negative values are rejected. |
@@ -42,7 +42,7 @@ Exactly one argument, the target's source directory, is required.
 
 </div>
 
-### Providers and spend
+### Providers and cost cap
 
 - **`ollama`** runs locally and costs nothing. It needs no key, and
   zerotrust refuses `--price-input-per-mtok` or `--price-output-per-mtok`
@@ -51,7 +51,7 @@ Exactly one argument, the target's source directory, is required.
   16384 tokens, start it with a larger one (`OLLAMA_CONTEXT_LENGTH`, below);
   zerotrust cannot set it.
 - **`gemini`, `anthropic`, `openai`** need an API key (`ZT_LLM_API_KEY`, or
-  the provider SDK's own variable when that is unset) and an explicit spend
+  the provider SDK's own variable when that is unset) and an explicit cost
   cap: `--budget-usd` together with both `--price-*` flags, all greater than
   zero, taken from the provider's price list. There is no built-in price
   table; the run refuses to start without them, because the cap is computed
@@ -81,7 +81,7 @@ makes the attack stage partial.
 | --- | --- |
 | `auto` | `tui` when stdin and stdout are both terminals and `TERM` is not `dumb`; otherwise `plain`. |
 | `tui` | Full-screen terminal UI. Fails before the run starts unless stdin and stdout are terminals and `TERM` is not `dumb`. |
-| `plain` | One line per stage start and end, candidate, verdict, gap and warning on stdout. A stage that reports usage a minute or more after it started gets one budget line (spend, LLM calls and tokens so far), and, if any usage was reported, a final budget line closes the output. Coloured only when stdout is a terminal, `TERM` is not `dumb` and `NO_COLOR` is unset or empty. |
+| `plain` | One line per stage start and end, candidate, verdict, gap and warning on stdout. A stage that reports usage a minute or more after it started gets one budget line (estimated cost from the configured prices, LLM calls and tokens so far), and, if any usage was reported, a final budget line closes the output. Coloured only when stdout is a terminal, `TERM` is not `dumb` and `NO_COLOR` is unset or empty. |
 | `none` | Nothing but the final summary. |
 
 Every mode writes the same `runs/<id>/`, including `events.jsonl` and
@@ -170,10 +170,12 @@ to stderr (after the tui exits, in tui mode).
 
 A run directory with no `events.jsonl` at all is shown from `run.json` and
 `pocs/` alone: every candidate with its verdict, oracle and evidence, and the
-run's duration, each stage's status and duration, and the spend and budget as
-`run.json` records them, as `report.html` shows them. There are no agents or
-tool calls and nothing to replay; a value `run.json` does not record shows as
-`—`. The tui's key bar
+run's duration, each stage's status and duration, and the estimated cost and
+budget as `run.json` records them, as `report.html` shows them. There are no
+agents or tool calls and nothing to replay. A value `run.json` does not record
+shows as `—`, as does a duration longer than a week, which only a corrupt time
+gives. A stage the manifest lists twice shows twice, in every view. The tui's
+key bar
 reads `RESULTS` instead of `REPLAY`, and the tui's header and a plain replay say
 `no events.jsonl in this run: results only, no replay`. `--speed` then has no
 effect, and a warning says so if it was given. `run.json` must be present and

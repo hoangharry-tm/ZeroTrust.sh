@@ -1,4 +1,4 @@
- ZeroTrust.sh   testdata/vulnapp  scripted-model                                     elapsed 1:06    budget $0.00 spent 
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                      elapsed 1:06    budget $0.00 est. 
 ┌─ STAGES ───────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────┐
 │ sandbox     done                  2.0s ││ VERDICT    CONFIRMED · each by its own oracle                              │
 │ recon       done                  2.0s ││ CLASS      injection                                                       │
@@ -7,9 +7,9 @@
 │ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
 │ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
 │ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
-│                                        ││            with no route takes the first path in its title; the class is   │
-│ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
-│ injection     ━━━━━━━━━━━━━   0:23   0 ││            names it.                                                       │
+│                                        ││            with no route, or one that becomes empty, takes the first path  │
+│ AGENT         TIME               TOOLS ││            in its title; the class is taken from the route or title when   │
+│ injection     ━━━━━━━━━━━━━   0:23   0 ││            one of the benchmark's rules names it.                          │
 │ ssrf          ━────────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
 │ xss           ━━╸──────────   0:04   0 ││            confirmed on its own, and run.json lists every one.             │
 │ authz         ╸────────────   0:01   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │

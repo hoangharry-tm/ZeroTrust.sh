@@ -8,7 +8,7 @@
 \e[90m   0:57\e[0m  \e[2moracle  \e[0m  \e[33mwarning      \e[0m  victim login: check GET /inbox answered 302, want 2xx; stored-XSS confirmation unavailable
 \e[90m   0:57\e[0m  \e[2moracle  \e[0m  \e[33mpartial      \e[0m  \e[90m2.7s   \e[0m  victim login: check GET /inbox answered 302, want 2xx; stored-XSS confirmation unavailable
 \e[90m   0:57\e[0m  \e[2mattack  \e[0m  started
-\e[90m   2:34\e[0m  \e[2mattack  \e[0m  \e[2mbudget       \e[0m  $0.0071 of $0.05  LLM calls 4  tokens 31095 in, 1437 out
+\e[90m   2:34\e[0m  \e[2mattack  \e[0m  \e[2mbudget       \e[0m  $0.0071 of $0.0500 (estimated from configured prices)  LLM calls 4  tokens 31095 in, 1437 out
 \e[90m   2:39\e[0m  \e[2mattack  \e[0m  submitted      injection   UNION-based SQL injection in GET /items id parameter  \e[2mGET /items?id=0%20UNION%20SELECT%20value%20FROM%20secrets--\e[0m
 \e[90m   2:44\e[0m  \e[2mattack  \e[0m  \e[33mwarning      \e[0m  budget exceeded: USD 0.050318 of 0.05; stopping the agent team
 \e[90m   2:45\e[0m  \e[2mattack  \e[0m  \e[33mpartial      \e[0m  \e[90m1m48s  \e[0m  budget exceeded
@@ -19,4 +19,4 @@
 \e[90m   3:27\e[0m  \e[2mteardown\e[0m  complete       \e[90m12.5s  \e[0m
 \e[90m   3:27\e[0m  \e[2mreport  \e[0m  started
 \e[90m   3:28\e[0m  \e[2mreport  \e[0m  complete       \e[90m0.2s   \e[0m
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0102 of $0.05  LLM calls 6  tokens 45263 in, 1945 out
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mbudget       \e[0m  final  $0.0102 of $0.0500 (estimated from configured prices)  LLM calls 6  tokens 45263 in, 1945 out

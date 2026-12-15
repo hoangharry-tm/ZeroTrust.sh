@@ -67,7 +67,7 @@ func TestViewNoEventsShowsResults(t *testing.T) {
 			// What run.json records of the run's course, not replayed.
 			"duration       1m7s\n",
 			"   0:39  attack    complete       30.0s\n",
-			"budget         final  $0.0123 of $0.50  LLM calls 12  tokens 41210 in, 3120 out\n",
+			"budget         final  $0.0123 of $0.5000 (estimated from configured prices)  LLM calls 12  tokens 41210 in, 3120 out\n",
 		} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("speed %v: output lacks %q:\n%s", speed, want, out.String())

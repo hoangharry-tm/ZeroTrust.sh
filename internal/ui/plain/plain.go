@@ -203,8 +203,8 @@ func (r *Renderer) Recorded() {
 	f := &r.final.j.File
 	if mf := f.Manifest; mf != nil {
 		d := "—"
-		if !mf.Started.IsZero() && !mf.Ended.IsZero() && !mf.Ended.Before(mf.Started) {
-			d = fmtDuration(mf.Ended.Sub(mf.Started))
+		if span, ok := runfs.Span(mf.Started, mf.Ended); ok {
+			d = fmtDuration(span)
 		}
 		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("duration", theme.VerdictWidth)), d)
 		r.start = mf.Started
@@ -232,8 +232,8 @@ func (r *Renderer) recordedStage(stage, status, detail string, started, ended ti
 		col = r.paint(theme.ANSI.Accent, fit(runfs.StatusName(status), theme.VerdictWidth))
 	}
 	var rest []string
-	if !started.IsZero() && !ended.IsZero() && !ended.Before(started) {
-		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(ended.Sub(started)), 7)))
+	if span, ok := runfs.Span(started, ended); ok {
+		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(span), 7)))
 	}
 	if d := sanitize.LineLimit(detail, maxDetail); d != "" {
 		rest = append(rest, d)
@@ -341,8 +341,8 @@ func (r *Renderer) stageEnded(e events.Event) {
 		style = theme.ANSI.Accent
 	}
 	var rest []string
-	if e.Stage == r.stage && !r.stageStart.IsZero() && !e.Time.IsZero() && !e.Time.Before(r.stageStart) {
-		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(e.Time.Sub(r.stageStart)), 7)))
+	if span, ok := runfs.Span(r.stageStart, e.Time); ok && e.Stage == r.stage {
+		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(span), 7)))
 	}
 	if d := sanitize.LineLimit(e.Detail, maxDetail); d != "" {
 		rest = append(rest, d)
@@ -475,15 +475,6 @@ func verdictWord(v string) (word string, style theme.ANSIStyle, known bool) {
 	return "UNKNOWN", theme.ANSI.Faint, false
 }
 
-// money formats a dollar figure, or "invalid" for a value no run reports
-// (sanitize.ValidUSD).
-func money(v float64, prec int) string {
-	if !sanitize.ValidUSD(v) {
-		return "invalid"
-	}
-	return "$" + strconv.FormatFloat(v, 'f', prec, 64)
-}
-
 // count formats a call or token count, or "invalid" if negative.
 func count(n int64) string {
 	if n < 0 {
@@ -492,12 +483,15 @@ func count(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
+// usageText is a budget line's figures. The dollar amount is tokens times
+// the configured prices, an estimate and not what the provider charged, and
+// the line says so.
 func usageText(u events.Usage) string {
-	cost := money(u.USD, 4)
+	cost := sanitize.USDText(u.USD)
 	if u.BudgetUSD != 0 { // 0 means no cap was reported
-		cost += " of " + money(u.BudgetUSD, 2)
+		cost += " of " + sanitize.USDText(u.BudgetUSD)
 	}
-	return fmt.Sprintf("%s  LLM calls %s  tokens %s in, %s out", cost, count(u.LLMCalls), count(u.PromptTokens), count(u.OutputTokens))
+	return fmt.Sprintf("%s (estimated from configured prices)  LLM calls %s  tokens %s in, %s out", cost, count(u.LLMCalls), count(u.PromptTokens), count(u.OutputTokens))
 }
 
 // line writes one line: elapsed time, stage, the fixed-width word column
@@ -528,8 +522,10 @@ func (r *Renderer) stageLine(t time.Time, stage, word, rest string) {
 func (r *Renderer) write(t time.Time, stageCol, word, rest string) {
 	var b strings.Builder
 	el := "       "
-	if !t.IsZero() && !r.start.IsZero() {
-		el = fmt.Sprintf("%7s", fmtElapsed(t.Sub(r.start)))
+	if span, ok := runfs.Span(r.start, t); ok {
+		el = fmt.Sprintf("%7s", fmtElapsed(span))
+	} else if !t.IsZero() && !r.start.IsZero() && !t.After(r.start) {
+		el = fmt.Sprintf("%7s", fmtElapsed(0)) // before the first event's time: 0:00, as before
 	}
 	b.WriteString(r.paint(theme.ANSI.Faint, el))
 	b.WriteString("  ")

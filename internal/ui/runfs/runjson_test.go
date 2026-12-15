@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDecodeRunJSONValidity holds the one validity rule every view uses.
@@ -160,5 +161,31 @@ func TestReadRunJSON(t *testing.T) {
 	}
 	if _, err := ReadRunJSON(p); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("over the cap: %v", err)
+	}
+}
+
+// TestSpan: a duration is known only with both times, in order, and no
+// longer than MaxSpan; a year-9999 end, whose span saturates, is unknown.
+func TestSpan(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	far := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	cases := []struct {
+		a, b time.Time
+		d    time.Duration
+		ok   bool
+	}{
+		{t0, t0.Add(67 * time.Second), 67 * time.Second, true},
+		{t0, t0, 0, true},
+		{t0, t0.Add(MaxSpan), MaxSpan, true},
+		{t0, t0.Add(MaxSpan + time.Second), 0, false},
+		{t0, far, 0, false},
+		{time.Time{}, t0, 0, false},
+		{t0, time.Time{}, 0, false},
+		{t0, t0.Add(-time.Second), 0, false},
+	}
+	for _, c := range cases {
+		if d, ok := Span(c.a, c.b); d != c.d || ok != c.ok {
+			t.Errorf("Span(%v, %v) = %v, %v; want %v, %v", c.a, c.b, d, ok, c.d, c.ok)
+		}
 	}
 }

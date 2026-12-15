@@ -1,4 +1,4 @@
- ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+ ZeroTrust.sh  testdata/vulnapp  scripted-model               budget $0.00 est. 
 ┌─ STAGES ─────────────────┐┌─ GROUP  55 candidates ───────────────────────────┐
 │ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
 │ recon    done       2.0s ││ CLASS      injection                             │
@@ -6,7 +6,7 @@
 │ attack   done      30.0s ││ KEY        Class and route are normalised for    │
 │ confirm  done      20.0s ││            counting duplicates: the route is     │
 │ teardown done       2.0s ││            lowercased, a leading method word,    │
-│ report   done       2.0s ││   ↓ 122 more                                     │
+│ report   done       2.0s ││   ↓ 123 more                                     │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘

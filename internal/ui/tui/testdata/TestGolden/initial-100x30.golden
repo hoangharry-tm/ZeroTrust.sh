@@ -1,4 +1,4 @@
- ZeroTrust.sh   testdata/vulnapp  scripted-model                 elapsed 0:00    budget $0.00 spent 
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                  elapsed 0:00    budget $0.00 est. 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE ─────────────────────────────────────────────────┐
 ┃ sandbox     queued               — ┃│ waiting for the first event                                │
 ┃ recon       queued               — ┃│                                                            │

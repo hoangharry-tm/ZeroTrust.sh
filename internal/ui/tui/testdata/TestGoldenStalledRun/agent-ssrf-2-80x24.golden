@@ -1,4 +1,4 @@
- ZeroTrust.sh  testdata/vulnapp  local-model                 budget $0.00 spent 
+ ZeroTrust.sh  testdata/vulnapp  local-model                  budget $0.00 est. 
 ┏━ AGENTS ━━━━━━━━━━━━━━━━━┓┌─ AGENT  ssrf-2 ──────────────────────────────────┐
 ┃ AGENT       TIME   TOOLS ┃│ AGENT      exploit-ssrf-2                        │
 ┃ planner     ╸─  1:27   1 ┃│ TOOL CALLS 0                                     │

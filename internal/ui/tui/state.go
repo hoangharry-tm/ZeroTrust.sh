@@ -754,8 +754,19 @@ func (s *runState) useManifest(mf *runfs.RunManifest, u *events.Usage) {
 		return
 	}
 	s.first, s.last = mf.Started, mf.Ended
+	// Each manifest entry is a row of its own, in the manifest's order, as
+	// report.html and a plain view list them: a stage the manifest lists
+	// twice, which the engine never writes, shows twice, never merged into
+	// one. An engine stage it does not list follows them, as "—".
+	seen := map[*stage]bool{}
+	var rows []*stage
 	for _, r := range mf.Stages {
 		st := s.stageFor(string(r.Stage))
+		if seen[st] {
+			st = &stage{key: st.key, Name: st.Name}
+		}
+		seen[st] = true
+		rows = append(rows, st)
 		st.Start, st.End, st.Detail = r.Started, r.Ended, body(r.Detail)
 		switch raw := string(r.Status); raw {
 		case "":
@@ -768,6 +779,12 @@ func (s *runState) useManifest(mf *runfs.RunManifest, u *events.Usage) {
 			st.Status, st.StatusText = statusOther, runfs.StatusName(raw)
 		}
 	}
+	for _, st := range s.stages {
+		if !seen[st] {
+			rows = append(rows, st)
+		}
+	}
+	s.stages = rows
 }
 
 func (s *runState) applyFinal(c *candidate) {

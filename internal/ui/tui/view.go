@@ -96,7 +96,7 @@ func gauge(frac float64, cells int) (filled, track string) {
 	frac = clampFrac(frac)
 	halves := int(math.Round(frac * float64(cells*2)))
 	if frac > 0 && halves == 0 {
-		halves = 1 // anything spent shows
+		halves = 1 // any budget use shows
 	}
 	full, half := halves/2, halves%2
 	filled = strings.Repeat("━", full)
@@ -124,16 +124,16 @@ func (m *model) header(lay layout) line {
 	left := line{{text: " "}, {text: "ZeroTrust.sh", role: rEmph}}
 	var right line
 	if wide { // below 90 columns the title and model keep the room
-		el, er := fmtClock(m.elapsed()), rMuted
-		if m.recorded() && !m.manifestSpan() {
-			el, er = "—", rFaint // run.json records no start or no end
+		el, er := "—", rFaint // not known: no start or end recorded, or implausibly long
+		if d, ok := m.elapsed(); ok {
+			el, er = fmtClock(d), rMuted
 		}
 		right = append(right, seg{text: "elapsed ", role: rFaint}, seg{text: el, role: er}, seg{text: gap + " "})
 	}
 	usd, budget, _ := m.budget()
 	money := money
 	if m.recorded() {
-		money = recordedMoney
+		money = sanitize.USDText // run.json's figures, as plain and report.html show them
 	}
 	right = append(right, seg{text: "budget ", role: rFaint})
 	if budget > 0 {
@@ -157,7 +157,9 @@ func (m *model) header(lay layout) line {
 		}
 		right = append(right, seg{text: sep}, seg{text: val, role: vr})
 	} else {
-		right = append(right, seg{text: money(usd) + " spent", role: rBody})
+		// No cap: the figure alone, which is tokens times the configured
+		// prices, an estimate and not what the provider charged.
+		right = append(right, seg{text: money(usd) + " est.", role: rBody})
 	}
 	right = append(right, seg{text: " "})
 	title := m.title
@@ -179,37 +181,22 @@ func (m *model) header(lay layout) line {
 // directory with no events.jsonl (runState.useManifest), not a run's events.
 func (m *model) recorded() bool { return !m.live && m.opts.NoEvents && m.arts.finalOK }
 
-// manifestSpan reports whether run.json records both the run's start and
-// its end, in order: only then is the elapsed time known.
-func (m *model) manifestSpan() bool {
-	return !m.st.first.IsZero() && !m.st.last.IsZero() && !m.st.last.Before(m.st.first)
-}
-
-// recordedMoney formats a dollar figure as run.json records it, as
-// report.html shows spend and budgets: four decimals under a dollar, two
-// from a dollar on, so a recorded spend is never rounded to $0.00. A live
-// run or a replay keeps money's cents, which the gauge is read with.
-func recordedMoney(v float64) string {
-	switch {
-	case !sanitize.ValidUSD(v):
-		return "invalid"
-	case v == 0:
-		return "$0"
-	case v < 1:
-		return "$" + strconv.FormatFloat(v, 'f', 4, 64)
+// elapsed is the run's elapsed time, ok false when it is not known: with
+// no events.jsonl, when run.json lacks the run's start or end or they are
+// out of order (runfs.Span); and whenever it is implausibly long
+// (runfs.MaxSpan), as a corrupt or crafted time makes it.
+func (m *model) elapsed() (time.Duration, bool) {
+	if m.recorded() {
+		return runfs.Span(m.st.first, m.st.last)
 	}
-	return "$" + strconv.FormatFloat(v, 'f', 2, 64)
-}
-
-func (m *model) elapsed() time.Duration {
 	if m.st.first.IsZero() {
-		return 0
+		return 0, true
 	}
 	d := m.clock().Sub(m.st.first)
 	if d < 0 {
-		return 0
+		return 0, true
 	}
-	return d
+	return d, d <= runfs.MaxSpan
 }
 
 // fmtClock formats a run duration as m:ss or h:mm:ss.
@@ -613,12 +600,19 @@ func (m *model) stageDur(st *stage) time.Duration {
 	switch {
 	case st.Start.IsZero():
 		return -1
-	case m.recorded() && (st.End.IsZero() || st.End.Before(st.Start)):
-		return -1 // run.json records no end, or an end before the start
-	case !st.End.IsZero():
-		return st.End.Sub(st.Start)
+	case !st.End.IsZero() || m.recorded():
+		// An end before the start, an implausibly long span, or, with
+		// no events.jsonl, no end recorded: not known (runfs.Span).
+		if d, ok := runfs.Span(st.Start, st.End); ok {
+			return d
+		}
+		return -1
 	default:
-		if d := m.clock().Sub(st.Start); d > 0 {
+		d := m.clock().Sub(st.Start)
+		switch {
+		case d > runfs.MaxSpan:
+			return -1
+		case d > 0:
 			return d
 		}
 		return 0

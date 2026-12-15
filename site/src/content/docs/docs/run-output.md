@@ -67,7 +67,8 @@ final. It contains:
 - provider, model and context mode;
 - the run settings: target and harness paths, budget, token prices, call
   cap and attack timeout;
-- token usage, LLM call count, cost in USD, and the stop reason;
+- token usage, LLM call count, an estimated cost in USD (the tokens times
+  the configured prices, not what the provider charged), and the stop reason;
 - recon gaps and the engine's attack gaps;
 - the changes the safety rewrite made to the compose file, and any
   per-service capability opt-ins it applied (`capability_opt_ins`);
@@ -112,7 +113,8 @@ The key is a class and a route, both normalised for counting duplicates:
   `/api/notes/1` and `/api/notes/2` are both `/api/notes/{id}`, `GET /render`
   is `/render`, and `/fetch?url=http://…` is `/fetch`: a URL inside the query
   is dropped with the query, never taken for the route's host;
-- with no recorded route, the first path in the candidate's title is used;
+- with no recorded route, or one that normalises to nothing (a query alone,
+  such as `?id=1`), the first path in the candidate's title is used;
   with none there either, the key falls back to the title, lowercased with its
   whitespace collapsed, and the group's route reads `title: …`;
 - the class comes from the route when it is one of the known surfaces of the

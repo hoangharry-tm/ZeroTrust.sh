@@ -61,7 +61,7 @@ func newRunCmd() *cobra.Command {
 			"Any provider other than ollama needs --budget-usd, --price-input-per-mtok and\n" +
 			"--price-output-per-mtok (USD per million tokens, from the provider's price\n" +
 			"list); the run refuses to start without them, since there is no built-in price\n" +
-			"table and the spend cap could not otherwise fire. Set the API key in the\n" +
+			"table and the cost cap could not otherwise fire. Set the API key in the\n" +
 			"environment (ZT_LLM_API_KEY, or the provider's own variable); ZT_LLM_BASE_URL\n" +
 			"overrides the endpoint.",
 		Args: cobra.ExactArgs(1),
@@ -92,7 +92,7 @@ func newRunCmd() *cobra.Command {
 	fs.StringVar(&f.model, "model", "", "model name for the chosen provider (required)")
 	fs.StringVar(&f.contextMode, "context-mode", core.ContextSourceStatic.String(),
 		"static context given to the agent ("+strings.Join(core.ContextModeNames(), "|")+")")
-	fs.Float64Var(&f.budgetUSD, "budget-usd", 0, "hard spend cap in USD (required > 0 for every provider except ollama)")
+	fs.Float64Var(&f.budgetUSD, "budget-usd", 0, "hard cost cap in USD, estimated from the --price-* flags (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceIn, "price-input-per-mtok", 0, "model price in USD per million input tokens (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceOut, "price-output-per-mtok", 0, "model price in USD per million output tokens (required > 0 for every provider except ollama)")
 	fs.IntVar(&f.maxLLMCalls, "max-llm-calls", 0, "cap on LLM calls per agent invocation (0 = the agent framework's own default)")

@@ -83,6 +83,8 @@ func TestGroupKeyIsTheScorers(t *testing.T) {
 		// The query goes before scheme and host, so a URL in the query
 		// stays in the query.
 		{"url in the query", "ssrf", "/fetch?url=http://zt-oob/x", "SSRF", "ssrf|/fetch", "ssrf", "/fetch", ""},
+		// A route that becomes empty takes the title's path, as no route does.
+		{"query alone", "injection", "?id=1", "SQL injection in /items", "injection|/items", "injection", "/items", ""},
 		{"absolute url", "ssrf", "HTTP://Target/Render?x=1", "x", "ssti|/render", "ssti", "/render", ""},
 	}
 	for _, c := range cases {
@@ -317,7 +319,7 @@ func TestGroupTexts(t *testing.T) {
 	// Every step CanonRoute and RouteFromTitle take at the copied commit,
 	// and the class rule (scorekey.Normalize).
 	for _, w := range []string{"normalised for counting duplicates", "lowercased", "leading method word", "the query", "the fragment",
-		"leading scheme://host", "{id}", "trailing slash", "no route takes the first path in its title", "route or title", "benchmark's rules"} {
+		"leading scheme://host", "{id}", "trailing slash", "no route, or one that becomes empty, takes the first path in its title", "route or title", "benchmark's rules"} {
 		if !strings.Contains(GroupKeyNote, w) {
 			t.Errorf("GroupKeyNote lacks %q", w)
 		}

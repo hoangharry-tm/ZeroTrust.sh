@@ -1,6 +1,6 @@
 ---
 title: 'ADR 0003: Provider-agnostic LLM access, keys outside the sandbox'
-description: Why zerotrust drives any of several LLM providers through one factory, keeps credentials on the host, and requires an explicit spend cap for hosted models.
+description: Why zerotrust drives any of several LLM providers through one factory, keeps credentials on the host, and requires an explicit cost cap for hosted models.
 sidebar:
   label: '0003: Provider-agnostic LLM'
   order: 3
@@ -37,7 +37,7 @@ may be prompt-injected. A hosted provider can also run up a real bill.
   out-of-band token, the XSS check, and `submit_finding`.
 - **Findings flow through a function tool**, `submit_finding`, not a
   structured response schema.
-- **Spend is capped from operator-supplied prices.** Every provider except
+- **Estimated cost is capped from operator-supplied prices.** Every provider except
   `ollama` needs `--budget-usd`, `--price-input-per-mtok` and
   `--price-output-per-mtok`. There is no built-in price table. A priced model
   that reports no token usage stops the attack, because the cap could not be

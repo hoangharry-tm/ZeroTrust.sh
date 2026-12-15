@@ -172,7 +172,7 @@ func TestRecordedCourse(t *testing.T) {
 		"   0:02  sandbox   complete       2.0s\n",
 		"   0:39  attack    complete       30.0s\n",
 		"   1:06  report    complete       2.0s\n",
-		"                   budget         final  $0.0123 of $0.50  LLM calls 12  tokens 41210 in, 3120 out\n",
+		"                   budget         final  $0.0123 of $0.5000 (estimated from configured prices)  LLM calls 12  tokens 41210 in, 3120 out\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -210,10 +210,58 @@ func TestRecordedCourse(t *testing.T) {
 		"         recon     failed         scanner missing\n",
 		"         oracle    pending\n",
 		"   0:05  attack    —\n", // its recorded end; no duration, as it ends before it starts
-		"                   budget         final  $0.0000  LLM calls 0  tokens 0 in, 0 out\n",
+		"                   budget         final  $0 (estimated from configured prices)  LLM calls 0  tokens 0 in, 0 out\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)
 		}
 	}
+
+	// No start: no duration for the run, and none of its times shown.
+	// A year-9999 end saturates its span: unknown, not a duration. A
+	// stage listed twice is printed twice, as every view lists it.
+	got = recordedOf(t, `{"run_id":"r","manifest":{"ended":"2026-12-01T09:01:07Z","stages":[`+
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"9999-12-31T23:59:59Z"},`+
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"2026-12-01T09:00:39Z"}]},"confirmed":[]}`)
+	for _, want := range []string{
+		"                   duration       —\n",
+		"         attack    complete\n",
+		"         attack    complete       30.0s\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no start: output lacks %q:\n%s", want, got)
+		}
+	}
+	got = recordedOf(t, `{"run_id":"r","manifest":{"started":"2026-12-01T09:00:00Z","ended":"9999-12-31T23:59:59Z","stages":[`+
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"9999-12-31T23:59:59Z"}]},"confirmed":[]}`)
+	for _, want := range []string{
+		"                   duration       —\n",
+		"         attack    complete\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("year 9999: output lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "2562047") {
+		t.Errorf("a saturated span printed as a duration:\n%s", got)
+	}
+}
+
+// recordedOf is what Recorded and Close print for a run.json of raw.
+func recordedOf(t *testing.T, raw string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := LoadRunJSON(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	r := New(&buf, false)
+	r.UseRunJSON(j)
+	r.Recorded()
+	r.Close()
+	return buf.String()
 }

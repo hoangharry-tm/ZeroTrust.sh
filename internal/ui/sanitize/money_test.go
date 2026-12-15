@@ -19,3 +19,17 @@ func TestValidUSD(t *testing.T) {
 		t.Error("ValidUSD(NaN) = true")
 	}
 }
+
+// TestUSDText: the one format every view gives an estimated cost and a
+// budget, never "$0.0000" for an amount above zero.
+func TestUSDText(t *testing.T) {
+	for v, want := range map[float64]string{
+		0: "$0", 0.00004: "<$0.0001", 0.00005: "$0.0001", 0.0123: "$0.0123", 0.25: "$0.2500", 0.5: "$0.5000",
+		1: "$1.00", 2.5: "$2.50", MaxUSD: "$1000000000.00", -0.01: "invalid", MaxUSD * 2: "invalid",
+		math.NaN(): "invalid", math.Inf(1): "invalid",
+	} {
+		if got := USDText(v); got != want {
+			t.Errorf("USDText(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

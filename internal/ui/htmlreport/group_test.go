@@ -142,20 +142,58 @@ func TestGroupHostileMembersInert(t *testing.T) {
 }
 
 // TestGroupBriefCountFirst: a group's row, cut at its end when narrow,
-// says how many members it does not name before the short IDs it names,
-// so the IDs give way first and the count is never cut.
+// starts with how many members it names of how many when it cannot name
+// them all, so the IDs give way first and the counts are never cut.
 func TestGroupBriefCountFirst(t *testing.T) {
 	page := writeReport(t, copyDir(t, groupDir("many")))
-	want := "55 candidates, 50 not named here · 001, 002, 003, 004, 005</span>"
+	want := "first 5 of 55: 001, 002, 003, 004, 005</span>"
 	if !strings.Contains(page, want) {
 		t.Errorf("page lacks %s", want)
 	}
-	if strings.Contains(page, " more</span>") {
-		t.Error("a group row ends with how many it does not name")
+	if strings.Contains(page, " more</span>") || strings.Contains(page, "not named") {
+		t.Error("a group row says how many it does not name after its IDs, or at length")
 	}
 	// Five or fewer members: every one named, nothing more said.
 	page = writeReport(t, copyDir(t, groupDir("mixed")))
-	if !strings.Contains(page, "4 candidates · 001, 003, 005, 024</span>") || strings.Contains(page, "not named here") {
+	if !strings.Contains(page, "4 candidates · 001, 003, 005, 024</span>") || strings.Contains(page, " of 4: ") {
 		t.Error("a group of four does not name its members alone")
+	}
+}
+
+// TestEstimatedCostAndSpans: the usage figure is labelled an estimate, in
+// the summary and in the trace; a run with no start, or a year-9999 end,
+// shows its duration as unknown, never as a saturated span; a stage the
+// manifest lists twice is a row each time, as in the TUI and plain.
+func TestEstimatedCostAndSpans(t *testing.T) {
+	dir := t.TempDir()
+	run := `{"run_id":"r","manifest":{"ended":"2026-12-01T09:01:07Z","stages":[` +
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"9999-12-31T23:59:59Z"},` +
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"2026-12-01T09:00:39Z"}]},` +
+		`"usage":{"usd":0.0123,"llm_calls":12},"settings":{"budget_usd":0.5},"confirmed":[]}`
+	evs := `{"seq":1,"time":"2026-12-01T09:00:10Z","kind":"budget_tick","stage":"attack","usage":{"usd":0.00004,"budget_usd":0.5,"llm_calls":1}}` + "\n"
+	for name, body := range map[string]string{"run.json": run, "events.jsonl": evs} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := writeReport(t, dir)
+	for _, want := range []string{
+		`<dt class="lab">Estimated cost (USD, from configured prices)</dt><dd>$0.0123 of $0.5000</dd>`,
+		`estimated cost &lt;$0.0001 of $0.5000 (from configured prices)`,
+		`<dt class="lab">Duration</dt><dd><span class="empty">—</span></dd>`,
+		`<td class="num empty">—</td>`,
+		`<td class="num">30.0 s</td>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if n := strings.Count(page, `<td class="mono name known">attack</td>`); n != 2 {
+		t.Errorf("%d attack rows, want 2", n)
+	}
+	for _, bad := range []string{"Spend", "spent", "2562047"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("page holds %q", bad)
+		}
 	}
 }

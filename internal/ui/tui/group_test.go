@@ -447,7 +447,7 @@ func TestGroupRefusedNote(t *testing.T) {
 
 // TestNoEventsRecorded: with no events.jsonl, the header and STAGES pane
 // show what run.json records, as report.html shows it: the run's elapsed
-// time, each stage's status and duration, the spend and budget; "—" only
+// time, each stage's status and duration, the estimated cost and budget; "—" only
 // where run.json lacks a value.
 func TestNoEventsRecorded(t *testing.T) {
 	m := groupModel(t, "noevents", 120, 44)
@@ -483,7 +483,7 @@ func TestNoEventsRecorded(t *testing.T) {
 	m.st.merge(&m.arts)
 	frame = plain(m.render())
 	head = lines(frame)[0]
-	if !strings.Contains(head, "elapsed —") || !strings.Contains(head, "$0 spent") {
+	if !strings.Contains(head, "elapsed —") || !strings.Contains(head, "$0 est.") {
 		t.Errorf("header %q", head)
 	}
 	for _, want := range [][]string{
@@ -497,4 +497,41 @@ func TestNoEventsRecorded(t *testing.T) {
 			t.Errorf("STAGES lacks %q:\n%s", want, frame)
 		}
 	}
+
+	// No start: elapsed is not known. A year-9999 end saturates its span:
+	// unknown, not a duration. A stage listed twice shows twice, in the
+	// manifest's order, as report.html and plain list it.
+	frame = recordedFrame(t, `{"run_id":"r","manifest":{"ended":"2026-12-01T09:01:07Z","stages":[`+
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"9999-12-31T23:59:59Z"},`+
+		`{"stage":"attack","status":"complete","started":"2026-12-01T09:00:09Z","ended":"2026-12-01T09:00:39Z"}]},`+
+		`"usage":{"usd":0.00004},"settings":{"budget_usd":0.25},"confirmed":[]}`)
+	ls := lines(frame)
+	if !strings.Contains(ls[0], "elapsed —") || !strings.Contains(ls[0], "<$0.0001 / $0.2500") {
+		t.Errorf("no start: header %q", ls[0])
+	}
+	if left := string([]rune(ls[2])[:42]); frameLine(left, "attack", "done", "—") == "" { // the STAGES pane alone
+		t.Errorf("first attack entry: %q", ls[2])
+	}
+	if frameLine(ls[3], "attack", "done", "30.0s") == "" {
+		t.Errorf("second attack entry: %q", ls[3])
+	}
+	if strings.Contains(frame, "2562047") {
+		t.Errorf("a saturated span shown as a duration:\n%s", frame)
+	}
+}
+
+// recordedFrame is the first frame of a run directory with no
+// events.jsonl whose run.json is raw.
+func recordedFrame(t *testing.T, raw string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := replayModel(t, nil, 120, 44, modeNone, false)
+	m.opts.NoEvents = true
+	m.setArts(loadArtifacts(dir, nil))
+	m.done = true
+	m.st.merge(&m.arts)
+	return plain(m.render())
 }

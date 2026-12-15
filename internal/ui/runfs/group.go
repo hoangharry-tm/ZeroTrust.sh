@@ -58,7 +58,8 @@ type GroupID struct {
 //   - the route: the recorded one, canonical (scorekey.CanonRoute:
 //     lowercased; a leading method word, the query and fragment, then a
 //     leading scheme://host dropped; numeric segments made {id}; no
-//     trailing slash), else the first path in the title;
+//     trailing slash); with no route, or one that becomes empty, the
+//     first path in the title;
 //   - the class: the first rule of scorekey.DefaultNormRules that names
 //     one for the route, then for the title; else the recorded class,
 //     lowercased and trimmed;
@@ -241,7 +242,7 @@ func GroupCountText(n int) string {
 
 // GroupKeyNote is how every view says what a group's class and route
 // are: the benchmark scorer's, not as any member recorded them.
-const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it."
+const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it."
 
 // GroupNote is each view's gloss on a group: grouping is for reading, and
 // hides nothing.

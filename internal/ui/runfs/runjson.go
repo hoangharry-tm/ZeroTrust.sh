@@ -61,6 +61,25 @@ type RunFile struct {
 	Unconfirmed      []RunUnconfirmed  `json:"unconfirmed_candidates"`
 }
 
+// MaxSpan bounds a believable time between two moments of one run. A
+// longer span, up to the saturated 2562047h a year-9999 time gives, comes
+// from a corrupt or crafted time, and every view shows it as unknown ("—")
+// rather than as a duration (Span).
+const MaxSpan = 7 * 24 * time.Hour
+
+// Span is the time from a to b, as every view shows a run's or a stage's
+// duration: ok is false, and the view shows "—", when either time is
+// unset, b is before a, or the span is longer than MaxSpan.
+func Span(a, b time.Time) (d time.Duration, ok bool) {
+	if a.IsZero() || b.IsZero() || b.Before(a) {
+		return 0, false
+	}
+	if d = b.Sub(a); d > MaxSpan {
+		return 0, false
+	}
+	return d, true
+}
+
 // RunManifest is run.json's manifest.
 type RunManifest struct {
 	RunID   string             `json:"run_id"`

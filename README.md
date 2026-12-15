@@ -101,7 +101,7 @@ not been measured; an empty result is possible and proves nothing (see
 [below](#why-you-might-not-want-it)). The pipeline itself is checked by an
 end-to-end test with a scripted model;
 [Getting started](site/src/content/docs/docs/getting-started.md) shows how to
-run it. Hosted providers need an API key and an explicit spend
+run it. Hosted providers need an API key and an explicit cost
 cap; see the [CLI reference](site/src/content/docs/docs/cli.md).
 
 ## How it works

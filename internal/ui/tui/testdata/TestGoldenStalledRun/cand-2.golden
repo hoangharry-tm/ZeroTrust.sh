@@ -1,4 +1,4 @@
- ZeroTrust.sh   testdata/vulnapp  local-model                                     elapsed 1:00:46    budget $0.00 spent 
+ ZeroTrust.sh   testdata/vulnapp  local-model                                      elapsed 1:00:46    budget $0.00 est. 
 ┏━ STAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ EVIDENCE  #2 ─────────────────────────────────────────────────────────────┐
 ┃ sandbox     done                  8.5s ┃│ REQUEST                               RESPONSE                   UNTRUSTED │
 ┃ recon       done                  3.5s ┃│ No request or response is recorded    none recorded                        │

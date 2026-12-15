@@ -16,4 +16,4 @@
    1:19  teardown  complete       6.0s
    1:19  report    started
    1:19  report    complete       0.1s
-                   budget         final  $0.0098 of $1.00  LLM calls 5  tokens 43030 in, 1917 out
+                   budget         final  $0.0098 of $1.00 (estimated from configured prices)  LLM calls 5  tokens 43030 in, 1917 out

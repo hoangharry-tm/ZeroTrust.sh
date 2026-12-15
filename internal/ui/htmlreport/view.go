@@ -111,7 +111,7 @@ type groupView struct {
 	N            int    // members
 	Count        string // runfs.GroupCountText
 	Class, Route string // the key's, sanitised; grouping takes only parts sanitising leaves as they are
-	Brief        string // the count, how many members it does not name, then the first members' short IDs
+	Brief        string // the count, or how many it names of how many, then the first members' short IDs
 	Title        string
 	Note         string
 	KeyNote      string // runfs.GroupKeyNote
@@ -124,8 +124,8 @@ type groupView struct {
 // and the class and route it recorded (runfs.MemberText), sanitised.
 type memberLine struct{ ID, Class, Route string }
 
-// briefIDs is how many members' short IDs a group's row names, after
-// saying how many it does not; the group's body lists every one.
+// briefIDs is how many members' short IDs a group's row names; the
+// group's body lists every one.
 const briefIDs = 5
 
 // pocItem is one PoC request: its pane, or, when it is byte-identical to an
@@ -273,10 +273,10 @@ func clock(t time.Time) string {
 }
 
 func duration(a, b time.Time) string {
-	if a.IsZero() || b.IsZero() || b.Before(a) {
+	d, ok := runfs.Span(a, b) // unset, out of order or implausibly long: unknown
+	if !ok {
 		return ""
 	}
-	d := b.Sub(a)
 	switch {
 	case d < time.Second:
 		return fmt.Sprintf("%d ms", d.Milliseconds())
@@ -318,18 +318,9 @@ func money(v float64, format func(float64) string) string {
 	return "$" + format(v)
 }
 
-// usd formats spend and budgets: four decimals under a dollar, two above.
-func usd(v float64) string {
-	return money(v, func(a float64) string {
-		switch {
-		case a == 0:
-			return "0"
-		case a < 1:
-			return fmt.Sprintf("%.4f", a)
-		}
-		return fmt.Sprintf("%.2f", a)
-	})
-}
+// usd formats an estimated cost or a budget (sanitize.USDText), as every
+// view shows them.
+func usd(v float64) string { return sanitize.USDText(v) }
 
 // priceUSD shows a configured price with at least two decimals and none of
 // the caller's precision rounded away.
@@ -476,9 +467,11 @@ func build(in *inputs) page {
 	case s.MaxLLMCalls < 0:
 		callCap = "none"
 	}
-	spend := usd(u.USD)
+	// run.json's usd is tokens times the configured prices: an estimate,
+	// not what the provider charged.
+	cost := usd(u.USD)
 	if s.BudgetUSD > 0 {
-		spend += " of " + usd(s.BudgetUSD)
+		cost += " of " + usd(s.BudgetUSD)
 	}
 	price := ""
 	if s.PriceInputPerMTok != 0 || s.PriceOutputPerMTok != 0 {
@@ -490,7 +483,7 @@ func build(in *inputs) page {
 		{Label: "Prompt tokens", Value: thousands(u.PromptTokens)},
 		{Label: "Output tokens", Value: thousands(u.OutputTokens)},
 		{Label: "Total tokens", Value: thousands(u.TotalTokens)},
-		{Label: "Spend (USD)", Value: spend},
+		{Label: "Estimated cost (USD, from configured prices)", Value: cost},
 		{Label: "Price per 1M tokens", Value: price},
 		{Label: "Attack timeout", Value: line(s.AttackTimeout)},
 	}
@@ -1007,12 +1000,12 @@ func describe(e events.Event, final *runfs.RunJSON) (lead, class, txt string) {
 			return "usage", "lead-faint", e.Agent
 		}
 		u := e.Usage
-		spend := usd(u.USD)
+		cost := "estimated cost " + usd(u.USD)
 		if u.BudgetUSD > 0 {
-			spend += " of " + usd(u.BudgetUSD)
+			cost += " of " + usd(u.BudgetUSD)
 		}
 		return "usage", "lead-faint", join(fmt.Sprintf("%s LLM calls", thousands(u.LLMCalls)),
-			fmt.Sprintf("%s prompt + %s output tokens", thousands(u.PromptTokens), thousands(u.OutputTokens)), spend)
+			fmt.Sprintf("%s prompt + %s output tokens", thousands(u.PromptTokens), thousands(u.OutputTokens)), cost+" (from configured prices)")
 	case events.EventGap:
 		return "gap", "lead-warn", e.Detail
 	case events.EventWarning:
@@ -1063,13 +1056,13 @@ func groupFindings(fs []findingView, runID string) ([]findingView, string, strin
 				short = append(short, line(runfs.ShortID(runID, fs[m].id)))
 			}
 		}
-		// The cell is cut at its end when narrow, so how many members it
-		// does not name comes before the IDs, which give way first.
-		gv.Brief = gv.Count
-		if more := gv.N - len(short); more > 0 {
-			gv.Brief += ", " + strconv.Itoa(more) + " not named here"
+		// The cell is cut at its end when narrow. When it cannot name every
+		// member it starts with how many it names of how many, a few
+		// characters that come before the IDs, which give way first.
+		gv.Brief = gv.Count + " · " + strings.Join(short, ", ")
+		if len(short) < gv.N {
+			gv.Brief = "first " + strconv.Itoa(len(short)) + " of " + strconv.Itoa(gv.N) + ": " + strings.Join(short, ", ")
 		}
-		gv.Brief += " · " + strings.Join(short, ", ")
 		out = append(out, findingView{Group: gv})
 	}
 	return out, g.Summary(), g.RefusedNote()
