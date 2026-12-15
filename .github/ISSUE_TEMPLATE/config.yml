@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions and ideas
+    url: https://github.com/hoangharry-tm/ZeroTrust.sh/discussions
+    about: Ask a question or float an idea in Discussions. Use an issue for a reproducible bug.
   - name: Report a security vulnerability
-    url: https://github.com/hoangharry-tm/ZeroTrust.sh/security/policy
+    url: https://github.com/hoangharry-tm/ZeroTrust.sh/security/advisories/new
     about: Do not open a public issue for a vulnerability. Follow the security policy instead.

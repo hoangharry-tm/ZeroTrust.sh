@@ -9,6 +9,7 @@ when a deterministic oracle confirms the exploit against a freshly reset copy.
 [Docs](site/src/content/docs/docs/index.md) ·
 [Quickstart](#quickstart) ·
 [How it works](#how-it-works) ·
+[Authorised use](#authorised-use) ·
 [Limitations](#status-and-limitations) ·
 [Security](SECURITY.md)
 
@@ -234,6 +235,18 @@ the runtime is out of scope, and image builds are not isolated at all (see
 the [known gaps](#status-and-limitations)). The full threat model is in
 [Sandbox](site/src/content/docs/docs/sandbox.md).
 
+## Authorised use
+
+ZeroTrust.sh is an offensive security tool. Run it only against software you
+own or have explicit written permission to test. It builds and runs the
+target's code on your machine inside a container sandbox, and its agents
+attack that running copy. Do not point it at code you do not trust to run on
+your hardware, and do not use it to attack systems you do not control. The
+sandbox is container-level isolation, not a virtual machine; see the
+[limitations](#status-and-limitations). You are responsible for complying with
+the law and with any agreements that apply to the software you test. The
+project and its contributors accept no liability for misuse.
+
 ## Why you might not want it
 
 - **It needs Docker and runs the target's code.** Every run builds and boots
@@ -316,6 +329,7 @@ page.
   [CLI](site/src/content/docs/docs/cli.md), the
   [architecture](site/src/content/docs/docs/architecture.md) and the
   [design decisions](site/src/content/docs/design/index.md).
+- [Authorised use](site/src/content/docs/authorised-use.md): what you may run it against.
 - [Security](SECURITY.md): reporting a vulnerability in ZeroTrust.sh itself.
 - [Contributing](CONTRIBUTING.md): building, testing and commit style.
 - [License](LICENSE): Apache License 2.0.

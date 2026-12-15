@@ -111,6 +111,7 @@ export default defineConfig({
 						{ label: 'Benchmarks', slug: 'benchmarks' },
 						{ label: 'Changelog', slug: 'changelog' },
 						{ label: 'Contributing', slug: 'contributing' },
+						{ label: 'Authorised use', slug: 'authorised-use' },
 						{ label: 'Security', slug: 'security' },
 						{ label: 'Contact', slug: 'contact' },
 					],

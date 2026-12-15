@@ -4,7 +4,9 @@ Thanks for taking the time. This file covers how to build and test the
 project, the rules a change has to follow, and how to get a change merged.
 Everyone taking part is expected to follow the
 [code of conduct](CODE_OF_CONDUCT.md). Security problems go through the
-[security policy](SECURITY.md), not the issue tracker.
+[security policy](SECURITY.md), not the issue tracker. If you use AI tools,
+read [AI-assisted contributions](#ai-assisted-contributions) first. Please
+also read the [authorised-use statement](README.md#authorised-use).
 
 ## What you need
 
@@ -112,6 +114,37 @@ request.
 - Keep the subject under about 72 characters; use the body to explain why,
   not to restate the diff.
 - Run `make fmt` before committing. CI checks `go mod tidy`.
+
+## AI-assisted contributions
+
+This project is itself built with heavy AI assistance. Most commits carry a
+`Co-Authored-By` trailer naming the model, and the maintainer reviews, tests
+and answers for every merged change. Contributors are held to the same
+standard.
+
+- **Any tool is fine**, as long as you follow the rules below.
+- **You are the author.** You must understand, have run and be able to
+  explain every line you submit. Only a human adds `Signed-off-by`; an AI
+  agent must never add it.
+- **Disclose generated work.** When a meaningful part of a change, test, doc
+  or issue text was generated, say so in the pull request description or with
+  an `Assisted-by: <tool>` trailer. Spell-check and autocomplete do not
+  count.
+- **Write your own pull request and issue text**, and label any generated
+  text you include. Autonomous agents and bots may not open or comment on
+  issues or pull requests.
+- **Security reports** go through private vulnerability reporting only (see
+  [SECURITY.md](SECURITY.md)). A report found with an AI tool must say so,
+  and must include a reproduction you ran yourself against a stated commit.
+  "No exploit, no report" applies to reports about this project too.
+  Unverified or fabricated reports are closed, and repeat offenders are
+  blocked.
+- **No unbacked numbers.** Do not paste model-generated performance or
+  accuracy claims; the project rule above applies to them.
+- **Know where code came from.** Do not submit generated code whose
+  provenance or license you cannot vouch for.
+- **Review cost counts.** Maintainers may close a contribution that costs
+  more to review than it gives back.
 
 ## Proposing larger changes
 

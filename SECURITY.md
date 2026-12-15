@@ -7,10 +7,10 @@ them are welcome.
 
 ## Supported versions
 
-There is no release yet. The rewrite lives on the `v2` branch, and reports
-should be made against its current head. Once releases exist, the latest
-release and the head of the default branch are supported; older releases are
-not patched.
+ZeroTrust.sh is pre-1.0 (releases are tagged v0.x). The latest release and
+the head of the default branch are supported; older releases are not
+patched. If there is no release yet, report against the head of the default
+branch.
 
 ## Reporting a vulnerability
 
@@ -18,9 +18,9 @@ Use GitHub private vulnerability reporting: open the repository's **Security**
 tab and choose **Report a vulnerability**. That keeps the report private
 between you and the maintainer until a fix is published.
 
-Private reporting will be enabled when the repository goes public. Until then,
-open an ordinary issue that asks for a private contact, and leave every detail
-of the problem out of it.
+This is the only channel. There is no email address for security reports, and
+the details of a vulnerability must never go in a public issue, discussion or
+pull request.
 
 A useful report includes:
 
@@ -36,6 +36,11 @@ the victim account's per-run password and session cookie, the canary values
 and whatever data the target returned. If it matters to the report, send the
 relevant lines through the private report and redact anything you would not
 want published.
+
+If you found the problem with an AI tool, say so in the report, and include a
+reproduction you ran yourself against a stated commit. Reports without one
+are closed; this is the project's own "no exploit, no report" rule (see
+[AI-assisted contributions](CONTRIBUTING.md#ai-assisted-contributions)).
 
 ## Scope
 
@@ -74,11 +79,11 @@ Out of scope:
 
 ## What to expect
 
-This project is maintained by one person, so responses are best effort and
-there are no fixed response times. You should get an acknowledgement, then a
-judgement on whether the report is in scope, then a fix or an explanation of
-why there will not be one. Fixes are credited to the reporter in the release
-notes or commit message unless you ask otherwise.
+This project is maintained by one person, so response is best effort. The
+target is an initial response within 14 days. You should get an
+acknowledgement, then a judgement on whether the report is in scope, then a
+fix or an explanation of why there will not be one. Fixes are credited to the
+reporter in the release notes or commit message unless you ask otherwise.
 
 ## Safe harbour
 
