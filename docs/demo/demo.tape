@@ -7,8 +7,9 @@
 #   vhs docs/demo/demo.tape          # from the repository root
 #
 # This overwrites docs/demo/demo.gif. The committed GIF was rendered from this
-# tape with the viewer built at commit 46e7d0e; the demo's frames are
-# byte-identical with the viewer at every commit through 9aeee76 (checked).
+# tape with the viewer built at commit 46e7d0e; the demo's frames have stayed
+# byte-identical with the viewer through the current ui/final branch (checked
+# by replaying the run in tmux and comparing the captured panes).
 # Only the hidden setup below has changed since that render, so that the tape
 # runs from a repository checkout; the typed command and every visible
 # timing are the same.
