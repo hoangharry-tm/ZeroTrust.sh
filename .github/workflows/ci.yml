@@ -131,7 +131,7 @@ jobs:
           set -euo pipefail
           go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -format json ./... > "$RUNNER_TEMP/vuln.json"
           jq -e -s 'any(.[]; has("config"))' "$RUNNER_TEMP/vuln.json" > /dev/null
-          excluded=$(tr -d '\r' < .github/govulncheck-exclusions.txt | grep -E '^GO-[0-9]+-[0-9]+( |$)' | awk '{print $1}' | jq -R . | jq -s -c .)
+          excluded=$(tr -d '\r' < .github/govulncheck-exclusions.txt | { grep -E '^GO-[0-9]+-[0-9]+( |$)' || true; } | awk '{print $1}' | jq -R . | jq -s -c .)
           found=$(jq -r -s --argjson ex "$excluded" \
             '[.[] | select(.finding) | .finding | select(.trace[0].function != null) | .osv | select(IN($ex[]) | not)] | unique | .[]' "$RUNNER_TEMP/vuln.json")
           if [ -n "$found" ]; then

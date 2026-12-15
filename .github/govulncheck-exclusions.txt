@@ -2,4 +2,4 @@
 #   <ID> <one-line reason>
 # Re-review each entry when a fix ships, and delete it then.
 
-GO-2026-7067 The OSV entry is unreviewed and lists no affected symbols; govulncheck reports it only through package init and imported docker client symbols. The flaw is daemon-side Swarm overlay encryption, and this codebase has no swarm or overlay usage (checked by grep). No fixed github.com/docker/docker version exists; moving to the split github.com/moby/moby/client and api modules would drop the advisory, tracked for the engine owner. Re-review when a fix ships.
+GO-2026-7067 The OSV entry is unreviewed and lists no affected symbols; govulncheck reports it only through package init and imported docker client symbols. The flaw is daemon-side Swarm overlay encryption, and this codebase has no swarm or overlay usage (checked by grep). No fixed version exists in the v28 line (the OSV entry lists a 25.x pseudo-version fix for github.com/docker/docker, and also lists github.com/moby/moby and github.com/moby/moby/v2). Moving to a fixed or unaffected module is tracked for the engine owner. Re-review when a fix ships.
