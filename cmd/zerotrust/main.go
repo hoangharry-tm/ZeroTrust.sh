@@ -56,13 +56,20 @@ func realMain() int {
 	})
 }
 
-// signalContext returns a context cancelled by the first Ctrl-C or SIGTERM, so
-// the run's teardown stage removes the sandbox instead of orphaning it (SIGTERM
-// is what `docker stop`, CI runners and process supervisors send). Once the
-// context is done the handlers are released, so a second signal gets the
+// signalContext returns a context cancelled by the first Ctrl-C, SIGTERM or
+// SIGHUP, so the run's teardown stage removes the sandbox instead of orphaning
+// it (SIGTERM is what `docker stop`, CI runners and process supervisors send;
+// SIGHUP is a closed terminal or dropped ssh session). SIGHUP is only caught
+// when it is not already ignored: NotifyContext installs a handler even over
+// SIG_IGN, which would override nohup and let a HUP cancel a nohup'd run. Once
+// the context is done the handlers are released, so a second signal gets the
 // default action and kills the process outright.
 func signalContext(parent context.Context) (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // honour nohup
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(parent, sigs...)
 	go func() {
 		<-ctx.Done()
 		stop()

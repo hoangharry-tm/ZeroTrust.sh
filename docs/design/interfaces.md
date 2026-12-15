@@ -374,7 +374,9 @@ Stages, each recorded in the `RunManifest` with start/end times:
    so a panic during it does not lose them.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
-   cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
+   cancel (Ctrl-C, SIGTERM or SIGHUP; a second signal kills the process;
+   SIGHUP is not caught when ignored, so `nohup` still works, and teardown on
+   SIGHUP is best-effort since sshd may follow the HUP with a SIGKILL). A failed
    teardown fails the run. A panic in any stage is recovered: if teardown had
    not yet called `Runtime.Teardown` (the panic came before it, or in the
    snapshot), the sandbox is still removed, once, without retrying the step
