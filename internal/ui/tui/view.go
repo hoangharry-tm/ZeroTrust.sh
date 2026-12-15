@@ -107,7 +107,11 @@ func gauge(frac float64, cells int) (filled, track string) {
 }
 
 // money formats a header dollar figure, or "invalid" for a value no run
-// reports (sanitize.ValidUSD).
+// reports (sanitize.ValidUSD). The live and replay header keeps two
+// decimals at every size ("$0.08 / $0.25", as the README demo shows it); a
+// recorded run, or one with no events, shows its cost and budget with
+// sanitize.USDText instead (four decimals under a dollar). The two differ
+// on purpose, and the header's format is not to change.
 func money(v float64) string {
 	if !sanitize.ValidUSD(v) {
 		return "invalid"
@@ -916,7 +920,9 @@ func (m *model) attackSpan() time.Duration {
 	var longest time.Duration
 	now := m.clock()
 	for _, a := range m.st.agents {
-		longest = max(longest, m.st.span(a, now))
+		if d, ok := m.st.span(a, now); ok {
+			longest = max(longest, d)
+		}
 	}
 	return longest
 }
@@ -936,12 +942,16 @@ func (m *model) agentCells(r leftRow, tw int) line {
 		gap = 1
 	}
 	barW := max(2, tw-nameW-gap-timeW-1-callsW)
-	span := m.st.span(a, m.clock())
-	f, t := gauge(float64(span)/math.Max(1, float64(m.attackSpan())), barW)
+	span, known := m.st.span(a, m.clock())
+	frac, spanText := float64(span)/math.Max(1, float64(m.attackSpan())), fmtClock(span)
+	if !known {
+		frac, spanText = 0, "—" // no bar for a span no run could have
+	}
+	f, t := gauge(frac, barW)
 	return line{
 		{text: fit(prefix+a.Short, nameW-1) + " "},
 		{text: f, role: rMuted}, {text: t, role: rFaint}, {text: strings.Repeat(" ", gap)},
-		{text: fitRight(fmtClock(span), timeW), role: rMuted}, {text: " "},
+		{text: fitRight(spanText, timeW), role: rMuted}, {text: " "},
 		{text: fitRight(strconv.Itoa(a.callCount()), callsW), role: rMuted},
 	}
 }

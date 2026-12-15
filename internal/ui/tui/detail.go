@@ -412,11 +412,15 @@ func (m *model) callDetail(k *toolCall, iw, ih int, compact bool) detailView {
 		}
 		return dv
 	}
-	// A duration only for a call whose window is whole (toolCall.mayEnd):
-	// an untimed or back-stamped end, or an orphan return, has none.
+	// A duration only for a call whose window is whole (toolCall.mayEnd)
+	// and no longer than runfs.MaxSpan: an untimed start, an untimed or
+	// back-stamped end, an orphan return, or a span no run could have,
+	// has none.
 	dur := "—"
 	if whole(k) {
-		dur = fmtCall(k.Returned.Sub(k.Called))
+		if d, ok := runfs.Span(k.Called, k.Returned); ok {
+			dur = fmtCall(d)
+		}
 	}
 	var labels []line
 	labels = append(labels, labelRows(iw, "AGENT", ag, rBody, 1)...)
@@ -502,7 +506,11 @@ func (m *model) agentDetail(a *agent, iw int) detailView {
 	main = append(main, labelRows(iw, "AGENT", a.Name, rBody, 1)...)
 	main = append(main, labelRows(iw, "TOOL CALLS", strconv.Itoa(a.callCount()), rMuted, 1)...)
 	now := m.clock()
-	main = append(main, labelRows(iw, "ACTIVE", fmtClock(m.st.span(a, now)), rMuted, 1)...)
+	active := "—"
+	if d, ok := m.st.span(a, now); ok {
+		active = fmtClock(d)
+	}
+	main = append(main, labelRows(iw, "ACTIVE", active, rMuted, 1)...)
 	main = append(main, labelRows(iw, "FIRST", fmtTime(a.First), rMuted, 1)...)
 	main = append(main, labelRows(iw, "LAST EVENT", fmtTime(a.Last), rMuted, 1)...)
 	// The agent invoked last runs on past its last event (heldUntil); a

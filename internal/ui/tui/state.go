@@ -978,7 +978,10 @@ func (s *runState) heldUntil(now time.Time) time.Time {
 // one per plan item, with the planner no longer at work (the design's
 // serial dispatch), so a span stretched over its specialists would claim
 // time it did not run.
-func (s *runState) span(a *agent, now time.Time) time.Duration {
+//
+// ok is false when the span is longer than runfs.MaxSpan, which only a
+// corrupt or crafted time gives: a view then shows "—" and draws no bar.
+func (s *runState) span(a *agent, now time.Time) (d time.Duration, ok bool) {
 	end := a.Last
 	if a == s.lastInvoked {
 		if h := s.heldUntil(now); h.After(end) {
@@ -986,7 +989,7 @@ func (s *runState) span(a *agent, now time.Time) time.Duration {
 		}
 	}
 	if a.First.IsZero() || end.Before(a.First) {
-		return 0
+		return 0, true
 	}
-	return end.Sub(a.First)
+	return runfs.Span(a.First, end)
 }

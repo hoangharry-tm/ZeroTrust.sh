@@ -87,7 +87,7 @@ func TestStalledAgentRunsToTheAttackEnd(t *testing.T) {
 		{"ssrf-1", stalledAt("13m30s").Sub(stalledAt("7m20.1s"))},
 		{"ssrf-2", stalledAt("1h0m12.2s").Sub(stalledAt("13m30.1s"))},
 	} {
-		if got := m.st.span(agentNamed(t, m.st, tc.short), now); got != tc.want {
+		if got := spanOf(m.st, agentNamed(t, m.st, tc.short), now); got != tc.want {
 			t.Errorf("%s span = %v, want %v", tc.short, got, tc.want)
 		}
 	}
@@ -117,13 +117,13 @@ func TestStalledAgentWhileTheAttackRuns(t *testing.T) {
 		s.apply(e)
 	}
 	a := agentNamed(t, s, "ssrf-2")
-	if got := s.span(a, stalledAt("23m30.1s")); got != 10*time.Minute {
+	if got := spanOf(s, a, stalledAt("23m30.1s")); got != 10*time.Minute {
 		t.Errorf("live span = %v, want 10m0s", got)
 	}
-	if got := s.span(a, stalledAt("1m")); got != 0 {
+	if got := spanOf(s, a, stalledAt("1m")); got != 0 {
 		t.Errorf("span with a clock before its invocation = %v, want 0", got)
 	}
-	if got := s.span(agentNamed(t, s, "ssrf-1"), stalledAt("23m30.1s")); got != stalledAt("13m30s").Sub(stalledAt("7m20.1s")) {
+	if got := spanOf(s, agentNamed(t, s, "ssrf-1"), stalledAt("23m30.1s")); got != stalledAt("13m30s").Sub(stalledAt("7m20.1s")) {
 		t.Errorf("an earlier agent's span runs on: %v", got)
 	}
 	// The same agent with no attack stage on record is not extended.
@@ -134,7 +134,7 @@ func TestStalledAgentWhileTheAttackRuns(t *testing.T) {
 		}
 		s2.apply(e)
 	}
-	if got := s2.span(agentNamed(t, s2, "ssrf-2"), stalledAt("23m30.1s")); got != 0 {
+	if got := spanOf(s2, agentNamed(t, s2, "ssrf-2"), stalledAt("23m30.1s")); got != 0 {
 		t.Errorf("span without an attack stage = %v, want 0", got)
 	}
 }
@@ -240,7 +240,7 @@ func TestHeldUntilNeedsAnEnd(t *testing.T) {
 	if h := s.heldUntil(now); !h.IsZero() {
 		t.Errorf("heldUntil = %v, want none for an attack stage ended with no time", h)
 	}
-	if a := s.agentByName["exploit-x-0"]; a == nil || s.span(a, now) != time.Second {
+	if a := s.agentByName["exploit-x-0"]; a == nil || spanOf(s, a, now) != time.Second {
 		t.Errorf("span of the last agent is not its own events' (1s)")
 	}
 }
@@ -267,4 +267,10 @@ func TestUntilNeedsASecond(t *testing.T) {
 			t.Errorf("%v past its last event: UNTIL and NOTE shown = %v, want %v:\n%s", tc.gap, got, tc.want, frame)
 		}
 	}
+}
+
+// spanOf is runState.span without its ok flag, for tests of the duration.
+func spanOf(s *runState, a *agent, now time.Time) time.Duration {
+	d, _ := s.span(a, now)
+	return d
 }
