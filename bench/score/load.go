@@ -22,6 +22,22 @@ type Manifest struct {
 	// LedgerFile is an optional path (relative to the manifest) to a JSON object
 	// of the same shape as Ledger; merged into Ledger (Ledger wins on conflict).
 	LedgerFile string `json:"ledger_file,omitempty"`
+	// GroundTruthFiles are optional paths (relative to the manifest) to external
+	// ground-truth files (see GroundTruthFile) that augment DefaultTargets.
+	GroundTruthFiles []string `json:"ground_truth_files,omitempty"`
+}
+
+// GroundTruthPaths returns the manifest's ground-truth files resolved against
+// baseDir (the manifest's directory).
+func (m *Manifest) GroundTruthPaths(baseDir string) []string {
+	out := make([]string, 0, len(m.GroundTruthFiles))
+	for _, p := range m.GroundTruthFiles {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(baseDir, p)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // ManifestEntry describes one run. Any of Model/Target/ContextMode/Round may be
@@ -83,6 +99,12 @@ func LoadLedger(path string) (map[string]float64, error) {
 // manifest file's directory (used to resolve relative paths); pass "" for the
 // current directory.
 func InputsFromManifest(m *Manifest, baseDir string) ([]RunInput, error) {
+	return InputsFromManifestIn(DefaultTargets, m, baseDir)
+}
+
+// InputsFromManifestIn is InputsFromManifest resolving target names against an
+// explicit ground-truth map (e.g. DefaultTargets plus LoadTargets output).
+func InputsFromManifestIn(targets map[string]TargetProfile, m *Manifest, baseDir string) ([]RunInput, error) {
 	base := baseDir
 	if m.RunsRoot != "" {
 		if filepath.IsAbs(m.RunsRoot) {
@@ -104,8 +126,8 @@ func InputsFromManifest(m *Manifest, baseDir string) ([]RunInput, error) {
 		}
 		out = append(out, RunInput{
 			RunDir: runDir,
-			Cell:   resolveCell(runDir, run, e),
-			Round:  resolveRound(runDir, e),
+			Cell:   resolveCell(targets, runDir, run, e),
+			Round:  resolveRound(targets, runDir, e),
 			Run:    run,
 		})
 	}
@@ -116,6 +138,12 @@ func InputsFromManifest(m *Manifest, baseDir string) ([]RunInput, error) {
 // all cell metadata inferred from the directory path (and run.json contents as
 // a fallback for model/context_mode).
 func ScanInputs(root string) ([]RunInput, error) {
+	return ScanInputsIn(DefaultTargets, root)
+}
+
+// ScanInputsIn is ScanInputs resolving target names against an explicit
+// ground-truth map.
+func ScanInputsIn(targets map[string]TargetProfile, root string) ([]RunInput, error) {
 	var out []RunInput
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -131,8 +159,8 @@ func ScanInputs(root string) ([]RunInput, error) {
 		}
 		out = append(out, RunInput{
 			RunDir: runDir,
-			Cell:   resolveCell(runDir, run, ManifestEntry{}),
-			Round:  resolveRound(runDir, ManifestEntry{}),
+			Cell:   resolveCell(targets, runDir, run, ManifestEntry{}),
+			Round:  resolveRound(targets, runDir, ManifestEntry{}),
 			Run:    run,
 		})
 		return nil
@@ -155,8 +183,8 @@ func runJSONPath(dir string) (runPath, runDir string) {
 // resolveCell fills a Cell with the priority: explicit manifest field, then the
 // run.json value (for model/context_mode), then directory-name inference.
 // Target has no run.json field, so it comes from the manifest or the dir name.
-func resolveCell(runDir string, run *RunJSON, e ManifestEntry) Cell {
-	inferred, _ := InferCell(runDir)
+func resolveCell(targets map[string]TargetProfile, runDir string, run *RunJSON, e ManifestEntry) Cell {
+	inferred, _ := InferCellIn(targets, runDir)
 	c := Cell{}
 
 	c.Model = firstNonEmpty(e.Model, run.Model, inferred.Model)
@@ -165,18 +193,18 @@ func resolveCell(runDir string, run *RunJSON, e ManifestEntry) Cell {
 	// Target: manifest first, else dir inference. Normalize to the canonical
 	// profile name when it resolves.
 	t := firstNonEmpty(e.Target, inferred.Target)
-	if p, ok := ResolveTarget(t); ok {
+	if p, ok := ResolveTargetIn(targets, t); ok {
 		t = p.Name
 	}
 	c.Target = t
 	return c
 }
 
-func resolveRound(runDir string, e ManifestEntry) int {
+func resolveRound(targets map[string]TargetProfile, runDir string, e ManifestEntry) int {
 	if e.Round > 0 {
 		return e.Round
 	}
-	_, r := InferCell(runDir)
+	_, r := InferCellIn(targets, runDir)
 	return r
 }
 

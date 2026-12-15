@@ -62,6 +62,11 @@ func TestGroundTruthRoutesAreCanonical(t *testing.T) {
 			if got := CanonRoute(s.Route); got != s.Route {
 				t.Errorf("%s true surface route %q is not canonical: CanonRoute -> %q", name, s.Route, got)
 			}
+			for _, a := range s.AltRoutes {
+				if got := CanonRoute(a); got != a {
+					t.Errorf("%s alt route %q is not canonical: CanonRoute -> %q", name, a, got)
+				}
+			}
 		}
 		for _, d := range prof.Decoys {
 			if got := CanonRoute(d); got != d {

@@ -5,6 +5,12 @@
 //
 //	score -manifest bench/manifest.json [-ledger ledger.json] [-json out.json] [-md out.md]
 //	score -scan runs/ [-ledger ledger.json] [-json out.json] [-md out.md]
+//	score ... -groundtruth private/groundtruth.json   (repeatable)
+//
+// -groundtruth (or "ground_truth_files" in the manifest) loads external
+// ground-truth files that augment the committed targets; use it for a private
+// corpus whose routes must not live in tracked source. A name that collides with
+// a committed target is an error.
 //
 // A manifest is the reliable source of each run's (model, target, context_mode,
 // round); -scan infers those from directory names instead. With neither -json
@@ -16,9 +22,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 )
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func main() {
 	if err := run(); err != nil {
@@ -33,6 +46,8 @@ func run() error {
 	ledgerPath := flag.String("ledger", "", "optional JSON mapping run id/dir/cell to REAL usd spend")
 	jsonOut := flag.String("json", "", "write the JSON results blob to this path")
 	mdOut := flag.String("md", "", "write the Markdown report to this path (default: stdout)")
+	var gtFiles stringList
+	flag.Var(&gtFiles, "groundtruth", "external ground-truth JSON that augments the committed targets (repeatable)")
 	flag.Parse()
 
 	if (*manifestPath == "") == (*scanDir == "") {
@@ -41,21 +56,32 @@ func run() error {
 
 	var inputs []score.RunInput
 	var ledger map[string]float64
+	var manifest *score.Manifest
 
-	switch {
-	case *manifestPath != "":
+	paths := append([]string(nil), gtFiles...)
+	if *manifestPath != "" {
 		m, err := score.LoadManifest(*manifestPath)
 		if err != nil {
 			return err
 		}
-		in, err := score.InputsFromManifest(m, filepath.Dir(*manifestPath))
+		manifest = m
+		paths = append(m.GroundTruthPaths(filepath.Dir(*manifestPath)), paths...)
+	}
+	targets, err := score.LoadTargets(score.DefaultTargets, paths...)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case manifest != nil:
+		in, err := score.InputsFromManifestIn(targets, manifest, filepath.Dir(*manifestPath))
 		if err != nil {
 			return err
 		}
 		inputs = in
-		ledger = m.Ledger
+		ledger = manifest.Ledger
 	case *scanDir != "":
-		in, err := score.ScanInputs(*scanDir)
+		in, err := score.ScanInputsIn(targets, *scanDir)
 		if err != nil {
 			return err
 		}
@@ -79,7 +105,7 @@ func run() error {
 		return fmt.Errorf("no runs found to score")
 	}
 
-	res := score.Score(score.ScoreOptions{Ledger: ledger}, inputs)
+	res := score.Score(score.ScoreOptions{Targets: targets, Ledger: ledger}, inputs)
 
 	if *jsonOut != "" {
 		f, err := os.Create(*jsonOut)

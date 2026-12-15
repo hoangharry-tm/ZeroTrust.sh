@@ -132,6 +132,9 @@ func ScoreRun(opts ScoreOptions, in RunInput) RunScore {
 	order := []string{}
 	for _, f := range in.Run.Confirmed {
 		cls, route, dec := Normalize(opts.rules(), in.Run.RunID, f)
+		if ok {
+			cls, dec = applyGroundTruthClass(prof, cls, route, dec)
+		}
 		rs.NormLog = append(rs.NormLog, dec)
 		key := identityKey(cls, route, f.Title)
 		d, seen := byKey[key]
@@ -231,6 +234,9 @@ func classifyFinding(prof TargetProfile, known bool, d *DedupedFinding) {
 func resolveProfile(opts ScoreOptions, target string) (TargetProfile, bool) {
 	if opts.Targets != nil {
 		if p, ok := opts.Targets[strings.ToLower(strings.TrimSpace(target))]; ok {
+			return p, true
+		}
+		if p, ok := ResolveTargetIn(opts.Targets, target); ok {
 			return p, true
 		}
 	}

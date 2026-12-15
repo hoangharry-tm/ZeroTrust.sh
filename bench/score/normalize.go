@@ -209,6 +209,33 @@ func Normalize(rules []NormRule, runID string, f Confirmed) (class, route string
 	return class, route, dec
 }
 
+// applyGroundTruthClass makes a pinned ground-truth surface authoritative for
+// the class of a finding at its route. The default rules only know the vulnapp
+// routes and the title fallback can mislabel (a model's "SQL injection" title on
+// an SSTI route), so for any target whose profile pins the route the surface's
+// class wins; otherwise one vulnerability would split into several identities
+// and inflate the distinct count. The override is logged in the decision. It is
+// a no-op when the class already agrees, so rule decisions are unchanged there.
+func applyGroundTruthClass(prof TargetProfile, cls, route string, dec NormDecision) (string, NormDecision) {
+	if route == "" || prof.AllConfirmsFalse {
+		return cls, dec
+	}
+	for _, s := range prof.TrueSurfaces {
+		if s.Route == "" || s.Class == "" || !s.matches(cls, route) {
+			continue
+		}
+		if s.Class == cls {
+			return cls, dec
+		}
+		dec.NormClass = s.Class
+		dec.Rule = "ground-truth:" + s.Label
+		dec.Reason = "route is a pinned ground-truth surface of class " + s.Class
+		dec.Changed = !strings.EqualFold(dec.RawClass, s.Class)
+		return s.Class, dec
+	}
+	return cls, dec
+}
+
 // identityKey is the dedup key for a normalized finding. When the route is
 // known it is (class|route); when the route is unknown it falls back to
 // (class|title) with the title whitespace-normalized, so identical route-null
