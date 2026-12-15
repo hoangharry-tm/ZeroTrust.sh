@@ -3,12 +3,10 @@ package sanitize
 import (
 	"encoding/hex"
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -139,33 +137,59 @@ func TestLimitLargeInputIsBounded(t *testing.T) {
 	}
 }
 
-// TestLinear guards against quadratic rescans of unterminated sequences.
-// It times each adversarial pattern at n and 4n repetitions: linear work
-// grows about 4x, quadratic about 16x. The bound (10x) sits between, and the
-// best of several runs is used so scheduler noise cannot fail it.
-func TestLinear(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timing test")
-	}
-	const n = 4_000
-	best := func(in string) time.Duration {
-		assertSafe(t, Text(in), false)
-		d := time.Duration(math.MaxInt64)
-		for range 5 {
-			start := time.Now()
-			_ = Text(in)
-			d = min(d, time.Since(start))
+// adversarialUnits are the patterns that would make a careless scanner
+// rescan: an introducer with no terminator, repeated, with and without a
+// body, in 7-bit and 8-bit form.
+var adversarialUnits = []string{
+	"\x1b]", "\x9d", "\u009d", "\x1b[", "\u009b1;", "\x1bP", "\x1b ", "\x1b",
+	"\x1b]0;" + strings.Repeat("a", 64), "\x1b[" + strings.Repeat("1;", 64),
+	"\x1b]0;" + strings.Repeat("a", MaxSequenceBytes+500),
+	"\x1b[" + strings.Repeat("1", MaxSequenceBytes+500),
+}
+
+// TestWorkIsLinear guards against quadratic rescans of unterminated
+// sequences by counting the bytes the scan examines (examinedHook), not by
+// timing it, so it cannot flake on a loaded runner.
+//
+// The bound is steps <= 2*len(input). scan advances through the input
+// once, at most len(input) bytes. A sequence scan (escSequence, csiBody,
+// stringBody) starts after its introducer and reads on until it finds its
+// end or the first byte that cannot continue it, the next ESC or C1
+// introducer included, and examines that last byte too; a scan that fails
+// is re-read as plain text by scan, but no sequence scan reads past the
+// next introducer or MaxSequenceBytes, so the windows of two sequence
+// scans never overlap and together they cover at most len(input) bytes.
+// A scan that re-read bytes already read by another would break the
+// second half, and a quadratic one far exceeds it. Sizes run from a few
+// bytes to well past MaxSequenceBytes.
+func TestWorkIsLinear(t *testing.T) {
+	const c = 2
+	for _, unit := range adversarialUnits {
+		for _, reps := range []int{1, 2, 7, 100, 1_000, 20_000} {
+			in := strings.Repeat(unit, reps)
+			if len(in) > 4<<20 {
+				continue
+			}
+			for name, run := range map[string]func(string){
+				"Text":      func(s string) { _ = Text(s) },
+				"Line":      func(s string) { _ = Line(s) },
+				"TextLimit": func(s string) { _ = TextLimit(s, len(s)+8) },
+			} {
+				if got := steps(run, in); got > c*len(in) {
+					t.Errorf("%s of %d x %.20q (%d bytes): %d steps, over %d*len", name, reps, unit, len(in), got, c)
+				}
+			}
 		}
-		return max(d, time.Microsecond)
 	}
-	for _, unit := range []string{
-		"\x1b]", "\x9d", "\u009d", "\x1b[", "\u009b1;", "\x1bP",
-		"\x1b]0;" + strings.Repeat("a", 64), "\x1b[" + strings.Repeat("1;", 64),
+	// A single sequence longer than the cap, unterminated: the scan reads
+	// MaxSequenceBytes of it once, not once per byte.
+	for _, in := range []string{
+		"\x1b]" + strings.Repeat("a", 10*MaxSequenceBytes),
+		"\x1b[" + strings.Repeat("1", 10*MaxSequenceBytes),
+		"\x9d" + strings.Repeat("a", 10*MaxSequenceBytes),
 	} {
-		small := best(strings.Repeat(unit, n))
-		large := best(strings.Repeat(unit, 4*n))
-		if ratio := float64(large) / float64(small); ratio > 10 {
-			t.Errorf("unit %q: 4x input took %.1fx as long (%v vs %v): superlinear", unit, ratio, large, small)
+		if got := steps(func(s string) { _ = Text(s) }, in); got > 2*len(in) {
+			t.Errorf("%.8q...: %d steps for %d bytes", in, got, len(in))
 		}
 	}
 }

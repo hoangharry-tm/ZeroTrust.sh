@@ -140,9 +140,26 @@ func sanitize(s string, line bool, limit int) string {
 	return w.String()
 }
 
+// examinedHook, when a test sets it, is told how many bytes each part of
+// the scan examined: scan's own advance through the input once per call,
+// and every sequence scan (escSequence, csiBody, stringBody) the bytes it
+// read, the byte it stopped on included. It lets a test count the work
+// done and assert it linear, which a wall-clock ratio cannot do reliably.
+// It is nil in production, and noting costs one nil check per call, not
+// per byte.
+var examinedHook func(n int)
+
+// examined reports n bytes examined to examinedHook, if one is set.
+func examined(n int) {
+	if examinedHook != nil {
+		examinedHook(n)
+	}
+}
+
 // scan is the pass itself.
 func scan(w *writer, s string, line bool) {
-	for i := 0; i < len(s) && !w.full; {
+	i := 0
+	for i < len(s) && !w.full {
 		r, n := utf8.DecodeRuneInString(s[i:]) // invalid byte → (U+FFFD, 1)
 		switch {
 		case r == esc:
@@ -194,6 +211,7 @@ func scan(w *writer, s string, line bool) {
 		}
 		i += n
 	}
+	examined(i)
 }
 
 // escSequence recognises a complete escape sequence whose ESC has already
@@ -224,6 +242,7 @@ func escSequence(s string, j int) (end int, mark string, ok bool) {
 	for k < len(s) && s[k] >= 0x20 && s[k] <= 0x2f {
 		k++
 	}
+	examined(k - j + 1)
 	if k < len(s) && s[k] >= 0x30 && s[k] <= 0x7e {
 		return k + 1, "", true
 	}
@@ -256,13 +275,14 @@ func c1Sequence(r rune, s string, j int) (end int, mark string, ok bool) {
 // input, or MaxSequenceBytes without a final byte makes the sequence
 // malformed.
 func csiBody(s string, k int) (end int, ok bool) {
-	stop := scanStop(s, k)
+	start, stop := k, scanStop(s, k)
 	for k < stop && s[k] >= 0x30 && s[k] <= 0x3f {
 		k++
 	}
 	for k < stop && s[k] >= 0x20 && s[k] <= 0x2f {
 		k++
 	}
+	examined(k - start + 1)
 	if k < stop && s[k] >= 0x40 && s[k] <= 0x7e {
 		return k + 1, true
 	}
@@ -276,22 +296,26 @@ func csiBody(s string, k int) (end int, ok bool) {
 // ESC or C1 and never runs past the cap, which keeps the whole sanitiser
 // linear: a malformed body is re-read as plain text containing neither.
 func stringBody(s string, k int, mark string) (end int, m string, ok bool) {
-	stop := scanStop(s, k)
+	start, stop := k, scanStop(s, k)
 	for k < stop {
 		r, n := utf8.DecodeRuneInString(s[k:])
 		switch {
 		case r == bel || r == c1ST:
+			examined(k - start + n)
 			return k + n, mark, true
 		case r == esc:
+			examined(k - start + n)
 			if k+n < len(s) && s[k+n] == '\\' {
 				return k + n + 1, mark, true
 			}
 			return 0, "", false
 		case r == can || r == sub || (r >= 0x80 && r <= 0x9f):
+			examined(k - start + n)
 			return 0, "", false
 		}
 		k += n
 	}
+	examined(k - start)
 	return 0, "", false
 }
 
