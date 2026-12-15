@@ -124,9 +124,17 @@ func (m *model) header(lay layout) line {
 	left := line{{text: " "}, {text: "ZeroTrust.sh", role: rEmph}}
 	var right line
 	if wide { // below 90 columns the title and model keep the room
-		right = append(right, seg{text: "elapsed ", role: rFaint}, seg{text: fmtClock(m.elapsed()), role: rMuted}, seg{text: gap + " "})
+		el, er := fmtClock(m.elapsed()), rMuted
+		if m.recorded() && !m.manifestSpan() {
+			el, er = "—", rFaint // run.json records no start or no end
+		}
+		right = append(right, seg{text: "elapsed ", role: rFaint}, seg{text: el, role: er}, seg{text: gap + " "})
 	}
 	usd, budget, _ := m.budget()
+	money := money
+	if m.recorded() {
+		money = recordedMoney
+	}
 	right = append(right, seg{text: "budget ", role: rFaint})
 	if budget > 0 {
 		cells := 6
@@ -165,6 +173,32 @@ func (m *model) header(lay layout) line {
 		return fitLine(append(left, right...), lay.W)
 	}
 	return append(append(left, seg{text: strings.Repeat(" ", pad)}), right...)
+}
+
+// recorded reports whether the view shows run.json's record of a run
+// directory with no events.jsonl (runState.useManifest), not a run's events.
+func (m *model) recorded() bool { return !m.live && m.opts.NoEvents && m.arts.finalOK }
+
+// manifestSpan reports whether run.json records both the run's start and
+// its end, in order: only then is the elapsed time known.
+func (m *model) manifestSpan() bool {
+	return !m.st.first.IsZero() && !m.st.last.IsZero() && !m.st.last.Before(m.st.first)
+}
+
+// recordedMoney formats a dollar figure as run.json records it, as
+// report.html shows spend and budgets: four decimals under a dollar, two
+// from a dollar on, so a recorded spend is never rounded to $0.00. A live
+// run or a replay keeps money's cents, which the gauge is read with.
+func recordedMoney(v float64) string {
+	switch {
+	case !sanitize.ValidUSD(v):
+		return "invalid"
+	case v == 0:
+		return "$0"
+	case v < 1:
+		return "$" + strconv.FormatFloat(v, 'f', 4, 64)
+	}
+	return "$" + strconv.FormatFloat(v, 'f', 2, 64)
 }
 
 func (m *model) elapsed() time.Duration {
@@ -549,8 +583,9 @@ func stepSelectable(rows []leftRow, idx, d int) int {
 }
 
 // stageStatus is stageWord as the view shows it: with no events.jsonl
-// (Options.NoEvents) no stage is known to have run or not, so a stage the
-// state never saw start is "—", not "queued".
+// (Options.NoEvents) a stage's status is run.json's (runState.useManifest),
+// so a stage run.json gives no status, or does not list, is "—", not
+// "queued".
 func (m *model) stageStatus(st *stage) (string, role) {
 	if m.opts.NoEvents && st.Status == statusQueued {
 		return "—", rFaint
@@ -578,6 +613,8 @@ func (m *model) stageDur(st *stage) time.Duration {
 	switch {
 	case st.Start.IsZero():
 		return -1
+	case m.recorded() && (st.End.IsZero() || st.End.Before(st.Start)):
+		return -1 // run.json records no end, or an end before the start
 	case !st.End.IsZero():
 		return st.End.Sub(st.Start)
 	default:

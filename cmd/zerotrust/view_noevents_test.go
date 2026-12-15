@@ -41,7 +41,8 @@ func noEventsDir(t *testing.T) string {
 
 // TestViewNoEventsShowsResults: a run directory with no events.jsonl is
 // shown from run.json and pocs/, with a note that there is nothing to
-// replay; --speed, when given, is said to have no effect.
+// replay, and with the stages, timing and usage run.json records; --speed,
+// when given, is said to have no effect.
 func TestViewNoEventsShowsResults(t *testing.T) {
 	dir := noEventsDir(t)
 	for _, speed := range []bool{false, true} {
@@ -63,6 +64,10 @@ func TestViewNoEventsShowsResults(t *testing.T) {
 			"results        " + runfs.NoEventsNote + "\n",
 			"run.json       7 confirmed of 7 candidates\n",
 			"grouped        7 confirmed · 3 distinct by class and route\n",
+			// What run.json records of the run's course, not replayed.
+			"duration       1m7s\n",
+			"   0:39  attack    complete       30.0s\n",
+			"budget         final  $0.0123 of $0.50  LLM calls 12  tokens 41210 in, 3120 out\n",
 		} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("speed %v: output lacks %q:\n%s", speed, want, out.String())

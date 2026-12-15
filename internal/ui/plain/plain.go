@@ -186,6 +186,65 @@ func (r *Renderer) Notice(word, text string) {
 	r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, fit(word, theme.VerdictWidth)), sanitize.LineLimit(text, maxDetail))
 }
 
+// Recorded writes, for a run directory with no events.jsonl, what run.json
+// records of the run's course, as report.html shows it: the run's duration,
+// then one line per manifest stage with its status, duration and detail,
+// timed from the manifest's start; and it takes run.json's usage and budget
+// for the closing budget line. No event is made up and nothing is
+// replayed. A value run.json lacks is left out, or shown as "—" where a
+// column needs a word. It needs UseRunJSON first; after Close it does
+// nothing.
+func (r *Renderer) Recorded() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.final == nil {
+		return
+	}
+	f := &r.final.j.File
+	if mf := f.Manifest; mf != nil {
+		d := "—"
+		if !mf.Started.IsZero() && !mf.Ended.IsZero() && !mf.Ended.Before(mf.Started) {
+			d = fmtDuration(mf.Ended.Sub(mf.Started))
+		}
+		r.line(time.Time{}, "", r.paint(theme.ANSI.Muted, pad("duration", theme.VerdictWidth)), d)
+		r.start = mf.Started
+		for _, s := range mf.Stages {
+			r.recordedStage(string(s.Stage), string(s.Status), s.Detail, s.Started, s.Ended)
+		}
+	}
+	u := events.Usage{
+		PromptTokens: f.Usage.PromptTokens, OutputTokens: f.Usage.OutputTokens,
+		LLMCalls: int64(f.Usage.LLMCalls), USD: f.Usage.USD, BudgetUSD: f.Settings.BudgetUSD,
+	}
+	r.usage = &u
+}
+
+// recordedStage is one manifest stage's line: at its end, if run.json
+// records one not before the run's start; its status as report.html shows
+// it ("pending" for a stage that never ran, "—" for none); its duration when
+// both times are recorded, in order; then its detail.
+func (r *Renderer) recordedStage(stage, status, detail string, started, ended time.Time) {
+	col := r.paint(theme.ANSI.Faint, pad("—", theme.VerdictWidth))
+	switch {
+	case status == "complete":
+		col = r.paint(theme.ANSI.Fg, fit(status, theme.VerdictWidth))
+	case status != "":
+		col = r.paint(theme.ANSI.Accent, fit(runfs.StatusName(status), theme.VerdictWidth))
+	}
+	var rest []string
+	if !started.IsZero() && !ended.IsZero() && !ended.Before(started) {
+		rest = append(rest, r.paint(theme.ANSI.Faint, pad(fmtDuration(ended.Sub(started)), 7)))
+	}
+	if d := sanitize.LineLimit(detail, maxDetail); d != "" {
+		rest = append(rest, d)
+	}
+	t := ended
+	if r.start.IsZero() || t.Before(r.start) {
+		t = time.Time{}
+	}
+	r.stageLine(t, stage, col, strings.Join(rest, "  "))
+}
+
 // Incomplete tells the Renderer that the events it was given are not the
 // whole run (a truncated events.jsonl, a replay stopped early, events lost
 // in delivery), so Close labels its budget line "last", not "final".

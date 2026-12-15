@@ -522,4 +522,7 @@ func (m *model) setArts(a artifacts) {
 	m.arts = a
 	m.arts.ownNotes()
 	m.st.useFinal(&m.arts)
+	if m.opts.NoEvents && !m.live && m.arts.finalOK {
+		m.st.useManifest(m.arts.manifest, m.arts.usage)
+	}
 }

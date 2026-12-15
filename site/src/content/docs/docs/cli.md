@@ -169,8 +169,11 @@ after an interrupted run, the events before it are shown and a warning goes
 to stderr (after the tui exits, in tui mode).
 
 A run directory with no `events.jsonl` at all is shown from `run.json` and
-`pocs/` alone: every candidate with its verdict, oracle and evidence, but no
-stages, agents or timing, since there is nothing to replay. The tui's key bar
+`pocs/` alone: every candidate with its verdict, oracle and evidence, and the
+run's duration, each stage's status and duration, and the spend and budget as
+`run.json` records them, as `report.html` shows them. There are no agents or
+tool calls and nothing to replay; a value `run.json` does not record shows as
+`—`. The tui's key bar
 reads `RESULTS` instead of `REPLAY`, and the tui's header and a plain replay say
 `no events.jsonl in this run: results only, no replay`. `--speed` then has no
 effect, and a warning says so if it was given. `run.json` must be present and

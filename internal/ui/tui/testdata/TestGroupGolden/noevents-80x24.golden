@@ -1,12 +1,12 @@
- ZeroTrust.sh  no events.jsonl in this run: results only, n… budget $0.00 spent 
+ ZeroTrust.sh  no events.jsonl in this run: resu… budget ╸───── $0.0123/$0.5000 
 ┌─ STAGES ─────────────────┐┌─ GROUP  4 candidates ────────────────────────────┐
-│ sandbox  —             — ││ VERDICT    CONFIRMED · each by its own oracle    │
-│ recon    —             — ││ CLASS      injection                             │
-│ oracle   —             — ││ ROUTE      /items                                │
-│ attack   —             — ││ KEY        Class and route are normalised for    │
-│ confirm  —             — ││            counting duplicates: the route is     │
-│ teardown —             — ││            lowercased, a leading method word,    │
-│ report   —             — ││   ↓ 20 more                                      │
+│ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
+│ recon    done       2.0s ││ CLASS      injection                             │
+│ oracle   done       2.0s ││ ROUTE      /items                                │
+│ attack   done      30.0s ││ KEY        Class and route are normalised for    │
+│ confirm  done      20.0s ││            counting duplicates: the route is     │
+│ teardown done       2.0s ││            lowercased, a leading method word,    │
+│ report   done       2.0s ││   ↓ 20 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘

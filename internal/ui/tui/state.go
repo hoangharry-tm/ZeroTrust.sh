@@ -739,6 +739,37 @@ func (s *runState) useFinal(a *artifacts) {
 // applyFinal gives c, once any verdict event for it has arrived, its
 // run.json verdict, or marks it unlisted (pending) when run.json does not
 // list it. It does nothing before useFinal.
+// useManifest shows, for a run directory with no events.jsonl, what
+// run.json records of the run's course, as report.html shows it: the run's
+// start and end (the header's elapsed time), each stage's status, start,
+// end and detail, and the usage and budget. No event is made up and nothing
+// is replayed. A value run.json lacks stays unset, so the view shows "—"
+// for it: a zero time, or a stage with no status.
+func (s *runState) useManifest(mf *runfs.RunManifest, u *events.Usage) {
+	if u != nil {
+		c := *u
+		s.usage = &c
+	}
+	if mf == nil {
+		return
+	}
+	s.first, s.last = mf.Started, mf.Ended
+	for _, r := range mf.Stages {
+		st := s.stageFor(string(r.Stage))
+		st.Start, st.End, st.Detail = r.Started, r.Ended, body(r.Detail)
+		switch raw := string(r.Status); raw {
+		case "":
+			st.Status, st.StatusText = statusQueued, ""
+		case statusComplete, statusPartial, statusFailed:
+			st.Status, st.StatusText = raw, ""
+		default:
+			// "pending", the engine's word for a stage that never ran, as
+			// report.html shows it; anything else quoted (runfs.StatusName).
+			st.Status, st.StatusText = statusOther, runfs.StatusName(raw)
+		}
+	}
+}
+
 func (s *runState) applyFinal(c *candidate) {
 	if s.final == nil || len(c.Verdicts) == 0 {
 		return

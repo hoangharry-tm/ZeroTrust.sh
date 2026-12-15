@@ -143,6 +143,7 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 		}
 		if noEvents {
 			r.Notice("results", runfs.NoEventsNote)
+			r.Recorded() // the stages, timing and usage run.json records
 		}
 		err = events.Replay(ctx, evs, events.ReplayOptions{Speed: f.speed, MaxGap: viewMaxGap}, func(e events.Event) bool {
 			r.Handle(e)

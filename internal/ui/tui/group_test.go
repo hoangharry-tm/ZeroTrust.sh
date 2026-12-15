@@ -444,3 +444,57 @@ func TestGroupRefusedNote(t *testing.T) {
 		}
 	}
 }
+
+// TestNoEventsRecorded: with no events.jsonl, the header and STAGES pane
+// show what run.json records, as report.html shows it: the run's elapsed
+// time, each stage's status and duration, the spend and budget; "—" only
+// where run.json lacks a value.
+func TestNoEventsRecorded(t *testing.T) {
+	m := groupModel(t, "noevents", 120, 44)
+	frame := plain(m.render())
+	head := lines(frame)[0]
+	for _, want := range []string{"elapsed 1:07", "$0.0123 / $0.5000"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("header lacks %q: %q", want, head)
+		}
+	}
+	for _, want := range [][]string{{"sandbox", "done", "2.0s"}, {"attack", "done", "30.0s"}, {"confirm", "done", "20.0s"}} {
+		if frameLine(frame, want...) == "" {
+			t.Errorf("STAGES lacks %q:\n%s", want, frame)
+		}
+	}
+
+	// A manifest with gaps: no end for the run or for a stage, a stage
+	// that never ran, one with no status, and an end before its start.
+	dir := t.TempDir()
+	run := `{"run_id":"r","manifest":{"started":"2026-12-01T09:00:00Z","stages":[` +
+		`{"stage":"sandbox","status":"complete","started":"2026-12-01T09:00:00Z","ended":"2026-12-01T09:00:02Z"},` +
+		`{"stage":"recon","status":"failed","started":"2026-12-01T09:00:03Z","detail":"scanner missing"},` +
+		`{"stage":"oracle","status":"pending"},` +
+		`{"stage":"attack","started":"2026-12-01T09:00:09Z","ended":"2026-12-01T09:00:05Z"}]},` +
+		`"usage":{"usd":0,"llm_calls":0},"confirmed":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(run), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m = replayModel(t, nil, 120, 44, modeNone, false)
+	m.opts.NoEvents = true
+	m.setArts(loadArtifacts(dir, nil))
+	m.done = true
+	m.st.merge(&m.arts)
+	frame = plain(m.render())
+	head = lines(frame)[0]
+	if !strings.Contains(head, "elapsed —") || !strings.Contains(head, "$0 spent") {
+		t.Errorf("header %q", head)
+	}
+	for _, want := range [][]string{
+		{"sandbox", "done", "2.0s"},
+		{"recon", "failed", "—"},
+		{"oracle", "pending", "—"},
+		{"attack", "—", "—"},
+		{"confirm", "—", "—"}, // not in the manifest
+	} {
+		if frameLine(frame, want...) == "" {
+			t.Errorf("STAGES lacks %q:\n%s", want, frame)
+		}
+	}
+}

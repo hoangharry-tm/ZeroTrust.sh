@@ -1,12 +1,12 @@
- ZeroTrust.sh   no events.jsonl in this run: results only, no replay · noevents      elapsed 0:00    budget $0.00 spent 
+ ZeroTrust.sh   no events.jsonl in this run: results only, no repla… elapsed 1:07    budget ╸───────  $0.0123 / $0.5000 
 ┌─ STAGES ───────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────┐
-│ sandbox     —                        — ││ VERDICT    CONFIRMED · each by its own oracle                              │
-│ recon       —                        — ││ CLASS      injection                                                       │
-│ oracle      —                        — ││ ROUTE      /items                                                          │
-│ attack      —                        — ││ KEY        Class and route are normalised for counting duplicates: the     │
-│ confirm     —                        — ││            route is lowercased, a leading method word, the query, the      │
-│ teardown    —                        — ││            fragment and a leading scheme://host are dropped, numeric path  │
-│ report      —                        — ││            segments become {id} and a trailing slash goes; a candidate     │
+│ sandbox     done                  2.0s ││ VERDICT    CONFIRMED · each by its own oracle                              │
+│ recon       done                  2.0s ││ CLASS      injection                                                       │
+│ oracle      done                  2.0s ││ ROUTE      /items                                                          │
+│ attack      done                 30.0s ││ KEY        Class and route are normalised for counting duplicates: the     │
+│ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
+│ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
+│ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
 │                                        ││            with no route takes the first path in its title; the class is   │
 │ AGENT         TIME               TOOLS ││            taken from the route or title when one of the benchmark's rules │
 │                                        ││            names it.                                                       │

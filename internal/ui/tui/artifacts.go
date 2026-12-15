@@ -100,14 +100,18 @@ type artifacts struct {
 	// grants are run.json's capability grants, as HARDENING notes: their
 	// own list (runfs.MaxGrants and one note for the rest), so they never
 	// take the place of a run-directory note.
-	grants  []note
-	runID   string
-	model   string
-	target  string
-	budget  float64
-	final   map[string]finalVerdict
-	finalOK bool // run.json was valid: final holds every final verdict
-	dirRead bool // a run directory was read: pocs/ was looked for
+	grants []note
+	runID  string
+	model  string
+	target string
+	budget float64
+	// manifest and usage are run.json's record of the run's course, for a
+	// run directory with no events.jsonl (runState.useManifest).
+	manifest *runfs.RunManifest
+	usage    *events.Usage
+	final    map[string]finalVerdict
+	finalOK  bool // run.json was valid: final holds every final verdict
+	dirRead  bool // a run directory was read: pocs/ was looked for
 	// displayNote is runfs's note on run.json's display fields of the
 	// wrong type, made by merge after the orphan note, in every view's
 	// order of the shared notes.
@@ -316,6 +320,11 @@ func (a *artifacts) loadRunJSON(path, pocs string, named map[string]bool) {
 	r := &j.File
 	a.finalOK = true
 	a.runID, a.model, a.target, a.budget = runfs.RunIDText(r.RunID), cell(r.Model), cell(runfs.SettingsPath(r.Settings.TargetDir)), r.Settings.BudgetUSD
+	a.manifest = r.Manifest
+	a.usage = &events.Usage{
+		PromptTokens: r.Usage.PromptTokens, OutputTokens: r.Usage.OutputTokens,
+		LLMCalls: int64(r.Usage.LLMCalls), USD: r.Usage.USD, BudgetUSD: r.Settings.BudgetUSD,
+	}
 	for _, n := range j.Notes {
 		a.noteHeld(n)
 	}

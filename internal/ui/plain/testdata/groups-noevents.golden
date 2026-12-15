@@ -1,3 +1,12 @@
+                   results        no events.jsonl in this run: results only, no replay
+                   duration       1m7s
+   0:02  sandbox   complete       2.0s
+   0:05  recon     complete       2.0s
+   0:08  oracle    complete       2.0s
+   0:39  attack    complete       30.0s
+   1:00  confirm   complete       20.0s
+   1:03  teardown  complete       2.0s
+   1:06  report    complete       2.0s
                    CONFIRMED      injection   canary   SQL injection in /items via id
                    CONFIRMED      injection   canary   SQL injection in /items via id
                    CONFIRMED      injection   canary   SQL injection in /items via id
@@ -13,3 +22,4 @@
                    member         canary   20261201-090000-gr04-002  injection  (no route)
                    member         canary   20261201-090000-gr04-003  injection  (no route)
                    member         canary   20261201-090000-gr04-004  injection  (no route)
+                   budget         final  $0.0123 of $0.50  LLM calls 12  tokens 41210 in, 3120 out

@@ -1,12 +1,12 @@
- ZeroTrust.sh   no events.jsonl in this run: results only, no replay · noevents                          elapsed 0:00    budget $0.00 spent 
+ ZeroTrust.sh   no events.jsonl in this run: results only, no replay · noevents          elapsed 1:07    budget ╸───────  $0.0123 / $0.5000 
 ┌─ STAGES ───────────────────────────────────┐┌─ GROUP  4 candidates ──────────────────────────────────────────────────────────────────────┐
-│ sandbox     —                            — ││ VERDICT    CONFIRMED · each by its own oracle                                              │
-│ recon       —                            — ││ CLASS      injection                                                                       │
-│ oracle      —                            — ││ ROUTE      /items                                                                          │
-│ attack      —                            — ││ KEY        Class and route are normalised for counting duplicates: the route is            │
-│ confirm     —                            — ││            lowercased, a leading method word, the query, the fragment and a leading        │
-│ teardown    —                            — ││            scheme://host are dropped, numeric path segments become {id} and a trailing     │
-│ report      —                            — ││            slash goes; a candidate with no route takes the first path in its title; the    │
+│ sandbox     done                      2.0s ││ VERDICT    CONFIRMED · each by its own oracle                                              │
+│ recon       done                      2.0s ││ CLASS      injection                                                                       │
+│ oracle      done                      2.0s ││ ROUTE      /items                                                                          │
+│ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the route is            │
+│ confirm     done                     20.0s ││            lowercased, a leading method word, the query, the fragment and a leading        │
+│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments become {id} and a trailing     │
+│ report      done                      2.0s ││            slash goes; a candidate with no route takes the first path in its title; the    │
 │                                            ││            class is taken from the route or title when one of the benchmark's rules names  │
 │ AGENT         TIME                   TOOLS ││            it.                                                                             │
 │                                            ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │

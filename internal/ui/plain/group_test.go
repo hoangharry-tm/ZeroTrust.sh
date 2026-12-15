@@ -38,6 +38,11 @@ func replayGroupDir(t *testing.T, name string, color bool) string {
 	r := New(&buf, color)
 	r.UsePoCKinds(LoadPoCKinds(dir))
 	r.UseRunJSON(j)
+	if evs == nil {
+		// As `zerotrust view` shows a run directory with no events.jsonl.
+		r.Notice("results", runfs.NoEventsNote)
+		r.Recorded()
+	}
 	for _, e := range evs {
 		r.Handle(e)
 	}
@@ -152,6 +157,63 @@ func TestGroupRefusedNote(t *testing.T) {
 	for _, name := range []string{"mixed", "many", "noevents", "none"} {
 		if strings.Contains(replayGroupDir(t, name, false), "counted on their own") {
 			t.Errorf("%s: a refused note with none refused", name)
+		}
+	}
+}
+
+// TestRecordedCourse: with no events.jsonl, a plain replay prints the
+// run's duration, each stage's status and duration, and the usage and
+// budget as run.json records them; a value run.json lacks is "—" or left
+// out, never made up.
+func TestRecordedCourse(t *testing.T) {
+	out := replayGroupDir(t, "noevents", false)
+	for _, want := range []string{
+		"                   duration       1m7s\n",
+		"   0:02  sandbox   complete       2.0s\n",
+		"   0:39  attack    complete       30.0s\n",
+		"   1:06  report    complete       2.0s\n",
+		"                   budget         final  $0.0123 of $0.50  LLM calls 12  tokens 41210 in, 3120 out\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "started") {
+		t.Error("a recorded stage printed a started line, as if replayed")
+	}
+
+	// A manifest with gaps: no end for the run or for a stage, a stage
+	// that never ran, one with no status, and an end before its start.
+	dir := t.TempDir()
+	run := `{"run_id":"r","manifest":{"started":"2026-12-01T09:00:00Z","stages":[` +
+		`{"stage":"sandbox","status":"complete","started":"2026-12-01T09:00:00Z","ended":"2026-12-01T09:00:02Z"},` +
+		`{"stage":"recon","status":"failed","started":"2026-12-01T09:00:03Z","detail":"scanner missing"},` +
+		`{"stage":"oracle","status":"pending"},` +
+		`{"stage":"attack","started":"2026-12-01T09:00:09Z","ended":"2026-12-01T09:00:05Z"}]},` +
+		`"usage":{"usd":0,"llm_calls":0},"confirmed":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(run), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := LoadRunJSON(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	r := New(&buf, false)
+	r.UseRunJSON(j)
+	r.Recorded()
+	r.Close()
+	got := buf.String()
+	for _, want := range []string{
+		"                   duration       —\n",
+		"   0:02  sandbox   complete       2.0s\n",
+		"         recon     failed         scanner missing\n",
+		"         oracle    pending\n",
+		"   0:05  attack    —\n", // its recorded end; no duration, as it ends before it starts
+		"                   budget         final  $0.0000  LLM calls 0  tokens 0 in, 0 out\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
 		}
 	}
 }

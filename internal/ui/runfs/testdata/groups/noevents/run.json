@@ -55,10 +55,15 @@
  "model": "fixture-model",
  "context_mode": "source+static",
  "settings": {
-  "target_dir": "testdata/groups-app"
+  "target_dir": "testdata/groups-app",
+  "budget_usd": 0.5
  },
  "usage": {
-  "llm_calls": 0
+  "prompt_tokens": 41210,
+  "output_tokens": 3120,
+  "total_tokens": 44330,
+  "usd": 0.0123,
+  "llm_calls": 12
  },
  "stop_reason": "fixture",
  "candidate_count": 7,
