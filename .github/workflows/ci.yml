@@ -55,6 +55,93 @@ jobs:
         with:
           version: v2.12.2
 
+  # Developer Certificate of Origin: every commit in a pull request carries a
+  # Signed-off-by trailer whose email matches the commit author's. Commit
+  # messages are untrusted data: they are only read by git, never interpolated
+  # into the script, and the SHAs reach it through env.
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Signed-off-by trailers
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          bad=""
+          commits=$(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA")
+          while read -r sha; do
+            [ -n "$sha" ] || continue
+            email=$(git log -1 --format=%ae "$sha")
+            case "$email" in
+              *'[bot]@users.noreply.github.com') continue ;;
+            esac
+            # The trailer must end in the exact author email: take the last
+            # <...> on each Signed-off-by line and compare as a fixed string.
+            ok=""
+            while read -r line; do
+              signer=${line##*<}
+              signer=${signer%%>*}
+              lsigner=$(printf '%s' "$signer" | tr '[:upper:]' '[:lower:]')
+              lemail=$(printf '%s' "$email" | tr '[:upper:]' '[:lower:]')
+              if [ "$lsigner" = "$lemail" ]; then ok=1; fi
+            done < <(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
+            if [ -z "$ok" ]; then
+              bad="$bad $(git rev-parse --short "$sha")"
+            fi
+          done <<< "$commits"
+          if [ -n "$bad" ]; then
+            echo "These commits have no Signed-off-by trailer matching the author email:$bad"
+            echo "Sign off every commit in the pull request. To fix:"
+            echo "  git rebase --signoff $(git rev-parse --short "$BASE_SHA")   # all commits"
+            echo "  git commit --amend -s                                       # latest commit only"
+            echo "then push with: git push --force-with-lease"
+            exit 1
+          fi
+          echo "All commits are signed off."
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Fails on any vulnerability whose vulnerable symbol is reachable from
+      # this module's code, except advisories listed (with a reason) in
+      # .github/govulncheck-exclusions.txt. The JSON output always exits 0, so
+      # the job also fails if the output is missing or does not parse.
+      - name: govulncheck
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -format json ./... > "$RUNNER_TEMP/vuln.json"
+          jq -e -s 'any(.[]; has("config"))' "$RUNNER_TEMP/vuln.json" > /dev/null
+          excluded=$(tr -d '\r' < .github/govulncheck-exclusions.txt | { grep -E '^GO-[0-9]+-[0-9]+( |$)' || true; } | awk '{print $1}' | jq -R . | jq -s -c .)
+          found=$(jq -r -s --argjson ex "$excluded" \
+            '[.[] | select(.finding) | .finding | select(.trace[0].function != null) | .osv | select(IN($ex[]) | not)] | unique | .[]' "$RUNNER_TEMP/vuln.json")
+          if [ -n "$found" ]; then
+            echo "Reachable vulnerabilities not in the exclusion list:"
+            echo "$found"
+            echo "Run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+            exit 1
+          fi
+          echo "No reachable vulnerabilities outside the exclusion list."
+
   # The integration suite drives real dependencies: Docker (the sandbox), the
   # pinned scanners (`make tools`) and a system Chrome. ubuntu-latest ships
   # Docker and google-chrome-stable. Locally a test skips a dependency it cannot
