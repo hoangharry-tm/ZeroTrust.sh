@@ -180,6 +180,7 @@ func TestSpan(t *testing.T) {
 		{t0, t0.Add(MaxSpan + time.Second), 0, false},
 		{t0, far, 0, false},
 		{time.Time{}, t0, 0, false},
+		{time.Time{}, time.Time{}.Add(time.Hour), 0, false}, // no start, though the span would pass
 		{t0, time.Time{}, 0, false},
 		{t0, t0.Add(-time.Second), 0, false},
 	}
