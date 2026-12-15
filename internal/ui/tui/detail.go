@@ -448,7 +448,7 @@ func fmtTime(t time.Time) string {
 }
 
 func (m *model) stageDetail(st *stage, iw int) detailView {
-	word, wr := stageWord(st)
+	word, wr := m.stageStatus(st)
 	dur := "—"
 	if d := m.stageDur(st); d >= 0 {
 		dur = fmtStage(d)

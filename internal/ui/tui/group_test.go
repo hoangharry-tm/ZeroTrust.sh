@@ -41,6 +41,11 @@ func groupModel(t testing.TB, name string, w, h int) *model {
 	t.Helper()
 	evs := groupEvents(t, name)
 	m := replayModel(t, nil, w, h, modeANSI, false)
+	if evs == nil {
+		// As `zerotrust view` shows a run directory with no events.jsonl.
+		m.opts.NoEvents = true
+		m.title = runfs.NoEventsNote + " · " + name
+	}
 	m.setArts(loadArtifacts(groupDir(name), evs))
 	for _, e := range evs {
 		m.st.apply(e)
@@ -275,6 +280,34 @@ func TestGroupReplayMidAttack(t *testing.T) {
 	}
 	if out := plain(m.render()); strings.Contains(out, "distinct by class and route") || strings.Contains(out, "56 candidates ·") {
 		t.Fatalf("mid-attack frame shows grouping:\n%s", out)
+	}
+}
+
+// TestNoEventsFrame: a run directory with no events.jsonl shows its
+// results under the RESULTS mode word, never REPLAY, and says in the
+// header and the key bar that there is nothing to replay.
+func TestNoEventsFrame(t *testing.T) {
+	for _, sz := range [][2]int{{80, 24}, {120, 44}} {
+		m := groupModel(t, "noevents", sz[0], sz[1])
+		out := lines(plain(m.render()))
+		head, bar := out[0], out[len(out)-1]
+		if !strings.HasPrefix(strings.TrimSpace(bar), "RESULTS") || strings.Contains(bar, "REPLAY") {
+			t.Errorf("%dx%d: key bar %q", sz[0], sz[1], bar)
+		}
+		if !strings.Contains(bar, runfs.NoEventsShort) {
+			t.Errorf("%dx%d: key bar lacks the note: %q", sz[0], sz[1], bar)
+		}
+		if !strings.Contains(head, "no events.jsonl") {
+			t.Errorf("%dx%d: header lacks the note: %q", sz[0], sz[1], head)
+		}
+		if !strings.Contains(bar, "q quit") {
+			t.Errorf("%dx%d: the note pushed out quit: %q", sz[0], sz[1], bar)
+		}
+	}
+	// A replay with events says REPLAY, with no such note.
+	m := groupModel(t, "mixed", 120, 44)
+	if bar := lines(plain(m.render()))[43]; !strings.Contains(bar, "REPLAY") || strings.Contains(bar, "no events.jsonl") {
+		t.Errorf("replay key bar %q", bar)
 	}
 }
 

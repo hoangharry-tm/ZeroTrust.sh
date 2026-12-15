@@ -52,6 +52,10 @@ type Options struct {
 	// that takes over the display if the TUI leaves early uses it to print
 	// only the events the TUI never showed.
 	Shown func(seq uint64)
+	// NoEvents marks a replay of a run directory with no events.jsonl:
+	// RunReplay is given no events and shows run.json's results alone, and
+	// the key bar says so (runfs.NoEventsNote). Ignored live.
+	NoEvents bool
 	// Dropped, when set, is called once as RunLive returns if the live TUI
 	// dropped any event (its display queue or its Bus subscription was
 	// full). Such an event may have a Seq at or below the last Shown value

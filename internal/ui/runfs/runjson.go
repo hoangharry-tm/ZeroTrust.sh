@@ -454,3 +454,12 @@ func jsonString(raw []byte) (string, bool) {
 	}
 	return s, true
 }
+
+// NoEventsNote is how every view says that a run directory has no
+// events.jsonl, so `zerotrust view` shows run.json's results and pocs/
+// alone, with nothing to replay; NoEventsShort is the TUI key bar's
+// shorter form.
+const (
+	NoEventsNote  = "no events.jsonl in this run: results only, no replay"
+	NoEventsShort = "no events.jsonl: results only, no replay"
+)

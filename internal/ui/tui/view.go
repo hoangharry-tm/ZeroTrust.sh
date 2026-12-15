@@ -539,6 +539,16 @@ func stepSelectable(rows []leftRow, idx, d int) int {
 	return idx
 }
 
+// stageStatus is stageWord as the view shows it: with no events.jsonl
+// (Options.NoEvents) no stage is known to have run or not, so a stage the
+// state never saw start is "—", not "queued".
+func (m *model) stageStatus(st *stage) (string, role) {
+	if m.opts.NoEvents && st.Status == statusQueued {
+		return "—", rFaint
+	}
+	return stageWord(st)
+}
+
 func stageWord(st *stage) (string, role) {
 	switch st.Status {
 	case statusQueued:
@@ -781,7 +791,7 @@ func (m *model) leftRow(r leftRow, tw int, selected bool) line {
 	case lkStage:
 		st := r.stage
 		nameW := stageNameW(tw)
-		word, wr := stageWord(st)
+		word, wr := m.stageStatus(st)
 		nr := rBody
 		if st.Status == statusRunning {
 			nr = rEmph
@@ -1210,7 +1220,7 @@ func (m *model) modeRole() role {
 
 // modeWords are the key bar's fixed mode words; with the engine's stage
 // names, uppercased, they set its width (modeWidth).
-var modeWords = []string{"HELP", "FILTER", "CANCELLING", "PAUSED", "DONE", "REPLAY", "STARTING", "RUN"}
+var modeWords = []string{"HELP", "FILTER", "CANCELLING", "PAUSED", "DONE", "REPLAY", "RESULTS", "STARTING", "RUN"}
 
 // modeWidth is the width the key bar gives modeWord: the widest word it
 // can show for the engine, so the hints after it do not move sideways
@@ -1252,6 +1262,8 @@ func (m *model) modeWord() string {
 	switch {
 	case m.done && m.live:
 		return "DONE"
+	case !m.live && m.opts.NoEvents:
+		return "RESULTS"
 	case !m.live:
 		return "REPLAY"
 	case m.st.first.IsZero():
@@ -1302,6 +1314,12 @@ func (m *model) hints() []hint {
 			word = "resume"
 		}
 		hs = append(hs, hint{"space", word, 2}, hint{"< >", "speed " + fmtSpeed(speed), 2})
+	}
+	if !m.live && m.opts.NoEvents {
+		// A run with no events.jsonl: what is shown is run.json's results,
+		// not a replay. Dropped after the moves and the agents toggle,
+		// before help and quit.
+		hs = append(hs, hint{"", runfs.NoEventsShort, 2})
 	}
 	hs = append(hs, hint{"/", "filter", 7}, hint{"?", "help", 1})
 	q := "quit"

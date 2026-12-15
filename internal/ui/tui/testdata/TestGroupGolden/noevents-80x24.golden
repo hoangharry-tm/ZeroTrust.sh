@@ -1,12 +1,12 @@
- ZeroTrust.sh  testdata/vulnapp  scripted-model              budget $0.00 spent 
+ ZeroTrust.sh  no events.jsonl in this run: results only, n… budget $0.00 spent 
 ┌─ STAGES ─────────────────┐┌─ GROUP  4 candidates ────────────────────────────┐
-│ sandbox  queued        — ││ VERDICT    CONFIRMED · each by its own oracle    │
-│ recon    queued        — ││ CLASS      injection                             │
-│ oracle   queued        — ││ ROUTE      /items                                │
-│ attack   queued        — ││ KEY        Class and route are normalised for    │
-│ confirm  queued        — ││            counting duplicates: the query is     │
-│ teardown queued        — ││            dropped, numeric path segments become │
-│ report   queued        — ││   ↓ 15 more                                      │
+│ sandbox  —             — ││ VERDICT    CONFIRMED · each by its own oracle    │
+│ recon    —             — ││ CLASS      injection                             │
+│ oracle   —             — ││ ROUTE      /items                                │
+│ attack   —             — ││ KEY        Class and route are normalised for    │
+│ confirm  —             — ││            counting duplicates: the query is     │
+│ teardown —             — ││            dropped, numeric path segments become │
+│ report   —             — ││   ↓ 15 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ → shows its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
@@ -21,4 +21,4 @@
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
- REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit    
+ RESULTS      no events.jsonl: results only, no replay   ? help   q quit        

@@ -25,6 +25,9 @@ type viewFlags struct {
 	ui    string
 	speed float64
 	html  bool
+	// speedSet is whether --speed was given, so a view with nothing to
+	// replay can say that it has no effect.
+	speedSet bool
 }
 
 // viewMaxEventsBytes caps the events.jsonl that view reads (a variable only
@@ -44,13 +47,15 @@ func newViewCmd() *cobra.Command {
 			"lines, with the run's own timing divided by --speed. A truncated last line (an\n" +
 			"interrupted run) is reported as a warning and the events before it are shown.\n" +
 			"Verdicts come from RUN_DIR/run.json when it decodes, else from the events, with\n" +
-			"a warning.\n" +
+			"a warning. A run directory with no events.jsonl shows run.json's results and\n" +
+			"pocs/ alone, with nothing to replay; run.json must then be valid.\n" +
 			"With --html it (re)generates RUN_DIR/report.html from the files in RUN_DIR,\n" +
 			"prints its path, and exits without a replay.\n\n" +
 			"Exit status: 0 on success, 1 on any error.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env := detectTermEnv(cmd.InOrStdin(), cmd.OutOrStdout(), os.Getenv)
+			f.speedSet = cmd.Flags().Changed("speed")
 			return runView(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), env, args[0], f)
 		},
 	}
@@ -65,7 +70,9 @@ func newViewCmd() *cobra.Command {
 }
 
 // runView validates the arguments, then either writes report.html or
-// replays events.jsonl. Every error exits 1.
+// replays events.jsonl. A run directory with no events.jsonl is shown from
+// run.json and pocs/ alone, which run.json must then make possible: a
+// missing or invalid one is an error there. Every error exits 1.
 func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir string, f viewFlags) error {
 	requested, err := parseUIMode(f.ui, false)
 	if err != nil {
@@ -92,14 +99,30 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 		return exitCode(1, fmt.Errorf("view: %w", err))
 	}
 	evs, warning, err := loadEvents(runDir)
+	noEvents := false
+	if errors.Is(err, fs.ErrNotExist) {
+		// No events.jsonl: the results alone, which only a valid run.json
+		// gives.
+		if _, jerr := plain.LoadRunJSON(runDir); jerr != nil {
+			return exitCode(1, fmt.Errorf("view: no events.jsonl, and run.json cannot stand in for it: %s", runJSONProblem(jerr)))
+		}
+		noEvents, err = true, nil
+	}
 	if err != nil {
 		return exitCode(1, fmt.Errorf("view: %w", err))
+	}
+	if noEvents && f.speedSet {
+		printWarning(errOut, "--speed has no effect: "+runfs.NoEventsNote)
 	}
 
 	switch mode {
 	case uiTUI:
+		title := "replay " + runfs.RunDirName(runDir)
+		if noEvents {
+			title = runfs.NoEventsNote + " · " + runfs.RunDirName(runDir)
+		}
 		err = runTUISafely(func() error {
-			return runTUIReplay(ctx, evs, tui.Options{RunDir: runDir, Speed: f.speed, Title: "replay " + runfs.RunDirName(runDir)})
+			return runTUIReplay(ctx, evs, tui.Options{RunDir: runDir, Speed: f.speed, Title: title, NoEvents: noEvents})
 		})
 		// The warning would be hidden by the full-screen tui; say it after.
 		printWarning(errOut, warning)
@@ -117,6 +140,9 @@ func runView(ctx context.Context, out, errOut io.Writer, env termEnv, runDir str
 			r.UseRunJSON(j)
 		} else {
 			printWarning(errOut, runJSONWarning(err))
+		}
+		if noEvents {
+			r.Notice("results", runfs.NoEventsNote)
 		}
 		err = events.Replay(ctx, evs, events.ReplayOptions{Speed: f.speed, MaxGap: viewMaxGap}, func(e events.Event) bool {
 			r.Handle(e)
@@ -172,6 +198,19 @@ func loadEvents(runDir string) ([]events.Event, string, error) {
 		return nil, "", fmt.Errorf("%s holds no events", path)
 	}
 	return evs, warning, nil
+}
+
+// runJSONProblem is why run.json cannot be used, in runJSONWarning's
+// words, without what that warning says follows from it.
+func runJSONProblem(err error) string {
+	var bad *runfs.InvalidRunJSON
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "run.json not found"
+	case errors.As(err, &bad):
+		return sanitize.LineLimit("run.json unusable: "+bad.Reason, runfs.MaxNoteBytes)
+	}
+	return sanitize.LineLimit(runfs.ReadNote("run.json", err), runfs.MaxNoteBytes)
 }
 
 // runJSONWarning is the warning for a run.json a plain replay cannot use:
