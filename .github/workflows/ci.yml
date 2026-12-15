@@ -55,6 +55,66 @@ jobs:
         with:
           version: v2.12.2
 
+  # Developer Certificate of Origin: every commit in a pull request carries a
+  # Signed-off-by trailer whose email matches the commit author's. Commit
+  # messages are untrusted data: they are only read by git, never interpolated
+  # into the script, and the SHAs reach it through env.
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Signed-off-by trailers
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          bad=""
+          for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            email=$(git log -1 --format=%ae "$sha")
+            case "$email" in
+              *'[bot]@users.noreply.github.com') continue ;;
+            esac
+            if ! git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" \
+              | grep -qiF -- "<$email>"; then
+              bad="$bad $(git rev-parse --short "$sha")"
+            fi
+          done
+          if [ -n "$bad" ]; then
+            echo "These commits have no Signed-off-by trailer matching the author email:$bad"
+            echo "Sign off every commit in the pull request. To fix:"
+            echo "  git rebase --signoff $(git rev-parse --short "$BASE_SHA")   # all commits"
+            echo "  git commit --amend -s                                       # latest commit only"
+            echo "then push with: git push --force-with-lease"
+            exit 1
+          fi
+          echo "All commits are signed off."
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Fails when a known vulnerability is reachable from this module's code.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   # The integration suite drives real dependencies: Docker (the sandbox), the
   # pinned scanners (`make tools`) and a system Chrome. ubuntu-latest ships
   # Docker and google-chrome-stable. Locally a test skips a dependency it cannot

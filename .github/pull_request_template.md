@@ -18,3 +18,4 @@
 - [ ] Engine packages do not import presentation code.
 - [ ] Untrusted input (source, scanner output, target responses) is still treated as data, and a stage that cannot do its job still fails loudly.
 - [ ] `docs/design/interfaces.md` is updated if a package boundary changed.
+- [ ] Every commit is signed off (`git commit -s`; see "Sign your commits (DCO)" in CONTRIBUTING.md). A human adds the sign-off, never an AI tool.

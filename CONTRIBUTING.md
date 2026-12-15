@@ -113,6 +113,32 @@ request.
   not to restate the diff.
 - Run `make fmt` before committing. CI checks `go mod tidy`.
 
+## Sign your commits (DCO)
+
+Every commit must carry a `Signed-off-by:` line. It certifies the
+[Developer Certificate of Origin](https://developercertificate.org/): that you
+wrote the change, or otherwise have the right to submit it under the
+project's license. Add it with:
+
+```sh
+git commit -s
+```
+
+The trailer's email must match the commit's author email. CI checks every
+commit in a pull request and lists the ones that fail. To fix a missing
+sign-off:
+
+```sh
+git commit --amend -s              # the latest commit
+git rebase --signoff <base>        # every commit since <base>, e.g. origin/main
+git push --force-with-lease
+```
+
+Only a human can make this certification. An AI tool must never add
+`Signed-off-by` for you, and you should not sign off a commit you have not
+reviewed and taken responsibility for. See the
+[AI-assisted contributions](#ai-assisted-contributions) section.
+
 ## Proposing larger changes
 
 For anything beyond a bug fix or a small, self-contained improvement, such as
