@@ -102,7 +102,7 @@ func TestAdversarialMarkersVisible(t *testing.T) {
 }
 
 // evil is an injection payload for every string field of a run directory.
-const evil = "\x1b]0;pwned\x07\x1b[2J\x1b]52;c;cHduZWQ=\x07\u202eevil\r\x9b31m\u200d\ufe0f\t"
+const evil = "\x1b]0;pwned\x07\x1b[2J\x1b]52;c;cHduZWQ=\x07\tpad\u202eevil\r\x9b31m\u200d\ufe0f"
 
 // adversarialRunDir writes run.json, pocs/ and proxy.jsonl whose every
 // string carries terminal-escape and bidi payloads, for the adversarial
