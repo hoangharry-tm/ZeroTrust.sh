@@ -111,7 +111,7 @@ type groupView struct {
 	N            int    // members
 	Count        string // runfs.GroupCountText
 	Class, Route string // the key's, sanitised; grouping takes only parts sanitising leaves as they are
-	Brief        string // the count and the first members' short IDs, then how many more
+	Brief        string // the count, how many members it does not name, then the first members' short IDs
 	Title        string
 	Note         string
 	KeyNote      string // runfs.GroupKeyNote
@@ -124,8 +124,8 @@ type groupView struct {
 // and the class and route it recorded (runfs.MemberText), sanitised.
 type memberLine struct{ ID, Class, Route string }
 
-// briefIDs is how many members' short IDs a group's row names before
-// "+N more"; the group's body lists every one.
+// briefIDs is how many members' short IDs a group's row names, after
+// saying how many it does not; the group's body lists every one.
 const briefIDs = 5
 
 // pocItem is one PoC request: its pane, or, when it is byte-identical to an
@@ -1063,10 +1063,13 @@ func groupFindings(fs []findingView, runID string) ([]findingView, string, strin
 				short = append(short, line(runfs.ShortID(runID, fs[m].id)))
 			}
 		}
-		gv.Brief = gv.Count + " · " + strings.Join(short, ", ")
+		// The cell is cut at its end when narrow, so how many members it
+		// does not name comes before the IDs, which give way first.
+		gv.Brief = gv.Count
 		if more := gv.N - len(short); more > 0 {
-			gv.Brief += " +" + strconv.Itoa(more) + " more"
+			gv.Brief += ", " + strconv.Itoa(more) + " not named here"
 		}
+		gv.Brief += " · " + strings.Join(short, ", ")
 		out = append(out, findingView{Group: gv})
 	}
 	return out, g.Summary(), g.RefusedNote()

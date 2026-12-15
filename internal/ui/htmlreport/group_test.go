@@ -140,3 +140,22 @@ func TestGroupHostileMembersInert(t *testing.T) {
 		}
 	}
 }
+
+// TestGroupBriefCountFirst: a group's row, cut at its end when narrow,
+// says how many members it does not name before the short IDs it names,
+// so the IDs give way first and the count is never cut.
+func TestGroupBriefCountFirst(t *testing.T) {
+	page := writeReport(t, copyDir(t, groupDir("many")))
+	want := "55 candidates, 50 not named here · 001, 002, 003, 004, 005</span>"
+	if !strings.Contains(page, want) {
+		t.Errorf("page lacks %s", want)
+	}
+	if strings.Contains(page, " more</span>") {
+		t.Error("a group row ends with how many it does not name")
+	}
+	// Five or fewer members: every one named, nothing more said.
+	page = writeReport(t, copyDir(t, groupDir("mixed")))
+	if !strings.Contains(page, "4 candidates · 001, 003, 005, 024</span>") || strings.Contains(page, "not named here") {
+		t.Error("a group of four does not name its members alone")
+	}
+}
