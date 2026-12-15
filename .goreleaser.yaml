@@ -20,7 +20,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}}
+      - -s -w -X main.version={{.Tag}} -X main.commit={{.Commit}} -X main.date={{.Date}}
     # Only the platforms tools/tools.lock pins scanners for: the release binary
     # needs those scanners at run time, and `make tools` knows nothing else.
     goos:
@@ -88,4 +88,9 @@ release:
   # enabling them would require `draft: true` here and publishing the draft by
   # hand after the assets and attestation are in place.
   draft: false
+  # A tag with a suffix (v0.1.0-rc.1) is a pre-release; v0.x tags without one
+  # are normal releases.
   prerelease: auto
+  # Lets a re-run of the release job (after a failed attest step) upload over
+  # the assets of the release it already created.
+  replace_existing_artifacts: true
