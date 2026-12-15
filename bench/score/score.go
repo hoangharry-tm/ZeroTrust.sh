@@ -23,6 +23,11 @@ type ScoreOptions struct {
 	// Ledger maps a run id (or run_dir, or cell label) to REAL USD spend from an
 	// external source (e.g. OpenRouter /key deltas). Optional.
 	Ledger map[string]float64
+	// IncludeExternalGroundTruth, when true, echoes profiles loaded from an
+	// external ground-truth file into Results.GroundTruth. DEFAULT false: those
+	// belong to a private corpus, so result files never carry its route table
+	// unless a private-debugging caller opts in.
+	IncludeExternalGroundTruth bool
 	// UnexpectedInFRRDenominator, when true, counts "unexpected" confirms
 	// (routes that are neither a known true surface nor a listed decoy/patched
 	// route) in the headline false-report-rate denominator. DEFAULT false: the
@@ -377,7 +382,7 @@ type Results struct {
 func Score(opts ScoreOptions, inputs []RunInput) Results {
 	res := Results{
 		GeneratedBy: "zerotrust bench/score",
-		GroundTruth: opts.targets(),
+		GroundTruth: opts.echoTargets(),
 		NormRules:   describeRules(opts.rules()),
 	}
 	for _, in := range inputs {
@@ -389,6 +394,22 @@ func Score(opts ScoreOptions, inputs []RunInput) Results {
 	res.PerModel = aggregateModels(opts, res.Runs)
 	res.Overall = aggregateOverall(opts, res.Runs)
 	return res
+}
+
+// echoTargets is the ground-truth map echoed into Results: the committed
+// profiles always, external (private-corpus) profiles only on opt-in.
+func (o ScoreOptions) echoTargets() map[string]TargetProfile {
+	all := o.targets()
+	if o.IncludeExternalGroundTruth {
+		return all
+	}
+	out := make(map[string]TargetProfile, len(all))
+	for k, p := range all {
+		if !p.External {
+			out[k] = p
+		}
+	}
+	return out
 }
 
 func (o ScoreOptions) targets() map[string]TargetProfile {

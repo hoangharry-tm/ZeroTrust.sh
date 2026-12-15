@@ -1,6 +1,8 @@
 package score
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +219,66 @@ func TestManifestGroundTruthFiles(t *testing.T) {
 	}
 	if len(in) != 1 || in[0].Cell.Target != "ext-app" {
 		t.Fatalf("inputs = %+v, want one run on ext-app", in)
+	}
+}
+
+// Results.ground_truth echoes the committed profiles but, by default, not the
+// ones loaded from an external (private-corpus) file; the opt-in restores them.
+// The echo is checked on the marshalled JSON, which is what lands in result files.
+func TestExternalGroundTruthOmittedFromEchoByDefault(t *testing.T) {
+	targets, err := LoadTargets(DefaultTargets, writeFile(t, t.TempDir(), "gt.json", extGT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, lr := writeRunJSON(t, RunJSON{RunID: "r1", Overall: "complete"})
+	in := []RunInput{{RunDir: dir, Cell: Cell{Model: "m", Target: "ext-app"}, Run: lr}}
+
+	echoed := func(opts ScoreOptions) (map[string]bool, string) {
+		var buf bytes.Buffer
+		if err := WriteJSON(&buf, Score(opts, in)); err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			GroundTruth json.RawMessage `json:"ground_truth"`
+		}
+		if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		var byName map[string]json.RawMessage
+		if err := json.Unmarshal(out.GroundTruth, &byName); err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]bool{}
+		for k := range byName {
+			names[k] = true
+		}
+		return names, string(out.GroundTruth)
+	}
+
+	names, raw := echoed(ScoreOptions{Targets: targets}) // raw = the ground_truth object only
+	for _, want := range []string{"vulnapp", "vulnapp-patched", "own-ssrf", "own-xss-stored", "own-xss-reflected-patched"} {
+		if !names[want] {
+			t.Errorf("default echo is missing committed profile %q", want)
+		}
+	}
+	for _, leaked := range []string{"ext-app", "ext-app-patched"} {
+		if names[leaked] {
+			t.Errorf("default echo contains external profile %q", leaked)
+		}
+	}
+	if strings.Contains(raw, "/co/{id}/items") || strings.Contains(raw, `"ext1"`) {
+		t.Error("default ground_truth echo carries external route/alias text")
+	}
+	// The run itself is still scored against the external profile.
+	rs := scoreIn(t, targets, "ext-app", Confirmed{ID: "a", Class: "ssti", Route: "/greet", Title: "x"})
+	if len(rs.TruePositives) != 1 {
+		t.Errorf("external target not scored: TP=%v", rs.TruePositives)
+	}
+
+	names, _ = echoed(ScoreOptions{Targets: targets, IncludeExternalGroundTruth: true})
+	for _, want := range []string{"vulnapp", "own-ssrf", "ext-app", "ext-app-patched"} {
+		if !names[want] {
+			t.Errorf("opt-in echo is missing %q", want)
+		}
 	}
 }

@@ -52,6 +52,7 @@ func LoadGroundTruthFile(path string) ([]TargetProfile, error) {
 		if err := normalizeProfile(&f.Targets[i]); err != nil {
 			return nil, fmt.Errorf("ground-truth file %q: %w", path, err)
 		}
+		f.Targets[i].External = true
 	}
 	return f.Targets, nil
 }

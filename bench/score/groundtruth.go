@@ -50,6 +50,10 @@ type TargetProfile struct {
 	// Aliases are extra loose spellings (manifest/dir tokens) that resolve to
 	// this profile, in addition to Name. Used by externally loaded profiles.
 	Aliases []string `json:"aliases,omitempty"`
+	// External marks a profile loaded from an external ground-truth file (a
+	// private corpus). It is set by the loader, never read from JSON, and keeps
+	// the profile out of the results' ground_truth echo unless explicitly asked.
+	External bool `json:"-"`
 }
 
 // DefaultTargets is the committed ground-truth map. Routes are stored in

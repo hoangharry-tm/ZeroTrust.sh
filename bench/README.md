@@ -114,9 +114,13 @@ go run ./bench/cmd/score -manifest m.json -groundtruth private/groundtruth.json
 
 Routes must already be in canonical form and unknown JSON fields are rejected,
 so a typo fails loudly instead of silently dropping a surface. A surface may list
-`alt_routes` (e.g. the planting and rendering route of a stored bug). Note that
-the results JSON echoes every loaded profile under `ground_truth`: scrub it
-before publishing results from a private corpus.
+`alt_routes` (e.g. the planting and rendering route of a stored bug). External
+profiles are scored normally but are **omitted from the results JSON
+`ground_truth` echo by default**, so result files do not carry the private route
+table; pass `-include-external-groundtruth` (private debugging only) to echo
+them. Surface labels also appear in per-cell pass metrics, so give private
+surfaces route-free labels (e.g. `ssti`, not `ssti /greet`). Per-run output still names the surface labels and routes of what a model
+confirmed, so scrub results before publishing anything from a private corpus.
 
 ### Class normalization (the GLM fix)
 

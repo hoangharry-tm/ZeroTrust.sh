@@ -10,7 +10,8 @@
 // -groundtruth (or "ground_truth_files" in the manifest) loads external
 // ground-truth files that augment the committed targets; use it for a private
 // corpus whose routes must not live in tracked source. A name that collides with
-// a committed target is an error.
+// a committed target is an error. Those profiles are left out of the results
+// JSON "ground_truth" echo unless -include-external-groundtruth is set.
 //
 // A manifest is the reliable source of each run's (model, target, context_mode,
 // round); -scan infers those from directory names instead. With neither -json
@@ -47,6 +48,7 @@ func run() error {
 	jsonOut := flag.String("json", "", "write the JSON results blob to this path")
 	mdOut := flag.String("md", "", "write the Markdown report to this path (default: stdout)")
 	var gtFiles stringList
+	includeExt := flag.Bool("include-external-groundtruth", false, "echo external ground-truth profiles into the results JSON (private debugging only; default omits them)")
 	flag.Var(&gtFiles, "groundtruth", "external ground-truth JSON that augments the committed targets (repeatable)")
 	flag.Parse()
 
@@ -105,7 +107,7 @@ func run() error {
 		return fmt.Errorf("no runs found to score")
 	}
 
-	res := score.Score(score.ScoreOptions{Targets: targets, Ledger: ledger}, inputs)
+	res := score.Score(score.ScoreOptions{Targets: targets, Ledger: ledger, IncludeExternalGroundTruth: *includeExt}, inputs)
 
 	if *jsonOut != "" {
 		f, err := os.Create(*jsonOut)
