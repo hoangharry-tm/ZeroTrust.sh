@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -113,6 +114,12 @@ type RunConfirmed struct {
 	Line       int    `json:"line"`
 	Specialist string `json:"specialist"`
 	PoCPath    string `json:"poc_path"`
+
+	// PoCRoute is the URL of the PoC's first request, the scorer's
+	// fallback route for a finding that names none (resolvePoCRoutes). It
+	// is not in run.json: ReadRunJSON sets it, raw, from the entry's
+	// poc_path, and only when the entry needs it.
+	PoCRoute string `json:"-"`
 }
 
 // RunUnconfirmed is one entry of run.json's unconfirmed_candidates list.
@@ -151,13 +158,20 @@ type Listing struct {
 // ReadRunJSON reads the run.json at path through ReadFile (no symlink, no
 // FIFO, at most MaxRunJSONBytes) and decodes it with DecodeRunJSON. A read
 // error is returned as is (fs.ErrNotExist for a missing file); an invalid
-// file is an *InvalidRunJSON.
+// file is an *InvalidRunJSON. It then sets PoCRoute on each confirmed entry
+// that needs one (resolvePoCRoutes); a PoC file that cannot be read leaves
+// it empty and never fails the read.
 func ReadRunJSON(path string) (*RunJSON, error) {
 	b, err := ReadFile(path, MaxRunJSONBytes)
 	if err != nil {
 		return nil, err
 	}
-	return DecodeRunJSON(b)
+	j, err := DecodeRunJSON(b)
+	if err != nil {
+		return nil, err
+	}
+	j.resolvePoCRoutes(filepath.Dir(path))
+	return j, nil
 }
 
 // DecodeRunJSON decodes b with the validity rule every view shares. run.json

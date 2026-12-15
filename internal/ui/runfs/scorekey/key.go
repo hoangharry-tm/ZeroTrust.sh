@@ -1,7 +1,7 @@
 // Package scorekey is the benchmark scorer's identity of a confirmed
 // finding, which every view groups candidates on so that a group's count
 // of distinct findings is the scorer's. normalize.go and model.go are
-// verbatim copies from bench/score at commit f9f39a4 (branch v2); this
+// verbatim copies from bench/score at commit ec32768 (branch v2); this
 // file only exports what the views need of them. The package is replaced
 // by a direct import of bench/score when ui/final merges into v2.
 package scorekey

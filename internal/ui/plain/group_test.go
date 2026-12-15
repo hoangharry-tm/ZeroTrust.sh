@@ -54,7 +54,7 @@ func replayGroupDir(t *testing.T, name string, color bool) string {
 // ID on a line of its own, never cut to a count, under the summary line;
 // a run where nothing groups prints neither.
 func TestGroupGolden(t *testing.T) {
-	for _, name := range []string{"mixed", "hostile", "many", "noevents", "none"} {
+	for _, name := range []string{"mixed", "hostile", "many", "noevents", "none", "pocroute"} {
 		for _, color := range []bool{false, true} {
 			if color && name != "mixed" {
 				continue

@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr06-014",
+ "class": "ssrf",
+ "title": "PoC URL carries an escape sequence",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 24,
+  "route": ""
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "\u001b[31m/render"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-ssrf"
+}

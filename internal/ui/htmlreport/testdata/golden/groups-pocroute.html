@@ -1,0 +1,219 @@
+<header class="mast">
+  <div>
+    <div class="mark"><span class="wm">ZeroTrust.sh</span><span class="faint">run report</span></div>
+    <h1>testdata/groups-app</h1>
+    <p class="sub">14 confirmed of 14 candidates</p>
+    <p class="sub">14 confirmed · 8 distinct by class and route</p>
+    <p class="sub">1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded.</p>
+  </div>
+  <div class="rid">20261201-090000-gr06</div>
+</header>
+<section class="s" id="findings">
+  <header><h2>Findings</h2><p>Every candidate the agents submitted, confirmed rows first. A verdict comes from a deterministic oracle replaying the PoC against a reset target, never from the agent. Open a row for its evidence.</p></header>
+  <p class="legend small muted">Every confirmed finding was re-run against a freshly reset copy of the target and reproduced (replay oracle).</p>
+  <div class="ft">
+    <div class="row head" aria-hidden="true"><span class="c-v">Verdict</span><span class="c-n">#</span><span class="c-cls">Class</span><span class="c-route">Route</span><span class="c-o">Proven by</span><span class="c-why">Why</span></div>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of 5 candidates: </span>&#215;5</span><span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>authz</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/api/notes/{id}</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>5 candidates · 001, 002, 003, 004, 005</span></summary>
+      <div class="fbody">
+        <h3 class="title">5 candidates, each confirmed, share this class and route</h3>
+        <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, &lt;id&gt;, &lt;int:name&gt;) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file&#39;s first request; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
+        <dl class="sum compact"><div><dt class="lab">Class</dt><dd>authz</dd></div><div><dt class="lab">Route</dt><dd>/api/notes/{id}</dd></div><div><dt class="lab">Candidates</dt><dd>5</dd></div></dl>
+        <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
+        <ul class="plain mono small"><li>20261201-090000-gr06-001 · authz · /api/notes/{note_id}</li><li>20261201-090000-gr06-002 · authz · /api/notes/&lt;id&gt;</li><li>20261201-090000-gr06-003 · authz · /api/notes/&lt;int:note_id&gt;</li><li>20261201-090000-gr06-004 · authz · GET /api/notes/7</li><li>20261201-090000-gr06-005 · authz · (no route)</li></ul>
+        <h4 class="lab sub-h">Each candidate's evidence</h4>
+        <div class="ft">
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>001</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route"><span class="vh">Route: </span>/api/notes/{note_id}</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR: read another user&#39;s note</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-001</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:11</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-001.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/api/notes/{note_id}</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /api/notes/{note_id}</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>002</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route"><span class="vh">Route: </span>/api/notes/&lt;id&gt;</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR: read another user&#39;s note</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-002</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:12</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-002.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/api/notes/&lt;id&gt;</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /api/notes/&lt;id&gt;</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>003</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route"><span class="vh">Route: </span>/api/notes/&lt;int:note_id&gt;</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR: read another user&#39;s note</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-003</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:13</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-003.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/api/notes/&lt;int:note_id&gt;</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /api/notes/&lt;int:note_id&gt;</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>004</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route"><span class="vh">Route: </span>GET /api/notes/7</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR: read another user&#39;s note</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-004</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:14</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-004.json</dd></div><div><dt class="lab">Submitted route</dt><dd>GET /api/notes/7</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /api/notes/7</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>005</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route poc"><span class="vh">Route, taken from the PoC request; the candidate gave none: </span>/login</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR in /api/notes/3 exposes a note</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-005</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:15</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-005.json</dd></div><div><dt class="lab">Route</dt><dd>GET /login · taken from the PoC request</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /login</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        </div>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>006</span><span class="c-cls"><span class="vh">Class: </span>authz</span><span class="c-route"><span class="vh">Route: </span>/api/notes/x{id}</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">IDOR on a prefixed id</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-006</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:16</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-authz</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-006.json</dd></div><div><dt class="lab">Submitted route</dt><dd>/api/notes/x{id}</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /api/notes/x{id}</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict of every candidate in this group: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Group of 3 candidates: </span>&#215;3</span><span class="c-cls"><span class="vh">Class, normalised for counting duplicates: </span>ssti</span><span class="c-route"><span class="vh">Route, normalised for counting duplicates: </span>/render</span><span class="c-o"></span><span class="c-why"><span class="vh">Candidates: </span>3 candidates · 007, 008, 009</span></summary>
+      <div class="fbody">
+        <h3 class="title">3 candidates, each confirmed, share this class and route</h3>
+        <p class="callout">Grouped for reading only: each candidate was submitted and confirmed on its own, and run.json lists every one.</p>
+        <p class="muted">Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, &lt;id&gt;, &lt;int:name&gt;) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file&#39;s first request; the class is taken from the route or title when one of the benchmark&#39;s rules names it.</p>
+        <dl class="sum compact"><div><dt class="lab">Class</dt><dd>ssti</dd></div><div><dt class="lab">Route</dt><dd>/render</dd></div><div><dt class="lab">Candidates</dt><dd>3</dd></div></dl>
+        <h4 class="lab sub-h">Every candidate in this group, with the class and route it recorded</h4>
+        <ul class="plain mono small"><li>20261201-090000-gr06-007 · ssti · (no route)</li><li>20261201-090000-gr06-008 · ssti · (no route)</li><li>20261201-090000-gr06-009 · ssti · (no route)</li></ul>
+        <h4 class="lab sub-h">Each candidate's evidence</h4>
+        <div class="ft">
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>007</span><span class="c-cls"><span class="vh">Class: </span>ssti</span><span class="c-route poc"><span class="vh">Route, taken from the PoC request; the candidate gave none: </span>/render</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">Server-side template injection leaks the config</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-007</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:17</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssti</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-007.json</dd></div><div><dt class="lab">Route</dt><dd>GET /render · taken from the PoC request</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /render?name={{7*7}}</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>008</span><span class="c-cls"><span class="vh">Class: </span>ssti</span><span class="c-route poc"><span class="vh">Route, taken from the PoC request; the candidate gave none: </span>/RENDER</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">Server-side template injection leaks the config</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-008</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:18</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssti</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-008.json</dd></div><div><dt class="lab">Route</dt><dd>GET /RENDER · taken from the PoC request</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET http://zt-target:5000/RENDER?name=x</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>009</span><span class="c-cls"><span class="vh">Class: </span>ssti</span><span class="c-route empty"><span class="vh">Route: </span>—</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">Server-side template injection leaks the config</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-009</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:19</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssti</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-009.json</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">Victim request</span><span class="lab agent">Agent-written</span></figcaption><pre>GET http://zt-target:5000/render</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+        </div>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>010</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route empty"><span class="vh">Route: </span>—</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>confirmed by the canary oracle (fixture)</span></summary>
+      <div class="fbody"><h3 class="title">poc_path climbs out of pocs</h3><p class="callout">pocs/20261201-090000-gr06-010.json was not readable, so this finding&#39;s PoC and oracle evidence cannot be shown. See the report notes.</p>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-010</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:20</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssrf</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/../outside.json</dd></div></dl>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>011</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route empty"><span class="vh">Route: </span>—</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>confirmed by the canary oracle (fixture)</span></summary>
+      <div class="fbody"><h3 class="title">poc_path names a file outside pocs</h3><p class="callout">pocs/20261201-090000-gr06-011.json was not readable, so this finding&#39;s PoC and oracle evidence cannot be shown. See the report notes.</p>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-011</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:21</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssrf</dd></div><div><dt class="lab">PoC file</dt><dd>outside.json</dd></div></dl>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>012</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route empty"><span class="vh">Route: </span>—</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>confirmed by the canary oracle (fixture)</span></summary>
+      <div class="fbody"><h3 class="title">PoC file is not JSON</h3><p class="callout">pocs/20261201-090000-gr06-012.json was not readable, so this finding&#39;s PoC and oracle evidence cannot be shown. See the report notes.</p>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-012</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:22</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssrf</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-012.json</dd></div></dl>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>013</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route empty"><span class="vh">Route: </span>—</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>confirmed by the canary oracle (fixture)</span></summary>
+      <div class="fbody"><h3 class="title">PoC file is missing</h3><p class="callout">pocs/20261201-090000-gr06-013.json was not readable, so this finding&#39;s PoC and oracle evidence cannot be shown. See the report notes.</p>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-013</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:23</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssrf</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-013.json</dd></div></dl>
+      </div>
+    </details>
+    <details class="confirmed">
+      <summary class="row"><span class="c-v"><span class="vh">Verdict: </span><span class="v v-confirmed">CONFIRMED</span></span><span class="c-n"><span class="vh">Candidate: </span>014</span><span class="c-cls"><span class="vh">Class: </span>ssrf</span><span class="c-route poc"><span class="vh">Route, taken from the PoC request; the candidate gave none: </span>/render</span><span class="c-o"><span class="vh">Proven by: </span>canary</span><span class="c-why"><span class="vh">Why: </span>fixture evidence from the canary oracle</span></summary>
+      <div class="fbody"><h3 class="title">PoC URL carries an escape sequence</h3>
+        <dl class="sum compact"><div><dt class="lab">Candidate</dt><dd>20261201-090000-gr06-014</dd></div><div><dt class="lab">Severity</dt><dd>high</dd></div><div><dt class="lab">CWE</dt><dd><span class="empty">—</span></dd></div><div><dt class="lab">Source location</dt><dd>app/app.py:24</dd></div><div><dt class="lab">Specialist</dt><dd>exploit-ssrf</dd></div><div><dt class="lab">PoC file</dt><dd>pocs/20261201-090000-gr06-014.json</dd></div><div><dt class="lab">Route</dt><dd>GET /render · taken from the PoC request</dd></div></dl>
+        <h4 class="lab sub-h">Oracle evidence</h4>
+        <div class="scroll"><table class="grid flow evid">
+          <thead><tr><th class="lab">Oracle</th><th class="lab">Description</th><th class="lab">proxy_log_ref</th></tr></thead>
+          <tbody><tr><td class="mono brk">canary</td><td class="wrap">fixture evidence from the canary oracle</td><td class="empty">—</td></tr></tbody>
+        </table></div>
+        <h4 class="lab sub-h">PoC requests</h4>
+        <div class="panes"><figure class="pane"><figcaption><span class="lab">PoC request 1 of 1</span><span class="lab agent">Agent-written</span></figcaption><pre>GET /render</pre></figure></div>
+        <h4 class="lab sub-h">PoC expects</h4>
+        <ul class="plain mono small"><li>the fixture marker appears</li></ul>
+      </div>
+    </details>
+  </div>
+</section>

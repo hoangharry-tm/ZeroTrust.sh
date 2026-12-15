@@ -1,0 +1,42 @@
+{"seq":1,"time":"2026-12-01T09:00:00Z","kind":"stage_started","stage":"sandbox"}
+{"seq":2,"time":"2026-12-01T09:00:02Z","kind":"stage_ended","stage":"sandbox","status":"complete"}
+{"seq":3,"time":"2026-12-01T09:00:03Z","kind":"stage_started","stage":"recon"}
+{"seq":4,"time":"2026-12-01T09:00:05Z","kind":"stage_ended","stage":"recon","status":"complete"}
+{"seq":5,"time":"2026-12-01T09:00:06Z","kind":"stage_started","stage":"oracle"}
+{"seq":6,"time":"2026-12-01T09:00:08Z","kind":"stage_ended","stage":"oracle","status":"complete"}
+{"seq":7,"time":"2026-12-01T09:00:09Z","kind":"stage_started","stage":"attack"}
+{"seq":8,"time":"2026-12-01T09:00:10Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-001","class":"authz","title":"IDOR: read another user's note","route":"/api/notes/{note_id}"}
+{"seq":9,"time":"2026-12-01T09:00:11Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-002","class":"authz","title":"IDOR: read another user's note","route":"/api/notes/<id>"}
+{"seq":10,"time":"2026-12-01T09:00:12Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-003","class":"authz","title":"IDOR: read another user's note","route":"/api/notes/<int:note_id>"}
+{"seq":11,"time":"2026-12-01T09:00:13Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-004","class":"authz","title":"IDOR: read another user's note","route":"GET /api/notes/7"}
+{"seq":12,"time":"2026-12-01T09:00:14Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-005","class":"authz","title":"IDOR in /api/notes/3 exposes a note"}
+{"seq":13,"time":"2026-12-01T09:00:15Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-authz-0","candidate_id":"20261201-090000-gr06-006","class":"authz","title":"IDOR on a prefixed id","route":"/api/notes/x{id}"}
+{"seq":14,"time":"2026-12-01T09:00:16Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssti-0","candidate_id":"20261201-090000-gr06-007","class":"ssti","title":"Server-side template injection leaks the config"}
+{"seq":15,"time":"2026-12-01T09:00:17Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssti-0","candidate_id":"20261201-090000-gr06-008","class":"ssti","title":"Server-side template injection leaks the config"}
+{"seq":16,"time":"2026-12-01T09:00:18Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssti-0","candidate_id":"20261201-090000-gr06-009","class":"ssti","title":"Server-side template injection leaks the config"}
+{"seq":17,"time":"2026-12-01T09:00:19Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr06-010","class":"ssrf","title":"poc_path climbs out of pocs"}
+{"seq":18,"time":"2026-12-01T09:00:20Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr06-011","class":"ssrf","title":"poc_path names a file outside pocs"}
+{"seq":19,"time":"2026-12-01T09:00:21Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr06-012","class":"ssrf","title":"PoC file is not JSON"}
+{"seq":20,"time":"2026-12-01T09:00:22Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr06-013","class":"ssrf","title":"PoC file is missing"}
+{"seq":21,"time":"2026-12-01T09:00:23Z","kind":"candidate_submitted","stage":"attack","agent":"exploit-ssrf-0","candidate_id":"20261201-090000-gr06-014","class":"ssrf","title":"PoC URL carries an escape sequence"}
+{"seq":22,"time":"2026-12-01T09:00:39Z","kind":"stage_ended","stage":"attack","status":"complete"}
+{"seq":23,"time":"2026-12-01T09:00:40Z","kind":"stage_started","stage":"confirm"}
+{"seq":24,"time":"2026-12-01T09:00:41Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-001","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":25,"time":"2026-12-01T09:00:42Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-002","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":26,"time":"2026-12-01T09:00:43Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-003","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":27,"time":"2026-12-01T09:00:44Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-004","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":28,"time":"2026-12-01T09:00:45Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-005","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":29,"time":"2026-12-01T09:00:46Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-006","class":"authz","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":30,"time":"2026-12-01T09:00:47Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-007","class":"ssti","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":31,"time":"2026-12-01T09:00:48Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-008","class":"ssti","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":32,"time":"2026-12-01T09:00:49Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-009","class":"ssti","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":33,"time":"2026-12-01T09:00:50Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-010","class":"ssrf","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":34,"time":"2026-12-01T09:00:51Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-011","class":"ssrf","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":35,"time":"2026-12-01T09:00:52Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-012","class":"ssrf","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":36,"time":"2026-12-01T09:00:53Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-013","class":"ssrf","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":37,"time":"2026-12-01T09:00:54Z","kind":"oracle_verdict","stage":"confirm","candidate_id":"20261201-090000-gr06-014","class":"ssrf","oracle":"canary","verdict":"confirmed","detail":"confirmed by the canary oracle (fixture)"}
+{"seq":38,"time":"2026-12-01T09:01:00Z","kind":"stage_ended","stage":"confirm","status":"complete"}
+{"seq":39,"time":"2026-12-01T09:01:01Z","kind":"stage_started","stage":"teardown"}
+{"seq":40,"time":"2026-12-01T09:01:03Z","kind":"stage_ended","stage":"teardown","status":"complete"}
+{"seq":41,"time":"2026-12-01T09:01:04Z","kind":"stage_started","stage":"report"}
+{"seq":42,"time":"2026-12-01T09:01:06Z","kind":"stage_ended","stage":"report","status":"complete"}

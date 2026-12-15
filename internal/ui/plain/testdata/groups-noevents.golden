@@ -16,7 +16,7 @@
                    CONFIRMED      ssti        canary   Server-side template injection in /render
                    run.json       7 confirmed of 7 candidates
                    grouped        7 confirmed · 3 distinct by class and route
-                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it.
+                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it.
                    group          injection  /items  4 candidates
                    member         canary   20261201-090000-gr04-001  injection  (no route)
                    member         canary   20261201-090000-gr04-002  injection  (no route)

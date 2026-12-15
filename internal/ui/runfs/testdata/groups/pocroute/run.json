@@ -1,0 +1,237 @@
+{
+ "run_id": "20261201-090000-gr06",
+ "zerotrust_version": "v0.0.0-fixture",
+ "overall": "complete",
+ "manifest": {
+  "run_id": "20261201-090000-gr06",
+  "started": "2026-12-01T09:00:00Z",
+  "ended": "2026-12-01T09:01:07Z",
+  "stages": [
+   {
+    "stage": "sandbox",
+    "status": "complete",
+    "started": "2026-12-01T09:00:00Z",
+    "ended": "2026-12-01T09:00:02Z"
+   },
+   {
+    "stage": "recon",
+    "status": "complete",
+    "started": "2026-12-01T09:00:03Z",
+    "ended": "2026-12-01T09:00:05Z"
+   },
+   {
+    "stage": "oracle",
+    "status": "complete",
+    "started": "2026-12-01T09:00:06Z",
+    "ended": "2026-12-01T09:00:08Z"
+   },
+   {
+    "stage": "attack",
+    "status": "complete",
+    "started": "2026-12-01T09:00:09Z",
+    "ended": "2026-12-01T09:00:39Z"
+   },
+   {
+    "stage": "confirm",
+    "status": "complete",
+    "started": "2026-12-01T09:00:40Z",
+    "ended": "2026-12-01T09:01:00Z"
+   },
+   {
+    "stage": "teardown",
+    "status": "complete",
+    "started": "2026-12-01T09:01:01Z",
+    "ended": "2026-12-01T09:01:03Z"
+   },
+   {
+    "stage": "report",
+    "status": "complete",
+    "started": "2026-12-01T09:01:04Z",
+    "ended": "2026-12-01T09:01:06Z"
+   }
+  ]
+ },
+ "provider": "openai",
+ "model": "fixture-model",
+ "context_mode": "source+static",
+ "settings": {
+  "target_dir": "testdata/groups-app"
+ },
+ "usage": {
+  "llm_calls": 0
+ },
+ "stop_reason": "fixture",
+ "candidate_count": 14,
+ "confirmed_count": 14,
+ "confirmed": [
+  {
+   "id": "20261201-090000-gr06-001",
+   "class": "authz",
+   "title": "IDOR: read another user's note",
+   "severity": "high",
+   "cwe": "",
+   "route": "/api/notes/{note_id}",
+   "file": "app/app.py",
+   "line": 11,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-001.json"
+  },
+  {
+   "id": "20261201-090000-gr06-002",
+   "class": "authz",
+   "title": "IDOR: read another user's note",
+   "severity": "high",
+   "cwe": "",
+   "route": "/api/notes/<id>",
+   "file": "app/app.py",
+   "line": 12,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-002.json"
+  },
+  {
+   "id": "20261201-090000-gr06-003",
+   "class": "authz",
+   "title": "IDOR: read another user's note",
+   "severity": "high",
+   "cwe": "",
+   "route": "/api/notes/<int:note_id>",
+   "file": "app/app.py",
+   "line": 13,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-003.json"
+  },
+  {
+   "id": "20261201-090000-gr06-004",
+   "class": "authz",
+   "title": "IDOR: read another user's note",
+   "severity": "high",
+   "cwe": "",
+   "route": "GET /api/notes/7",
+   "file": "app/app.py",
+   "line": 14,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-004.json"
+  },
+  {
+   "id": "20261201-090000-gr06-005",
+   "class": "authz",
+   "title": "IDOR in /api/notes/3 exposes a note",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 15,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-005.json"
+  },
+  {
+   "id": "20261201-090000-gr06-006",
+   "class": "authz",
+   "title": "IDOR on a prefixed id",
+   "severity": "high",
+   "cwe": "",
+   "route": "/api/notes/x{id}",
+   "file": "app/app.py",
+   "line": 16,
+   "specialist": "exploit-authz",
+   "poc_path": "pocs/20261201-090000-gr06-006.json"
+  },
+  {
+   "id": "20261201-090000-gr06-007",
+   "class": "ssti",
+   "title": "Server-side template injection leaks the config",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 17,
+   "specialist": "exploit-ssti",
+   "poc_path": "pocs/20261201-090000-gr06-007.json"
+  },
+  {
+   "id": "20261201-090000-gr06-008",
+   "class": "ssti",
+   "title": "Server-side template injection leaks the config",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 18,
+   "specialist": "exploit-ssti",
+   "poc_path": "pocs/20261201-090000-gr06-008.json"
+  },
+  {
+   "id": "20261201-090000-gr06-009",
+   "class": "ssti",
+   "title": "Server-side template injection leaks the config",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 19,
+   "specialist": "exploit-ssti",
+   "poc_path": "pocs/20261201-090000-gr06-009.json"
+  },
+  {
+   "id": "20261201-090000-gr06-010",
+   "class": "ssrf",
+   "title": "poc_path climbs out of pocs",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 20,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/../outside.json"
+  },
+  {
+   "id": "20261201-090000-gr06-011",
+   "class": "ssrf",
+   "title": "poc_path names a file outside pocs",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 21,
+   "specialist": "exploit-ssrf",
+   "poc_path": "outside.json"
+  },
+  {
+   "id": "20261201-090000-gr06-012",
+   "class": "ssrf",
+   "title": "PoC file is not JSON",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 22,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr06-012.json"
+  },
+  {
+   "id": "20261201-090000-gr06-013",
+   "class": "ssrf",
+   "title": "PoC file is missing",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 23,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr06-013.json"
+  },
+  {
+   "id": "20261201-090000-gr06-014",
+   "class": "ssrf",
+   "title": "PoC URL carries an escape sequence",
+   "severity": "high",
+   "cwe": "",
+   "route": "",
+   "file": "app/app.py",
+   "line": 24,
+   "specialist": "exploit-ssrf",
+   "poc_path": "pocs/20261201-090000-gr06-014.json"
+  }
+ ],
+ "unconfirmed_candidates": []
+}

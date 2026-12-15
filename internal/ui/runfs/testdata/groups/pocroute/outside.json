@@ -1,0 +1,10 @@
+{
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "/outside-secret"
+   }
+  ]
+ }
+}

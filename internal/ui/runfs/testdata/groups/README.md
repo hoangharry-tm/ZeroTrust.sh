@@ -14,6 +14,7 @@ a performance, cost or accuracy figure.
 | `many`     | 55 confirmed candidates with no route, whose title names one, and one more on another route, with a method word in it |
 | `noevents` | `run.json` and `pocs/` only, no `events.jsonl`; the manifest's stages and times and the usage and budget are what the views show instead |
 | `none`     | one confirmed candidate and three unconfirmed repeats: nothing groups |
+| `pocroute` | 14 confirmed candidates keyed as the scorer keys them when a route comes from a placeholder or from a PoC file: `/api/notes/{note_id}`, `<id>`, `<int:note_id>` and `GET /api/notes/7` plus a title path (one `/api/notes/{id}` group of five); `x{id}`, which does not join them; three findings with no route and no path in the title that take `/render` from the first request URL, an absolute URL and the victim page (one group of three); and findings whose PoC is not used: `poc_path` leaving `pocs/` or the run directory (both point at `outside.json`, which holds a route that must never be read), corrupt JSON, a missing file, and a URL with an escape sequence (counted on its own). The cases that need a symlink, an absolute path or an oversized file are built by the tests in `runfs` |
 
 Strings that carry control or bidi characters are stored as JSON `\u`
 escapes; the files hold no raw control bytes.

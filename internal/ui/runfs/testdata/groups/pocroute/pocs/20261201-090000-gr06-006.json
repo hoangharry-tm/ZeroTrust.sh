@@ -1,0 +1,33 @@
+{
+ "id": "20261201-090000-gr06-006",
+ "class": "authz",
+ "title": "IDOR on a prefixed id",
+ "severity": "high",
+ "cwe": "",
+ "location": {
+  "file": "app/app.py",
+  "line": 16,
+  "route": "/api/notes/x{id}"
+ },
+ "poc": {
+  "requests": [
+   {
+    "method": "GET",
+    "url": "/api/notes/x{id}"
+   }
+  ],
+  "expect": [
+   "the fixture marker appears"
+  ]
+ },
+ "confirmation": {
+  "verdict": "confirmed",
+  "evidence": [
+   {
+    "kind": "canary",
+    "description": "fixture evidence from the canary oracle"
+   }
+  ]
+ },
+ "specialist": "exploit-authz"
+}

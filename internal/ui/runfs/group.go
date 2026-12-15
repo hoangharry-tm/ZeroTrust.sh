@@ -42,6 +42,10 @@ type GroupID struct {
 	// taken from, raw, as the candidate recorded them: each view lists
 	// them for every member of a group.
 	RecordedClass, RecordedRoute string
+	// FromPoC is true when Route is the PoC's, the candidate having no
+	// route and no path in its title. Its members list "(no route)", as
+	// those keyed on a title route do.
+	FromPoC bool
 }
 
 // CandidateGroupID is the identity every view groups a candidate on: the
@@ -57,9 +61,14 @@ type GroupID struct {
 //
 //   - the route: the recorded one, canonical (scorekey.CanonRoute:
 //     lowercased; a leading method word, the query and fragment, then a
-//     leading scheme://host dropped; numeric segments made {id}; no
-//     trailing slash); with no route, or one that becomes empty, the
-//     first path in the title;
+//     leading scheme://host dropped; numeric segments and whole-segment
+//     placeholders ({note_id}, <id>, <int:note_id>) made {id}; no trailing
+//     slash); with no route, or one that becomes empty, the first path in
+//     the title; with none there either, and a recorded route field empty,
+//     the URL of the first request of the PoC file run.json's poc_path
+//     names (pocRoute: RunConfirmed.PoCRoute, read by ReadRunJSON,
+//     confined to the run directory and capped; "" when the file cannot be
+//     used);
 //   - the class: the first rule of scorekey.DefaultNormRules that names
 //     one for the route, then for the title; else the recorded class,
 //     lowercased and trimmed;
@@ -70,16 +79,27 @@ type GroupID struct {
 // only when its class, route and title are each shown as recorded (no
 // whitespace at either end, within the views' cap, and left as they are
 // by sanitising: no escape sequence, control, format or bidi character),
-// and the key's parts are too. Else two values that read alike could
+// and the key's parts are too; a PoC URL is held to the same when the key
+// takes its route from it. Else two values that read alike could
 // differ in what is not shown, so such a candidate is never grouped and
 // counts as one distinct item of its own, where the scorer could count it
 // with others.
-func CandidateGroupID(confirmed bool, class, route, title string) GroupID {
+func CandidateGroupID(confirmed bool, class, route, title, pocRoute string) GroupID {
 	id := GroupID{Confirmed: confirmed}
 	if !confirmed || !recorded(class, MaxGroupClassBytes) || !recorded(route, MaxRouteBytes) || !recorded(title, MaxGroupTitleBytes) {
 		return id
 	}
-	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title})
+	// The PoC's URL counts only when it decides the route: none recorded
+	// and none in the title (scorekey.Normalize). Then it is part of the
+	// key, so it too must be shown as recorded.
+	if route != "" {
+		pocRoute = "" // the scorer reads a PoC only for a finding with no route field
+	}
+	usesPoC := pocRoute != "" && scorekey.RouteFromTitle(title) == ""
+	if usesPoC && !recorded(pocRoute, MaxRouteRawBytes) {
+		return id
+	}
+	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
 	t := ""
 	if rt == "" {
 		t = scorekey.NormTitle(title)
@@ -94,6 +114,7 @@ func CandidateGroupID(confirmed bool, class, route, title string) GroupID {
 		return id
 	}
 	id.Key, id.Class, id.Route, id.Title = key, cls, rt, t
+	id.FromPoC = usesPoC && rt != ""
 	id.RecordedClass, id.RecordedRoute = class, route
 	return id
 }
@@ -167,11 +188,16 @@ type Grouping struct {
 // more that share it; every other candidate stays on its own.
 //
 // Distinct is the scorer's count of distinct confirmed findings but in
-// two cases: a candidate CandidateGroupID never groups counts on its own,
-// and the views count the confirmed list after the rules every view
-// applies to run.json (RunJSON: a repeated ID is listed once, an ID in
-// both lists is not confirmed), where the scorer reads the list as
-// written.
+// three cases: a candidate CandidateGroupID never groups counts on its own;
+// the views count the confirmed list after the rules every view applies to
+// run.json (RunJSON: a repeated ID is listed once, an ID in both lists is
+// not confirmed), where the scorer reads the list as written; and a PoC
+// route is read only from a poc_path of the form pocs/<name> that no
+// symlink leads out of the run directory (confinedPoC), within the PoC
+// file cap and one total read budget, where the scorer reads any path
+// under the run directory without a cap. A finding whose file the views
+// will not read is keyed on its title, as the scorer keys one whose file it
+// cannot read.
 func Groups(ids []GroupID) Grouping {
 	g := Grouping{Of: make([]int, len(ids))}
 	members := map[string][]int{}
@@ -242,7 +268,7 @@ func GroupCountText(n int) string {
 
 // GroupKeyNote is how every view says what a group's class and route
 // are: the benchmark scorer's, not as any member recorded them.
-const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it."
+const GroupKeyNote = "Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it."
 
 // GroupNote is each view's gloss on a group: grouping is for reading, and
 // hides nothing.

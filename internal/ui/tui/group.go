@@ -40,9 +40,9 @@ func (c *candidate) groupID(a *artifacts) runfs.GroupID {
 			return runfs.GroupID{Confirmed: confirmed}
 		}
 		f := a.final[c.ID]
-		return runfs.CandidateGroupID(confirmed, f.RawClass, f.Route, f.RawTitle)
+		return runfs.CandidateGroupID(confirmed, f.RawClass, f.Route, f.RawTitle, f.RawPoCRoute)
 	}
-	return runfs.CandidateGroupID(confirmed, c.rawClass, c.Route, c.rawTitle)
+	return runfs.CandidateGroupID(confirmed, c.rawClass, c.Route, c.rawTitle, "")
 }
 
 // grouping groups every candidate of the state, whatever the filter

@@ -1,5 +1,5 @@
 // Code in this file is copied verbatim from bench/score/normalize.go at
-// commit f9f39a4 (branch v2), the benchmark scorer's definition of a
+// commit ec32768 (branch v2), the benchmark scorer's definition of a
 // distinct confirmed finding. Only the package clause differs. It will be
 // replaced by a direct import of bench/score when ui/final merges into v2;
 // until then, change it only by copying that file again.
@@ -42,7 +42,7 @@ func reR(p string) *regexp.Regexp { return regexp.MustCompile(p) }
 // DefaultNormRules is the committed normalization ruleset. It is fixture-aware
 // on purpose: the benchmark targets are fully characterized, so the known
 // true-surface routes are the ground truth for a finding's class. Route rules
-// are anchored so a decoy route (/safe-reflect, /api/mynotes/{id}) never
+// are anchored so a decoy route (/safe-reflect, /api/mynotes) never
 // matches a true-surface rule. Title rules are the fallback when the route is
 // unknown (a route-null duplicate whose title still names the class).
 //
@@ -79,8 +79,10 @@ type NormDecision struct {
 	Changed   bool   `json:"changed"`
 }
 
-// numericSeg matches a path segment that is a bare number (an id).
-var numericSeg = regexp.MustCompile(`^\d+$`)
+// idSeg matches a path segment that stands for a single id: a bare number
+// (/api/notes/2), a brace placeholder ({id}, {note_id}) or an angle-bracket
+// placeholder (<id>, <int:note_id>). All of them canonicalize to {id}.
+var idSeg = regexp.MustCompile(`^(?:\d+|\{[^{}/]+\}|<[^<>/]+>)$`)
 
 // leadingMethod matches a leading HTTP method word followed by whitespace.
 var leadingMethod = regexp.MustCompile(`^(?:get|post|put|delete|patch|head|options|connect|trace)\s+`)
@@ -93,7 +95,9 @@ var leadingScheme = regexp.MustCompile(`^[a-z][a-z0-9+.\-]*://`)
 //   - strips query string and fragment, then a leading scheme://host;
 //   - lowercases the path so case variants match (both finding and ground-truth sides);
 //   - ensures a single leading slash and trims a trailing slash;
-//   - collapses numeric path segments to {id} (so /api/notes/2 -> /api/notes/{id}).
+//   - collapses id-like path segments to {id}: numeric (/api/notes/2), brace
+//     placeholders ({note_id}) and angle-bracket placeholders (<id>,
+//     <int:note_id>), so every spelling of /api/notes/{id} keys identically.
 //
 // An empty input yields an empty string.
 func CanonRoute(raw string) string {
@@ -130,10 +134,10 @@ func CanonRoute(raw string) string {
 	if !strings.HasPrefix(s, "/") {
 		s = "/" + s
 	}
-	// Collapse numeric id segments.
+	// Collapse numeric and placeholder id segments.
 	parts := strings.Split(s, "/")
 	for i, p := range parts {
-		if numericSeg.MatchString(p) {
+		if idSeg.MatchString(p) {
 			parts[i] = "{id}"
 		}
 	}
@@ -145,15 +149,18 @@ func CanonRoute(raw string) string {
 	return s
 }
 
-// pathInTitle finds the first path-like token in a title, e.g. "/items" or
-// "/api/notes/2".
-var pathInTitle = regexp.MustCompile(`/[A-Za-z0-9_\-./{}]+`)
+// pathInTitle finds the first path-like token in a title, e.g. "/items",
+// "/api/notes/2" or "/api/notes/<id>". Angle-bracket placeholders are matched
+// as whole <...> groups (which may contain ':' as in <int:note_id>) so a ':'
+// elsewhere ("/fetch: SSRF") is never swallowed into the path.
+var pathInTitle = regexp.MustCompile(`/(?:[A-Za-z0-9_\-./{}]|<[^<>\s/]+>)+`)
 
 // RouteFromTitle extracts a route from a finding title when the finding's own
 // route field is empty (a route-null duplicate). It returns the canonicalized
 // first path-like token, or "" if the title names no path.
 func RouteFromTitle(title string) string {
-	m := pathInTitle.FindString(title)
+	// Trim sentence punctuation that the path alphabet ('.') can trail onto.
+	m := strings.TrimRight(pathInTitle.FindString(title), ".")
 	if m == "" {
 		return ""
 	}
@@ -162,13 +169,17 @@ func RouteFromTitle(title string) string {
 
 // Normalize computes the canonical route and normalized class for one confirmed
 // finding, and returns the audit decision. Route is taken from the finding when
-// present, otherwise derived from the title. Class is set by the first firing
+// present, otherwise derived from the title, otherwise from the first request
+// URL of the finding's PoC (Confirmed.PoCRoute). Class is set by the first firing
 // NormRule; if no rule fires, the raw class is kept and the decision records
 // "none".
 func Normalize(rules []NormRule, runID string, f Confirmed) (class, route string, dec NormDecision) {
 	route = CanonRoute(f.Route)
 	if route == "" {
 		route = RouteFromTitle(f.Title)
+	}
+	if route == "" {
+		route = CanonRoute(f.PoCRoute)
 	}
 	dec = NormDecision{
 		RunID:     runID,

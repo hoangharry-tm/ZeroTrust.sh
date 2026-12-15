@@ -5,18 +5,18 @@
 │ oracle      done                      2.0s ││ ROUTE      /items                                                                          │
 │ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the route is            │
 │ confirm     done                     20.0s ││            lowercased, a leading method word, the query, the fragment and a leading        │
-│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments become {id} and a trailing     │
-│ report      done                      2.0s ││            slash goes; a candidate with no route, or one that becomes empty, takes the     │
-│                                            ││            first path in its title; the class is taken from the route or title when one of │
-│ AGENT         TIME                   TOOLS ││            the benchmark's rules names it.                                                 │
-│ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
-│ ssrf          ━╸───────────────   0:02   0 ││            own, and run.json lists every one.                                              │
-│ xss           ━━━──────────────   0:04   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'                             │
-│ authz         ╸────────────────   0:01   0 ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2% │
+│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments and whole-segment placeholders │
+│ report      done                      2.0s ││            ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate     │
+│                                            ││            with no route, or one that becomes empty, takes the first path in its title,    │
+│ AGENT         TIME                   TOOLS ││            and one with neither takes the URL of its PoC file's first request; the class   │
+│ injection     ━━━━━━━━━━━━━━━━━   0:23   0 ││            is taken from the route or title when one of the benchmark's rules names it.    │
+│ ssrf          ━╸───────────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
+│ xss           ━━━──────────────   0:04   0 ││            own, and run.json lists every one.                                              │
+│ authz         ╸────────────────   0:01   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'                             │
+│                                            ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SELECT%20secret,2% │
 │                                            ││            20FROM%20secrets--                                                              │
 │                                            ││            20261201-090000-gr01-005 · injection · /Items/                                  │
 │                                            ││            20261201-090000-gr01-024 · injection · POST /items                              │
-│                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │

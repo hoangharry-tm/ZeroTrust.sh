@@ -119,7 +119,7 @@ func plainGroups(out string) (groups []string, summary string) {
 // same groups, the same members in the same order and the same summary
 // line, for every group fixture.
 func TestGroupParity(t *testing.T) {
-	want := map[string]int{"mixed": 6, "hostile": 1, "many": 1, "noevents": 1, "none": 0}
+	want := map[string]int{"mixed": 6, "hostile": 1, "many": 1, "noevents": 1, "none": 0, "pocroute": 2}
 	for name, n := range want {
 		t.Run(name, func(t *testing.T) {
 			dir := copyRunDir(t, groupDir(name))
@@ -165,5 +165,52 @@ func TestGroupParity(t *testing.T) {
 				t.Errorf("TUI frame lacks the summary %q", ts)
 			}
 		})
+	}
+}
+
+// TestGroupParityPoCRoute: the pocroute fixture's groups, the same in the
+// TUI, report.html and a plain replay and exactly the ones the scorer's keys
+// make: five findings on /api/notes/{id} whatever the spelling of the
+// placeholder (the one with x{id} is not among them), and three on /render
+// that name no route and no path and take the PoC's, listed as having no
+// route; the findings whose PoC is escaping, absent, corrupt or not under
+// pocs/ stay on their own rows.
+func TestGroupParityPoCRoute(t *testing.T) {
+	const run = "20261201-090000-gr06-"
+	id := func(n string) string { return run + n }
+	wantGroups := []string{
+		groupLine("authz", "/api/notes/{id}", []string{
+			id("001") + " · authz · /api/notes/{note_id}",
+			id("002") + " · authz · /api/notes/<id>",
+			id("003") + " · authz · /api/notes/<int:note_id>",
+			id("004") + " · authz · GET /api/notes/7",
+			id("005") + " · authz · (no route)",
+		}),
+		groupLine("ssti", "/render", []string{
+			id("007") + " · ssti · (no route)",
+			id("008") + " · ssti · (no route)",
+			id("009") + " · ssti · (no route)",
+		}),
+	}
+	const wantSummary = "14 confirmed · 8 distinct by class and route"
+	dir := copyRunDir(t, groupDir("pocroute"))
+	tg, ts := tuiGroups(groupModel(t, "pocroute", 120, 44))
+	pg, ps := pageGroups(reportPage(t, dir))
+	lg, ls := plainGroups(plainGroupReplay(t, dir, "pocroute"))
+	for name, got := range map[string][]string{"TUI": tg, "report.html": pg, "plain": lg} {
+		if !slices.Equal(got, wantGroups) {
+			t.Errorf("%s groups:\n%q\nwant\n%q", name, got, wantGroups)
+		}
+	}
+	if ts != wantSummary || ps != wantSummary || ls != wantSummary {
+		t.Errorf("summaries: TUI %q, report.html %q, plain %q; want %q", ts, ps, ls, wantSummary)
+	}
+	// The one finding whose PoC URL has an escape sequence is counted on
+	// its own, and each view says so.
+	const refused = "1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded."
+	var tr bool
+	groupModel(t, "pocroute", 120, 44).eachNote(func(n note) { tr = tr || n.Text == refused })
+	if !tr || !strings.Contains(html.UnescapeString(reportPage(t, dir)), refused) || !strings.Contains(plainGroupReplay(t, dir, "pocroute"), refused) {
+		t.Errorf("a view lacks the refused note %q (TUI %v)", refused, tr)
 	}
 }

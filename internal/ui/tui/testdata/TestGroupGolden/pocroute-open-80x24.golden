@@ -1,0 +1,24 @@
+ ZeroTrust.sh  testdata/vulnapp  scripted-model               budget $0.00 est. 
+┌─ STAGES ─────────────────┐┌─ GROUP  5 candidates ────────────────────────────┐
+│ sandbox  done       2.0s ││ VERDICT    CONFIRMED · each by its own oracle    │
+│ recon    done       2.0s ││ CLASS      authz                                 │
+│ oracle   done       2.0s ││ ROUTE      /api/notes/{id}                       │
+│ attack   done      30.0s ││ KEY        Class and route are normalised for    │
+│ confirm  done      20.0s ││            counting duplicates: the route is     │
+│ teardown done       2.0s ││            lowercased, a leading method word,    │
+│ report   done       2.0s ││   ↓ 27 more                                      │
+│ notes    5 notes         ││                                                  │
+│ a  agents                ││ ⏎ ← hides its members                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+┏━ CANDIDATES  14  14 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS     ROUTE                                PROVEN BY ┃
+┃▌›  − CONFIRMED      authz     /api/notes/{id}  5 candidates · 001 +4 more    ┃
+┃▌   1 CONFIRMED      authz     ├ /api/notes/{note_id}               canary    ┃
+┃▌   2 CONFIRMED      authz     ├ /api/notes/<id>                    canary    ┃
+┃▌   3 CONFIRMED      authz     ├ /api/notes/<int:note_id>           canary    ┃
+┃▌   4 CONFIRMED      authz     ├ GET /api/notes/7                   canary    ┃
+┃▌   5 CONFIRMED      authz     └ /login                             canary    ┃
+┃▌   6 CONFIRMED      authz     /api/notes/x{id}                     canary    ┃
+┃▌   + CONFIRMED      ssti      /render  3 candidates · 007, 008, 009          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ ← collapse   / filter   ? help   q quit  

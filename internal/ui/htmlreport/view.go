@@ -601,7 +601,7 @@ func buildFindings(in *inputs, ix eventIndex) []findingView {
 			pocM, pocP = runfs.PoCRoute(f)
 		}
 		rm, rt, from := runfs.CandidateRoute(sub.Method, sub.Route, c.Route, true, pocM, pocP)
-		fv.gid = runfs.CandidateGroupID(true, c.Class, c.Route, c.Title)
+		fv.gid = runfs.CandidateGroupID(true, c.Class, c.Route, c.Title, c.PoCRoute)
 		fv.id = c.ID
 		if from == runfs.RouteFromPoC {
 			fv.Route, fv.RouteFromPoC = line(rt), true

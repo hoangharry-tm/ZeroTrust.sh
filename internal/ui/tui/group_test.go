@@ -72,6 +72,8 @@ func TestGroupGolden(t *testing.T) {
 		{"hostile", "hostile", []string{"tab", "tab", "G"}},
 		{"noevents", "noevents", []string{"tab", "tab"}},
 		{"none", "none", []string{"tab", "tab"}},
+		{"pocroute-closed", "pocroute", []string{"tab", "tab"}},
+		{"pocroute-open", "pocroute", []string{"tab", "tab", "enter"}},
 	}
 	for _, sz := range [][2]int{{80, 24}, {120, 44}, {140, 48}} {
 		for _, gc := range cases {

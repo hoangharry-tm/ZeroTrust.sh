@@ -1,0 +1,44 @@
+ ZeroTrust.sh   testdata/vulnapp  scripted-model                                      elapsed 1:06    budget $0.00 est. 
+┌─ STAGES ───────────────────────────────┐┌─ GROUP  5 candidates ──────────────────────────────────────────────────────┐
+│ sandbox     done                  2.0s ││ VERDICT    CONFIRMED · each by its own oracle                              │
+│ recon       done                  2.0s ││ CLASS      authz                                                           │
+│ oracle      done                  2.0s ││ ROUTE      /api/notes/{id}                                                 │
+│ attack      done                 30.0s ││ KEY        Class and route are normalised for counting duplicates: the     │
+│ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
+│ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
+│ report      done                  2.0s ││            segments and whole-segment placeholders ({id}, <id>,            │
+│ notes       5 notes                    ││            <int:name>) become {id} and a trailing slash goes; a candidate  │
+│                                        ││            with no route, or one that becomes empty, takes the first path  │
+│ AGENT         TIME               TOOLS ││            in its title, and one with neither takes the URL of its PoC     │
+│ authz         ━━━━━━━━━━━━━   0:05   0 ││            file's first request; the class is taken from the route or      │
+│ ssti          ━━━━━────────   0:02   0 ││            title when one of the benchmark's rules names it.               │
+│ ssrf          ━━━━━━━━━━╸──   0:04   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│                                        ││            confirmed on its own, and run.json lists every one.             │
+│                                        ││ MEMBERS    20261201-090000-gr06-001 · authz · /api/notes/{note_id}         │
+│                                        ││            20261201-090000-gr06-002 · authz · /api/notes/<id>              │
+│                                        ││            20261201-090000-gr06-003 · authz · /api/notes/<int:note_id>     │
+│                                        ││            20261201-090000-gr06-004 · authz · GET /api/notes/7             │
+│                                        ││            20261201-090000-gr06-005 · authz · (no route)                   │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││ ⏎ → shows its members                                                      │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
+┏━ CANDIDATES  14  14 confirmed · 8 distinct by class and route ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃    # VERDICT        CLASS      ROUTE                                                       PROVEN BY   AGENT         ┃
+┃▌›  + CONFIRMED      authz      /api/notes/{id}  5 candidates · 001, 002, 003, 004, 005                               ┃
+┃▌   6 CONFIRMED      authz      /api/notes/x{id}                                            canary      authz         ┃
+┃▌   + CONFIRMED      ssti       /render  3 candidates · 007, 008, 009                                                 ┃
+┃▌  10 CONFIRMED      ssrf       —                                                           canary      ssrf          ┃
+┃▌  11 CONFIRMED      ssrf       —                                                           canary      ssrf          ┃
+┃▌  12 CONFIRMED      ssrf       —                                                           canary      ssrf          ┃
+┃▌  13 CONFIRMED      ssrf       —                                                           canary      ssrf          ┃
+┃▌  14 CONFIRMED      ssrf       /render                                                     canary      ssrf          ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃   confirmed = reproduced against a freshly reset target                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ REPLAY       tab pane   ↑↓ select   ⏎ → expand   / filter   ? help   q quit                   run 20261201-090000-gr06 

@@ -24,16 +24,16 @@ const maxGroupID = 512
 // "member", never a verdict, so a log reader that counts CONFIRMED lines
 // counts each candidate once.
 func (r *Renderer) groups(j *RunJSON) {
-	type entry struct{ class, route, title string }
+	type entry struct{ class, route, title, poc string }
 	listed := map[string]entry{}
 	for _, c := range j.j.File.Confirmed { // one entry per ID (runfs.RunJSON)
-		listed[c.ID] = entry{c.Class, c.Route, c.Title}
+		listed[c.ID] = entry{c.Class, c.Route, c.Title, c.PoCRoute}
 	}
 	ids := make([]runfs.GroupID, len(r.order))
 	for i, id := range r.order {
 		l, _ := j.lookup(id)
 		e := listed[id]
-		ids[i] = runfs.CandidateGroupID(l.Confirmed, e.class, e.route, e.title)
+		ids[i] = runfs.CandidateGroupID(l.Confirmed, e.class, e.route, e.title, e.poc)
 	}
 	g := runfs.Groups(ids)
 	sum := g.Summary()

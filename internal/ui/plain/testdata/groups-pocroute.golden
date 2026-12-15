@@ -1,0 +1,56 @@
+   0:00  sandbox   started
+   0:02  sandbox   complete       2.0s
+   0:03  recon     started
+   0:05  recon     complete       2.0s
+   0:06  oracle    started
+   0:08  oracle    complete       2.0s
+   0:09  attack    started
+   0:10  attack    submitted      authz       IDOR: read another user's note  /api/notes/{note_id}
+   0:11  attack    submitted      authz       IDOR: read another user's note  /api/notes/<id>
+   0:12  attack    submitted      authz       IDOR: read another user's note  /api/notes/<int:note_id>
+   0:13  attack    submitted      authz       IDOR: read another user's note  GET /api/notes/7
+   0:14  attack    submitted      authz       IDOR in /api/notes/3 exposes a note
+   0:15  attack    submitted      authz       IDOR on a prefixed id  /api/notes/x{id}
+   0:16  attack    submitted      ssti        Server-side template injection leaks the config
+   0:17  attack    submitted      ssti        Server-side template injection leaks the config
+   0:18  attack    submitted      ssti        Server-side template injection leaks the config
+   0:19  attack    submitted      ssrf        poc_path climbs out of pocs
+   0:20  attack    submitted      ssrf        poc_path names a file outside pocs
+   0:21  attack    submitted      ssrf        PoC file is not JSON
+   0:22  attack    submitted      ssrf        PoC file is missing
+   0:23  attack    submitted      ssrf        PoC URL carries an escape sequence
+   0:39  attack    complete       30.0s
+   0:40  confirm   started
+   0:41  confirm   CONFIRMED      authz       canary   IDOR: read another user's note  confirmed by the canary oracle (fixture)
+   0:42  confirm   CONFIRMED      authz       canary   IDOR: read another user's note  confirmed by the canary oracle (fixture)
+   0:43  confirm   CONFIRMED      authz       canary   IDOR: read another user's note  confirmed by the canary oracle (fixture)
+   0:44  confirm   CONFIRMED      authz       canary   IDOR: read another user's note  confirmed by the canary oracle (fixture)
+   0:45  confirm   CONFIRMED      authz       canary   IDOR in /api/notes/3 exposes a note  confirmed by the canary oracle (fixture)
+   0:46  confirm   CONFIRMED      authz       canary   IDOR on a prefixed id  confirmed by the canary oracle (fixture)
+   0:47  confirm   CONFIRMED      ssti        canary   Server-side template injection leaks the config  confirmed by the canary oracle (fixture)
+   0:48  confirm   CONFIRMED      ssti        canary   Server-side template injection leaks the config  confirmed by the canary oracle (fixture)
+   0:49  confirm   CONFIRMED      ssti        canary   Server-side template injection leaks the config  confirmed by the canary oracle (fixture)
+   0:50  confirm   CONFIRMED      ssrf        canary   poc_path climbs out of pocs  confirmed by the canary oracle (fixture)
+   0:51  confirm   CONFIRMED      ssrf        canary   poc_path names a file outside pocs  confirmed by the canary oracle (fixture)
+   0:52  confirm   CONFIRMED      ssrf        canary   PoC file is not JSON  confirmed by the canary oracle (fixture)
+   0:53  confirm   CONFIRMED      ssrf        canary   PoC file is missing  confirmed by the canary oracle (fixture)
+   0:54  confirm   CONFIRMED      ssrf        canary   PoC URL carries an escape sequence  confirmed by the canary oracle (fixture)
+   1:00  confirm   complete       20.0s
+   1:01  teardown  started
+   1:03  teardown  complete       2.0s
+   1:04  report    started
+   1:06  report    complete       2.0s
+                   run.json       14 confirmed of 14 candidates
+                   grouped        14 confirmed · 8 distinct by class and route
+                   grouped        Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it.
+                   grouped        1 confirmed candidate is counted on its own because its class, route or title cannot be shown as recorded.
+                   group          authz  /api/notes/{id}  5 candidates
+                   member         canary   20261201-090000-gr06-001  authz  /api/notes/{note_id}
+                   member         canary   20261201-090000-gr06-002  authz  /api/notes/<id>
+                   member         canary   20261201-090000-gr06-003  authz  /api/notes/<int:note_id>
+                   member         canary   20261201-090000-gr06-004  authz  GET /api/notes/7
+                   member         canary   20261201-090000-gr06-005  authz  (no route)
+                   group          ssti  /render  3 candidates
+                   member         canary   20261201-090000-gr06-007  ssti  (no route)
+                   member         canary   20261201-090000-gr06-008  ssti  (no route)
+                   member         canary   20261201-090000-gr06-009  ssti  (no route)

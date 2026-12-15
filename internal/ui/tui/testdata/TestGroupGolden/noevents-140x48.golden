@@ -5,17 +5,17 @@
 │ oracle      done                      2.0s ││ ROUTE      /items                                                                          │
 │ attack      done                     30.0s ││ KEY        Class and route are normalised for counting duplicates: the route is            │
 │ confirm     done                     20.0s ││            lowercased, a leading method word, the query, the fragment and a leading        │
-│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments become {id} and a trailing     │
-│ report      done                      2.0s ││            slash goes; a candidate with no route, or one that becomes empty, takes the     │
-│                                            ││            first path in its title; the class is taken from the route or title when one of │
-│ AGENT         TIME                   TOOLS ││            the benchmark's rules names it.                                                 │
+│ teardown    done                      2.0s ││            scheme://host are dropped, numeric path segments and whole-segment placeholders │
+│ report      done                      2.0s ││            ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate     │
+│                                            ││            with no route, or one that becomes empty, takes the first path in its title,    │
+│ AGENT         TIME                   TOOLS ││            and one with neither takes the URL of its PoC file's first request; the class   │
+│                                            ││            is taken from the route or title when one of the benchmark's rules names it.    │
 │                                            ││ NOTE       Grouped for reading only: each candidate was submitted and confirmed on its     │
 │                                            ││            own, and run.json lists every one.                                              │
 │                                            ││ MEMBERS    20261201-090000-gr04-001 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr04-002 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr04-003 · injection · (no route)                               │
 │                                            ││            20261201-090000-gr04-004 · injection · (no route)                               │
-│                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │
 │                                            ││                                                                                            │

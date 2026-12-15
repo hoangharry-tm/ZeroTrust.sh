@@ -6,7 +6,7 @@
 │ attack   done      30.0s ││ KEY        Class and route are normalised for    │
 │ confirm  done      20.0s ││            counting duplicates: the route is     │
 │ teardown done       2.0s ││            lowercased, a leading method word,    │
-│ report   done       2.0s ││   ↓ 22 more                                      │
+│ report   done       2.0s ││   ↓ 26 more                                      │
 │                          ││                                                  │
 │ a  agents                ││ ⏎ ← hides its members                            │
 └──────────────────────────┘└──────────────────────────────────────────────────┘

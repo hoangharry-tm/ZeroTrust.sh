@@ -33,7 +33,7 @@ func groupParts(t *testing.T, page string) string {
 // with every member's full ID and every member's own row inside it, and
 // the masthead's summary line; a run where nothing groups has neither.
 func TestGroupGolden(t *testing.T) {
-	for _, name := range []string{"mixed", "hostile", "many", "noevents", "none"} {
+	for _, name := range []string{"mixed", "hostile", "many", "noevents", "none", "pocroute"} {
 		t.Run(name, func(t *testing.T) {
 			page := writeReport(t, copyDir(t, groupDir(name)))
 			got := groupParts(t, page)

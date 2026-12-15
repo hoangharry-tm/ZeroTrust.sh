@@ -12,13 +12,13 @@ import (
 
 // named is a confirmed candidate recorded with class, route and title.
 func named(class, route, title string) GroupID {
-	return CandidateGroupID(true, class, route, title)
+	return CandidateGroupID(true, class, route, title, "")
 }
 
 // scorerKey is the key bench/score's dedup loop gives a finding
 // (score.go:133-136), through the copied functions.
-func scorerKey(class, route, title string) string {
-	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title})
+func scorerKey(class, route, title, pocRoute string) string {
+	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
 	return scorekey.IdentityKey(cls, rt, title)
 }
 
@@ -93,7 +93,7 @@ func TestGroupKeyIsTheScorers(t *testing.T) {
 			t.Errorf("%s: key %q class %q route %q title %q; want %q %q %q %q",
 				c.name, id.Key, id.Class, id.Route, id.Title, c.key, c.gClass, c.gRoute, c.gTitle)
 		}
-		if sk := scorerKey(c.class, c.route, c.title); id.Key != sk {
+		if sk := scorerKey(c.class, c.route, c.title, ""); id.Key != sk {
 			t.Errorf("%s: key %q, the scorer's %q", c.name, id.Key, sk)
 		}
 		if id.RecordedClass != c.class || id.RecordedRoute != c.route {
@@ -144,13 +144,13 @@ func TestGroupHostileNeverGroups(t *testing.T) {
 	}
 	// Empty values are shown as recorded: no class, no route and no title
 	// still make the scorer's key.
-	if id := named("", "", ""); id.Key != scorerKey("", "", "") || id.Key == "" {
+	if id := named("", "", ""); id.Key != scorerKey("", "", "", "") || id.Key == "" {
 		t.Errorf("empty values: key %q", id.Key)
 	}
 }
 
 func TestGroupsCountAndOrder(t *testing.T) {
-	unc := CandidateGroupID(false, "injection", "/items", "SQL injection")
+	unc := CandidateGroupID(false, "injection", "/items", "SQL injection", "")
 	ids := []GroupID{
 		named("injection", "/items?id=1'", "SQL injection"), // 0
 		unc,                             // 1
@@ -287,8 +287,8 @@ func TestGroupFixturesCountAsTheScorer(t *testing.T) {
 		var ids []GroupID
 		keys := map[string]bool{}
 		for _, f := range j.File.Confirmed {
-			ids = append(ids, CandidateGroupID(true, f.Class, f.Route, f.Title))
-			keys[scorerKey(f.Class, f.Route, f.Title)] = true
+			ids = append(ids, CandidateGroupID(true, f.Class, f.Route, f.Title, f.PoCRoute))
+			keys[scorerKey(f.Class, f.Route, f.Title, f.PoCRoute)] = true
 		}
 		g := Groups(ids)
 		if g.Confirmed != c.confirmed || g.Distinct != c.ui || len(keys) != c.scorer || len(g.Groups) != c.gs {

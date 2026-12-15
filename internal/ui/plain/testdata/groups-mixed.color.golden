@@ -62,7 +62,7 @@
 \e[90m   1:06\e[0m  \e[2mreport  \e[0m  complete       \e[90m2.0s   \e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mrun.json     \e[0m  21 confirmed of 24 candidates
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mgrouped      \e[0m  21 confirmed · 7 distinct by class and route
-\e[90m       \e[0m  \e[2m        \e[0m  \e[2mgrouped      \e[0m  Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title; the class is taken from the route or title when one of the benchmark's rules names it.
+\e[90m       \e[0m  \e[2m        \e[0m  \e[2mgrouped      \e[0m  Class and route are normalised for counting duplicates: the route is lowercased, a leading method word, the query, the fragment and a leading scheme://host are dropped, numeric path segments and whole-segment placeholders ({id}, <id>, <int:name>) become {id} and a trailing slash goes; a candidate with no route, or one that becomes empty, takes the first path in its title, and one with neither takes the URL of its PoC file's first request; the class is taken from the route or title when one of the benchmark's rules names it.
 \e[90m       \e[0m  \e[2m        \e[0m  group          injection  \e[2m/items\e[0m  4 candidates
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-001  injection  \e[2m/items?id=1'\e[0m
 \e[90m       \e[0m  \e[2m        \e[0m  \e[2mmember       \e[0m  canary   20261201-090000-gr01-003  injection  \e[2m/items?id=0%20UNION%20SELECT%20secret,2%20FROM%20secrets--\e[0m

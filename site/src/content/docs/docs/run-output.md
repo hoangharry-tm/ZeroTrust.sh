@@ -108,15 +108,23 @@ The key is a class and a route, both normalised for counting duplicates:
 
 - the route is the candidate's recorded route, lowercased, with a leading
   method word, the query string and the fragment dropped, then any leading
-  `scheme://host`, numeric path segments replaced by `{id}` and a trailing
+  `scheme://host`, numeric path segments and whole-segment placeholders
+  (`{note_id}`, `<id>`, `<int:note_id>`) replaced by `{id}` and a trailing
   slash removed. So `/items?id=1'` and `/Items/` are both `/items`,
-  `/api/notes/1` and `/api/notes/2` are both `/api/notes/{id}`, `GET /render`
+  `/api/notes/1`, `/api/notes/{note_id}` and `/api/notes/<int:note_id>` are
+  all `/api/notes/{id}` (a segment that only contains a placeholder, such as
+  `x{id}`, is left alone), `GET /render`
   is `/render`, and `/fetch?url=http://…` is `/fetch`: a URL inside the query
   is dropped with the query, never taken for the route's host;
 - with no recorded route, or one that normalises to nothing (a query alone,
   such as `?id=1`), the first path in the candidate's title is used;
-  with none there either, the key falls back to the title, lowercased with its
-  whitespace collapsed, and the group's route reads `title: …`;
+  with none there either, and no recorded route at all, the route is the URL
+  of the first request of the candidate's PoC file (the file `run.json`'s
+  `poc_path` names; its victim page when it has no request), normalised the
+  same way, and the member is listed with no route. A route is looked for in
+  that order: recorded, title, PoC. When none gives one, the key falls back
+  to the title, lowercased with its whitespace collapsed, and the group's
+  route reads `title: …`;
 - the class comes from the route when it is one of the known surfaces of the
   benchmark targets (`/items` is injection, `/reflect` xss, and so on), else
   from the title when it names a class, else it is the recorded class,
@@ -139,9 +147,9 @@ a group only from candidates whose verdict events it has reached, and a plain
 replay prints groups only when it has `run.json`, as it does the confirmed
 count.
 
-M is the scorer's distinct count over the same confirmed findings, with two
-differences. The first can make M larger than the scorer's count, the second
-smaller:
+M is the scorer's distinct count over the same confirmed findings, with three
+differences. The first and third can make M larger than the scorer's count,
+the second smaller:
 
 - a candidate is never grouped, and counts as its own distinct finding, when
   its recorded class, route or title would not be shown as recorded: cut by a
@@ -153,7 +161,15 @@ smaller:
 - the views count `run.json`'s confirmed list after the rules every view
   applies to it: an ID listed twice counts once, and an ID that is also in
   the unconfirmed list is not counted as confirmed. The scorer reads the list
-  as written, so it counts those entries, and its N and M can both be higher.
+  as written, so it counts those entries, and its N and M can both be higher;
+- the PoC file for the route above is read only when `poc_path` is a relative
+  `pocs/…` path with no `..`, empty segment, backslash or symlink on the way
+  (the scorer reads any path under the run directory), at most 16 MiB a file
+  and 64 MiB for all of them. A PoC the views will not read, or cannot read
+  (missing, over the cap, not JSON of that shape), leaves the key on the
+  title, so a finding the scorer keys by that file's route may count apart.
+  A PoC URL whose text would not be shown as recorded, as in the first
+  difference, is never grouped on.
 
 ## `events.jsonl`
 

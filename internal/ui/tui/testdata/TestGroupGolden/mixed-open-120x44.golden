@@ -6,19 +6,19 @@
 │ attack      done                 30.0s ││ KEY        Class and route are normalised for counting duplicates: the     │
 │ confirm     done                 20.0s ││            route is lowercased, a leading method word, the query, the      │
 │ teardown    done                  2.0s ││            fragment and a leading scheme://host are dropped, numeric path  │
-│ report      done                  2.0s ││            segments become {id} and a trailing slash goes; a candidate     │
-│                                        ││            with no route, or one that becomes empty, takes the first path  │
-│ AGENT         TIME               TOOLS ││            in its title; the class is taken from the route or title when   │
-│ injection     ━━━━━━━━━━━━━   0:23   0 ││            one of the benchmark's rules names it.                          │
-│ ssrf          ━────────────   0:02   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
-│ xss           ━━╸──────────   0:04   0 ││            confirmed on its own, and run.json lists every one.             │
-│ authz         ╸────────────   0:01   0 ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │
+│ report      done                  2.0s ││            segments and whole-segment placeholders ({id}, <id>,            │
+│                                        ││            <int:name>) become {id} and a trailing slash goes; a candidate  │
+│ AGENT         TIME               TOOLS ││            with no route, or one that becomes empty, takes the first path  │
+│ injection     ━━━━━━━━━━━━━   0:23   0 ││            in its title, and one with neither takes the URL of its PoC     │
+│ ssrf          ━────────────   0:02   0 ││            file's first request; the class is taken from the route or      │
+│ xss           ━━╸──────────   0:04   0 ││            title when one of the benchmark's rules names it.               │
+│ authz         ╸────────────   0:01   0 ││ NOTE       Grouped for reading only: each candidate was submitted and      │
+│                                        ││            confirmed on its own, and run.json lists every one.             │
+│                                        ││ MEMBERS    20261201-090000-gr01-001 · injection · /items?id=1'             │
 │                                        ││            20261201-090000-gr01-003 · injection · /items?id=0%20UNION%20SE │
 │                                        ││            LECT%20secret,2%20FROM%20secrets--                              │
 │                                        ││            20261201-090000-gr01-005 · injection · /Items/                  │
 │                                        ││            20261201-090000-gr01-024 · injection · POST /items              │
-│                                        ││                                                                            │
-│                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │
 │                                        ││                                                                            │

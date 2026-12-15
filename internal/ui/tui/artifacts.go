@@ -162,6 +162,10 @@ type finalVerdict struct {
 	// cut as candidate's rawClass and rawTitle are (groupCut), for
 	// grouping. Never displayed.
 	RawClass, RawTitle string
+	// RawPoCRoute is the URL runfs.ReadRunJSON took from the entry's PoC
+	// for a finding with no route (runfs.RunConfirmed.PoCRoute), raw,
+	// for grouping. Never displayed here.
+	RawPoCRoute string
 }
 
 // loadArtifacts reads run.json, pocs/*.json and proxy.jsonl from dir. It
@@ -340,7 +344,7 @@ func (a *artifacts) loadRunJSON(path, pocs string, named map[string]bool) {
 	}
 	a.displayNote = j.DisplayNote()
 	for _, c := range r.Confirmed {
-		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: runfs.RawRoute(c.Route), Agent: word(c.Specialist), RawClass: groupCut(c.Class), RawTitle: groupCut(c.Title)}
+		a.final[key(c.ID)] = finalVerdict{Verdict: verdictConfirmed, Class: cell(c.Class), Title: cell(c.Title), Route: runfs.RawRoute(c.Route), Agent: word(c.Specialist), RawClass: groupCut(c.Class), RawTitle: groupCut(c.Title), RawPoCRoute: c.PoCRoute}
 	}
 	for _, c := range r.Unconfirmed {
 		// Classified on the raw value. An entry in the unconfirmed list can
