@@ -68,7 +68,11 @@ type Settings struct {
 	PriceInputPerMTok  float64 `json:"price_input_per_mtok"`
 	PriceOutputPerMTok float64 `json:"price_output_per_mtok"`
 	MaxLLMCalls        int     `json:"max_llm_calls"`
-	AttackTimeout      string  `json:"attack_timeout,omitempty"` // Go duration, e.g. "30m0s"
+	// MaxRunCalls is the run-global cap on the total number of LLM calls across
+	// the whole run; 0 means no call cap (unlimited). It sits beside BudgetUSD as
+	// the run's other exploration budget.
+	MaxRunCalls   int    `json:"max_run_calls"`
+	AttackTimeout string `json:"attack_timeout,omitempty"` // Go duration, e.g. "30m0s"
 }
 
 // Input is everything the reporter needs to write runs/<id>/. The pipeline
@@ -92,7 +96,7 @@ type Input struct {
 	Settings    Settings
 
 	Usage      TokenUsage
-	StopReason string // "budget" | "max_llm_calls" | "attack_timeout" | ""
+	StopReason string // "budget" | "run_call_budget" | "max_llm_calls" | "attack_timeout" | ""
 
 	ReconGaps     []string
 	OracleNotes   []string
@@ -114,6 +118,13 @@ type Input struct {
 	// ProxyLogPath is the sandbox state-dir path of proxy.jsonl to copy into the
 	// run directory. Empty when no proxy log was captured.
 	ProxyLogPath string
+
+	// TraceEnabled records whether the run captured the raw LLM transcript
+	// (--trace). TracePath is the run-dir-relative path it was written to (e.g.
+	// "trace/llm.jsonl"), set only when tracing was on. Both go into run.json so
+	// a run is self-describing.
+	TraceEnabled bool
+	TracePath    string
 }
 
 // confirmedCount is the number of confirmed findings.

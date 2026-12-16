@@ -19,6 +19,16 @@ import (
 // invocation (see BudgetConfig.MaxLLMCalls).
 var ErrBudgetExceeded = errors.New("agent: USD budget exceeded")
 
+// ErrRunCallBudgetExceeded is returned (wrapped) when a run reaches the
+// configured cap on the total number of LLM calls across the whole run. It is
+// the model-neutral exploration budget: call count advances for every model
+// response, priced or not (unlike token spend, which stays zero for an unpriced
+// local model), so this cap fires on any provider. It is distinct from
+// agent.ErrLLMCallsLimitExceeded, which bounds the calls of a single agent
+// invocation (see BudgetConfig.MaxLLMCalls), and from ErrBudgetExceeded, the
+// run-wide USD ceiling.
+var ErrRunCallBudgetExceeded = errors.New("agent: run LLM-call budget exceeded")
+
 // ErrUsageUnreported is returned (wrapped) when a priced model answers without
 // reporting its token usage. Spend is computed from that usage, so without it
 // the USD cap cannot be enforced: the engine stops rather than keep calling a
@@ -53,6 +63,11 @@ type BudgetConfig struct {
 	// MaxLLMCalls bounds model calls per agent invocation. Zero leaves ADK's
 	// own default in place; a negative value disables the per-invocation limit.
 	MaxLLMCalls int
+	// MaxRunCalls is the run-global cap on the total number of LLM calls across
+	// the whole run (planner plus every exploit agent). Zero (or negative)
+	// disables it. Unlike MaxUSD it fires on any model, priced or not, so it is
+	// the model-neutral exploration budget for a benchmark.
+	MaxRunCalls int
 	// Prices resolves a model's price by name.
 	Prices PriceTable
 	// DefaultPrice is used when a model name is absent from Prices. Leaving it
@@ -82,18 +97,21 @@ type Usage struct {
 // the USD cap. One budget is shared by the planner and all exploit agents (via a
 // single plugin registered on every runner), so cost is a single running total.
 type budget struct {
-	mu     sync.Mutex
-	price  ModelPrice
-	maxUSD float64
-	usage  Usage
+	mu          sync.Mutex
+	price       ModelPrice
+	maxUSD      float64
+	maxRunCalls int
+	usage       Usage
 	// unmetered is set once a priced model answers without usage; from then
 	// on the running USD total is a lower bound, not the spend.
 	unmetered bool
 }
 
-// newBudget builds a budget for a resolved per-model price and a USD cap.
-func newBudget(price ModelPrice, maxUSD float64) *budget {
-	return &budget{price: price, maxUSD: maxUSD}
+// newBudget builds a budget for a resolved per-model price, a USD cap, and a
+// run-global LLM-call cap. A non-positive maxUSD or maxRunCalls disables that
+// cap.
+func newBudget(price ModelPrice, maxUSD float64, maxRunCalls int) *budget {
+	return &budget{price: price, maxUSD: maxUSD, maxRunCalls: maxRunCalls}
 }
 
 // priced reports whether any token has a price, i.e. whether spend is metered.
@@ -150,6 +168,19 @@ func (b *budget) overCap() bool {
 	return b.usage.USD >= b.maxUSD
 }
 
+// overCallCap reports whether the run-global LLM-call ceiling has been reached.
+// A disabled cap (maxRunCalls <= 0) is never over. usage.LLMCalls is advanced
+// by the after-model hook, so before the (N+1)th before-model callback it reads
+// N: a cap of N therefore allows exactly N completed calls and refuses the next.
+func (b *budget) overCallCap() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.maxRunCalls <= 0 {
+		return false
+	}
+	return b.usage.LLMCalls >= b.maxRunCalls
+}
+
 // isUnmetered reports whether a priced model has answered without usage.
 func (b *budget) isUnmetered() bool {
 	b.mu.Lock()
@@ -164,15 +195,20 @@ func (b *budget) snapshot() Usage {
 	return b.usage
 }
 
-// plugin builds the ADK plugin that enforces the USD cap and accounts usage. The
-// before-model hook refuses the next call once the cap is reached, or once a
-// priced model has answered without usage (so, like ADK's own MaxLLMCalls, the
-// budget is spent and then the following call is denied); the after-model hook
-// folds each response's usage into the total.
+// plugin builds the ADK plugin that enforces the budget and accounts usage. The
+// before-model hook refuses the next call once the run-global LLM-call cap is
+// reached, once a priced model has answered without usage, or once the USD cap
+// is reached (so, like ADK's own MaxLLMCalls, the budget is spent and then the
+// following call is denied); whichever trips first stops the run. The
+// after-model hook folds each response's usage into the total.
 func (b *budget) plugin() (*plugin.Plugin, error) {
 	return plugin.New(plugin.Config{
 		Name: "zerotrust-budget",
 		BeforeModelCallback: func(_ agent.Context, _ *model.LLMRequest) (*model.LLMResponse, error) {
+			if b.overCallCap() {
+				u := b.snapshot()
+				return nil, fmt.Errorf("%w: made %d calls, cap %d", ErrRunCallBudgetExceeded, u.LLMCalls, b.maxRunCalls)
+			}
 			if b.isUnmetered() {
 				return nil, fmt.Errorf("%w: the USD cap cannot be enforced", ErrUsageUnreported)
 			}

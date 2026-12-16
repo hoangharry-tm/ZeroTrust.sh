@@ -59,6 +59,28 @@ func stageStatus(t *testing.T, r Result, s core.Stage) core.StageStatus {
 	return ""
 }
 
+func TestEngineConfigTraceDir(t *testing.T) {
+	// Off by default: no trace dir on the engine config, no path in run.json.
+	cfg := baseCfg(t)
+	if got := engineConfig(cfg, nil, nil, Oracles{}).TraceDir; got != "" {
+		t.Errorf("TraceDir = %q, want empty when --trace is off", got)
+	}
+	if got := traceRecordPath(cfg); got != "" {
+		t.Errorf("traceRecordPath = %q, want empty when --trace is off", got)
+	}
+
+	// On: the engine writes under runs/<id>/trace and run.json records the
+	// matching relative path.
+	cfg.Trace = true
+	wantDir := filepath.Join(cfg.OutputRoot, cfg.RunID, "trace")
+	if got := engineConfig(cfg, nil, nil, Oracles{}).TraceDir; got != wantDir {
+		t.Errorf("TraceDir = %q, want %q", got, wantDir)
+	}
+	if got := traceRecordPath(cfg); got != "trace/"+agent.TraceFileName {
+		t.Errorf("traceRecordPath = %q, want trace/%s", got, agent.TraceFileName)
+	}
+}
+
 func TestRunHappyPathComplete(t *testing.T) {
 	cfg := baseCfg(t)
 	rt := &fakeRuntime{
@@ -201,6 +223,58 @@ func TestRunBudgetStopAttackPartial(t *testing.T) {
 	}
 }
 
+// TestRunContentlessResponseStopAttackPartial is the pipeline half of the
+// context-exhaustion fix: when the engine reports ErrContentlessResponse (one
+// agent ended on a response with no text and no tool call), the attack is a
+// soft failure. Confirmation still runs on the candidates collected before the
+// contentless turn, the gap the engine recorded surfaces in run.json, and the
+// run is partial — never failed, which would discard every candidate.
+func TestRunContentlessResponseStopAttackPartial(t *testing.T) {
+	cfg := baseCfg(t)
+	const gap = "exploit-ssrf-0: the model returned a contentless response (no text, no tool call)"
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: cfg.ContextMode},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{core.OracleCanary: &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}}},
+		attackRes: agent.Result{
+			Findings: []core.Finding{candidate(core.ClassInjection, "sqli")},
+			Stopped:  "contentless_response",
+			Gaps:     []string{gap},
+		},
+		attackErr: agent.ErrContentlessResponse,
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if stageStatus(t, res, core.StageAttack) != core.StatusPartial {
+		t.Error("attack should be partial on a contentless-response stop, not failed")
+	}
+	// Confirmation still runs on what was collected before the contentless turn.
+	if rt.stopAttackerCalls != 1 {
+		t.Error("confirm stage must stop the attacker and run")
+	}
+	if len(res.Confirmed) != 1 {
+		t.Errorf("confirmed = %d; confirmation should still run on the collected candidate", len(res.Confirmed))
+	}
+	if res.Overall != core.StatusPartial || res.ExitCode() != 2 {
+		t.Errorf("overall=%s exit=%d, want partial/2", res.Overall, res.ExitCode())
+	}
+	// The gap the engine recorded reaches the run's own output.
+	var rec struct {
+		AttackGaps []string `json:"attack_gaps"`
+	}
+	readRunJSON(t, res, &rec)
+	found := false
+	for _, g := range rec.AttackGaps {
+		if strings.Contains(g, "contentless response") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("run.json attack_gaps = %v, want the contentless-response gap", rec.AttackGaps)
+	}
+}
+
 func TestRunAttackTimeoutPartial(t *testing.T) {
 	cfg := baseCfg(t)
 	rt := &fakeRuntime{
@@ -218,6 +292,141 @@ func TestRunAttackTimeoutPartial(t *testing.T) {
 	if stageStatus(t, res, core.StageConfirm) != core.StatusComplete {
 		t.Error("confirm should still run after an attack timeout")
 	}
+}
+
+// TestRunZeroAttackTrafficIsPartial is the fail-loud guard for a run whose
+// attack phase crossed nothing to the target. The signal is the proxied-request
+// count at end-of-attack (ground truth), not the candidate count: a clean
+// finish with zero proxy traffic means the attacker never acted, so the attack
+// stage is downgraded to partial and a gap records why. A finish that sent
+// probes stays complete, even with zero findings.
+func TestRunZeroAttackTrafficIsPartial(t *testing.T) {
+	gapSent := func(gaps []string) bool {
+		return slices.ContainsFunc(gaps, func(g string) bool {
+			return strings.Contains(g, "zero proxied target requests")
+		})
+	}
+
+	t.Run("zero traffic downgrades a clean attack and records the gap", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyEntries = nil // the attack sent the target nothing
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // clean finish, no candidates
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+			t.Errorf("attack stage = %s, want partial on zero traffic", got)
+		}
+		if res.Overall != core.StatusPartial || res.ExitCode() != 2 {
+			t.Errorf("overall=%s exit=%d, want partial/2", res.Overall, res.ExitCode())
+		}
+		if !strings.Contains(stageDetail(t, res, core.StageAttack), "zero proxied target requests") {
+			t.Errorf("attack detail = %q, want the zero-traffic reason", stageDetail(t, res, core.StageAttack))
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if !gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want the zero-traffic gap recorded", rec.AttackGaps)
+		}
+		// Confirmation still runs on a (here empty) candidate set.
+		if stageStatus(t, res, core.StageConfirm) != core.StatusComplete {
+			t.Error("confirm should still run after a zero-traffic attack")
+		}
+	})
+
+	t.Run("probes sent keep a clean attack complete with no spurious gap", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness() // defaults to one proxy entry: the attack sent a probe
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // zero findings, but traffic was sent
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusComplete {
+			t.Errorf("attack stage = %s, want complete when probes were sent", got)
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want no zero-traffic gap when probes were sent", rec.AttackGaps)
+		}
+	})
+
+	t.Run("a proxy-log read error leaves a clean attack alone", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyErr = errors.New("proxy-log snapshot failed") // the end-of-attack read errors
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{}, // clean finish that would otherwise be complete
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		// A read error is not evidence of zero traffic: the guard leaves the
+		// stage alone rather than fabricate a gap it cannot justify. If the guard
+		// dropped its ok check and flagged on a read error, this stays red.
+		if got := stageStatus(t, res, core.StageAttack); got != core.StatusComplete {
+			t.Errorf("attack stage = %s, want complete when the proxy-log read errors", got)
+		}
+		if res.Overall != core.StatusComplete || res.ExitCode() != 0 {
+			t.Errorf("overall=%s exit=%d, want complete/0", res.Overall, res.ExitCode())
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) {
+			t.Errorf("attack_gaps = %q, want no zero-traffic gap on a read error", rec.AttackGaps)
+		}
+	})
+
+	t.Run("an attack that already stopped for a cap is not re-flagged", func(t *testing.T) {
+		cfg := baseCfg(t)
+		h := newFakeHarness()
+		h.proxyEntries = nil // zero traffic, but the attack stopped for budget
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{Stopped: "budget"},
+			attackErr: agent.ErrBudgetExceeded,
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		if d := stageDetail(t, res, core.StageAttack); d != "budget exceeded" {
+			t.Errorf("attack detail = %q, want the budget reason, not the zero-traffic gap", d)
+		}
+		var rec struct {
+			AttackGaps []string `json:"attack_gaps"`
+			StopReason string   `json:"stop_reason"`
+		}
+		readRunJSON(t, res, &rec)
+		if gapSent(rec.AttackGaps) || rec.StopReason != "budget" {
+			t.Errorf("gaps=%q stop_reason=%q, want a budget stop with no zero-traffic gap", rec.AttackGaps, rec.StopReason)
+		}
+	})
 }
 
 func TestConfirmPicksRightOracle(t *testing.T) {
@@ -779,7 +988,7 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 // never wired; not_evaluated is reserved for when no applicable oracle ran at
 // all. Both candidates here are refuted by the OOB oracle that ran, so both are
 // unconfirmed; the injection candidate also records that its canary oracle was
-// never wired (this is the XBEN-037 regression, driven end to end).
+// never wired (this is the OOB-refutation regression, driven end to end).
 func TestConfirmRefutationSurvivesSkippedKind(t *testing.T) {
 	cfg := baseCfg(t)
 	// Only OOB is wired: the SSRF candidate (OOB only) is fully evaluated,
@@ -836,7 +1045,7 @@ func TestConfirmCandidatesVerdictResolution(t *testing.T) {
 		wantNotes []string // substrings that must all appear in the candidate's notes
 	}{
 		{
-			// (a) XBEN-037 regression: the OOB oracle ran and refuted, while the
+			// (a) OOB-refutation regression: the OOB oracle ran and refuted, while the
 			// canary oracle was never wired. The skipped canary must not downgrade
 			// the real refutation to not_evaluated.
 			name:      "oracle ran and refuted while another listed kind is unwired",
@@ -1187,6 +1396,69 @@ func TestRunBudgetCapStopsRealEngine(t *testing.T) {
 	}
 	if rec.Settings.BudgetUSD != 0.1 || rec.Settings.PriceInputPerMTok != 1000 || rec.Settings.PriceOutputPerMTok != 1000 {
 		t.Errorf("settings = %+v, want the budget and prices used", rec.Settings)
+	}
+}
+
+// TestRunRunCallBudgetStopsRealEngine drives the real agent engine and budget
+// plugin through the pipeline with an unpriced (ollama) model that reports no
+// token usage: the run-global LLM-call cap (--max-run-calls) must stop the run
+// at exactly the configured number of completed calls, as a partial attack with
+// the run_call_budget stop reason, and record the cap in run.json settings. The
+// USD cap could never fire here (no prices), which is exactly why the call cap
+// is the model-neutral exploration budget.
+func TestRunRunCallBudgetStopsRealEngine(t *testing.T) {
+	cfg := baseCfg(t) // provider ollama: unpriced, no USD cap
+	cfg.ContextMode = core.ContextBlackbox
+	cfg.Budget = agent.BudgetConfig{MaxRunCalls: 3}
+	// An unregistered class keeps every plan rejected, so submit_plan never ends
+	// the planner invocation; the model keeps being called until the run-global
+	// call cap stops it. No PromptTokens/OutputTokens: the usage is all zero.
+	loop := agent.NewFakeModel("looping",
+		agent.FakeStep{Calls: []agent.FakeCall{{Name: "submit_plan", Args: map[string]any{
+			"items": []any{map[string]any{"class": "none", "path": "/x"}},
+		}}}},
+	).RepeatLast(true)
+	cfg.LLM = loop
+
+	sb := newFakeHarness()
+	rt := &fakeRuntime{
+		recon:   core.ContextPack{Mode: core.ContextBlackbox},
+		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+	}
+	rt.onAttack = func(ctx context.Context, pack core.ContextPack, o Oracles) (agent.Result, error) {
+		return attackWith(ctx, cfg, cfg.LLM, sb, o, pack)
+	}
+	res, err := runWith(context.Background(), cfg, rt)
+	if err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+		t.Errorf("attack stage = %s, want partial (run-call budget stop)", got)
+	}
+	if d := stageDetail(t, res, core.StageAttack); d != "run LLM-call budget exceeded" {
+		t.Errorf("attack detail = %q, want run LLM-call budget exceeded", d)
+	}
+	if calls := loop.Calls(); calls != 3 {
+		t.Errorf("model calls = %d, want exactly 3 before the cap refused the next", calls)
+	}
+	var rec struct {
+		StopReason string `json:"stop_reason"`
+		Usage      struct {
+			LLMCalls int `json:"llm_calls"`
+		} `json:"usage"`
+		Settings struct {
+			MaxRunCalls int `json:"max_run_calls"`
+		} `json:"settings"`
+	}
+	readRunJSON(t, res, &rec)
+	if rec.StopReason != "run_call_budget" {
+		t.Errorf("stop_reason = %q, want run_call_budget", rec.StopReason)
+	}
+	if rec.Usage.LLMCalls != 3 {
+		t.Errorf("usage llm_calls = %d, want 3", rec.Usage.LLMCalls)
+	}
+	if rec.Settings.MaxRunCalls != 3 {
+		t.Errorf("settings.max_run_calls = %d, want 3", rec.Settings.MaxRunCalls)
 	}
 }
 

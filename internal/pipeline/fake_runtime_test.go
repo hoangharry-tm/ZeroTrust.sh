@@ -167,17 +167,19 @@ func candidate(class core.VulnClass, title string) core.Finding {
 // simulates a target that calls back to the OOB sink whenever a request it is
 // sent carries a callback URL, and records every Reset, Send and ExecService.
 type fakeHarness struct {
-	mu        sync.Mutex
-	base      string
-	oobBase   string
-	resets    int
-	sends     []core.HTTPRequest
-	execs     map[string]int // service -> ExecService calls
-	records   []core.OOBRecord
-	sendErr   error
-	execErr   error
-	execExits int
-	resetErrs []error // consumed one per Reset call; nil entries succeed
+	mu           sync.Mutex
+	base         string
+	oobBase      string
+	resets       int
+	sends        []core.HTTPRequest
+	execs        map[string]int // service -> ExecService calls
+	records      []core.OOBRecord
+	sendErr      error
+	execErr      error
+	execExits    int
+	resetErrs    []error              // consumed one per Reset call; nil entries succeed
+	proxyEntries []core.ProxyLogEntry // returned by ProxyLog; defaults to one entry
+	proxyErr     error                // when set, ProxyLog returns it
 }
 
 var (
@@ -187,7 +189,15 @@ var (
 )
 
 func newFakeHarness() *fakeHarness {
-	return &fakeHarness{base: "http://zt-target:8080", oobBase: "http://zt-oob:8080", execs: map[string]int{}}
+	return &fakeHarness{
+		base:    "http://zt-target:8080",
+		oobBase: "http://zt-oob:8080",
+		execs:   map[string]int{},
+		// A booted sandbox whose attack sent at least one request: the default
+		// so a test that only needs a harness is not treated as zero-traffic.
+		// The zero-attack-traffic tests set this to nil.
+		proxyEntries: []core.ProxyLogEntry{{ID: "p1"}},
+	}
 }
 
 func (h *fakeHarness) Boot(context.Context) error { return nil }
@@ -231,7 +241,14 @@ func (h *fakeHarness) Reset(context.Context) error {
 
 func (h *fakeHarness) Teardown(context.Context) error { return nil }
 
-func (h *fakeHarness) ProxyLog(context.Context) ([]core.ProxyLogEntry, error) { return nil, nil }
+func (h *fakeHarness) ProxyLog(context.Context) ([]core.ProxyLogEntry, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proxyErr != nil {
+		return nil, h.proxyErr
+	}
+	return append([]core.ProxyLogEntry(nil), h.proxyEntries...), nil
+}
 
 func (h *fakeHarness) ExecService(_ context.Context, service string, _ core.ExecRequest) (core.ExecResult, error) {
 	h.mu.Lock()

@@ -39,11 +39,12 @@ func buildPlannerAgent(mdl model.LLM, reg *Registry, sink *planSink) (adkagent.A
 	}
 	instruction := strings.Join([]string{fencePreamble, plannerContract}, "\n\n")
 	return llmagent.New(llmagent.Config{
-		Name:                "planner",
-		Description:         "Plans the attack queue from static context",
-		Model:               mdl,
-		InstructionProvider: staticInstruction(instruction),
-		Tools:               []tool.Tool{submit},
+		Name:                  "planner",
+		Description:           "Plans the attack queue from static context",
+		Model:                 mdl,
+		InstructionProvider:   staticInstruction(instruction),
+		Tools:                 []tool.Tool{submit},
+		GenerateContentConfig: agentDecoding(),
 	})
 }
 

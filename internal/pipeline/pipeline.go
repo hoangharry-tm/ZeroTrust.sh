@@ -114,6 +114,13 @@ type Config struct {
 	// RunID names the run; empty means a generated timestamp-based ID.
 	RunID string
 
+	// Trace turns on the raw LLM transcript: when set, every model call appends
+	// one JSONL record (full request and response, untruncated) to
+	// runs/<id>/trace/. Off by default. The transcript is sensitive — it carries
+	// fenced untrusted target content and may echo the victim's per-run
+	// credentials — so it is opt-in and must be scrubbed before publishing.
+	Trace bool
+
 	// Logger receives stage lifecycle events. Nil discards them.
 	Logger *slog.Logger
 

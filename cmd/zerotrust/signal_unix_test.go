@@ -183,3 +183,76 @@ func TestReleaseInterrupt(t *testing.T) {
 		t.Fatal("SIGINT after releaseInterrupt did not kill the helper")
 	}
 }
+
+// TestSignalHupHelperProcess is the child half of TestSignalContextSIGHUP, not
+// a test on its own. With ZT_SIGNAL_IGNORE_HUP=1 it ignores SIGHUP first, as a
+// nohup parent would leave it.
+func TestSignalHupHelperProcess(t *testing.T) {
+	if os.Getenv("ZT_SIGNAL_HUP_HELPER") != "1" {
+		t.Skip("helper process for TestSignalContextSIGHUP")
+	}
+	if os.Getenv("ZT_SIGNAL_IGNORE_HUP") == "1" {
+		signal.Ignore(syscall.SIGHUP)
+	}
+	ctx, stop := signalContext(context.Background())
+	defer stop()
+	fmt.Println("ready")
+	select {
+	case <-ctx.Done():
+		fmt.Println("cancelled")
+	case <-time.After(2 * time.Second):
+		fmt.Println("not-cancelled")
+	}
+}
+
+// TestSignalContextSIGHUP checks that SIGHUP triggers the same cancellation as
+// SIGTERM, and that an already-ignored SIGHUP (nohup) is left ignored.
+func TestSignalContextSIGHUP(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ignore bool
+		want   string
+	}{
+		{"default cancels", false, "cancelled"},
+		{"ignored by parent is honoured", true, "not-cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSignalHupHelperProcess$") //nolint:gosec // re-executes this test binary
+			cmd.Env = append(os.Environ(), "ZT_SIGNAL_HUP_HELPER=1")
+			if tc.ignore {
+				cmd.Env = append(cmd.Env, "ZT_SIGNAL_IGNORE_HUP=1")
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			lines := bufio.NewScanner(stdout)
+			next := func() string {
+				t.Helper()
+				for lines.Scan() {
+					switch l := lines.Text(); l {
+					case "ready", "cancelled", "not-cancelled":
+						return l
+					}
+				}
+				t.Fatal("helper exited without reporting")
+				return ""
+			}
+			if got := next(); got != "ready" {
+				t.Fatalf("first line = %q, want ready", got)
+			}
+			if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+				t.Fatal(err)
+			}
+			if got := next(); got != tc.want {
+				t.Fatalf("after SIGHUP helper reported %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

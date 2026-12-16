@@ -35,11 +35,13 @@ type runFlags struct {
 	priceIn       float64
 	priceOut      float64
 	maxLLMCalls   int
+	maxRunCalls   int
 	harness       string
 	entryService  string
 	entryPort     int
 	out           string
 	attackTimeout time.Duration
+	trace         bool
 	verbose       bool
 	ui            string
 }
@@ -96,11 +98,16 @@ func newRunCmd() *cobra.Command {
 	fs.Float64Var(&f.priceIn, "price-input-per-mtok", 0, "model price in USD per million input tokens (required > 0 for every provider except ollama)")
 	fs.Float64Var(&f.priceOut, "price-output-per-mtok", 0, "model price in USD per million output tokens (required > 0 for every provider except ollama)")
 	fs.IntVar(&f.maxLLMCalls, "max-llm-calls", 0, "cap on LLM calls per agent invocation (0 = the agent framework's own default)")
+	fs.IntVar(&f.maxRunCalls, "max-run-calls", 0, "cap on the total LLM calls across the whole run, the model-neutral exploration budget (0 = unlimited)")
 	fs.StringVar(&f.harness, "harness", "", "path to the harness spec (default: zerotrust.yaml under the target dir, if present)")
 	fs.StringVar(&f.entryService, "entry-service", "", "override the target's HTTP entry compose service")
 	fs.IntVar(&f.entryPort, "entry-port", 0, "override the target's HTTP entry container port")
 	fs.StringVar(&f.out, "out", "runs", "directory to write runs/<id>/ under (must not be inside the target source tree)")
 	fs.DurationVar(&f.attackTimeout, "attack-timeout", pipeline.DefaultAttackTimeout, "wall-clock cap on the attack stage; on expiry the attack is partial and confirmation still runs")
+	fs.BoolVar(&f.trace, "trace", false,
+		"capture the raw LLM request/response transcript for every model call into runs/<id>/trace/llm.jsonl "+
+			"(off by default). SENSITIVE: the transcript contains fenced untrusted target content verbatim and may "+
+			"echo the victim's per-run credentials and session — capture it locally and scrub before publishing")
 	fs.BoolVar(&f.verbose, "verbose", false, "log stage events to stderr (not shown in the tui, which shows the stages itself)")
 	fs.StringVar(&f.ui, "ui", string(uiAuto), "how to show the run: auto (tui when stdin and stdout are terminals\n"+
 		"and TERM is not dumb, else plain), tui, plain (one line per stage, candidate,\n"+
@@ -119,11 +126,13 @@ type runConfig struct {
 	budgetUSD     float64
 	price         agent.ModelPrice
 	maxLLMCalls   int
+	maxRunCalls   int
 	harness       string
 	entryService  string
 	entryPort     int
 	out           string
 	attackTimeout time.Duration
+	trace         bool
 
 	// toolsDir is the pinned scanners directory (pinnedToolsDir), injectable so
 	// tests never depend on where the test binary lives.
@@ -186,6 +195,9 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 	if f.maxLLMCalls < 0 {
 		return cfg, fmt.Errorf("run: --max-llm-calls must not be negative")
 	}
+	if f.maxRunCalls < 0 {
+		return cfg, fmt.Errorf("run: --max-run-calls must not be negative")
+	}
 	if f.entryPort < 0 || f.entryPort > 65535 {
 		return cfg, fmt.Errorf("run: --entry-port %d out of range", f.entryPort)
 	}
@@ -201,11 +213,13 @@ func parseRunConfig(targetDir string, f runFlags) (runConfig, error) {
 		budgetUSD:     f.budgetUSD,
 		price:         agent.ModelPrice{InputPerMTok: f.priceIn, OutputPerMTok: f.priceOut},
 		maxLLMCalls:   f.maxLLMCalls,
+		maxRunCalls:   f.maxRunCalls,
 		harness:       f.harness,
 		entryService:  f.entryService,
 		entryPort:     f.entryPort,
 		out:           f.out,
 		attackTimeout: f.attackTimeout,
+		trace:         f.trace,
 	}
 	return cfg, nil
 }
@@ -490,11 +504,12 @@ func buildPipelineConfig(cfg runConfig, tc toolchain, getenv func(string) string
 		Model:           cfg.model,
 		APIKey:          getenv("ZT_LLM_API_KEY"),
 		BaseURL:         getenv("ZT_LLM_BASE_URL"),
-		Budget:          agent.BudgetConfig{MaxUSD: cfg.budgetUSD, MaxLLMCalls: cfg.maxLLMCalls},
+		Budget:          agent.BudgetConfig{MaxUSD: cfg.budgetUSD, MaxLLMCalls: cfg.maxLLMCalls, MaxRunCalls: cfg.maxRunCalls},
 		Price:           cfg.price,
 		MaxLLMCalls:     cfg.maxLLMCalls,
 		AttackTimeout:   cfg.attackTimeout,
 		OutputRoot:      cfg.out,
+		Trace:           cfg.trace,
 		EntryService:    cfg.entryService,
 		EntryPort:       cfg.entryPort,
 		DockerVersion:   tc.dockerVersion,

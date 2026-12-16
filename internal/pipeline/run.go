@@ -98,6 +98,8 @@ func newRunState(cfg Config, rt Runtime) *runState {
 			Provider:         cfg.Provider,
 			Model:            cfg.Model,
 			ContextMode:      cfg.ContextMode,
+			TraceEnabled:     cfg.Trace,
+			TracePath:        traceRecordPath(cfg),
 			Settings: report.Settings{
 				TargetDir:          targetDir,
 				ComposeFile:        cfg.Target.ComposeFile,
@@ -106,6 +108,7 @@ func newRunState(cfg Config, rt Runtime) *runState {
 				PriceInputPerMTok:  cfg.Price.InputPerMTok,
 				PriceOutputPerMTok: cfg.Price.OutputPerMTok,
 				MaxLLMCalls:        effectiveMaxLLMCalls(cfg),
+				MaxRunCalls:        cfg.Budget.MaxRunCalls,
 				AttackTimeout:      cfg.AttackTimeout.String(),
 			},
 		},
@@ -232,11 +235,50 @@ func (s *runState) stages(ctx context.Context) {
 	s.in.AttackGaps = res.Gaps
 	status, detail, reason := classifyAttack(aerr, res)
 	s.in.StopReason = reason
+	// Fail loud when a clean attack sent the target nothing at all. The signal
+	// is the proxied-request count — ground truth for what crossed to the
+	// target — taken here, at end-of-attack, before StopAttacker and the
+	// confirmation replays add their own traffic (so the teardown snapshot
+	// would mask this). A clean target honestly yields zero candidates, but a
+	// real attack still sends probes: zero traffic means the attacker never
+	// acted, which is a gap, not a success. Only a clean finish is downgraded;
+	// a cap/timeout stop already carries its own partial status and reason.
+	if status == core.StatusComplete && reason == "" {
+		if n, ok := s.attackProxyCount(ctx); ok && n == 0 {
+			status = core.StatusPartial
+			detail = joinNotes(nonEmpty(detail, gapZeroAttackTraffic))
+			s.in.AttackGaps = append(s.in.AttackGaps, gapZeroAttackTraffic)
+		}
+	}
 	s.emitNotes(core.EventGap, core.StageAttack, res.Gaps)
 	s.end(core.StageAttack, status, detail)
 
 	// Stage: confirm (always runs on what was collected).
 	s.confirm(ctx)
+}
+
+// gapZeroAttackTraffic is the attack-stage gap recorded when the attack phase
+// crossed zero requests to the target: the attacker produced no traffic at all,
+// which is a failure to act, not an honest clean result.
+const gapZeroAttackTraffic = "zero proxied target requests during the attack phase"
+
+// attackProxyCount reads the number of requests the logging proxy recorded, as
+// ground truth for how much traffic the attack phase sent the target. It must
+// be called at end-of-attack, before StopAttacker and the confirmation replays
+// add their own traffic. The bool is false when the count cannot be read (no
+// harness, or the snapshot failed): the caller then leaves the stage status
+// alone rather than fabricate a gap it cannot justify.
+func (s *runState) attackProxyCount(ctx context.Context) (int, bool) {
+	h := s.rt.Harness()
+	if h == nil {
+		return 0, false
+	}
+	entries, err := h.ProxyLog(ctx)
+	if err != nil {
+		s.log.DebugContext(ctx, "pipeline: attack-phase proxy-log snapshot failed", "err", err)
+		return 0, false
+	}
+	return len(entries), true
 }
 
 // confirm ends the agent's influence, then confirms every candidate through
@@ -435,10 +477,11 @@ func (s *runState) result(overall core.StageStatus) Result {
 }
 
 // classifyAttack turns the engine's run-ending error into an attack-stage
-// status. A clean finish is complete; a budget stop, a call-cap stop, a priced
-// model that reported no usage (the USD cap cannot be enforced) or the attack
-// timeout is partial (confirmation still runs on what was collected); any
-// other error is failed.
+// status. A clean finish is complete; a USD-budget stop, a run-global LLM-call
+// budget stop, a per-invocation call-cap stop, a priced model that reported no
+// usage (the USD cap cannot be enforced), a contentless model response that
+// stopped one agent, or the attack timeout is partial (confirmation still runs
+// on what was collected); any other error is failed.
 func classifyAttack(err error, res agent.Result) (core.StageStatus, string, string) {
 	if err == nil {
 		return core.StatusComplete, "", res.Stopped
@@ -446,10 +489,14 @@ func classifyAttack(err error, res agent.Result) (core.StageStatus, string, stri
 	switch {
 	case errors.Is(err, agent.ErrBudgetExceeded):
 		return core.StatusPartial, "budget exceeded", "budget"
+	case errors.Is(err, agent.ErrRunCallBudgetExceeded):
+		return core.StatusPartial, "run LLM-call budget exceeded", "run_call_budget"
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return core.StatusPartial, "LLM call cap reached", "max_llm_calls"
 	case errors.Is(err, agent.ErrUsageUnreported):
 		return core.StatusPartial, "USD cap cannot be enforced: the model reported no token usage", "usage_unreported"
+	case errors.Is(err, agent.ErrContentlessResponse):
+		return core.StatusPartial, "an agent ended on a contentless model response (likely context-window exhaustion); the affected agent was stopped and collected candidates kept", "contentless_response"
 	case errors.Is(err, context.DeadlineExceeded):
 		return core.StatusPartial, "attack wall-clock timeout", "attack_timeout"
 	case errors.Is(err, context.Canceled):

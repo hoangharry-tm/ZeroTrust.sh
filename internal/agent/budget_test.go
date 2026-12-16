@@ -33,11 +33,14 @@ func (m noUsageModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 	}
 }
 
-// loopingPlanner never finishes: it submits a plan on every turn.
+// loopingPlanner never finishes: it submits a plan on every turn. The class is
+// deliberately unregistered, so every item is rejected and the plan is never
+// accepted — submit_plan only ends the invocation on an accepted plan, so the
+// planner keeps looping and the USD/usage/call cap is what stops it.
 func loopingPlanner(promptTokens, outputTokens int32) *FakeModel {
 	return NewFakeModel("looping",
 		FakeStep{Calls: []FakeCall{{Name: toolSubmitPlan, Args: map[string]any{
-			"items": []any{map[string]any{"class": "ssrf", "path": "/x"}},
+			"items": []any{map[string]any{"class": "none", "path": "/x"}},
 		}}}, PromptTokens: promptTokens, OutputTokens: outputTokens},
 	).RepeatLast(true)
 }
@@ -153,7 +156,7 @@ func TestOverCapFailsClosedOnNonFinite(t *testing.T) {
 	}
 	for _, c := range finite {
 		t.Run(c.name, func(t *testing.T) {
-			b := newBudget(ModelPrice{}, c.maxUSD)
+			b := newBudget(ModelPrice{}, c.maxUSD, 0)
 			b.usage.USD = c.spend
 			if got := b.overCap(); got != c.want {
 				t.Errorf("overCap() = %v, want %v", got, c.want)
@@ -176,7 +179,7 @@ func TestOverCapFailsClosedOnNonFinite(t *testing.T) {
 	}
 	for _, c := range nonFinite {
 		t.Run(c.name, func(t *testing.T) {
-			b := newBudget(ModelPrice{}, c.maxUSD)
+			b := newBudget(ModelPrice{}, c.maxUSD, 0)
 			b.usage.USD = c.spend
 			if !b.overCap() {
 				t.Error("overCap() = false, want true (fail closed on non-finite)")

@@ -89,6 +89,11 @@ untrusted data.
 Findings flow through a `submit_finding` function tool, not a response schema
 (OutputSchema is unreliable on OpenAI-compatible endpoints). Builds fakes of the
 sandbox/oracle/recon slices for its own tests.
+Exploit specialists run strictly serially: the attack stage runs one specialist
+per plan item, in order, each to completion before the next begins — no
+concurrent specialists and no sub-agents. The only concurrency is ADK's default
+task runner running multiple tool calls within a single specialist turn, which
+is why `findingSink` is mutex-guarded.
 
 ## Wiring (tech lead, Wave 2)
 `cmd/zerotrust` composes the four slices and drives the `RunManifest` across
@@ -369,7 +374,9 @@ Stages, each recorded in the `RunManifest` with start/end times:
    so a panic during it does not lose them.
 7. `teardown`: final proxy-log snapshot, then remove every container, network
    and volume, each on a fresh bounded context so it runs even after a
-   cancel (Ctrl-C or SIGTERM; a second signal kills the process). A failed
+   cancel (Ctrl-C, SIGTERM or SIGHUP; a second signal kills the process;
+   SIGHUP is not caught when ignored, so `nohup` still works, and teardown on
+   SIGHUP is best-effort since sshd may follow the HUP with a SIGKILL). A failed
    teardown fails the run. A panic in any stage is recovered: if teardown had
    not yet called `Runtime.Teardown` (the panic came before it, or in the
    snapshot), the sandbox is still removed, once, without retrying the step
@@ -396,6 +403,13 @@ partial, 1 when any stage failed (or the run could not start, or panicked).
 - `pocs/<finding-id>.json` — each confirmed finding's PoC and evidence.
 - `events.jsonl` — the run's events, one `core.Event` per line in `seq`
   order (see "Events seam" below).
+- `trace/llm.jsonl` — only with `--trace`: one JSON record per model call, the
+  full request (model, system instruction, conversation, offered tools,
+  generation config incl. temperature) and the full response (content, tool
+  calls with arguments, finish reason, token usage), untruncated. Sensitive
+  (fenced untrusted content verbatim; may echo the victim's credentials);
+  nothing is scrubbed in the engine, so it is opt-in. `run.json` records
+  `trace.enabled` and `trace.path`.
 
 Implementation refinements (Wave 2, E3):
 

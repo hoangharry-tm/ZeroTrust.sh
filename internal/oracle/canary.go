@@ -206,7 +206,7 @@ func (o *CanaryOracle) Confirm(ctx context.Context, h core.Harness, poc core.PoC
 		req := reqPtr(poc.Requests, idx)
 		evidence = append(evidence, core.Evidence{
 			Kind:        core.OracleCanary,
-			Description: fmt.Sprintf("canary planted as %s surfaced in the response to PoC request %d", c.Where, idx),
+			Description: fmt.Sprintf("canary planted as %s surfaced in the response to PoC request %d", c.Where, idx+1),
 			Request:     req,
 			Response:    &resp,
 			ProxyLogRef: proxyRefFor(ctx, h, pre, c.Token, req),
