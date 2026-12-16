@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
+	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 )
 
-// refPoCRoute is bench/score's pocRoute at ec32768, copied, for the parity
-// checks: it reads any path under the run directory, with no cap.
+// refPoCRoute is a copy of bench/score's unexported pocRoute, for the
+// parity checks: it reads any path under the run directory, with no cap.
 func refPoCRoute(dir, rel string) string {
 	if rel == "" {
 		return ""
@@ -375,11 +375,11 @@ func TestPoCRouteHostileURL(t *testing.T) {
 	}
 }
 
-// TestScorekeyUsedForPoC pins the precedence the views rely on: finding
+// TestScoreKeyUsedForPoC pins the precedence the views rely on: finding
 // route, then title, then PoC.
 func TestScorekeyUsedForPoC(t *testing.T) {
-	c := scorekey.Confirmed{Class: "ssti", Title: "t", PoCRoute: "/render"}
-	if _, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", c); rt != "/render" {
+	c := score.Confirmed{Class: "ssti", Title: "t", PoCRoute: "/render"}
+	if _, rt, _ := score.Normalize(score.DefaultNormRules, "", c); rt != "/render" {
 		t.Errorf("route %q", rt)
 	}
 }

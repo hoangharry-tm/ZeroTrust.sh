@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
+	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/sanitize"
 )
 
@@ -30,7 +30,7 @@ const (
 type GroupID struct {
 	Confirmed bool
 	// Key is the benchmark scorer's identity of the finding
-	// (scorekey.IdentityKey): "" for one that is never grouped (not
+	// (score.IdentityKey): "" for one that is never grouped (not
 	// confirmed, or a value it is taken from is not shown as recorded:
 	// CandidateGroupID).
 	Key string
@@ -49,17 +49,20 @@ type GroupID struct {
 }
 
 // CandidateGroupID is the identity every view groups a candidate on: the
-// benchmark scorer's (package scorekey, copied from bench/score), so that
+// benchmark scorer's (bench/score, imported), so that
 // "M distinct" is the count the scorer gives the same confirmed findings.
+// The one thing the scorer adds is a target profile's ground-truth class
+// for a route it pins; the views have no profile, so they key on the
+// normalised class alone.
 // confirmed is the verdict the view shows; class, route and title are the
 // candidate's raw values, from run.json's confirmed entry once the view
 // may show it, else from the candidate's first candidate_submitted event.
 // The engine writes both from one finding, so they differ only when the
 // events lack the candidate or were cut short.
 //
-// The key, as the scorer has it (scorekey.Normalize, IdentityKey):
+// The key, as the scorer has it (score.Normalize, IdentityKey):
 //
-//   - the route: the recorded one, canonical (scorekey.CanonRoute:
+//   - the route: the recorded one, canonical (score.CanonRoute:
 //     lowercased; a leading method word, the query and fragment, then a
 //     leading scheme://host dropped; numeric segments and whole-segment
 //     placeholders ({note_id}, <id>, <int:note_id>) made {id}; no trailing
@@ -69,7 +72,7 @@ type GroupID struct {
 //     names (pocRoute: RunConfirmed.PoCRoute, read by ReadRunJSON,
 //     confined to the run directory and capped; "" when the file cannot be
 //     used);
-//   - the class: the first rule of scorekey.DefaultNormRules that names
+//   - the class: the first rule of score.DefaultNormRules that names
 //     one for the route, then for the title; else the recorded class,
 //     lowercased and trimmed;
 //   - class and route, or, with no route, class and the title lowercased
@@ -90,21 +93,21 @@ func CandidateGroupID(confirmed bool, class, route, title, pocRoute string) Grou
 		return id
 	}
 	// The PoC's URL counts only when it decides the route: none recorded
-	// and none in the title (scorekey.Normalize). Then it is part of the
+	// and none in the title (score.Normalize). Then it is part of the
 	// key, so it too must be shown as recorded.
 	if route != "" {
 		pocRoute = "" // the scorer reads a PoC only for a finding with no route field
 	}
-	usesPoC := pocRoute != "" && scorekey.RouteFromTitle(title) == ""
+	usesPoC := pocRoute != "" && score.RouteFromTitle(title) == ""
 	if usesPoC && !recorded(pocRoute, MaxRouteRawBytes) {
 		return id
 	}
-	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
+	cls, rt, _ := score.Normalize(score.DefaultNormRules, "", score.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
 	t := ""
 	if rt == "" {
-		t = scorekey.NormTitle(title)
+		t = score.NormTitle(title)
 	}
-	key := scorekey.IdentityKey(cls, rt, title)
+	key := score.IdentityKey(cls, rt, title)
 	for _, p := range []string{cls, rt, t, key} {
 		if sanitize.Line(p) != p {
 			return id

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
+	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 )
 
 // named is a confirmed candidate recorded with class, route and title.
@@ -15,11 +15,13 @@ func named(class, route, title string) GroupID {
 	return CandidateGroupID(true, class, route, title, "")
 }
 
-// scorerKey is the key bench/score's dedup loop gives a finding
-// (score.go:133-136), through the copied functions.
+// scorerKey is the key bench/score's dedup loop gives a finding,
+// through its exported Normalize and IdentityKey (bench/score.ScoreRun also
+// applies a target's ground-truth class, which needs a target profile the
+// views do not have).
 func scorerKey(class, route, title, pocRoute string) string {
-	cls, rt, _ := scorekey.Normalize(scorekey.DefaultNormRules, "", scorekey.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
-	return scorekey.IdentityKey(cls, rt, title)
+	cls, rt, _ := score.Normalize(score.DefaultNormRules, "", score.Confirmed{Class: class, Route: route, Title: title, PoCRoute: pocRoute})
+	return score.IdentityKey(cls, rt, title)
 }
 
 func TestGroupThreshold(t *testing.T) {
@@ -317,7 +319,7 @@ func TestGroupTexts(t *testing.T) {
 		t.Errorf("MemberText %q %q", cls, route)
 	}
 	// Every step CanonRoute and RouteFromTitle take at the copied commit,
-	// and the class rule (scorekey.Normalize).
+	// and the class rule (score.Normalize).
 	for _, w := range []string{"normalised for counting duplicates", "lowercased", "leading method word", "the query", "the fragment",
 		"leading scheme://host", "{id}", "trailing slash", "no route, or one that becomes empty, takes the first path in its title", "route or title", "benchmark's rules"} {
 		if !strings.Contains(GroupKeyNote, w) {

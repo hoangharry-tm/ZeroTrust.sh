@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hoangharry-tm/ZeroTrust.sh/internal/ui/runfs/scorekey"
+	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 )
 
 // pocRouteBudget is what ReadRunJSON reads, all PoC files together, to find
@@ -16,7 +16,7 @@ import (
 var pocRouteBudget int64 = MaxPoCTotalBytes
 
 // pocFile is the part of a pocs file the benchmark scorer reads for a
-// route: bench/score's pocFile, copied.
+// route: a copy of bench/score's unexported pocFile.
 type pocFile struct {
 	PoC struct {
 		Requests []struct {
@@ -42,7 +42,7 @@ func (j *RunJSON) resolvePoCRoutes(dir string) {
 	var root *os.Root
 	for i := range j.File.Confirmed {
 		c := &j.File.Confirmed[i]
-		if c.Route != "" || scorekey.RouteFromTitle(c.Title) != "" || !pocPathForm(c.PoCPath) {
+		if c.Route != "" || score.RouteFromTitle(c.Title) != "" || !pocPathForm(c.PoCPath) {
 			continue
 		}
 		if root == nil {
