@@ -52,6 +52,13 @@ checksum:
 sboms:
   - artifacts: archive
 
+# The repository carries archive/* tags (the preserved v1 scanner). Their
+# names are not valid versions, and they are ancestors of every release commit,
+# so GoReleaser must not pick one as the current or previous tag.
+git:
+  ignore_tags:
+    - "archive/*"
+
 snapshot:
   version_template: "{{ incpatch .Version }}-snapshot"
 
