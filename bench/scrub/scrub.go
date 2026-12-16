@@ -105,7 +105,7 @@ func Scrub(opts Options) (*Result, error) {
 	destDir := filepath.Join(opts.DestRoot, id)
 
 	destPreexisted := dirExists(destDir)
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return nil, fmt.Errorf("scrub: mkdir dest: %w", err)
 	}
 
@@ -137,7 +137,7 @@ func Scrub(opts Options) (*Result, error) {
 			}
 			rel := filepath.Join("pocs", e.Name())
 			dst := filepath.Join(destDir, rel)
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 				cleanup(copiedPaths, destDir, destPreexisted)
 				return nil, fmt.Errorf("scrub: mkdir pocs: %w", err)
 			}
@@ -178,7 +178,7 @@ func Scrub(opts Options) (*Result, error) {
 	if len(hits) > 0 {
 		cleanup(copiedPaths, destDir, destPreexisted)
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("%d secret(s) found; copied artifacts deleted, nothing committed:\n", len(hits)))
+		fmt.Fprintf(&sb, "%d secret(s) found; copied artifacts deleted, nothing committed:\n", len(hits))
 		for _, h := range hits {
 			sb.WriteString("  - " + h.String() + "\n")
 		}
@@ -202,11 +202,11 @@ func allPatterns(extra []string) ([]namedPattern, error) {
 
 // scanFile scans one file line by line for secret patterns.
 func scanFile(path string, pats []namedPattern) ([]SecretHit, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: scrubber scans caller-provided run-artifact paths
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var hits []SecretHit
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024) // tolerate long JSON lines
@@ -239,7 +239,7 @@ func cleanup(copied []string, destDir string, destPreexisted bool) {
 }
 
 func deriveID(srcDir string) string {
-	if run, err := os.ReadFile(filepath.Join(srcDir, "run.json")); err == nil {
+	if run, err := os.ReadFile(filepath.Join(srcDir, "run.json")); err == nil { //nolint:gosec // G304: caller-provided run dir, fixed filename
 		if id := runIDFromJSON(run); id != "" {
 			return id
 		}
@@ -257,17 +257,17 @@ func runIDFromJSON(b []byte) string {
 }
 
 func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) //nolint:gosec // G304: scrubber copies caller-provided run-artifact paths
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	out, err := os.Create(dst)
+	defer func() { _ = in.Close() }()
+	out, err := os.Create(dst) //nolint:gosec // G304: scrubber writes under the caller-provided destination root
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	return out.Close()

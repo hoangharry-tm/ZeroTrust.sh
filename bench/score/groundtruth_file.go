@@ -32,7 +32,7 @@ type GroundTruthFile struct {
 // LoadGroundTruthFile reads and validates one external ground-truth file. Unknown
 // fields are an error (a typo in a route key must not silently drop a surface).
 func LoadGroundTruthFile(path string) ([]TargetProfile, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: operator-provided ground-truth file
 	if err != nil {
 		return nil, fmt.Errorf("read ground-truth file %q: %w", path, err)
 	}

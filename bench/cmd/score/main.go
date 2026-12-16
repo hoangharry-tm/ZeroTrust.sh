@@ -115,7 +115,7 @@ func run() error {
 			return err
 		}
 		if err := score.WriteJSON(f, res); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if err := f.Close(); err != nil {
@@ -130,7 +130,7 @@ func run() error {
 			return err
 		}
 		if err := score.WriteMarkdown(f, res); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if err := f.Close(); err != nil {

@@ -15,7 +15,7 @@ const (
 )
 
 // ScoreOptions configures a scoring pass.
-type ScoreOptions struct {
+type ScoreOptions struct { //nolint:revive // exported API name; renaming breaks importers
 	// NormRules is the class-normalization ruleset; nil uses DefaultNormRules.
 	NormRules []NormRule
 	// Targets is the ground-truth map; nil uses DefaultTargets.
@@ -113,7 +113,7 @@ type RunScore struct {
 }
 
 // ScoreRun scores a single run.
-func ScoreRun(opts ScoreOptions, in RunInput) RunScore {
+func ScoreRun(opts ScoreOptions, in RunInput) RunScore { //nolint:revive // exported API name; renaming breaks importers
 	rs := RunScore{
 		RunDir:           in.RunDir,
 		RunID:            in.Run.RunID,
