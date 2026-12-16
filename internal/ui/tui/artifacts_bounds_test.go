@@ -352,7 +352,10 @@ func TestRunDirNoteIsCappedOneLine(t *testing.T) {
 		"run_id":    "r1",
 		"confirmed": []map[string]any{{"id": longID, "class": "xss"}},
 	})
-	name := strings.Repeat(hostile, 40) + ".json"
+	// 20 repeats of 8 bytes: 165 bytes, 166 with the "2" prefix, under the
+	// 255-byte file name limit of Linux file systems. The long ID, not the
+	// name, is what pushes a note over the cap.
+	name := strings.Repeat(hostile, 20) + ".json"
 	mustWriteFile(t, filepath.Join(dir, "pocs", name), "{not json")
 	writeJSON(t, filepath.Join(dir, "pocs", "1.json"), core.Finding{ID: longID})
 	writeJSON(t, filepath.Join(dir, "pocs", "2"+name), core.Finding{ID: longID})
