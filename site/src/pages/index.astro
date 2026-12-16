@@ -100,7 +100,7 @@ const commands = [
 							<button type="button" data-copy={commands.join('\n')} hidden>Copy commands</button>
 						</div>
 						{/* One line per command. A line too long for the box wraps between words, never inside one (so never inside a flag), under a hanging indent. */}
-						<pre><span class="l c"># in a clone, on the v2 branch, with Ollama serving qwen3:8b</span><span class="l c"># Ollama with a 16384+ token context window</span>{commands.map((c) => <span class="l">{c.split(' ').map((w, i) => <Fragment>{i ? ' ' : ''}<span class="w">{w}</span></Fragment>)}</span>)}</pre>
+						<pre><span class="l c"># in a clone of the repository, with Ollama serving qwen3:8b</span><span class="l c"># Ollama with a 16384+ token context window</span>{commands.map((c) => <span class="l">{c.split(' ').map((w, i) => <Fragment>{i ? ' ' : ''}<span class="w">{w}</span></Fragment>)}</span>)}</pre>
 					</div>
 
 					<p class="after">

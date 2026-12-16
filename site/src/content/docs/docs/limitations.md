@@ -52,9 +52,14 @@ Missed bugs are the expected failure mode; reporting unconfirmed ones is not.
   using; if it shows less than 16384, start the server with 16384, as
   [Getting started](/docs/getting-started/#run-it-with-a-local-model)
   shows.
-- **A larger window can still be outgrown.** On a long run an agent's
-  history can outgrow even a 16384-token window; when that happened the
-  model returned an empty response and the attack failed.
+- **A larger window can still be outgrown, and a model's tool calls can be
+  unparseable.** On a long run an agent's history can outgrow even a
+  16384-token window, and some small models return tool calls the Ollama
+  backend cannot parse. Either way the model's response has no content. The
+  engine then stops that specialist, keeps the candidates it had already
+  submitted and still confirms them, ends the attack `partial` rather than
+  `failed`, and records the gap in `run.json`. A hard provider error, such as
+  an HTTP 500, still fails the attack.
 
 ## No benchmark results yet
 

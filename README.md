@@ -13,7 +13,7 @@ when a deterministic oracle confirms the exploit against a freshly reset copy.
 [Limitations](#status-and-limitations) ·
 [Security](SECURITY.md)
 
-[![CI](https://github.com/hoangharry-tm/ZeroTrust.sh/actions/workflows/ci.yml/badge.svg?branch=v2)](https://github.com/hoangharry-tm/ZeroTrust.sh/actions/workflows/ci.yml)
+[![CI](https://github.com/hoangharry-tm/ZeroTrust.sh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hoangharry-tm/ZeroTrust.sh/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/hoangharry-tm/ZeroTrust.sh.svg)](https://pkg.go.dev/github.com/hoangharry-tm/ZeroTrust.sh)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-lightgrey)](go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-lightgrey)](LICENSE)
@@ -45,7 +45,7 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
 
 1. In a second terminal, start Ollama with a 16384-token context window and
    leave it running (a machine whose default window is already larger, see
-   below, can run plain `ollama serve`):
+   below, should run plain `ollama serve`):
 
    ```sh
    OLLAMA_CONTEXT_LENGTH=16384 ollama serve
@@ -68,12 +68,11 @@ You need Docker Engine with the compose v2 plugin, Go 1.26, and
 
    Then run `sudo systemctl restart ollama` instead of `ollama serve`.
 
-2. In the first terminal, from a clone of the repository, on the `v2` branch:
+2. In the first terminal, from a clone of the repository:
 
    ```sh
    git clone https://github.com/hoangharry-tm/ZeroTrust.sh
    cd ZeroTrust.sh
-   git switch v2
 
    ollama pull qwen3:8b
    make tools                # scanners: macOS arm64, Linux amd64
@@ -311,9 +310,13 @@ Known gaps:
   server left at it silently truncates any agent prompt that grows past it.
   The CONTEXT column of `ollama ps` shows the window a loaded model is
   using.
-- On a long run an agent's history can outgrow even a 16384-token window;
-  when that happened the model returned an empty response and the attack
-  failed.
+- On a long run an agent's history can outgrow even a 16384-token window,
+  and some small models return tool calls the Ollama backend cannot parse.
+  Either way the model's response has no content. The engine then stops that
+  specialist, keeps the candidates it had already submitted and still
+  confirms them, ends the attack `partial` rather than `failed`, and records
+  the gap in `run.json`. A hard provider error, such as an HTTP 500, still
+  fails the attack.
 - Development and testing have been on Docker Desktop for macOS on Apple
   silicon. The CI integration job has not yet been proven on a
   GitHub-hosted runner, which would be the sandbox's first run on rootful

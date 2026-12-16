@@ -42,7 +42,7 @@ export default defineConfig({
 			description:
 				'A white-box agentic penetration tester for web applications that reports only exploits a deterministic oracle confirmed.',
 			social: [{ icon: 'github', label: 'GitHub', href: REPO }],
-			editLink: { baseUrl: `${REPO}/edit/v2/site/` },
+			editLink: { baseUrl: `${REPO}/edit/main/site/` },
 			lastUpdated: false,
 			// tokens.css is a checked copy of design/tokens.css; theme.css maps
 			// Starlight's properties onto it.

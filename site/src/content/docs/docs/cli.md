@@ -38,6 +38,8 @@ Exactly one argument, the target's source directory, is required.
 | `--price-input-per-mtok` | `0` | Model price in USD per million input tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--price-output-per-mtok` | `0` | Model price in USD per million output tokens. Required and greater than zero for every provider except `ollama`. `NaN`, `Inf` and negative values are refused. |
 | `--max-llm-calls` | `0` | Cap on LLM calls per agent invocation. `0` leaves the agent framework's default in place; negative values are rejected. |
+| `--max-run-calls` | `0` | Cap on the total LLM calls across the whole run, a model-neutral exploration budget that applies to priced and unpriced models alike. `0` means no cap; negative values are rejected. |
+| `--trace` | `false` | Write the raw LLM request and response of every model call to `trace/llm.jsonl` in the run directory. Off by default because the transcript is sensitive; see [Run output](/docs/reports/#tracellmjsonl). |
 | `--ui` | `auto` | How to show the run: `auto`, `tui`, `plain` or `none`. See [Display](#display). |
 | `--verbose` | `false` | Log stage events to stderr. Not shown in the tui; see [Display](#display). |
 
@@ -49,7 +51,7 @@ Exactly one argument, the target's source directory, is required.
   zerotrust refuses `--price-input-per-mtok` or `--price-output-per-mtok`
   for it, since a price would put an invented cost in `run.json`. Its usage
   is not metered. If the server's default context window is smaller than
-  16384 tokens, start it with a larger one (`OLLAMA_CONTEXT_LENGTH`, below);
+  16384 tokens, start it with 16384 or more (`OLLAMA_CONTEXT_LENGTH`, below);
   zerotrust cannot set it.
 - **`gemini`, `anthropic`, `openai`** need an API key (`ZT_LLM_API_KEY`, or
   the provider SDK's own variable when that is unset) and an explicit cost

@@ -4,8 +4,8 @@ description: Released versions of ZeroTrust.sh. The v2 rewrite is unreleased.
 ---
 
 :::note[No releases yet.]
-v2 is unreleased. It is being developed on the `v2` branch; see the
-[commit history](https://github.com/hoangharry-tm/ZeroTrust.sh/commits/v2)
+v2 is unreleased. See the
+[commit history](https://github.com/hoangharry-tm/ZeroTrust.sh/commits/main)
 for changes so far.
 :::
 

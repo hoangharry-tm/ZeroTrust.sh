@@ -27,12 +27,11 @@ key or paid account is needed.
 
 ## Build
 
-From a clone of the repository, on the `v2` branch:
+From a clone of the repository:
 
 ```sh
 git clone https://github.com/hoangharry-tm/ZeroTrust.sh
 cd ZeroTrust.sh
-git switch v2
 
 make tools                   # pinned scanners into .tools/bin
 make build                   # build/zerotrust
@@ -110,7 +109,7 @@ ZT_REQUIRE_INTEGRATION=1 go test -tags integration -timeout 45m -run TestE2E -v 
 ## Run it with a local model
 
 In a second terminal, start Ollama with a 16384-token context window (a
-machine whose default window is already larger, see below, can run plain
+machine whose default window is already larger, see below, should run plain
 `ollama serve`):
 
 ```sh

@@ -14,7 +14,7 @@ and `report.html` list it separately as a candidate with its verdict.
 
 ## Status
 
-The `v2` branch is a from-scratch rewrite. `zerotrust run` works end to end:
+This code is a from-scratch rewrite, called v2. `zerotrust run` works end to end:
 it boots the target, runs the egress self-test, builds the static context,
 seeds the oracles, lets the agents attack, stops the attacker, replays every
 candidate against a reset target through its oracle, tears down and writes a

@@ -21,6 +21,7 @@ overall status reflects the worst stage.
 | `proxy.jsonl` | every request and response that crossed the logging proxy |
 | `pocs/<finding-id>.json` | each confirmed finding's PoC and evidence |
 | `events.jsonl` | the run's events, one JSON object per line |
+| `trace/llm.jsonl` | only with `--trace`: the raw request and response of every model call |
 
 :::danger[Run output contains that run's secrets]
 `proxy.jsonl` contains the victim account's per-run password and session
@@ -70,6 +71,8 @@ final. It contains:
 - token usage, LLM call count, an estimated cost in USD (the tokens times
   the configured prices, not what the provider charged), and the stop reason;
 - recon gaps and the engine's attack gaps;
+- whether the run was traced (`trace.enabled`) and where the transcript is
+  (`trace.path`);
 - the changes the safety rewrite made to the compose file, and any
   per-service capability opt-ins it applied (`capability_opt_ins`);
 - candidate and confirmed counts, and a one-line summary of each confirmed
@@ -179,6 +182,35 @@ second smaller, and the third either:
   findings the scorer merges (one PoC the views read and one they do not).
   A PoC URL whose text would not be shown as recorded, as in the first
   difference, is never grouped on.
+
+How the views read a PoC file, in detail:
+
+- The `poc_path` must be relative, slash-separated, at least two segments
+  long and start with `pocs`. A path with an empty segment, a `.` or `..`
+  segment, a backslash or a NUL is refused, as is an absolute one.
+- The file is opened through the run directory, so a path can never leave
+  it, even by a link. Each directory on the way must be a real directory and
+  the file a regular file; a symlink anywhere on the way or at the end is
+  refused. On Unix the final open also uses `O_NOFOLLOW`. On other
+  platforms the no-follow check is an `Lstat` before the open only, so a
+  link swapped in between the check and the open is not caught by it (the
+  open still cannot leave the run directory).
+- A run directory that can be read but not searched (a directory without the
+  execute permission) makes every PoC lookup fail, and no PoC route is found
+  for any finding. That is silent too: those findings are keyed on their
+  title, as above, and nothing is reported.
+
+## `trace/llm.jsonl`
+
+Written only with `--trace`. One JSON record per model call: the full request
+(model, system instruction, whole conversation, offered tools and the
+generation config, including the temperature) and the full response (content,
+tool calls with their arguments, finish reason and token usage), untruncated.
+
+The transcript is sensitive. It carries the fenced untrusted target content
+verbatim and may echo tool results that include the victim's per-run
+credentials and session. The engine scrubs nothing, by design, since the point
+is a faithful record; capture it locally and scrub it before publishing.
 
 ## `events.jsonl`
 
