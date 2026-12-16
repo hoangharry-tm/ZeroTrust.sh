@@ -130,6 +130,18 @@ func (h *tcpBrowserHost) pageTargets(t *testing.T, ctx context.Context) int {
 	return n
 }
 
+// lockedWriter serialises writes so Chrome's output can be read while it runs.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
 // startHostChrome launches a headless Chrome whose DevTools listens on a free
 // loopback port, and returns a BrowserHost that dials it. It skips the test
 // when no browser is installed, or fails it when ZT_REQUIRE_INTEGRATION is set.
@@ -149,7 +161,15 @@ func startHostChrome(t *testing.T) *tcpBrowserHost {
 		"--disable-background-networking", "--disable-sync", "--disable-extensions",
 		"--disable-default-apps", "--metrics-recording-only", "--password-store=basic",
 		"--use-mock-keychain", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+		// Chrome's own sandbox cannot start on runners that restrict
+		// unprivileged user namespaces (ubuntu-latest AppArmor). This is a
+		// throwaway test browser, like the production zt-oracle Chrome.
+		"--no-sandbox",
 		"--user-data-dir="+dir, "about:blank")
+	var chromeLog bytes.Buffer
+	var chromeLogMu sync.Mutex
+	cmd.Stderr = &lockedWriter{mu: &chromeLogMu, w: &chromeLog}
+	cmd.Stdout = cmd.Stderr
 	// Stop gracefully, so Chrome takes its helper processes down with it;
 	// kill it if it has not exited after WaitDelay.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -179,7 +199,10 @@ func startHostChrome(t *testing.T) *tcpBrowserHost {
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("Chrome did not report its DevTools port")
+			chromeLogMu.Lock()
+			out := chromeLog.String()
+			chromeLogMu.Unlock()
+			t.Fatalf("Chrome did not report its DevTools port; output:\n%s", out)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
