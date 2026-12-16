@@ -14,8 +14,8 @@ description: Where to ask questions, report bugs, report security issues and rep
   "Report a vulnerability", as described on the [Security](/security/) page.
   Never put the details in a public issue or discussion, and there is no
   email alternative.
-- **Conduct problems:** email CONDUCT_CONTACT_PENDING, a mailbox used only
-  for conduct reports. For a report about the maintainer, GitHub Support's
+- **Conduct problems:** email the maintainer at [tonminhhoang.work@gmail.com](mailto:tonminhhoang.work@gmail.com). Use it
+  for conduct reports only. For a report about the maintainer, GitHub Support's
   [report-abuse flow](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)
   is the option, since this is a solo project. See the
   [code of conduct](https://github.com/hoangharry-tm/ZeroTrust.sh/blob/HEAD/CODE_OF_CONDUCT.md).

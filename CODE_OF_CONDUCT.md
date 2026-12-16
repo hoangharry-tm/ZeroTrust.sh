@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by emailing CONDUCT_CONTACT_PENDING. That mailbox is read by the maintainer, @hoangharry-tm, and is used only for conduct reports. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by emailing the maintainer, @hoangharry-tm, at [tonminhhoang.work@gmail.com](mailto:tonminhhoang.work@gmail.com). All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident. Reports are kept private, and the project will not retaliate against anyone for making a report in good faith.
 
