@@ -11,39 +11,21 @@ import (
 	"github.com/hoangharry-tm/ZeroTrust.sh/bench/score"
 )
 
-// refPoCRoute is a copy of bench/score's unexported pocRoute, for the
-// parity checks: it reads any path under the run directory, with no cap.
-func refPoCRoute(dir, rel string) string {
-	if rel == "" {
-		return ""
-	}
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+// scorerKeys is the key bench/score gives each confirmed entry of the run
+// directory dir, by ID, as score.LoadRunJSON loads it: it reads the PoC itself,
+// for an entry with no route field, and the key comes from the scorer's own
+// Normalize and IdentityKey.
+func scorerKeys(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	rj, err := score.LoadRunJSON(filepath.Join(dir, "run.json"))
 	if err != nil {
-		return ""
+		t.Fatal(err)
 	}
-	var pf pocFile
-	if json.Unmarshal(b, &pf) != nil {
-		return ""
+	keys := map[string]string{}
+	for _, c := range rj.Confirmed {
+		keys[c.ID] = scorerKey(c.Class, c.Route, c.Title, c.PoCRoute)
 	}
-	for _, r := range pf.PoC.Requests {
-		if r.URL != "" {
-			return r.URL
-		}
-	}
-	if pf.PoC.Victim != nil {
-		return pf.PoC.Victim.URL
-	}
-	return ""
-}
-
-// refScorerKey is the key bench/score gives c as LoadRunJSON loads it:
-// the PoC read only for an entry with no route field.
-func refScorerKey(dir string, c RunConfirmed) string {
-	poc := ""
-	if c.Route == "" {
-		poc = refPoCRoute(dir, c.PoCPath)
-	}
-	return scorerKey(c.Class, c.Route, c.Title, poc)
+	return keys
 }
 
 func pocrouteDir() string { return filepath.Join("testdata", "groups", "pocroute") }
@@ -59,6 +41,7 @@ func TestPoCRouteFixtureKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sk := scorerKeys(t, dir)
 	want := map[string]string{
 		// Placeholder routes, in every spelling, with a method word and a
 		// path in the title, group together.
@@ -86,8 +69,8 @@ func TestPoCRouteFixtureKeys(t *testing.T) {
 		if id.Key != want[n] {
 			t.Errorf("%s: key %q, want %q", n, id.Key, want[n])
 		}
-		if sk := refScorerKey(dir, c); (sk == id.Key) == diverges[n] {
-			t.Errorf("%s: UI key %q, scorer key %q; diverges expected %v", n, id.Key, sk, diverges[n])
+		if (sk[c.ID] == id.Key) == diverges[n] {
+			t.Errorf("%s: UI key %q, scorer key %q; diverges expected %v", n, id.Key, sk[c.ID], diverges[n])
 		}
 		if wantPoC := n == "007" || n == "008" || n == "009"; id.FromPoC != wantPoC {
 			t.Errorf("%s: FromPoC %v", n, id.FromPoC)
@@ -100,8 +83,8 @@ func TestPoCRouteFixtureKeys(t *testing.T) {
 	// The scorer's distinct count of the same entries, with the same file
 	// reads where it reads the same files.
 	keys := map[string]bool{}
-	for _, c := range j.File.Confirmed {
-		keys[refScorerKey(dir, c)] = true
+	for _, k := range sk {
+		keys[k] = true
 	}
 	if len(keys) != 7 || !keys["ssrf|/outside-secret"] {
 		t.Errorf("scorer keys %v: want 7 distinct, with /outside-secret", keys)
