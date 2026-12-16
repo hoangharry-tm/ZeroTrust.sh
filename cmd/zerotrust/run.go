@@ -307,7 +307,8 @@ func drainPlain(sub drainable, r *plain.Renderer, timeout <-chan time.Time) {
 }
 
 // executeRun runs the pipeline in a goroutine under a cancellable child of
-// ctx (so SIGINT and SIGTERM, which cancel ctx, reach it in every mode) and
+// ctx (so SIGINT, SIGTERM and SIGHUP, which cancel ctx unless SIGHUP is
+// ignored, as under nohup, reach it in every mode) and
 // shows it as ui.mode says. The engine starts only once its observer is
 // subscribed, so no event is missed:
 //
@@ -398,7 +399,9 @@ func executeRun(ctx context.Context, out, errOut io.Writer, pcfg pipeline.Config
 			// has called cancel itself: q, ctrl+c, SIGINT and SIGTERM all
 			// go through its quit key, which cancels first (Bubble Tea's
 			// own SIGTERM quit is mapped onto it). So when the operator
-			// quit, runCtx is already done here, not merely about to be.
+			// quit, runCtx is already done here, not merely about to be. (A
+			// SIGHUP, caught unless ignored, cancels ctx through signalContext
+			// and does not pass through the quit key.)
 			if !finished && runCtx.Err() != nil {
 				// The run was cancelled (q or ctrl+c in the tui, or a
 				// signal) and the operator left before teardown finished.

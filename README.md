@@ -136,7 +136,8 @@ completed, 2 when the worst was partial, and 1 when one failed.
   fresh canaries the agent has never seen, replay the PoC from `zt-oracle`,
   and let the class's oracle decide.
 - **teardown.** Remove every container, network and volume the run created.
-  It runs on its own bounded context, so it still happens after Ctrl-C.
+  It runs on its own bounded context, so it still happens after Ctrl-C, SIGTERM or SIGHUP (not handled when
+  ignored, as under `nohup`).
 - **report.** Write `runs/<id>/`: `findings.sarif` (confirmed findings only),
   `report.md` (confirmed findings, then unconfirmed candidates with their
   verdicts), `run.json` (every candidate with its verdict, stage statuses,

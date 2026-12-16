@@ -96,7 +96,8 @@ after the run, one stderr line points to the run's `events.jsonl`, which
 records the same stage events.
 
 In the tui, `q` or `ctrl+c` while the run is going cancels it, and so does a
-`SIGINT` or `SIGTERM` sent to the process. The tui then
+`SIGINT`, `SIGTERM` or `SIGHUP` sent to the process (`SIGHUP` only when it
+is not ignored; see [Exit status](#exit-status)). The tui then
 keeps showing the run until the engine has stopped, sandbox teardown
 included, and exits. When a run ends on its own, the tui shows the final
 state until `q`. `?` lists the other keys.
@@ -247,8 +248,10 @@ shows depends on how the binary was built:
 
 A `report.html` or tui failure turns a `0` or `2` into `1`.
 
-The first SIGINT (Ctrl-C) or SIGTERM cancels the run; teardown still
-removes the sandbox. Without the tui, a second signal kills the process,
+The first SIGINT (Ctrl-C), SIGTERM or SIGHUP cancels the run; teardown still
+removes the sandbox. SIGHUP, which a closed terminal or a dropped ssh session
+sends, is caught only when it is not already ignored, so a run started under
+`nohup` keeps running when its terminal goes away. Without the tui, a second signal kills the process,
 abandoning teardown, which can leave the sandbox's containers behind. With
 the tui up, the second signal leaves the tui (teardown goes on, shown as
 plain lines) and a third kills the process. In the tui, `ctrl+c` is a key
