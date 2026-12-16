@@ -190,7 +190,9 @@ type Grouping struct {
 // Only confirmed candidates with a Key are grouped, and only GroupMin or
 // more that share it; every other candidate stays on its own.
 //
-// Distinct is the scorer's count of distinct confirmed findings but in
+// Distinct is the scorer's count of distinct confirmed findings (exact when
+// no target profile pins a route: the views have no profile, so the scorer's
+// ground-truth class override is not applied) but in
 // three cases: a candidate CandidateGroupID never groups counts on its own;
 // the views count the confirmed list after the rules every view applies to
 // run.json (RunJSON: a repeated ID is listed once, an ID in both lists is

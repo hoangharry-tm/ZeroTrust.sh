@@ -154,8 +154,18 @@ a group only from candidates whose verdict events it has reached, and a plain
 replay prints groups only when it has `run.json`, as it does the confirmed
 count.
 
-M is the scorer's distinct count over the same confirmed findings, with three
-differences. The first can make M larger than the scorer's count, the
+M is the scorer's distinct count over the same confirmed findings, with the
+caveat below and three differences.
+
+The caveat: the views have no target profile. When the scorer is given one, it
+first takes a finding's class from the profile's ground-truth surface at that
+route, so a class mislabelled on a route the profile pins is counted under the
+surface's class. The views do not apply that override, so two findings the
+scorer merges that way can stay apart in M, which then exceeds the scorer's
+count. M is exact only when no profile pins the route of any finding and none
+of the three differences below applies.
+
+Of those three, the first can make M larger than the scorer's count, the
 second smaller, and the third either:
 
 - a candidate is never grouped, and counts as its own distinct finding, when
