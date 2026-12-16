@@ -25,8 +25,11 @@ run does not start and the exit status is 1.
 
 Teardown runs on a fresh, bounded context, so it still removes the sandbox
 after Ctrl-C, SIGTERM or SIGHUP (SIGHUP is not handled when it is ignored,
-as under `nohup`). A second signal kills the process. A panic in any
-stage is recovered, and the sandbox is still removed.
+as under `nohup`). Without the tui, a second signal kills the process; with
+the tui up, the second signal only leaves the tui (teardown goes on as plain
+lines) and a third kills the process. See
+[the CLI reference](/docs/cli/#exit-status). A panic in any stage is
+recovered, and the sandbox is still removed.
 
 A failed or aborted run still writes `runs/<id>/`, so there is always a
 record of what happened.

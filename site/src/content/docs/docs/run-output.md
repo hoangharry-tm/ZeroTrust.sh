@@ -103,8 +103,10 @@ the page. The same run directory always yields the same bytes.
 
 The tui, a plain replay and `report.html` group confirmed candidates the same
 way, for reading only, and on the same key the benchmark scorer uses to count
-distinct findings (`bench/score`). Three or more confirmed candidates with the
-same key form one group; two stay as two rows. Unconfirmed, `error` and
+distinct findings (`bench/score`), except that the views have no target
+profile, so the scorer's ground-truth class override is not applied (the
+comparison with the scorer's count, further down, spells this out). Three
+or more confirmed candidates with the same key form one group; two stay as two rows. Unconfirmed, `error` and
 `not_evaluated` candidates are never grouped.
 
 The key is a class and a route, both normalised for counting duplicates:

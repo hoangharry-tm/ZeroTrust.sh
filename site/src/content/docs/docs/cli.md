@@ -189,8 +189,9 @@ In the tui replay, `space` pauses and resumes, `<` and `>` halve and double
 the speed, and `q` or `ctrl+c` quits.
 
 When three or more confirmed candidates share a class and a route, as the
-benchmark scorer normalises them for counting duplicates, the tui's candidates
-table shows them as one group row: `enter` or `→` opens it to list every
+benchmark scorer normalises them for counting duplicates (without a target
+profile, so without the scorer's ground-truth class override), the tui's
+candidates table shows them as one group row: `enter` or `→` opens it to list every
 member under it, `←` or `enter` closes it, and a member's row opens its own
 evidence like any other. A plain replay prints each group and every member,
 with the class and route it recorded, after the confirmed count, and

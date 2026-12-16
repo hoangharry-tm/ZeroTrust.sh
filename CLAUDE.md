@@ -157,8 +157,9 @@ cd site && npm ci && npm run build   # docs site; fails on token drift or a
 ## Rules
 
 - **No restored legacy code.** The deleted v1 (Joern, Postgres, report/output
-  renderers, webapp, site) stays deleted. Consult history for ideas; never
-  re-import it wholesale.
+  renderers, webapp, and v1's site) stays deleted; `site/` is the new Starlight
+  docs site, written from scratch for v2. Consult history for ideas; never
+  re-import v1 wholesale.
 - **No unbacked numbers.** No performance or accuracy figure appears anywhere
   (code, docs, commits, PRs) unless a committed, reproducible benchmark run
   produced it.
