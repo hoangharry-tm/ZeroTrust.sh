@@ -22,7 +22,8 @@ There are no benchmark results yet; that is the next phase.
 ## Architecture (as it exists today)
 
 ```text
-cmd/zerotrust/     CLI (cobra): run | doctor; preflight shared by both
+cmd/zerotrust/     CLI (cobra): run | doctor | view; preflight shared by run
+                   and doctor; picks the UI and writes report.html
 internal/pipeline/ stage orchestration (sandbox → recon → oracle → attack →
                    confirm → teardown → report), zerotrust.yaml harness spec,
                    RunManifest timings, exit status 0/2/1
@@ -49,15 +50,35 @@ internal/agent/    ADK Go v2: provider factory, planner, per-class specialist
                    modules, typed tools, call-count + USD budget, fencing of
                    untrusted content, scripted models for hermetic tests
 internal/report/   runs/<id>/: findings.sarif (SARIF 2.1.0, schema-tested),
-                   report.md, run.json, proxy.jsonl, pocs/
+                   report.md, run.json, events.jsonl, proxy.jsonl, pocs/
+internal/ui/       app layer; observes engine events one-way (depguard
+                   engine-no-ui): sanitize (terminal-safe untrusted text),
+                   events (bus, events.jsonl reader, replay), theme
+                   (generated tokens), tui (Bubble Tea, live + replay),
+                   plain (line renderer), htmlreport (single-file
+                   report.html, no JS, hash CSP), runfs (run-dir reads:
+                   no symlinks, no FIFOs, size caps)
 internal/e2e/      integration-tagged end-to-end tests (scripted model)
 internal/itest/    SkipOrFail: skip, or fail when ZT_REQUIRE_INTEGRATION is set
 testdata/vulnapp*  Flask fixture with seeded vulns + decoys, and its patched twin
 tools/tools.lock   pinned scanner versions + sha256 (installed by `make tools`)
 docs/design/       interfaces.md — package boundaries, Wave 2 contracts
+docs/brand/        mark, wordmark, favicon and social card
+design/            tokens.json → tokens.css + Go theme (gentokens),
+                   drift-tested
+site/              Astro Starlight docs site; local preview only (the Pages
+                   deploy workflow is disabled)
 ```
 
 `docs/design/interfaces.md` is the contract between the packages.
+
+The events seam is one-way: the engine publishes `core.Event` values through a
+`core.EventSink` and never reads anything back; `internal/ui` observes them. No
+engine package (`core`, `pipeline`, `agent`, `sandbox`, `oracle`, `recon`,
+`report`) may import `internal/ui` or a TUI library. The depguard rule
+`engine-no-ui` in `.golangci.yml` enforces that, and
+`TestEngineDoesNotDependOnUI` in `internal/core` backs it with the real import
+graph.
 
 Known gaps:
 
@@ -124,9 +145,13 @@ make test-integration  # tests needing Docker / pinned scanners / Chrome;
 
 ./build/zerotrust doctor        # check Docker + scanners, fail loudly
 ./build/zerotrust run DIR --provider ollama --model MODEL
+./build/zerotrust view runs/<id>   # replay a finished run; --html rewrites report.html
 # The binary finds scanners in <its dir>/../.tools/bin (never the working
 # directory), then absolute ZT_* paths, then PATH; `go run` binaries live in
 # the build cache, so they only see ZT_* and PATH.
+
+cd site && npm ci && npm run build   # docs site; fails on token drift or a
+                                     # broken internal link
 ```
 
 ## Rules
