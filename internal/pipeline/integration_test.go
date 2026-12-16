@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"google.golang.org/adk/v2/model"
 
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/agent"
 	"github.com/hoangharry-tm/ZeroTrust.sh/internal/core"
@@ -77,9 +78,10 @@ func containersFor(t *testing.T, project string) []string {
 }
 
 // TestIntegrationPipelineBlackboxNoFindings runs the full pipeline against the
-// sandbox integration fixture with a model that just ends (no plan, no
-// findings) in black-box mode. It proves the stage statuses, that runs/<id>/ is
-// written and the SARIF validates, and that the sandbox is fully torn down.
+// sandbox integration fixture with a model that probes the target once and
+// submits no finding, in black-box mode. It proves the stage statuses, that
+// runs/<id>/ is written and the SARIF validates, and that the sandbox is fully
+// torn down.
 func TestIntegrationPipelineBlackboxNoFindings(t *testing.T) {
 	dockerOrSkip(t)
 
@@ -99,7 +101,36 @@ func TestIntegrationPipelineBlackboxNoFindings(t *testing.T) {
 		}
 	})
 
-	fake := agent.NewFakeModel("noop", agent.FakeStep{Text: "no vulnerabilities found", PromptTokens: 10, OutputTokens: 5})
+	// A black-box attack that probes the target but finds nothing: the planner
+	// queues one injection probe, and the injection specialist sends a single
+	// real GET through the proxy, reads the answer, and submits no finding. The
+	// probe matters: an attack phase that sends the target no traffic at all is
+	// downgraded to partial (fail loud), so a model that only ends would not
+	// represent a complete clean attack.
+	fake := agent.NewScriptedModel("probe-nothing", func(req *model.LLMRequest) agent.FakeStep {
+		text := agent.RequestText(req)
+		switch {
+		case strings.Contains(text, "You are the planner"):
+			if agent.HasToolResult(req, "submit_plan") {
+				return agent.FakeStep{Text: "planned", PromptTokens: 10, OutputTokens: 5}
+			}
+			items := []any{map[string]any{"class": "injection", "method": "GET", "path": "/", "rationale": "probe the index"}}
+			return agent.FakeStep{
+				Calls:        []agent.FakeCall{{Name: "submit_plan", Args: map[string]any{"items": items}}},
+				PromptTokens: 10, OutputTokens: 5,
+			}
+		case strings.Contains(text, "for injection vulnerabilities"):
+			if !agent.HasToolResult(req, "http_request") {
+				return agent.FakeStep{
+					Calls:        []agent.FakeCall{{Name: "http_request", Args: map[string]any{"method": "GET", "url": "/"}}},
+					PromptTokens: 10, OutputTokens: 5,
+				}
+			}
+			return agent.FakeStep{Text: "no vulnerabilities found", PromptTokens: 10, OutputTokens: 5}
+		default:
+			return agent.FakeStep{Text: "no vulnerabilities found", PromptTokens: 10, OutputTokens: 5}
+		}
+	})
 
 	cfg := Config{
 		Target:        core.Target{SourceDir: src},
