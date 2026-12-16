@@ -1,6 +1,6 @@
 name: Site
 
-# Builds the documentation site in site/. Deployment is a separate, disabled
+# Builds the documentation site in site/. Deployment is a separate
 # workflow (pages-deploy.yml).
 on:
   push:

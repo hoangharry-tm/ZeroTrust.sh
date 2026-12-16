@@ -1,13 +1,21 @@
 name: Pages deploy
 
-# DISABLED. Enable at launch with owner approval.
+# Deploys site/ to GitHub Pages. It runs on pushes to main that touch the site
+# or its inputs (the same paths site.yml watches) and can be started by hand.
 #
-# This workflow deploys site/ to GitHub Pages. It runs only when started by
-# hand, and the `if: false` guards below stop even that. To enable it: get the
-# owner's approval, enable GitHub Pages (source: GitHub Actions) in the
-# repository settings, remove both `if: false` lines, and add a push trigger
-# for the default branch if deploys should follow merges.
+# One-time setup, done in the repository settings: Settings > Pages > Source
+# "GitHub Actions". Without it the deploy job fails at configure-pages.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      # The build checks its copies of these against the sources.
+      - "design/tokens.css"
+      - "docs/brand/**"
+      # The landing frame is checked against the demo run.
+      - "docs/demo/runs/**"
+      - ".github/workflows/pages-deploy.yml"
   workflow_dispatch:
 
 # Nothing by default; each job asks for exactly what it needs.
@@ -19,7 +27,6 @@ concurrency:
 
 jobs:
   build:
-    if: false # enable at launch with owner approval
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -52,7 +59,6 @@ jobs:
           path: site/dist
 
   deploy:
-    if: false # enable at launch with owner approval
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,6 +69,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
