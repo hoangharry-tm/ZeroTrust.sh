@@ -195,10 +195,12 @@ How the views read a PoC file, in detail:
   platforms the no-follow check is an `Lstat` before the open only, so a
   link swapped in between the check and the open is not caught by it (the
   open still cannot leave the run directory).
-- A run directory that can be read but not searched (a directory without the
-  execute permission) makes every PoC lookup fail, and no PoC route is found
-  for any finding. That is silent too: those findings are keyed on their
-  title, as above, and nothing is reported.
+- The file is opened one directory at a time, which needs read permission on
+  the run directory and on `pocs/`. If either can be searched but not read
+  (mode `0311`, say) while `run.json` can still be read, no PoC route is
+  found and nothing is reported: those findings are keyed on their title, as
+  above. A run directory that cannot be searched at all fails earlier, with a
+  permission error when `run.json` is read.
 
 ## `trace/llm.jsonl`
 
