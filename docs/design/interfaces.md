@@ -388,6 +388,10 @@ Stages, each recorded in the `RunManifest` with start/end times:
 
 Exit status: 0 when every stage is complete, 2 when the worst stage is
 partial, 1 when any stage failed (or the run could not start, or panicked).
+The CLI also exits 1 when `report.html` could not be written or the tui
+failed, turning a 0 or 2 into 1; `run.json`, `findings.sarif` and `report.md`
+are complete in that case (`report.html` is written after the engine's report
+stage, through a temporary file and a rename).
 
 ### Run output (`internal/report`)
 

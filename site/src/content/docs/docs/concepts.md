@@ -40,7 +40,7 @@ record of what happened.
 | --- | --- |
 | `0` | every stage completed |
 | `2` | the worst stage was partial (a scanner reported a gap, the agent hit its budget, the canary oracle had no canaries) |
-| `1` | a stage failed, the run could not start, or it panicked |
+| `1` | a stage failed, the run could not start, or it panicked; also when `report.html` could not be written or the tui failed (`run.json`, `findings.sarif` and `report.md` are complete in that case) |
 
 ## Candidates and confirmed findings
 

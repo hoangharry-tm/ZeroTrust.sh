@@ -113,7 +113,9 @@ cap; see the [CLI reference](site/src/content/docs/docs/cli.md).
 
 A run is a fixed sequence of stages. Each records `complete`, `partial` or
 `failed` in `run.json`, and the exit status is 0 only when all of them
-completed, 2 when the worst was partial, and 1 when one failed.
+completed, 2 when the worst was partial, and 1 when one failed. It is also 1
+when `report.html` could not be written or the tui failed; `run.json`,
+`findings.sarif` and `report.md` are complete in that case.
 
 - **sandbox.** Load the compose file, rewrite it into a safe form, inject the
   harness containers, build the images, check the created containers against

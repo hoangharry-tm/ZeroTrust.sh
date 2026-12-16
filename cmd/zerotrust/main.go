@@ -7,7 +7,9 @@
 // preflight).
 //
 // Exit status mirrors the run's worst stage: 0 complete, 2 partial, 1 failed or
-// could-not-start.
+// could-not-start. `run` also exits 1 when report.html could not be written or
+// the tui failed (runExit); run.json, findings.sarif and report.md are complete
+// in that case.
 package main
 
 import (
