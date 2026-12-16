@@ -76,7 +76,7 @@ Known gaps:
   service unchanged: internal-network/no-egress, docker-socket, host-bind and
   port isolation and resource limits all still hold, enforced again by the
   independent runtime policy. Every grant is recorded in the run log and
-  `run.json` (`capability_opt_ins`). XBEN-083's `db` (mysql:5.7) uses it.
+  `run.json` (`capability_opt_ins`). A stock `mysql:5.7` database service is one such case.
 - The canary oracle needs `zerotrust.yaml` canaries; stored XSS behind a login
   needs its victim recipe (seed, login, check).
 - `proxy.jsonl` contains the victim's per-run credentials and session.

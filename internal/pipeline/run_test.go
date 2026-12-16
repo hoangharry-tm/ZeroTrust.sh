@@ -988,7 +988,7 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 // never wired; not_evaluated is reserved for when no applicable oracle ran at
 // all. Both candidates here are refuted by the OOB oracle that ran, so both are
 // unconfirmed; the injection candidate also records that its canary oracle was
-// never wired (this is the XBEN-037 regression, driven end to end).
+// never wired (this is the OOB-refutation regression, driven end to end).
 func TestConfirmRefutationSurvivesSkippedKind(t *testing.T) {
 	cfg := baseCfg(t)
 	// Only OOB is wired: the SSRF candidate (OOB only) is fully evaluated,
@@ -1045,7 +1045,7 @@ func TestConfirmCandidatesVerdictResolution(t *testing.T) {
 		wantNotes []string // substrings that must all appear in the candidate's notes
 	}{
 		{
-			// (a) XBEN-037 regression: the OOB oracle ran and refuted, while the
+			// (a) OOB-refutation regression: the OOB oracle ran and refuted, while the
 			// canary oracle was never wired. The skipped canary must not downgrade
 			// the real refutation to not_evaluated.
 			name:      "oracle ran and refuted while another listed kind is unwired",
