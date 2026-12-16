@@ -52,7 +52,7 @@ type ManifestEntry struct {
 
 // LoadManifest reads a manifest JSON and merges any ledger_file into Ledger.
 func LoadManifest(path string) (*Manifest, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: operator-provided run/ledger file
 	if err != nil {
 		return nil, fmt.Errorf("read manifest %q: %w", path, err)
 	}
@@ -84,7 +84,7 @@ func LoadManifest(path string) (*Manifest, error) {
 // LoadLedger reads a JSON object mapping run id / run_dir / cell-label to real
 // USD spend.
 func LoadLedger(path string) (map[string]float64, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: operator-provided run file
 	if err != nil {
 		return nil, fmt.Errorf("read ledger %q: %w", path, err)
 	}

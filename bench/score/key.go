@@ -1,12 +1,15 @@
 package score
 
-// IdentityKey is the dedup key the scorer gives a finding whose class and route
-// Normalize returned: (class|route) when the route is known, else
-// (class|title:<normalised title>). It exports identityKey so that another view
-// of a run, such as the terminal UI, groups findings on exactly the scorer's
-// key instead of keeping a copy of it.
-func IdentityKey(class, route, title string) string { return identityKey(class, route, title) }
+// IdentityKey is the exported form of the scorer's dedup identity: the
+// normalized class plus the canonical route, or, when the route is unknown, the
+// class plus the whitespace-normalized title. External tools use it to key
+// findings exactly as the scorer does.
+func IdentityKey(class, route, title string) string {
+	return identityKey(class, route, title)
+}
 
-// NormTitle is the title as IdentityKey keys a finding that has no route:
-// lowercased, trimmed, with runs of whitespace collapsed.
-func NormTitle(t string) string { return normTitle(t) }
+// NormTitle lowercases a finding title and collapses runs of whitespace, as the
+// scorer does before using the title as an identity fallback.
+func NormTitle(t string) string {
+	return normTitle(t)
+}

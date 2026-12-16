@@ -26,7 +26,7 @@ type Surface struct {
 // class cls) covers this surface. Route is the discriminator (class is noisy
 // because some models mislabel it); when the surface pins a route, the class is
 // advisory only and a mismatch is surfaced as a warning by the scorer.
-func (s Surface) matches(cls, r string) bool {
+func (s Surface) matches(_, r string) bool {
 	if s.Route == "" { // match-any surface (CVE): any confirmed route covers it
 		return true
 	}

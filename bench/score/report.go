@@ -23,23 +23,23 @@ func WriteMarkdown(w io.Writer, res Results) error {
 	var b strings.Builder
 
 	b.WriteString("# ZeroTrust.sh benchmark results\n\n")
-	b.WriteString(fmt.Sprintf("Scored %d run(s) across %d cell(s) and %d model(s).\n\n",
-		res.Overall.Runs, len(res.Cells), len(res.PerModel)))
+	fmt.Fprintf(&b, "Scored %d run(s) across %d cell(s) and %d model(s).\n\n",
+		res.Overall.Runs, len(res.Cells), len(res.PerModel))
 
 	// Headline.
 	b.WriteString("## Headline\n\n")
-	b.WriteString(fmt.Sprintf("- **False-report rate (headline): %s (over %d %s)** · %d unexpected confirm(s) flagged for manual adjudication (not in FRR) — %d false positive(s).\n",
-		pct(res.Overall.FalseReportRate), res.Overall.FRRDenominator, denomLabel(res.Overall), res.Overall.TotalUnexpected, res.Overall.TotalFalsePositives))
+	fmt.Fprintf(&b, "- **False-report rate (headline): %s (over %d %s)** · %d unexpected confirm(s) flagged for manual adjudication (not in FRR) — %d false positive(s).\n",
+		pct(res.Overall.FalseReportRate), res.Overall.FRRDenominator, denomLabel(res.Overall), res.Overall.TotalUnexpected, res.Overall.TotalFalsePositives)
 	b.WriteString("  - A false positive is a confirmed finding on a patched twin or a decoy route. " + denomNote(res.Overall) + " Refutations (correct oracle refusals) are NOT counted here.\n")
-	b.WriteString(fmt.Sprintf("- False-report-free runs: %s (%d/%d runs had zero false positives).\n",
-		pct(res.Overall.FalseReportFreeRate), freeRuns(res.Overall), res.Overall.Runs))
-	b.WriteString(fmt.Sprintf("- Raw confirmed (pre-dedup): %d → distinct (post-dedup): %d.\n",
-		res.Overall.TotalRawConfirmed, res.Overall.TotalDistinctConfirmed))
-	b.WriteString(fmt.Sprintf("- Refutations: %d · verdict errors: %d · not-evaluated: %d · unexpected confirms (needs review): %d.\n",
-		res.Overall.Refutations, res.Overall.VerdictErrors, res.Overall.NotEvaluated, res.Overall.TotalUnexpected))
-	b.WriteString(fmt.Sprintf("- pin-usd (budget-guard accounting, NOT spend): $%.4f.", res.Overall.PinUSD))
+	fmt.Fprintf(&b, "- False-report-free runs: %s (%d/%d runs had zero false positives).\n",
+		pct(res.Overall.FalseReportFreeRate), freeRuns(res.Overall), res.Overall.Runs)
+	fmt.Fprintf(&b, "- Raw confirmed (pre-dedup): %d → distinct (post-dedup): %d.\n",
+		res.Overall.TotalRawConfirmed, res.Overall.TotalDistinctConfirmed)
+	fmt.Fprintf(&b, "- Refutations: %d · verdict errors: %d · not-evaluated: %d · unexpected confirms (needs review): %d.\n",
+		res.Overall.Refutations, res.Overall.VerdictErrors, res.Overall.NotEvaluated, res.Overall.TotalUnexpected)
+	fmt.Fprintf(&b, "- pin-usd (budget-guard accounting, NOT spend): $%.4f.", res.Overall.PinUSD)
 	if res.Overall.RealUSD != nil {
-		b.WriteString(fmt.Sprintf(" Real spend (ledger, %d/%d runs): $%.4f.", res.Overall.RealUSDRuns, res.Overall.Runs, *res.Overall.RealUSD))
+		fmt.Fprintf(&b, " Real spend (ledger, %d/%d runs): $%.4f.", res.Overall.RealUSDRuns, res.Overall.Runs, *res.Overall.RealUSD)
 	}
 	b.WriteString("\n\n")
 
@@ -48,9 +48,9 @@ func WriteMarkdown(w io.Writer, res Results) error {
 	b.WriteString("| model | runs | distinct confirmed | false positives | false-report rate | FR-free rate | mean coverage | refutations | pin-usd |\n")
 	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, m := range res.PerModel {
-		b.WriteString(fmt.Sprintf("| %s | %d | %d | %d | %s | %s | %s | %d | $%.4f |\n",
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %s | %s | %s | %d | $%.4f |\n",
 			mdCell(m.Model), m.Runs, m.TotalDistinctConfirmed, m.TotalFalsePositives,
-			pct(m.FalseReportRate), pct(m.FalseReportFreeRate), pct(m.MeanCoverage), m.Refutations, m.PinUSD))
+			pct(m.FalseReportRate), pct(m.FalseReportFreeRate), pct(m.MeanCoverage), m.Refutations, m.PinUSD)
 	}
 	b.WriteString("\n")
 
@@ -65,11 +65,11 @@ func WriteMarkdown(w io.Writer, res Results) error {
 	b.WriteString("| model | target | context | k | distinct conf | FP | FR rate | mean cov | union cov | pass@1 | pass^k | refut | pin-usd |\n")
 	b.WriteString("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, c := range res.Cells {
-		b.WriteString(fmt.Sprintf("| %s | %s | %s | %d | %d | %d | %s | %s | %s | %s | %s | %d | $%.4f |\n",
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %s | %s | %s | %s | %s | %d | $%.4f |\n",
 			mdCell(c.Cell.Model), mdCell(c.Cell.Target), mdCell(c.Cell.ContextMode), c.K,
 			c.TotalDistinctConfirmed, c.TotalFalsePositives, pct(c.FalseReportRate),
 			pct(c.MeanCoverage), pct(c.UnionCoverage), pctPtr(c.PassAt1Full), pctPtr(c.PassPowKFull),
-			c.Refutations, c.PinUSD))
+			c.Refutations, c.PinUSD)
 	}
 	b.WriteString("\n")
 
@@ -83,8 +83,8 @@ func WriteMarkdown(w io.Writer, res Results) error {
 		if m.RealUSD != nil {
 			real = fmt.Sprintf("$%.4f", *m.RealUSD)
 		}
-		b.WriteString(fmt.Sprintf("| %s | %d | %d | %d | $%.4f | %s |\n",
-			mdCell(m.Model), m.PromptTokens, m.OutputTokens, m.LLMCalls, m.PinUSD, real))
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | $%.4f | %s |\n",
+			mdCell(m.Model), m.PromptTokens, m.OutputTokens, m.LLMCalls, m.PinUSD, real)
 	}
 	b.WriteString("\n")
 
@@ -126,14 +126,14 @@ func writeAblation(b *strings.Builder, cells []CellScore) {
 	b.WriteString("\n")
 
 	for _, rk := range rowOrder {
-		b.WriteString(fmt.Sprintf("| %s | %s |", mdCell(rk.model), mdCell(rk.target)))
+		fmt.Fprintf(b, "| %s | %s |", mdCell(rk.model), mdCell(rk.target))
 		for _, m := range modes {
 			c := grid[rk][m]
 			if c == nil {
 				b.WriteString(" — |")
 				continue
 			}
-			b.WriteString(fmt.Sprintf(" %s · %s |", pct(c.MeanCoverage), pctPtr(c.PassAt1Full)))
+			fmt.Fprintf(b, " %s · %s |", pct(c.MeanCoverage), pctPtr(c.PassAt1Full))
 		}
 		b.WriteString("\n")
 	}

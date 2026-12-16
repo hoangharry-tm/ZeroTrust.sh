@@ -98,7 +98,7 @@ func pocRoute(dir, rel string) string {
 	if rel == "" {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))) //nolint:gosec // G304: run dir + relative artifact name from the run manifest
 	if err != nil {
 		return ""
 	}
@@ -140,7 +140,7 @@ const (
 // LoadRunJSON reads and decodes one run.json. If .run_id is empty it falls back
 // to the run directory's base name so every run still has a stable id.
 func LoadRunJSON(path string) (*RunJSON, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: operator-provided run file
 	if err != nil {
 		return nil, fmt.Errorf("read run.json %q: %w", path, err)
 	}
