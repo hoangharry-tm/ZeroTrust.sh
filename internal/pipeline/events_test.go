@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +174,77 @@ func TestRunOutcomeIndependentOfSink(t *testing.T) {
 		if got := run(sink); !bytes.Equal(got, want) {
 			t.Errorf("%s sink changed run.json:\n got %s\nwant %s", name, got, want)
 		}
+	}
+}
+
+// TestZeroTrafficGapIsAGapEvent: the zero-traffic attack gap is appended to
+// run.json's attack_gaps after the engine's own gaps, and each of them is
+// published as exactly one gap event, in that order. Emitting is all that
+// changes: run.json (its attack_gaps contents and order, the stage statuses
+// and detail) is what it was before the gap was published, and is the same
+// with or without a sink.
+func TestZeroTrafficGapIsAGapEvent(t *testing.T) {
+	const engineGap = "oob listener not wired"
+	run := func(sink core.EventSink) (Result, []byte) {
+		cfg := baseCfg(t)
+		cfg.Events = sink
+		h := newFakeHarness()
+		h.proxyEntries = nil // the attack sent the target nothing
+		rt := &fakeRuntime{
+			recon:     core.ContextPack{Mode: cfg.ContextMode},
+			harness:   h,
+			oracles:   Oracles{Confirmers: map[core.OracleKind]core.Oracle{}},
+			attackRes: agent.Result{Gaps: []string{engineGap}},
+		}
+		res, err := runWith(context.Background(), cfg, rt)
+		if err != nil {
+			t.Fatalf("runWith: %v", err)
+		}
+		b, err := os.ReadFile(filepath.Join(res.Dir, "run.json"))
+		if err != nil {
+			t.Fatalf("read run.json: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("parse run.json: %v", err)
+		}
+		m["settings"].(map[string]any)["target_dir"] = "" // a fresh temp dir per run
+		out, _ := json.Marshal(m)
+		return res, out
+	}
+
+	res, withSink := run(&recordingSink{})
+	_, noSink := run(nil)
+	if !bytes.Equal(withSink, noSink) {
+		t.Errorf("a sink changed run.json:\n got %s\nwant %s", withSink, noSink)
+	}
+
+	// What run.json recorded before the gap was published as an event.
+	var rec struct {
+		AttackGaps []string `json:"attack_gaps"`
+	}
+	readRunJSON(t, res, &rec)
+	if want := []string{engineGap, gapZeroAttackTraffic}; !slices.Equal(rec.AttackGaps, want) {
+		t.Errorf("attack_gaps = %q, want %q", rec.AttackGaps, want)
+	}
+	if got := stageStatus(t, res, core.StageAttack); got != core.StatusPartial {
+		t.Errorf("attack stage = %s, want partial", got)
+	}
+	if got, want := stageDetail(t, res, core.StageAttack), joinNotes(nonEmpty("", gapZeroAttackTraffic)); got != want {
+		t.Errorf("attack detail = %q, want %q", got, want)
+	}
+	if res.Overall != core.StatusPartial || res.ExitCode() != 2 {
+		t.Errorf("overall=%s exit=%d, want partial/2", res.Overall, res.ExitCode())
+	}
+
+	var gaps []string
+	for _, ev := range readEvents(t, res.Dir) {
+		if ev.Kind == core.EventGap && ev.Stage == string(core.StageAttack) {
+			gaps = append(gaps, ev.Detail)
+		}
+	}
+	if want := []string{engineGap, gapZeroAttackTraffic}; !slices.Equal(gaps, want) {
+		t.Errorf("attack gap events = %q, want exactly %q", gaps, want)
 	}
 }
 

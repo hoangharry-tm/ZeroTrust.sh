@@ -250,7 +250,9 @@ func (s *runState) stages(ctx context.Context) {
 			s.in.AttackGaps = append(s.in.AttackGaps, gapZeroAttackTraffic)
 		}
 	}
-	s.emitNotes(core.EventGap, core.StageAttack, res.Gaps)
+	// One gap event per attack gap that run.json records, including the
+	// zero-traffic gap appended above (s.in.AttackGaps, not res.Gaps).
+	s.emitNotes(core.EventGap, core.StageAttack, s.in.AttackGaps)
 	s.end(core.StageAttack, status, detail)
 
 	// Stage: confirm (always runs on what was collected).
