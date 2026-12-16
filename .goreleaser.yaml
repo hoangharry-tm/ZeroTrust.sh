@@ -2,7 +2,7 @@
 # Run by .github/workflows/release.yml on a pushed `v*` tag. To check it
 # locally without publishing anything:
 #   goreleaser check
-#   goreleaser release --snapshot --clean --skip=sbom,sign
+#   goreleaser release --snapshot --clean --skip=publish,sign   (add sbom if syft is not installed)
 version: 2
 
 project_name: zerotrust
@@ -55,33 +55,45 @@ sboms:
 snapshot:
   version_template: "{{ incpatch .Version }}-snapshot"
 
+# No generated changelog: with no earlier v* tag, `changelog.use: git` would
+# list the repository's whole history. The release notes are the header below.
 changelog:
-  use: git
-  sort: asc
-  groups:
-    - title: Features
-      regexp: '^(?:[0-9a-f]+\s+)?feat(\(.*\))?!?:'
-      order: 0
-    - title: Fixes
-      regexp: '^(?:[0-9a-f]+\s+)?fix(\(.*\))?!?:'
-      order: 1
-    - title: Engine
-      regexp: '^(?:[0-9a-f]+\s+)?(sandbox|oracle|pipeline|agent|recon|core|report|testdata)(/[a-z]+)?(\(.*\))?!?:'
-      order: 2
-    - title: Interface
-      regexp: '^(?:[0-9a-f]+\s+)?(tui|ui|cmd|cli|run|view|plain|htmlreport|runfs|sanitize)(/[a-z]+)?(\(.*\))?!?:'
-      order: 3
-    - title: Other changes
-      order: 999
-  filters:
-    exclude:
-      - '^(docs|ci|test|chore|style|site|build|lint|brand|design|demo)(/[a-z]+)?(\(.*\))?!?:'
-      - '^Merge '
+  disable: true
 
 release:
   github:
     owner: hoangharry-tm
     name: ZeroTrust.sh
+  header: |
+    ZeroTrust.sh {{ .Tag }}: a white-box agentic penetration tester for web
+    applications. It reports only vulnerabilities whose exploit a deterministic
+    oracle confirmed.
+
+    **Archives.** `zerotrust_{{ .Version }}_linux_amd64.tar.gz` and
+    `zerotrust_{{ .Version }}_darwin_arm64.tar.gz`. Each holds the `zerotrust`
+    binary, `LICENSE` and `README.md`. The binary still needs Docker and the
+    pinned scanners at run time; the getting-started page explains how to get
+    them.
+
+    **Verify a download.** Check the SHA-256 against `checksums.txt`, then check
+    the build provenance with the GitHub CLI:
+
+    ```sh
+    sha256sum --check --ignore-missing checksums.txt   # shasum -a 256 -c on macOS
+    gh attestation verify zerotrust_{{ .Version }}_<os>_<arch>.tar.gz -R hoangharry-tm/ZeroTrust.sh
+    ```
+
+    The attestation is SLSA Build Level 2 provenance. It ties an archive to the
+    workflow run and commit that built it; it is not a signature by a person. If
+    `gh attestation verify` finds nothing for an archive, treat it as unattested.
+
+    An SBOM for each archive is attached to the release.
+
+    Docs: [README](https://github.com/hoangharry-tm/ZeroTrust.sh#readme) and the
+    [docs site](https://hoangharry-tm.github.io/ZeroTrust.sh/). This tool is
+    offensive: read the
+    [authorised-use statement](https://hoangharry-tm.github.io/ZeroTrust.sh/authorised-use/)
+    before running it against anything.
   # The release is published as soon as the workflow finishes. GitHub's
   # immutable releases (a repository setting) lock a release's assets once it
   # is published, so uploading to an already-published release would fail;
