@@ -1,5 +1,14 @@
 # Advisories the vulncheck CI job does not fail on. One per line:
 #   <ID> <one-line reason>
 # Re-review each entry when a fix ships, and delete it then.
+#
+# Not listed, on purpose: the github.com/docker/docker module also carries
+# GO-2026-5746, GO-2026-5668, GO-2026-5617, GO-2026-4887 and GO-2026-4883.
+# govulncheck reports each of them as present in the module graph but does not
+# trace any call from this code to a vulnerable symbol, so the vulncheck job
+# (which fails only on findings with a called symbol) does not fail on them and
+# they need no entry here. If a later govulncheck run reports one as called,
+# the job fails and the advisory must then be reviewed and either fixed or
+# listed below with a reason.
 
 GO-2026-7067 The OSV entry is unreviewed and lists no affected symbols; govulncheck reports it only through package init and imported docker client symbols. The flaw is daemon-side Swarm overlay encryption, and this codebase has no swarm or overlay usage (checked by grep). No fixed version exists in the v28 line (the OSV entry lists a 25.x pseudo-version fix for github.com/docker/docker, and also lists github.com/moby/moby and github.com/moby/moby/v2). Moving to a fixed or unaffected module is tracked for the engine owner. Re-review when a fix ships.
