@@ -1105,3 +1105,22 @@ func TestBuildContextIsEmbedded(t *testing.T) {
 		t.Error("build context hash is not deterministic")
 	}
 }
+
+// Concurrent runs must never share a harness image tag: one run's
+// `compose down --rmi local` would otherwise remove the image another run
+// still needs.
+func TestHarnessImageTagIsPerRun(t *testing.T) {
+	const hash = "825a4f86407c"
+	a := harnessImageTag("zerotrust-toolbox", hash, "run-a")
+	b := harnessImageTag("zerotrust-toolbox", hash, "run-b")
+	if a == b {
+		t.Fatalf("two runs share the toolbox tag %q", a)
+	}
+	if a == harnessImageTag("zerotrust-proxy", hash, "run-a") {
+		t.Error("proxy and toolbox share a tag")
+	}
+	longest := "run-" + strings.Repeat("a", 49)
+	if tag := harnessImageTag("zerotrust-toolbox", hash, longest); len(tag) > 128 {
+		t.Errorf("tag %q exceeds Docker's 128-byte limit", tag)
+	}
+}

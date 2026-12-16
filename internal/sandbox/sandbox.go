@@ -219,6 +219,19 @@ func (s *Sandbox) Boot(ctx context.Context) (err error) {
 	return s.boot(ctx)
 }
 
+// harnessImageTag names a harness image (proxy or toolbox) for one run. The tag
+// carries the compose project name ("run-<RunID>") as well as the build-context
+// hash. A tag shared by every run would let one run's teardown
+// (`compose down --rmi local`) remove the image a concurrent run still needs,
+// to boot or to recreate zt-oracle/zt-oob in Reset and StopAttacker, and would
+// let concurrent `compose build`s retag one another's image. With a per-run tag
+// each teardown removes only its own images, so none accumulate; layers stay
+// shared through the build cache, so a run's own build is still cheap.
+// The result fits Docker's tag grammar: the run ID is [a-z0-9_-]{1,49}.
+func harnessImageTag(repo, hash, project string) string {
+	return repo + ":" + hash + "-" + project
+}
+
 func (s *Sandbox) boot(ctx context.Context) error {
 	log := s.cfg.Logger.With("project", s.project)
 	target, err := s.cfg.Target.Resolve()
@@ -253,8 +266,8 @@ func (s *Sandbox) boot(ctx context.Context) error {
 		SecretsDir:   secretsDir,
 		Harness: harnessSpec{
 			BuildDir:       buildDir,
-			ProxyImage:     "zerotrust-proxy:" + hash,
-			ToolboxImage:   "zerotrust-toolbox:" + hash,
+			ProxyImage:     harnessImageTag("zerotrust-proxy", hash, s.project),
+			ToolboxImage:   harnessImageTag("zerotrust-toolbox", hash, s.project),
 			ProxyLimits:    proxyLimits,
 			AttackerLimits: s.cfg.AttackerLimits,
 			OracleLimits:   oracleLimits,

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -376,5 +377,103 @@ func TestIntegrationTeardownAfterFailedBoot(t *testing.T) {
 	}
 	if err := sb.Teardown(ctx); err != nil {
 		t.Errorf("Teardown after failed Boot: %v", err)
+	}
+}
+
+// TestIntegrationConcurrentRunsKeepTheirImages boots two runs of the same
+// target at once, tears one down, and checks the other still has its harness
+// images and can still recreate zt-oracle (Reset). Before the harness image
+// tags were made per-run, the first teardown's `compose down --rmi local`
+// removed the shared toolbox image from under its peer.
+func TestIntegrationConcurrentRunsKeepTheirImages(t *testing.T) {
+	suffix := time.Now().UnixNano() % 1_000_000
+	ids := [2]string{fmt.Sprintf("e1ita%d", suffix), fmt.Sprintf("e1itb%d", suffix)}
+	probe := dockerOrSkip(t, "run-"+ids[0])
+	defer func() { _ = probe.close() }()
+
+	ctx := context.Background()
+	var sbs [2]*Sandbox
+	for i, id := range ids {
+		sb, err := New(Config{
+			Target:      core.Target{SourceDir: copyFixture(t, "integration")},
+			RunID:       id,
+			StateDir:    t.TempDir(),
+			BootTimeout: 30 * time.Minute,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sbs[i] = sb
+		t.Cleanup(func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if err := sb.Teardown(cctx); err != nil {
+				t.Errorf("cleanup teardown %s: %v", id, err)
+			}
+		})
+	}
+
+	var wg sync.WaitGroup
+	var bootErrs [2]error
+	for i := range sbs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bootErrs[i] = sbs[i].Boot(ctx)
+		}()
+	}
+	wg.Wait()
+	for i, err := range bootErrs {
+		if err != nil {
+			t.Fatalf("Boot %s: %v", ids[i], err)
+		}
+	}
+
+	hash, err := buildContextHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	images := func(project string) []string {
+		return []string{
+			harnessImageTag("zerotrust-proxy", hash, project),
+			harnessImageTag("zerotrust-toolbox", hash, project),
+		}
+	}
+	if images(sbs[0].Project())[1] == images(sbs[1].Project())[1] {
+		t.Fatal("two concurrent runs share a toolbox image tag")
+	}
+	for i := range sbs {
+		for _, ref := range images(sbs[i].Project()) {
+			if _, err := probe.cli.ImageInspect(ctx, ref); err != nil {
+				t.Fatalf("image %s missing after boot: %v", ref, err)
+			}
+		}
+	}
+
+	if err := sbs[0].Teardown(ctx); err != nil {
+		t.Fatalf("Teardown %s: %v", ids[0], err)
+	}
+	for _, ref := range images(sbs[0].Project()) {
+		if _, err := probe.cli.ImageInspect(ctx, ref); err == nil {
+			t.Errorf("image %s survived its own run's teardown", ref)
+		}
+	}
+	// The peer still has its images, and the operation that needs the toolbox
+	// image by tag (recreating zt-oracle) still works.
+	for _, ref := range images(sbs[1].Project()) {
+		if _, err := probe.cli.ImageInspect(ctx, ref); err != nil {
+			t.Errorf("peer image %s was removed by the other run's teardown: %v", ref, err)
+		}
+	}
+	if err := sbs[1].Reset(ctx); err != nil {
+		t.Errorf("peer Reset after the other run's teardown: %v", err)
+	}
+	if err := sbs[1].Teardown(ctx); err != nil {
+		t.Fatalf("Teardown %s: %v", ids[1], err)
+	}
+	for _, ref := range images(sbs[1].Project()) {
+		if _, err := probe.cli.ImageInspect(ctx, ref); err == nil {
+			t.Errorf("image %s survived its own run's teardown", ref)
+		}
 	}
 }
