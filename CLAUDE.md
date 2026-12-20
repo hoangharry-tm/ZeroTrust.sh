@@ -119,8 +119,6 @@ Known gaps:
   confirmation, the attack ends `partial` (not `failed`), and the gap is
   recorded in `run.json`. A hard provider error (e.g. an HTTP 500) is not
   soft-failed and still fails the attack.
-- The CI integration job has not yet been proven on a GitHub runner (first
-  run of the sandbox on rootful Linux Docker).
 
 - Module path: `github.com/hoangharry-tm/ZeroTrust.sh` (matches the repo).
   `go install .../cmd/zerotrust@latest` resolves once the code is on the default
