@@ -939,7 +939,15 @@ func TestConfirmResetFailureIsAnErrorVerdict(t *testing.T) {
 func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 	cfg := baseCfg(t)
 	oob := &fakeOracle{kind: core.OracleOOB, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}
-	canary := &fakeOracle{kind: core.OracleCanary, steps: []oracleStep{{verdict: core.VerdictConfirmed}}}
+	// The canary oracle sees its signal only in the injection candidate's PoC
+	// (as the real one would: it never confirms a plain request). The SSRF
+	// candidate is also offered to it, as an evidence-selected oracle, and must
+	// stay unconfirmed.
+	canary := &signalOracle{kind: core.OracleCanary, effect: func(poc core.PoC) bool {
+		return len(poc.Requests) > 0 && poc.Requests[0].URL == "/sqli"
+	}}
+	sqli := candidate(core.ClassInjection, "sqli") // canary, then oob
+	sqli.PoC.Requests[0].URL = "/sqli"
 	rt := &fakeRuntime{
 		recon: core.ContextPack{Mode: cfg.ContextMode},
 		oracles: Oracles{Confirmers: map[core.OracleKind]core.Oracle{
@@ -947,8 +955,8 @@ func TestStopAttackerOOBSinkDownConfirmsWithoutOOB(t *testing.T) {
 			core.OracleCanary: canary,
 		}},
 		attackRes: agent.Result{Findings: []core.Finding{
-			candidate(core.ClassSSRF, "ssrf"),      // oob only
-			candidate(core.ClassInjection, "sqli"), // canary, then oob
+			candidate(core.ClassSSRF, "ssrf"), // oob only
+			sqli,
 		}},
 		stopErr: fmt.Errorf("sandbox: zt-oob exited: %w", sandbox.ErrOOBSinkDown),
 	}

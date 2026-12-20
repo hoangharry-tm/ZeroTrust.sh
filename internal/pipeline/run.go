@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -543,8 +544,9 @@ func withoutConfirmer(o Oracles, kind core.OracleKind) Oracles {
 
 // confirmCandidates tries to confirm each candidate (already carrying its
 // run-unique ID). For each it walks its class's module oracle kinds in order,
-// skips replay and any kind not wired, and asks the first wired
-// (replay-wrapped) oracle that confirms; the first confirmation wins. Every
+// skips replay and any kind not wired, then the evidence-selected kinds its PoC
+// could carry the signal for (see evidenceKinds), and asks each wired
+// (replay-wrapped) oracle in turn; the first confirmation wins. Every
 // Confirm goes through harness, the oracle harness. disabled names kinds
 // switched off for this run, with the reason, so their notes say why rather
 // than "not wired". An infrastructure error on one candidate makes the stage
@@ -606,13 +608,21 @@ func confirmCandidates(ctx context.Context, harness core.Harness, oracles Oracle
 // actually ran. ran == 0 means none could run (every listed kind was disabled,
 // not wired, or the class has no module or confirming oracle), which is the
 // only case that is not_evaluated rather than a refutation.
+//
+// The oracles tried are the class module's own kinds, in module order, followed
+// by the evidence-selected kinds (see evidenceKinds). Only the module's own
+// kinds count toward ran and are reported as not wired or disabled; an
+// evidence-selected oracle can add a confirmation or an infrastructure error,
+// but running or skipping one never turns a not_evaluated candidate into a
+// refuted one, and never changes what the class's own oracles would report.
 func confirmOne(ctx context.Context, registry *agent.Registry, harness core.Harness, oracles Oracles, disabled map[core.OracleKind]string, cand core.Finding) (notes []string, conf *core.Confirmation, sawErr bool, ran int) {
 	module, ok := registry.Module(cand.Class)
 	if !ok {
 		return []string{fmt.Sprintf("no specialist module for class %s", cand.Class)}, nil, false, 0
 	}
+	moduleKinds := module.OracleKinds()
 	skipped := false
-	for _, kind := range module.OracleKinds() {
+	for _, kind := range moduleKinds {
 		if kind == core.OracleReplay {
 			continue // replay is the wrapper, not a selectable confirmer
 		}
@@ -627,9 +637,7 @@ func confirmOne(ctx context.Context, registry *agent.Registry, harness core.Harn
 			skipped = true
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, confirmTimeout)
-		c, err := or.Confirm(cctx, harness, cand.PoC)
-		cancel()
+		c, err := confirmWith(ctx, harness, or, cand.PoC)
 		ran++
 		if err != nil {
 			sawErr = true
@@ -644,7 +652,65 @@ func confirmOne(ctx context.Context, registry *agent.Registry, harness core.Harn
 	if ran == 0 && !skipped {
 		notes = append(notes, fmt.Sprintf("class %s has no confirming oracle", cand.Class))
 	}
+
+	// The class label is the agent's (or its specialist's) claim and can be
+	// wrong: a path traversal found by the SSRF specialist reads the canary but
+	// is tagged ssrf, whose module never runs the canary oracle. Offer the PoC
+	// to every other wired oracle whose signal it could carry.
+	for _, kind := range evidenceKinds(moduleKinds, cand.PoC) {
+		if _, off := disabled[kind]; off {
+			continue
+		}
+		or, wired := oracles.Confirmers[kind]
+		if !wired {
+			continue
+		}
+		c, err := confirmWith(ctx, harness, or, cand.PoC)
+		if err != nil {
+			sawErr = true
+			notes = append(notes, fmt.Sprintf("%s oracle (evidence-selected) error: %v", kind, err))
+			continue
+		}
+		if c.Verdict == core.VerdictConfirmed {
+			return notes, &c, sawErr, ran
+		}
+		notes = append(notes, fmt.Sprintf("%s oracle (evidence-selected): unconfirmed", kind))
+	}
 	return notes, nil, sawErr, ran
+}
+
+// confirmWith runs one oracle's Confirm under the per-oracle confirm timeout.
+func confirmWith(ctx context.Context, harness core.Harness, or core.Oracle, poc core.PoC) (core.Confirmation, error) {
+	cctx, cancel := context.WithTimeout(ctx, confirmTimeout)
+	defer cancel()
+	return or.Confirm(cctx, harness, poc)
+}
+
+// evidenceKinds returns the oracle kinds, beyond the class module's own, that a
+// PoC could carry the signal for, in a fixed order (canary, oob, browser) so the
+// per-candidate oracle set and the winning verdict are deterministic. Replay is
+// never listed: it wraps every confirmer.
+//
+// Each gate is no stricter than the check the oracle makes first thing in its
+// own Confirm, so a skipped oracle is one that would have returned unconfirmed
+// before firing anything, and the selection only decides whether a Reset is
+// spent on it. The gates are not evidence of an exploit. Confirmation is
+// decided by the oracle's own signal (a confirm-time canary, a confirm-time OOB
+// callback, script run in the victim browser), never by the class label or by
+// poc.Expect.
+func evidenceKinds(moduleKinds []core.OracleKind, poc core.PoC) []core.OracleKind {
+	has := func(k core.OracleKind) bool { return slices.Contains(moduleKinds, k) }
+	var out []core.OracleKind
+	if len(poc.Requests) > 0 && !has(core.OracleCanary) {
+		out = append(out, core.OracleCanary)
+	}
+	if len(poc.Requests) > 0 && len(poc.Expect) > 0 && !has(core.OracleOOB) {
+		out = append(out, core.OracleOOB)
+	}
+	if poc.Victim != nil && !has(core.OracleBrowser) {
+		out = append(out, core.OracleBrowser)
+	}
+	return out
 }
 
 // oracleDetail joins the oracle-stage notes into a one-line detail.

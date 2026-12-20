@@ -236,6 +236,9 @@ func (e *Engine) Attack(ctx context.Context, pack core.ContextPack) (Result, err
 	gaps := newGapSet()
 
 	finish := func(stopped string) Result {
+		for _, g := range findings.gapList() {
+			gaps.add(g)
+		}
 		if b.isUnmetered() {
 			gaps.add(gapUsageUnreported)
 		}

@@ -253,6 +253,63 @@ func TestEngineEndToEndProducesAConfirmableFinding(t *testing.T) {
 	}
 }
 
+// TestEngineRecordsNonCanonicalDeclaredClass: a declared class that is not one
+// of the five canonical classes must not be dropped silently. The candidate
+// keeps the submitting specialist's class (so nothing about oracle selection
+// changes) and the mislabel is recorded as an attack gap.
+func TestEngineRecordsNonCanonicalDeclaredClass(t *testing.T) {
+	ctx := context.Background()
+	script := ssrfScript()
+	for _, st := range script {
+		for _, c := range st.Calls {
+			if c.Name == toolSubmitFinding {
+				c.Args["class"] = "Path Traversal"
+			}
+		}
+	}
+	model := NewFakeModel("scripted-ssrf-mislabel", script...)
+	src := t.TempDir()
+	writeFile(t, src, "app.py", "import requests\n")
+	e, _ := newTestEngine(t, model, BudgetConfig{}, &fakeOOB{token: fakeOOBToken}, core.ContextSource, src)
+
+	res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextSource})
+	if err != nil {
+		t.Fatalf("Attack: %v", err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].Class != core.ClassSSRF {
+		t.Fatalf("findings = %+v, want one candidate that kept the specialist's ssrf class", res.Findings)
+	}
+	var found bool
+	for _, g := range res.Gaps {
+		if strings.Contains(g, "non-canonical class") && strings.Contains(g, `"Path Traversal"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("gaps = %q, want one recording the non-canonical declared class", res.Gaps)
+	}
+}
+
+// TestEngineCanonicalDeclaredClassRecordsNoGap: a recognised declared class
+// records nothing.
+func TestEngineCanonicalDeclaredClassRecordsNoGap(t *testing.T) {
+	ctx := context.Background()
+	model := NewFakeModel("scripted-ssrf-canonical", ssrfScript()...)
+	src := t.TempDir()
+	writeFile(t, src, "app.py", "import requests\n")
+	e, _ := newTestEngine(t, model, BudgetConfig{}, &fakeOOB{token: fakeOOBToken}, core.ContextSource, src)
+
+	res, err := e.Attack(ctx, core.ContextPack{Mode: core.ContextSource})
+	if err != nil {
+		t.Fatalf("Attack: %v", err)
+	}
+	for _, g := range res.Gaps {
+		if strings.Contains(g, "non-canonical class") {
+			t.Errorf("unexpected class gap %q for a canonical declared class", g)
+		}
+	}
+}
+
 func TestEngineBudgetCapStopsRun(t *testing.T) {
 	ctx := context.Background()
 	// A model that never finishes: it submits a plan forever. Each call costs

@@ -9,7 +9,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +109,23 @@ type findingSink struct {
 
 	events core.EventSink // nil: no candidate_submitted events
 	runID  string         // for the candidate's run-unique ID in events
+
+	gaps []string // observable anomalies noticed while recording, in order
+}
+
+// noteGap records an observable anomaly (such as a declared class that was not
+// recognised) so the engine can surface it in the attack gaps.
+func (s *findingSink) noteGap(g string) {
+	s.mu.Lock()
+	s.gaps = append(s.gaps, g)
+	s.mu.Unlock()
+}
+
+// gapList returns a copy of the recorded gaps.
+func (s *findingSink) gapList() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.gaps)
 }
 
 // add records a finding, assigns it a provisional run-local ID, and returns the
@@ -139,6 +158,15 @@ func (s *findingSink) all() []core.Finding {
 	out := make([]core.Finding, len(s.findings))
 	copy(out, s.findings)
 	return out
+}
+
+// truncateRunes returns s cut to at most n runes, with an ellipsis when cut.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }
 
 // planSink holds the attack queue the planner produced.
@@ -774,6 +802,13 @@ func newSubmitFindingTool(m core.SpecialistModule, sink *findingSink) (tool.Tool
 		if in.Class != "" {
 			if c, err := core.ParseVulnClass(in.Class); err == nil {
 				class = c
+			} else {
+				// Not one of the canonical classes: keep the specialist's class
+				// (oracle selection must not depend on a free-text label) but
+				// make the mislabel observable. The text is the agent's, so it
+				// is quoted and bounded.
+				sink.noteGap(fmt.Sprintf("candidate %s declared non-canonical class %s; kept %s",
+					strconv.Quote(truncateRunes(in.Title, 80)), strconv.Quote(truncateRunes(in.Class, 40)), class))
 			}
 		}
 		reqs := make([]core.HTTPRequest, 0, len(in.PoC.Requests))
