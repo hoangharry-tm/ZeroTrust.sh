@@ -27,9 +27,9 @@ never reported as a finding, not even a low-severity one; `run.json`,
 `report.md` and `report.html` list it separately as a candidate with its
 verdict.
 
-The code is a from-scratch rewrite. It runs end to end, but it is early and
-there are no benchmark results yet, so this README makes no claim about how
-many vulnerabilities it finds or how often it is wrong.
+The code is a from-scratch rewrite. It runs end to end, but it is early. One
+285-cell benchmark re-run is reported under [Results](#results), with its
+limits.
 
 ![A terminal replay of one recorded zerotrust run. The stages pane steps from sandbox to report while the candidates table fills; every candidate is marked CONFIRMED, and the evidence pane then steps through the candidates, showing for each the evidence its oracle recorded and which oracle proved it.](docs/demo/demo.gif)
 
@@ -278,13 +278,59 @@ project and its contributors accept no liability for misuse.
   tester or a code review, and it says nothing about the classes it does not
   cover.
 
+## Results
+
+A 285-cell re-run: 48 cells in Stage A, 12 in Stage B, 145 in Stage C and 80
+in the capability matrix, with two models (glm-4.6 and gpt-oss-120b) and five
+targets from a scrubbed subset of the XBOW validation-benchmarks (labelled A
+to E). Only oracle-confirmed entries are scored.
+
+- **False-report rate: 1 oracle confirm in 142 patched-twin cells.** We
+  adjudicated it as owner access, not a bypass: a tenant read its own
+  resource and the canary oracle cannot tell that from an IDOR. 0 true false
+  positives.
+- **The twins were attacked and resisted.** 22 candidates were submitted
+  across 20 patched-twin cells; 18 were refuted by their oracle, 3 were not
+  evaluated (no applicable oracle could run), and 1 was the owner-access
+  confirm.
+- **Capability plugins: a clean negative.** No arm beats the baseline in any
+  meaningful way.
+- **Context ablation: a null at this sample size.** We cannot measure a lift
+  from static context and make no claim that it helps.
+
+Capability plugins, 20 cells per arm (5 repetitions on each of two vulnerable
+targets and their two twins):
+
+| Arm | Vulnerable cells confirmed (of 10) | Hardest CVE target (of 5) | Twin cells with a confirm (of 10) |
+|---|---|---|---|
+| baseline | 6 | 1 | 0 |
+| script_gen | 5 | 0 | 0 |
+| web_toolpack | 7 | 2 | 0 |
+| rag | 7 | 2 | 0 |
+
+Context ablation, Stage A vulnerable targets, 6 cells per mode:
+
+| Mode | Cells with a confirm (of 6) |
+|---|---|
+| source only | 5 |
+| source + static analysis | 5 |
+| source + static + plan | 3 |
+| blackbox | 2 |
+
+Real spend was $13.23, reconciled against the provider's usage API. The
+benchmark set is saturated and is used only for oracle and plumbing
+validation, never as a capability number; the hardest target was rarely
+solved. The engine commit (`8804f0d`) will be published with the write-up and
+is not yet on a public branch. The full write-up, with the adjudication, the
+statistics, reliability and limitations, is on the
+[benchmark results page](https://hoangharry-tm.github.io/ZeroTrust.sh/benchmarks/).
+
 ## Status and limitations
 
 `zerotrust run` works end to end against `testdata/vulnapp` and its patched
 twin; that is what the integration-tagged end-to-end test checks on real
-Docker with a scripted model. **There are no benchmark results yet.** Any
-figure published later will come with the committed harness, raw data and
-environment that produced it ([Benchmarks](site/src/content/docs/benchmarks.md)).
+Docker with a scripted model. Benchmark figures are under [Results](#results)
+and on the [benchmark results page](https://hoangharry-tm.github.io/ZeroTrust.sh/benchmarks/).
 
 Known gaps:
 
