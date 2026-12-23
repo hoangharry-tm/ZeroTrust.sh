@@ -21,9 +21,9 @@ candidate against a reset target through its oracle, tears down and writes a
 report. An end-to-end test drives this against a bundled vulnerable app and
 its patched twin, with a scripted stand-in for the model.
 
-It is early. There are no benchmark results yet, so these pages make no claims
-about how many vulnerabilities it finds or how often it is wrong. See
-[Benchmarks](/benchmarks/) and [Limitations](/docs/limitations/).
+It is early. One 285-cell benchmark re-run is published, with its limits
+stated: see [Benchmark results](/benchmarks/) and
+[Limitations](/docs/limitations/).
 
 ## Where to go next
 

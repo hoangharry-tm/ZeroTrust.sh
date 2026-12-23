@@ -108,7 +108,7 @@ export default defineConfig({
 				{
 					label: 'Project',
 					items: [
-						{ label: 'Benchmarks', slug: 'benchmarks' },
+						{ label: 'Benchmark results', slug: 'benchmarks' },
 						{ label: 'Changelog', slug: 'changelog' },
 						{ label: 'Contributing', slug: 'contributing' },
 						{ label: 'Authorised use', slug: 'authorised-use' },

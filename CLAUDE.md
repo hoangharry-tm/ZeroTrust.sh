@@ -17,7 +17,7 @@ seeds the oracles, lets the agent team attack, stops the attacker, replays
 every candidate against a reset target through its oracle, tears down, and
 writes `runs/<id>/`. The scripted-model end-to-end test (`internal/e2e`)
 exercises this against `testdata/vulnapp` and its patched twin on real Docker.
-There are no benchmark results yet; that is the next phase.
+The first benchmark, a 285-cell re-run, has landed; see the README "Results" section and the site's "Benchmark results" page for the figures and their provenance.
 
 ## Architecture (as it exists today)
 

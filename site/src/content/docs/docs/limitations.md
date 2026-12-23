@@ -61,12 +61,13 @@ Missed bugs are the expected failure mode; reporting unconfirmed ones is not.
   `failed`, and records the gap in `run.json`. A hard provider error, such as
   an HTTP 500, still fails the attack.
 
-## No benchmark results yet
+## Benchmark results are small and limited
 
-Detection rate, false-report rate, cost and run time have not been measured
-on a public benchmark. Any figure published later will come with the
-committed harness, raw data and environment that produced it. See
-[Benchmarks](/benchmarks/).
+One 285-cell re-run is published, with its limits: small n, two models, a
+saturated benchmark set used only as a capability floor, and a hardest target
+that was rarely solved. The two comparisons it ran, capability plugins and
+context modes, came out negative or null. See
+[Benchmark results](/benchmarks/#6-limitations).
 
 ## Isolation
 
