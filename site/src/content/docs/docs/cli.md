@@ -113,7 +113,9 @@ zerotrust: cancelled; tearing down the sandbox — ctrl+c again abandons cleanup
 
 From that point a further `ctrl+c` is an ordinary interrupt: it kills the
 process before teardown finishes, which can leave the sandbox's containers
-behind.
+behind, along with its per-run images: the proxy and toolbox images and any
+images built from the target's compose file (see
+[Cleaning up after a killed run](#cleaning-up-after-a-killed-run)).
 
 If the tui fails, or exits early while the run is still going, the error
 goes to stderr, the run continues with plain output, and the exit status is
@@ -253,7 +255,36 @@ The first SIGINT (Ctrl-C), SIGTERM or SIGHUP cancels the run; teardown still
 removes the sandbox. SIGHUP, which a closed terminal or a dropped ssh session
 sends, is caught only when it is not already ignored, so a run started under
 `nohup` keeps running when its terminal goes away. Without the tui, a second signal kills the process,
-abandoning teardown, which can leave the sandbox's containers behind. With
-the tui up, the second signal leaves the tui (teardown goes on, shown as
-plain lines) and a third kills the process. In the tui, `ctrl+c` is a key
-rather than a signal; see [Display](#display).
+abandoning teardown, which can leave the sandbox's containers and per-run
+images (see [Cleaning up after a killed run](#cleaning-up-after-a-killed-run))
+behind. With the tui up, the second signal leaves the tui (teardown goes on,
+shown as plain lines) and a third kills the process. In the tui, `ctrl+c` is a
+key rather than a signal; see [Display](#display).
+
+### Cleaning up after a killed run
+
+`<RunID>` below is the run's directory name under `runs/`, which is also
+printed in the closing `run <id>: <status>` line. A run killed before teardown
+finishes (a `SIGKILL`, a power loss, a second signal without the tui or a
+third with it) leaves its containers, networks and volumes, which carry the
+label `com.docker.compose.project=run-<RunID>`. `docker ps -a`,
+`docker network ls` and `docker volume ls` each accept
+`--filter label=com.docker.compose.project=run-<RunID>`. Remove the matching
+containers with `docker rm -f -v` (which also removes their anonymous
+volumes, which the label filter may not find), then the networks with
+`docker network rm` and any remaining labelled volumes with
+`docker volume rm`.
+
+Then remove the images, last, because Docker refuses to remove an image that
+any container still uses. Each run tags its images with the run's compose
+project. The proxy and toolbox images are `zerotrust-proxy:<hash>-run-<RunID>`
+and `zerotrust-toolbox:<hash>-run-<RunID>`; images built from the target's
+compose file are named `run-<RunID>-<service>`. Teardown of a run that
+finishes removes that run's images; nothing removes them after a hard kill.
+The harness sets no label on these images, so find them by reference:
+
+```sh
+docker image ls --filter 'reference=zerotrust-*:*-run-<RunID>'
+docker image ls --filter 'reference=run-<RunID>-*'
+docker image rm <image> ...
+```
