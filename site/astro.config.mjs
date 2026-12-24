@@ -5,6 +5,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import { satteri } from '@astrojs/markdown-satteri';
 import { baseLinks } from './plugins/base-links.mjs';
 import { codeThemes } from './plugins/code-theme.mjs';
+import { tableNumerals } from './plugins/table-numerals.mjs';
 
 // Where the site is served. Moving it (a custom domain, for example) is a
 // change to these two constants only: content links are written root-relative
@@ -19,7 +20,7 @@ export default defineConfig({
 	base: BASE,
 	trailingSlash: 'always',
 	markdown: {
-		processor: satteri({ hastPlugins: [baseLinks(BASE)] }),
+		processor: satteri({ hastPlugins: [baseLinks(BASE), tableNumerals()] }),
 	},
 	integrations: [
 		starlight({
