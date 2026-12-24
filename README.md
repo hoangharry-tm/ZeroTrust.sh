@@ -317,8 +317,10 @@ Context ablation, Stage A vulnerable targets, 6 cells per mode:
 Real spend was $13.23, reconciled against the provider's usage API. The
 benchmark set is saturated and is used only for oracle and plumbing
 validation, never as a capability number; the hardest target was rarely
-solved. The engine commit (`8804f0d`) will be published with the write-up and
-is not yet on a public branch. The full write-up, with the adjudication, the
+solved. The method (the write-up) and the scorer (`bench/`) are in this
+repository; the engine commit (`8804f0d`), the raw per-cell data and the
+target source are not published, so these figures cannot currently be
+reproduced from the repository. The full write-up, with the adjudication, the
 statistics, reliability and limitations, is on the
 [benchmark results page](https://hoangharry-tm.github.io/ZeroTrust.sh/benchmarks/).
 
