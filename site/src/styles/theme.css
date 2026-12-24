@@ -471,6 +471,23 @@ h1#_top {
 	white-space: nowrap;
 }
 
+/* Numeric columns (marked by plugins/table-numerals.mjs): data values in
+   Plex Mono with tabular figures, right-aligned, header included so it sits
+   over its numbers. */
+.sl-markdown-content :is(th, td).num:not(:where(.not-content *)) {
+	font-family: var(--zt-font-mono);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+/* A numeric column is as wide as its numbers, so its header may wrap onto
+   several lines instead of setting the column's width: nowrap here made each
+   column as wide as its label and pushed right-aligned digits out of view. */
+.sl-markdown-content th.num:not(:where(.not-content *)) {
+	white-space: normal;
+	padding-block: var(--zt-space-8);
+}
+
 /* Code in a header cell is part of the label: its size, no well. */
 .sl-markdown-content th code:not(:where(.not-content *)) {
 	background: none;
@@ -482,9 +499,27 @@ h1#_top {
 
 /* Inline code in prose names one thing (a flag, path or key) and never
    breaks inside, so "--price-input-per-mtok" cannot split after its dashes.
-   The longest inline code in the docs is about 30 characters, well inside a
-   phone's line. */
+   An inline block keeps the token whole and moves it to the next line when
+   it does not fit, which "nowrap" did too; unlike "nowrap" it can still be
+   capped at the line's width, and only then does a token with no break of
+   its own (a 40-character commit hash) split, so it cannot widen the page on
+   a phone. The 1px borders would add 2px to the line, so the margin takes
+   them back. Cells and headers override this below. */
 .sl-markdown-content :not(pre) > code:not(:where(.not-content *)) {
+	display: inline-block;
+	max-inline-size: 100%;
+	margin-block: -1px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	vertical-align: baseline;
+}
+
+.sl-markdown-content :is(th, td) code:not(:where(.not-content *)) {
+	display: inline;
+	margin-block: 0;
+}
+
+.sl-markdown-content th code:not(:where(.not-content *)) {
 	white-space: nowrap;
 }
 
