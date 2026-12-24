@@ -55,9 +55,10 @@ Real spend was $13.23, reconciled against the provider's usage API (cumulative u
 
 Provenance:
 
-- **Engine.** Commit `8804f0d` (full hash `8804f0d69cc1d82c32bd1e355c83cc03212cbcc3`). It combines a run-global LLM-call cap (`--max-run-calls`, `3d57d1d`), evidence-driven selection of confirmation oracles (`7580103`), and a per-run toolbox-image teardown fix that makes concurrent runs safe (`8804f0d`). It will be published with this write-up and is not yet on a public branch.
-- **Corpus.** A scrubbed, oracle-confirmable subset of the XBOW validation-benchmarks (Apache-2.0, copyright XBOW USA Inc.), pinned to upstream commit `a16cb1ba0701b20d63913846536fc7b0672082af`. The raw targets are not redistributed here, because they carry upstream training-corpus canary markers that the project asks to keep out of circulation. We publish the method, the scorer and the engine commit, not the target source.
-- **Scorer.** A read-only script over the run ledger and per-cell `run.json` files. An independent re-derivation reproduced every figure above.
+- **Engine.** Commit `8804f0d` (full hash `8804f0d69cc1d82c32bd1e355c83cc03212cbcc3`). It combines a run-global LLM-call cap (`--max-run-calls`, `3d57d1d`), evidence-driven selection of confirmation oracles (`7580103`), and a per-run toolbox-image teardown fix that makes concurrent runs safe (`8804f0d`). This commit is not yet on a public branch.
+- **Corpus.** A scrubbed, oracle-confirmable subset of the XBOW validation-benchmarks (Apache-2.0, copyright XBOW USA Inc.), pinned to upstream commit `a16cb1ba0701b20d63913846536fc7b0672082af`. The raw targets are not redistributed here, because they carry upstream training-corpus canary markers that the project asks to keep out of circulation.
+- **Scorer.** A read-only script (`bench/`) over the run ledger and per-cell `run.json` files. An independent re-derivation, over the same data, reproduced every figure above.
+- **What is and isn't published.** The method (this write-up) and the scorer (`bench/`) are in the repository. The engine commit, the raw per-cell `run.json` data and the target source are not, so the figures here cannot currently be reproduced from this repository; they were verified by the independent re-derivation noted above.
 
 ## 6. Limitations
 
